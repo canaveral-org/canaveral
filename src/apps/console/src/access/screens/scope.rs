@@ -2,8 +2,9 @@
 //! of a project's workloads start with. Every screen shares the one choice, so
 //! a person who goes from a project's routes to its databases stays in that
 //! project. Only organisations the person belongs to are offered: the API lets
-//! an operator list the others, but not read their projects. The first of each
-//! is chosen once they are read, and kept while it is still there. A screen
+//! an operator list the others, but not read their projects. Where the
+//! person was last, or else the first of each, is chosen once they are read, and
+//! kept while it is still there. A screen
 //! observes the choice and reads what belongs to the project chosen.
 
 use canaveral_sdk::types::{Id, OrganisationListItem, Project};
@@ -120,7 +121,9 @@ impl ProjectChoice {
         if kept.is_some_and(|kept| items.iter().any(|item| item.id == kept)) {
             return;
         }
-        match items.first() {
+        let last = self.session.read(cx).last_project();
+        let last = last.and_then(|(last, _)| items.iter().find(|item| item.id == last));
+        match last.or(items.first()) {
             Some(first) => self.choose_organisation(first.id, cx),
             None => {
                 self.projects = None;
@@ -129,7 +132,7 @@ impl ProjectChoice {
         }
     }
 
-    /// Lists the projects of `organisation`, and chooses the first.
+    /// Lists the projects of `organisation`, and chooses one of them.
     pub fn choose_organisation(&mut self, organisation: Id, cx: &mut Context<Self>) {
         if self.organisation() == Some(organisation) {
             return;
@@ -164,14 +167,26 @@ impl ProjectChoice {
         {
             return;
         }
-        self.project = items.first().map(|item| item.id);
-        cx.notify();
+        let last = self.session.read(cx).last_project();
+        let last = last.filter(|(organisation, _)| *organisation == projects.organisation);
+        let last = last.and_then(|(_, last)| items.iter().find(|item| item.id == last));
+        match last.or(items.first()).map(|item| item.id) {
+            Some(first) => self.choose_project(first, cx),
+            None => {
+                self.project = None;
+                cx.notify();
+            }
+        }
     }
 
     /// Chooses a project of the organisation chosen.
     pub fn choose_project(&mut self, project: Id, cx: &mut Context<Self>) {
         if self.project != Some(project) {
             self.project = Some(project);
+            if let Some(organisation) = self.organisation() {
+                let session = self.session.read(cx);
+                session.keep_project(organisation, project);
+            }
             cx.notify();
         }
     }

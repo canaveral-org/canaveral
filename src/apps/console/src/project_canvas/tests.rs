@@ -6,10 +6,15 @@ use serde_json::{json, Value};
 use super::{
     layout::arrange,
     map::{Answers, Line, Map, Thing},
+    outline::Outline,
     provider::ProjectBlocks,
     text,
 };
-use crate::canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone};
+use crate::{
+    api::ProjectLists,
+    canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone},
+    model::look,
+};
 
 const NODE: &str = "4d000000-0000-4000-8000-000000000001";
 const SCOPE: &str = "7e000000-0000-4000-8000-000000000001";
@@ -526,4 +531,87 @@ fn only_what_works_may_be_done_with_a_block() {
     assert_eq!(answer(&canvas, service, Action::Look), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
+}
+
+fn outline(project: &Project) -> Outline {
+    Outline::new(&ProjectLists {
+        services: project.services.clone(),
+        volumes: project.volumes.clone(),
+        routes: project.routes.clone(),
+    })
+}
+
+#[test]
+fn a_card_says_how_a_project_does() {
+    let says = |project: &Project| {
+        let outline = outline(project);
+        let (tone, words) = outline.standing();
+        (tone, words, outline.health())
+    };
+    let mut project = Project::default();
+    let idle = (look::Tone::Idle, "Nothing in it yet".to_owned(), None);
+    assert_eq!(says(&project), idle);
+    project.volume(json!([]));
+    assert_eq!(says(&project).1, "No services");
+    project.service("web", &[1]);
+    assert_eq!(says(&project), (look::Tone::Active, "Healthy".into(), None));
+    project.service("api", &[]);
+    assert_eq!(says(&project).1, "All 2 services healthy");
+
+    // On its way is no reason to look, so it comes without a name.
+    project.services[1].observed = serde_json::from_value(json!([report(0, "starting")])).unwrap();
+    assert_eq!(
+        says(&project),
+        (look::Tone::Busy, "1 of 2 services healthy".into(), None)
+    );
+
+    // What someone has to look at comes first, and the worst of it.
+    project.services[1].observed = serde_json::from_value(json!([report(0, "not_ready")])).unwrap();
+    assert_eq!(
+        says(&project),
+        (
+            look::Tone::Warning,
+            "api: Not healthy yet".into(),
+            Some("1 of 2 healthy".into())
+        )
+    );
+    project.route("gone.example", 9, "http");
+    assert_eq!(
+        says(&project).1,
+        "gone.example: Its service no longer exists, and 1 more"
+    );
+    assert_eq!(says(&project).0, look::Tone::Danger);
+}
+
+#[test]
+fn a_miniature_is_the_canvas_in_small() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.route("shop.example", 1, "http");
+    let outline = outline(&project);
+    let counts: Vec<_> = outline
+        .counts()
+        .into_iter()
+        .map(|(.., words)| words)
+        .collect();
+    assert_eq!(counts, ["1 service", "2 volumes", "1 address"]);
+
+    let miniature = outline.miniature;
+    let places = arrange(&project.map(), &BTreeMap::new());
+    assert_eq!(miniature.blocks.len(), places.len());
+    let named = |name: &str| {
+        let mut blocks = miniature.blocks.iter();
+        blocks.position(|block| block.name == name).unwrap()
+    };
+    let (address, web, folder) = (named("shop.example"), named("web"), named("data-1"));
+    let mut lines = miniature.lines.clone();
+    lines.sort_unstable_by_key(|(from, _)| miniature.blocks[*from].x as i32);
+    assert_eq!(lines, [(address, web), (web, folder)]);
+    let place = places[&Thing::Service(id(2, 1))];
+    let block = &miniature.blocks[web];
+    assert_eq!((block.x, block.y), (place.x, place.y));
+    // A volume that nothing uses has no folder, so it goes by its size.
+    named("10 GiB");
 }

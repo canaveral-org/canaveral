@@ -374,6 +374,13 @@ impl Screens {
         self.placement.as_ref()
     }
 
+    /// Lets a screen that `route` leaves behind stop what only its cards need.
+    pub fn left_for(&self, route: Route, cx: &mut App) {
+        if let Some(projects) = self.projects().filter(|_| route != Route::Projects) {
+            projects.update(cx, |screen, _| screen.rest());
+        }
+    }
+
     pub fn projects(&self) -> Option<&Entity<ProjectsScreen>> {
         self.projects.as_ref()
     }

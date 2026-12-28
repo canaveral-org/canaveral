@@ -7,6 +7,10 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, thread, time::Duration};
 #[allow(dead_code)]
 mod fixture;
 
+#[path = "../../tests/common/shop.rs"]
+#[allow(dead_code)]
+mod shop;
+
 #[path = "pieces.rs"]
 mod pieces;
 
@@ -99,6 +103,8 @@ pub struct Snapshot {
     pub scale: f32,
     /// Shows a cluster of so many machines, for the Cluster screen.
     pub machines: Option<usize>,
+    /// Shows so many projects of all sizes, for the Projects screen.
+    pub projects: Option<usize>,
     /// What to do on the screen first, to show the focus or a dialog for
     /// example.
     pub steps: Vec<Step>,
@@ -178,6 +184,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::SignedIn if snapshot.machines.is_some() => {
             fixture.answer_cluster(snapshot.machines.unwrap_or(1));
         }
+        FakeSession::SignedIn if snapshot.projects.is_some() => {
+            answer_projects(&fixture, snapshot.projects.unwrap_or(1));
+        }
         FakeSession::SignedIn => {
             fixture.answer_operator();
             fixture.api.reply(
@@ -187,6 +196,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
+            if snapshot.route == Route::Projects {
+                fixture.answer_empty_projects();
+            }
             // The workloads of Example Website, for whichever screen is drawn. Two
             // screens read the services, each with other made-up ones.
             if snapshot.route == Route::Databases {
@@ -279,6 +291,41 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     }
     cx.capture_screenshot(window)
+}
+
+/// So many projects in Example Lab, from an empty one to a large shop. The
+/// seventh may not be looked into.
+fn answer_projects(fixture: &Fixture, count: usize) {
+    const NAMES: [&str; 8] = [
+        "Website",
+        "Docs",
+        "Shop",
+        "Tools",
+        "Status page",
+        "Reports",
+        "Archive",
+        "Playground",
+    ];
+    const BLOCKS: [usize; 8] = [12, 3, 40, 0, 2, 7, 1, 5];
+    fixture.answer_operator();
+    let projects: Vec<_> = (0..count)
+        .map(|index| {
+            let mut project = fixture::project();
+            project["id"] = format!("9b000000-0000-4000-8000-{:012}", index + 1).into();
+            project["name"] = format!("Example {}", NAMES[index % NAMES.len()]).into();
+            project
+        })
+        .collect();
+    let projects = serde_json::json!({ "items": projects, "nextCursor": null });
+    let reply = |operation, answer| fixture.api.reply(operation, answer);
+    reply("listProjects", FakeResponse::new(200, projects));
+    for index in 0..count.min(12) {
+        if index == 6 {
+            reply("listRoutes", FakeResponse::problem(403, "forbidden"));
+        } else {
+            shop::Shop::new(BLOCKS[index % BLOCKS.len()]).answer(fixture);
+        }
+    }
 }
 
 /// The root of the window: the shell, or a panel alone.

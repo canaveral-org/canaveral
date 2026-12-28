@@ -528,6 +528,17 @@ impl Fixture {
             .reply("listProjects", FakeResponse::new(200, projects()));
     }
 
+    /// Nothing is in the projects of [`projects`], as their cards read it once.
+    pub fn answer_empty_projects(&self) {
+        let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
+        for list in ["listRoutes", "listServices", "listVolumes"] {
+            for _ in 0..2 {
+                self.api
+                    .reply(list, FakeResponse::new(200, nothing.clone()));
+            }
+        }
+    }
+
     /// What the screen of Example Website reads, once each.
     pub fn answer_project(&self) {
         self.api

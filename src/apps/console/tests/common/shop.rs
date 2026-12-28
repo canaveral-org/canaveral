@@ -1,0 +1,257 @@
+//! A made-up shop in Example Website, small or large, for the canvas of a
+//! project.
+
+use canaveral_sdk::testing::FakeResponse;
+use serde_json::{json, Value};
+
+use super::fixture::{Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
+
+/// What a service of the shop has besides itself.
+struct Part {
+    name: &'static str,
+    copies: u64,
+    hostname: Option<&'static str>,
+    /// The folder it keeps in a volume, and the volume's size in GiB.
+    folder: Option<(&'static str, u64)>,
+    /// What one of its copies reports.
+    state: &'static str,
+}
+
+const fn part(
+    name: &'static str,
+    copies: u64,
+    hostname: Option<&'static str>,
+    folder: Option<(&'static str, u64)>,
+) -> Part {
+    let state = "ready";
+    Part {
+        name,
+        copies,
+        hostname,
+        folder,
+        state,
+    }
+}
+
+/// The first 3 blocks are one site, and the first 12 a small shop.
+const PARTS: &[Part] = &[
+    part(
+        "web",
+        3,
+        Some("shop.example.com"),
+        Some(("/var/uploads", 20)),
+    ),
+    part("api", 2, Some("api.example.com"), None),
+    part("search", 1, None, Some(("/var/lib/index", 40))),
+    Part {
+        state: "stopping",
+        ..part("mailer", 1, None, None)
+    },
+    part("admin", 1, Some("admin.example.com"), None),
+    part("worker", 4, None, Some(("/var/spool", 5))),
+    part("payments", 2, Some("pay.example.com"), None),
+    part("catalogue", 2, None, Some(("/var/lib/catalogue", 80))),
+    part(
+        "images",
+        2,
+        Some("img.example.com"),
+        Some(("/var/cache/images", 120)),
+    ),
+    part("reviews", 1, None, None),
+    part("stock", 1, None, Some(("/var/lib/stock", 10))),
+    part("shipping", 1, None, None),
+    part("invoices", 1, None, Some(("/var/lib/invoices", 30))),
+    part("support", 1, Some("help.example.com"), None),
+    part("chat", 2, Some("chat.example.com"), Some(("/data", 15))),
+    part("newsletter", 1, None, None),
+    part("reports", 1, None, Some(("/var/lib/reports", 60))),
+    part("coupons", 1, None, None),
+    part("returns", 1, None, None),
+    part("suppliers", 1, Some("partners.example.com"), None),
+    part("docs", 1, Some("docs.example.com"), Some(("/srv/docs", 2))),
+    part("status", 1, Some("status.example.com"), None),
+    part("metrics", 1, None, Some(("/prometheus", 100))),
+    part(
+        "dashboards",
+        1,
+        Some("graphs.example.com"),
+        Some(("/var/lib/grafana", 5)),
+    ),
+    part("logs", 1, None, Some(("/var/log/store", 200))),
+    part("imports", 1, None, None),
+    part("exports", 1, None, None),
+    part("translate", 1, None, None),
+    part("recommend", 1, None, Some(("/models", 25))),
+    part("cron", 1, None, None),
+    part("webhooks", 1, Some("hooks.example.com"), None),
+    part("gateway", 2, None, None),
+    part("billing", 1, None, Some(("/var/lib/billing", 20))),
+    part("rates", 1, None, None),
+];
+
+pub fn id(kind: u8, number: usize) -> String {
+    format!("{kind:02x}000000-0000-4000-8000-{number:012}")
+}
+
+/// The things of a shop, as each of them is read alone.
+#[derive(Default)]
+pub struct Shop {
+    pub services: Vec<Value>,
+    pub volumes: Vec<Value>,
+    pub routes: Vec<Value>,
+}
+
+impl Shop {
+    /// A shop of this many blocks.
+    pub fn new(blocks: usize) -> Self {
+        let mut shop = Self::default();
+        for (index, part) in PARTS.iter().enumerate() {
+            let room = blocks - shop.len();
+            if room == 0 {
+                break;
+            }
+            shop.add(index + 1, part, room);
+        }
+        assert_eq!(shop.len(), blocks, "the shop has no more parts");
+        shop
+    }
+
+    fn len(&self) -> usize {
+        self.services.len() + self.volumes.len() + self.routes.len()
+    }
+
+    fn add(&mut self, number: usize, part: &Part, room: usize) {
+        let scope = json!({ "organisationId": LAB, "projectId": PROJECT });
+        let (service, volume, route) = (id(0x2c, number), id(0x3c, number), id(0x6d, number));
+        let node = |copy: u64| [NODE_ONE, NODE_TWO][(copy as usize + number) % 2];
+        let hostname = part.hostname.filter(|_| room >= 2);
+        let folder = part.folder.filter(|_| room >= 3);
+        let volumes: Vec<_> = folder
+            .iter()
+            .map(|(folder, _)| json!({ "id": volume, "destination": folder }))
+            .collect();
+        let published: Vec<_> = hostname
+            .iter()
+            .map(|_| {
+                json!({ "routeId": route, "state": "inert", "reason": "publication_required", "port": 443,
+                        "claimGeneration": 1 })
+            })
+            .collect();
+        let stops = part.state == "stopping";
+        let observed: Vec<_> = (0..part.copies)
+            .map(|copy| {
+                json!({ "replica": copy, "state": if stops { "not_ready" } else { "ready" },
+                        "exits": if stops { 6 } else { 0 }, "restarts": if stops { 6 } else { 0 },
+                        "generation": 1, "permitId": copy + 1, "sequence": 1,
+                        "stopEvidence": null })
+            })
+            .collect();
+        let steps: Vec<_> = (0..part.copies)
+            .map(|copy| {
+                json!({ "replica": copy,
+                        "remotePlacement": { "state": "placed", "nodeId": node(copy) } })
+            })
+            .collect();
+        self.services.push(json!({
+            "id": service, "version": 1, "generation": 1, "state": "desired",
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+            "project": scope, "observed": observed, "replicaSteps": steps,
+            "ingressRoutes": published,
+            "spec": { "name": part.name, "schemaVersion": 1, "workload": { "kind": "service",
+                "config": { "architecture": "aarch64", "replicas": part.copies, "containers": [{
+                    "name": "main", "image": { "id": IMAGE },
+                    "ports": [{ "name": "http", "port": 8080 }],
+                    "resources": { "cpuMillicores": 500, "memoryBytes": 536_870_912,
+                                   "diskBytes": 0, "gpuMemoryBytes": 0 },
+                    "restartPolicy": "always", "secrets": [], "volumes": volumes,
+                }] } } },
+        }));
+        if let Some((_, size)) = folder {
+            self.volumes.push(json!({
+                "id": volume, "version": 1, "generation": 1, "state": "desired",
+                "project": scope,
+                "spec": { "sizeBytes": size << 30,
+                          "placement": { "kind": "local", "nodeId": node(0) } },
+                "observed": { "attached": true, "copyId": id(0x4c, number),
+                              "sizeBytes": size << 30 },
+                "conditions": [],
+            }));
+        }
+        if let Some(hostname) = hostname {
+            self.routes.push(json!({
+                "id": route, "version": 1, "generation": 1, "state": "desired",
+                "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+                "observed": [], "project": scope,
+                "spec": { "name": part.name, "schemaVersion": 1,
+                    "workload": { "kind": "route", "config": {
+                        "listener": { "kind": "https", "hostname": hostname },
+                        "backend": { "kind": "service", "serviceId": service, "port": "http" },
+                        "audience": "public" } } },
+            }));
+        }
+    }
+
+    /// Answers one read of everything in the shop.
+    pub fn answer(&self, fixture: &Fixture) {
+        let page = |items: &[Value]| {
+            FakeResponse::new(
+                200,
+                json!({ "items": items, "nextCursor": null, "watchCursor": "c1" }),
+            )
+        };
+        fixture.api.reply("listRoutes", page(&self.routes));
+        // Each hostname works, which only its claim says.
+        for route in &self.routes {
+            let claim = json!({
+                "routeId": route["id"],
+                "hostname": route["spec"]["workload"]["config"]["listener"]["hostname"],
+                "generation": 1, "state": "active", "verification": null,
+                "txtName": "_canaveral.example.com", "txtValue": "proof-example-1",
+                "nodes": [NODE_ONE, NODE_TWO], "readyNodes": [NODE_ONE, NODE_TWO],
+                "certificate": { "state": "ready", "expiresAt": 1_796_515_200,
+                                 "failureReason": null, "lastAttemptAt": null,
+                                 "wrappingKeyIssue": null },
+            });
+            let claim = FakeResponse::new(200, claim);
+            fixture.api.reply("getHostname", claim);
+        }
+        // The list leaves out where the copies are and what is published.
+        let listed: Vec<_> = self.services.iter().cloned().map(without_details).collect();
+        fixture.api.reply("listServices", page(&listed));
+        for service in &self.services {
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, service.clone()));
+        }
+        fixture.api.reply("listVolumes", page(&self.volumes));
+    }
+
+    /// Answers the reads of the panel of one service, which are its own.
+    pub fn answer_panel(&self, fixture: &Fixture, service: usize) {
+        let service = &self.services[service];
+        let copies = service["observed"].as_array().expect("a list of copies");
+        // One that is not well is read again for what its copies wrote.
+        let well = copies.iter().all(|copy| copy["state"] == "ready");
+        for _ in 0..if well { 1 } else { 2 } {
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, service.clone()));
+        }
+        // The services tell whether another one has the same name.
+        for (operation, items) in [
+            ("listServices", &self.services),
+            ("listRoutes", &self.routes),
+            ("listVolumes", &self.volumes),
+        ] {
+            let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
+            fixture.api.reply(operation, FakeResponse::new(200, page));
+        }
+    }
+}
+
+fn without_details(mut service: Value) -> Value {
+    let fields = service.as_object_mut().expect("a service is an object");
+    fields.remove("replicaSteps");
+    fields.remove("ingressRoutes");
+    service
+}

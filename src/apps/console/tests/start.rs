@@ -12,7 +12,9 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
-use common::{click, field, press, settle, spoken, type_into, Fixture, ADA};
+use common::{
+    click, field, open, press, settle, spoken, type_into, visit, Fixture, ADA, LAB, PROJECT,
+};
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, OwnedMenuItem,
     TestAppContext,
@@ -52,6 +54,7 @@ async fn a_signed_in_person_starts_at_their_projects(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     let (window, shell) = launch(cx, fixture.connection()).await;
     assert_eq!(route(cx, &shell), Route::Projects);
     let tree = spoken(cx, window);
@@ -81,6 +84,7 @@ async fn signing_in_leads_to_the_projects_once(cx: &mut TestAppContext) {
     fixture.answer_sign_in();
     fixture.answer_me();
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     let account = field(cx, &shell, |screen| screen.sign_in_fields()[0].clone());
     let password = field(cx, &shell, |screen| screen.sign_in_fields()[1].clone());
     type_into(cx, window, &account, ADA);
@@ -98,6 +102,7 @@ async fn an_operator_is_offered_the_cluster(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     let (window, shell) = launch(cx, fixture.connection()).await;
     // The map reads the organisations for itself.
     fixture.answer_nodes();
@@ -110,6 +115,7 @@ async fn an_operator_is_offered_the_cluster(cx: &mut TestAppContext) {
     for tab in ["Placement", "Installation"] {
         assert!(tree.contains(&format!(r#""label": "{tab}""#)), "{tree}");
     }
+    fixture.answer_empty_projects();
     press(cx, window, &["secondary-1"]);
     click(cx, window, "Cluster");
     assert_eq!(route(cx, &shell), Route::Nodes);
@@ -154,6 +160,7 @@ async fn a_new_account_stays_where_its_id_is_shown(cx: &mut TestAppContext) {
 fn sign_in_again(cx: &mut TestAppContext, fixture: &Fixture) {
     fixture.answer_me();
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     cx.update(|cx| {
         let session = canaveral_console::api::Session::global(cx);
         session.update(cx, |session, cx| session.retry_connection(cx));
@@ -221,4 +228,97 @@ async fn keys_still_work_when_a_sign_in_hides_the_tab_with_the_focus(cx: &mut Te
     // Out of the place that they are not offered, there is no way back into it.
     let tree = spoken(cx, window);
     assert!(!tree.contains(r#""label": "Cluster""#), "{tree}");
+}
+
+const DOCS: &str = "9b000000-0000-4000-8000-000000000002";
+
+/// The file that keeps the last screen, or the last project.
+fn kept(fixture: &Fixture, file: &str) -> std::path::PathBuf {
+    fixture.folder().join("profiles/default").join(file)
+}
+
+fn read(fixture: &Fixture, file: &str) -> Option<String> {
+    std::fs::read_to_string(kept(fixture, file)).ok()
+}
+
+#[gpui_kit::test]
+async fn the_project_that_was_open_last_opens_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_project();
+    std::fs::write(kept(&fixture, "console-place"), "Project").unwrap();
+    let ids = format!("{LAB} {PROJECT}");
+    std::fs::write(kept(&fixture, "console-project"), ids).unwrap();
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    let website = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    assert_eq!(route(cx, &shell), website);
+    // All projects are one step back, and nothing is before them.
+    fixture.answer_projects();
+    fixture.answer_empty_projects();
+    click(cx, window, "back");
+    assert_eq!(route(cx, &shell), Route::Projects);
+    assert_eq!(read(&fixture, "console-place").unwrap(), "Projects");
+    let back = cx
+        .update_window(window, |_, window, _| window.find("back").disabled())
+        .unwrap();
+    assert_eq!(back, Some(true));
+}
+
+#[gpui_kit::test]
+async fn the_screen_and_the_project_chosen_last_open_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_services();
+    std::fs::write(kept(&fixture, "console-place"), "Services").unwrap();
+    std::fs::write(kept(&fixture, "console-project"), format!("{LAB} {DOCS}")).unwrap();
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    assert_eq!(route(cx, &shell), Route::Services);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Project, Example Docs"), "{tree}");
+    // Another project is kept as soon as it is chosen.
+    let services = FakeResponse::new(200, common::service_resources());
+    fixture.api.reply("listServices", services);
+    common::choose(cx, window, "project-choice", "Example Website");
+    assert_eq!(
+        read(&fixture, "console-project").unwrap(),
+        format!("{LAB} {PROJECT}")
+    );
+    // The account is a place to visit, not one to start at.
+    visit(cx, window, &shell, Route::Account);
+    assert_eq!(read(&fixture, "console-place"), Some("Services".into()));
+    visit(cx, window, &shell, Route::Connection);
+    assert_eq!(read(&fixture, "console-place"), Some("Services".into()));
+}
+
+/// A project that is gone, and a file that this version cannot read.
+#[gpui_kit::test]
+async fn a_last_place_that_is_gone_is_a_start_at_home(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_projects();
+    fixture.answer_empty_projects();
+    std::fs::write(kept(&fixture, "console-place"), "Somewhere else").unwrap();
+    std::fs::write(kept(&fixture, "console-project"), format!("{LAB} {ADA}")).unwrap();
+    let (_, shell) = launch(cx, fixture.connection()).await;
+    assert_eq!(route(cx, &shell), Route::Projects);
+    // The first project is chosen instead.
+    settle(cx);
+    assert_eq!(
+        read(&fixture, "console-project").unwrap(),
+        format!("{LAB} {PROJECT}")
+    );
+}
+
+/// The window of a picture or a test is not a visit.
+#[gpui_kit::test]
+async fn only_the_window_of_the_application_keeps_the_place(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_services();
+    visit(cx, window, &shell, Route::Services);
+    for file in ["console-place", "console-project"] {
+        assert_eq!(read(&fixture, file), None);
+    }
 }

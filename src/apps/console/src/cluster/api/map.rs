@@ -37,7 +37,7 @@ async fn one<T, R: Send + 'static>(
 }
 
 /// Every page of a list.
-async fn all<T, R: 'static>(
+pub(super) async fn all<T, R: 'static>(
     page: impl Fn(ListOptions) -> Call<R> + Send + Sync + 'static,
     read: fn(Value) -> Option<T>,
 ) -> Result<Vec<T>, Error> {
@@ -55,7 +55,7 @@ async fn all<T, R: 'static>(
 }
 
 /// `None` for what the account may not see, or what is gone by now.
-fn visible<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
+pub(super) fn visible<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
     match answer {
         Ok(value) => Ok(Some(value)),
         Err(error) => match error.code() {

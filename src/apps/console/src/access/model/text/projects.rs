@@ -10,6 +10,11 @@ use crate::model::format;
 pub const LIST: &str = "Projects";
 pub const LOADING: &str = "Loading projects…";
 pub const EMPTY: &str = "This organisation has no project that you can see.";
+pub const EMPTY_TITLE: &str = "No projects yet";
+pub const EMPTY_THEN: &str = "Make the first one with New project.";
+/// On the card of a project that this person may not look into.
+pub const NOT_ADMIN: &str = "Only its admins see what is in it";
+pub const NOT_READ: &str = "Could not read what is in it";
 pub const NEW: &str = "New project";
 pub const NEW_INTRO: &str = "You become the first admin of the new project.";
 pub const CREATE: &str = "Create";
@@ -103,14 +108,6 @@ pub fn actions(actions: &[KeyAction]) -> String {
         return "Nothing yet".into();
     }
     actions.iter().map(action).collect::<Vec<_>>().join(", ")
-}
-
-pub fn row_detail(project: &Project) -> String {
-    format!("Created {}", format::date(project.created_at))
-}
-
-pub fn row_name(project: &Project) -> String {
-    format!("{}, {}", project.name, row_detail(project))
 }
 
 pub fn open(project: &Project) -> String {

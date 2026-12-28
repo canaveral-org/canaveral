@@ -286,6 +286,24 @@ pub fn copies(
         .children(squares)
 }
 
+/// How many there are of a kind, by its picture. What it is in says the same
+/// in words.
+pub fn count(kind: Kind, count: usize, cx: &App) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .text_color(hsla(palette(cx).quiet))
+        .child(
+            Symbol::Kind(kind)
+                .icon()
+                .size_3p5()
+                .text_color(kind_color(kind, cx)),
+        )
+        .child(count.to_string())
+}
+
 /// A line from the thing on a card to what it is joined to. When that is
 /// nothing the line and its end are dashed, and `nothing` says so.
 pub fn joined(

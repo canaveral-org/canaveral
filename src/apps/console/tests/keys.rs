@@ -20,6 +20,7 @@ async fn on_website(
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
     click(cx, window, format!("open-{PROJECT}"));
     settle(cx);
