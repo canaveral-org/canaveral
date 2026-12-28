@@ -40,6 +40,12 @@ crate::operations::operations! {
     set_organisation_ephemeral_policy: SET_ORGANISATION_EPHEMERAL_POLICY
         (organisation_id) json [body: crate::types::EphemeralPolicy]
         -> crate::types::EphemeralPolicyImpact;
+    /// List what an ephemeral request can name.
+    ///
+    /// `listEphemeralChoices`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
+    list_ephemeral_choices: LIST_EPHEMERAL_CHOICES
+        (organisation_id, project_id)
+        -> crate::types::EphemeralChoices;
     /// Get project ephemeral policy.
     ///
     /// `getProjectEphemeralPolicy`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
