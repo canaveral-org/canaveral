@@ -8352,7 +8352,11 @@ coverage:
           - home::home_names_what_needs_a_look_and_leads_there
           - home::the_machines_and_the_projects_open_from_home
           - home::someone_without_machines_sees_only_what_they_run
+          - home::someone_without_machines_hears_that_their_app_is_healthy
           - home::home_never_calls_healthy_what_it_could_not_read
+          - home::home_says_aloud_which_projects_it_could_not_read
+          - canaveral_console::home::model::tests::what_was_on_a_removed_machine_is_not_forgotten
+          - canaveral_console::home::model::tests::someone_who_sees_no_machines_hears_how_their_apps_are
           - canaveral_console::home::model::tests::what_needs_a_look_says_what_it_is_and_opens
           - canaveral_console::home::model::tests::the_headline_claims_no_more_than_is_known
           - canaveral_console::home::model::tests::an_address_counts_as_much_as_a_service
@@ -8987,7 +8991,10 @@ coverage:
           - routes::a_route_whose_service_is_gone_says_so_and_one_unread_too
           - routes::a_route_to_a_port_that_its_service_lacks_says_so
           - routes::an_answer_that_cannot_be_read_leaves_the_other_routes_alone
+          - routes::an_overloaded_server_is_asked_for_routes_less_often
           - routes::another_project_ends_the_questions_about_the_routes_of_the_last
+          - routes::signing_out_ends_the_questions_about_routes
+          - canaveral_console::api::live::tests::a_service_is_stopped_once_no_copy_runs
           - routes::a_route_with_all_its_connections_is_full
           - routes::an_https_route_shows_its_claim_and_the_proof_it_needs
           - routes::a_hostname_is_claimed_verified_and_withdrawn
