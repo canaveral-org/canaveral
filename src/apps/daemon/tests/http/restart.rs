@@ -32,7 +32,7 @@ impl Store for Faulty {
         match fault {
             None | Some(Fault::Nothing) => {}
             Some(Fault::Renamed(name)) => {
-                let current = read(&self.store, self.service).await.version;
+                let current = read(&self.store, self.owner, self.service).await.version;
                 let rename = Mutation::EditPermanent {
                     object: self.service,
                     patch: json!({"name": name}),
@@ -59,9 +59,9 @@ impl Store for Faulty {
     }
 }
 
-async fn read(store: &MemoryStore, service: Object) -> Box<PermanentResource> {
+async fn read(store: &MemoryStore, actor: Actor, service: Object) -> Box<PermanentResource> {
     let query = Query {
-        actor: Actor::Internal,
+        actor,
         at: time(),
         kind: QueryKind::Get(Subject::Object(service)),
     };
@@ -92,10 +92,14 @@ impl Restarts {
         Self { f, service, path }
     }
 
+    fn owner(&self) -> Actor {
+        session_actor(self.f.auth("project_admin"))
+    }
+
     async fn serve(&self, faults: impl IntoIterator<Item = Fault>) -> Server {
         let store = Faulty {
             store: Arc::clone(&self.f.s),
-            owner: session_actor(self.f.auth("project_admin")),
+            owner: self.owner(),
             service: self.service,
             faults: Mutex::new(faults.into_iter().collect()),
         };
@@ -114,13 +118,12 @@ impl Restarts {
     }
 
     async fn now(&self) -> Box<PermanentResource> {
-        read(&self.f.s, self.service).await
+        read(&self.f.s, self.owner(), self.service).await
     }
 
     async fn change(&self, mutation: Mutation) {
-        let owner = session_actor(self.f.auth("project_admin"));
         let version = self.now().await.version;
-        proposal(&self.f.s, owner, mutation, Some(version), time()).await;
+        proposal(&self.f.s, self.owner(), mutation, Some(version), time()).await;
     }
 }
 

@@ -12,6 +12,7 @@
 //! only what is missing. This also finishes a restart that ended between its
 //! two edits.
 
+use super::output::control;
 use crate::api::*;
 use std::time::Duration;
 
@@ -134,10 +135,18 @@ impl<S: Store + 'static> Restart<'_, S> {
         }
     }
 
-    async fn service(&self) -> ApiResult<Box<PermanentResource>> {
-        let kind = QueryKind::Get(Subject::Object(self.object));
-        match self.state.read(self.actor, kind).await?.value {
-            View::Resource(Resource::Permanent(service)) => Ok(service),
+    /// The service as control knows it. A key may write a service without
+    /// reading it, so this is not read as the caller. [`State::replay`] has
+    /// checked by now that the caller may change it, and the caller only
+    /// learns the version.
+    async fn service(&self) -> ApiResult<PermanentResource> {
+        let control = control(self.state).await.ok_or(ErrorCode::Unavailable)?;
+        let kind = QueryKind::PermanentExecution {
+            object: self.object,
+            replica: 0,
+        };
+        match self.state.read(control, kind).await?.value {
+            View::PermanentExecution(view) => Ok(view.resource),
             _ => Err(ErrorCode::Internal.into()),
         }
     }
