@@ -28,6 +28,9 @@ Operator setup writes a recovery key file named
 directory. **Move it offline and keep it secret.** Choose the path with
 `--recovery-key-file`.
 
+The next time, `canaveral login` alone signs in to the same account again. Give
+it the same `--api` or `--profile` if you used one.
+
 Passwords are prompted without echo. For automation use `--password-file` with
 a user-only file. Commands that create setup credentials or project keys show
 them once. Keep them private. `setup --accept` joins another organisation with
