@@ -35,12 +35,9 @@
 //! stopping tree members, so a boot that completes late is still shut down here. The
 //! result is recorded as `treeAbsent` beside `groupAbsent`. A tree that was never
 //! observed is reported as unproven. Native acceptance of that proof is open.
-use crate::simulator_tree::{bounded, is_root, signal, Halt, Process, Tree, INVENTORY_LIMIT};
-// The stand-in simulators of the tests are scripts, which only their command lines name.
-#[cfg(test)]
-use crate::simulator_tree::full_inventory as inventory;
-#[cfg(not(test))]
-use crate::simulator_tree::inventory;
+use crate::simulator_tree::{
+    bounded, inventory, is_root, signal, Halt, Process, Tree, INVENTORY_LIMIT,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::ffi::CString;

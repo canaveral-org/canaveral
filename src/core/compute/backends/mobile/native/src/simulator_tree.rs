@@ -32,10 +32,15 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Recorded members beyond this bound make the proof incomplete instead of unbounded.
 pub const MEMBER_LIMIT: usize = 1024;
+/// The name of the process that starts everything in a simulator.
+#[cfg(target_os = "macos")]
+const LAUNCHD: &str = "launchd_sim";
+#[cfg(not(target_os = "macos"))]
 const INVENTORY_BYTES: u64 = 64 << 20;
-/// Process runtime allowed for an inventory, followed by up to 2 s to drain output.
+/// The time allowed for an inventory. `ps` may take up to 2 s more to drain its output.
 pub const INVENTORY_LIMIT: Duration = Duration::from_secs(10);
 /// Re-reading one process's start time before a signal returns within this bound.
+#[cfg(not(target_os = "macos"))]
 const IDENTITY_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,7 +50,7 @@ pub struct Process {
     pub pgid: i32,
     /// A zombie executes nothing; it only waits for its parent to collect it.
     pub zombie: bool,
-    /// The process start time as `ps` prints it. With the PID it identifies one process.
+    /// The process start time as text. With the PID it identifies one process.
     pub started: String,
     pub command: String,
 }
@@ -123,6 +128,7 @@ pub fn bounded(
     Ok((status.code(), data))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn ps(arguments: &[&str]) -> Command {
     let mut command = Command::new("/bin/ps");
     command
@@ -133,6 +139,7 @@ fn ps(arguments: &[&str]) -> Command {
     command
 }
 
+#[cfg(not(target_os = "macos"))]
 fn field<'a>(rest: &mut &'a str) -> Option<&'a str> {
     let text = rest.trim_start();
     if text.is_empty() {
@@ -145,6 +152,7 @@ fn field<'a>(rest: &mut &'a str) -> Option<&'a str> {
 
 /// Parses `ps -o pid=,ppid=,pgid=,stat=,lstart=,command=`. A line that does not parse
 /// fails the whole inventory: a partial inventory can never prove absence.
+#[cfg(not(target_os = "macos"))]
 pub fn parse(output: &str) -> Result<Vec<Process>> {
     let mut processes = Vec::new();
     for line in output.lines() {
@@ -183,8 +191,8 @@ pub fn parse(output: &str) -> Result<Vec<Process>> {
 
 /// Every process this account can see, with full-width command lines. Bounded: a `ps`
 /// that stalls is killed at `INVENTORY_LIMIT` and the inventory fails.
-#[cfg(any(test, not(target_os = "macos")))]
-pub fn full_inventory() -> Result<Vec<Process>> {
+#[cfg(not(target_os = "macos"))]
+pub fn inventory() -> Result<Vec<Process>> {
     let command = ps(&["-axww", "-o", "pid=,ppid=,pgid=,stat=,lstart=,command="]);
     match bounded(command, INVENTORY_LIMIT, INVENTORY_BYTES, || None) {
         Ok((Some(0), data)) => parse(&String::from_utf8_lossy(&data)),
@@ -192,69 +200,32 @@ pub fn full_inventory() -> Result<Vec<Process>> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn inventory() -> Result<Vec<Process>> {
-    full_inventory()
-}
-
-/// Every process this account can see, within `INVENTORY_LIMIT`. The command is the whole
-/// command line of a `launchd_sim` and the executable's path for the others.
-///
-/// `ps` reads a command line from the memory of its process. While a Mac is short of
-/// memory that waits for the disk once per process: a list of all of them took over 20 s
-/// beside a starting simulator, and one missed list costs the proof of its stop. The
-/// kernel answers the rest itself.
+/// Every process of this account, with the full command line of each `launchd_sim` and the
+/// program's path of the others. An answer that takes longer than `INVENTORY_LIMIT` fails.
 #[cfg(target_os = "macos")]
 pub fn inventory() -> Result<Vec<Process>> {
-    let failed = || "Process inventory failed";
-    let deadline = Instant::now() + INVENTORY_LIMIT;
-    let list = |arguments: &[&str]| {
-        let limit = deadline.saturating_duration_since(Instant::now());
-        bounded(ps(arguments), limit, INVENTORY_BYTES, || None)
-    };
-    let mut processes = match list(&["-axww", "-o", "pid=,ppid=,pgid=,stat=,lstart=,ucomm="]) {
-        Ok((Some(0), data)) => parse(&String::from_utf8_lossy(&data))?,
-        _ => return Err(failed().into()),
-    };
-    let mut unread = Vec::new();
-    for process in processes.iter_mut().filter(|process| !process.zombie) {
-        match executable(process.pid).filter(|_| process.command.trim_end() != "launchd_sim") {
-            Some(path) => process.command = path,
-            None => unread.push(process.pid.to_string()),
-        }
-    }
-    if unread.is_empty() {
-        return Ok(processes);
-    }
-    let columns = "pid=,ppid=,pgid=,stat=,lstart=,command=";
-    let read = match list(&["-ww", "-o", columns, "-p", &unread.join(",")]) {
-        // `ps` answers 1 when all of them have exited since.
-        Ok((Some(1), data)) if data.is_empty() => Vec::new(),
-        Ok((Some(0), data)) => parse(&String::from_utf8_lossy(&data))?,
-        _ => return Err(failed().into()),
-    };
-    for found in read {
-        if let Some(process) = processes
-            .iter_mut()
-            .find(|process| process.pid == found.pid && process.started == found.started)
-        {
-            process.command = found.command;
-        }
-    }
-    Ok(processes)
+    // The simulators of the tests are scripts, which only their command lines name.
+    let by_arguments = |name: &str| name == LAUNCHD || cfg!(test);
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new().spawn(move || {
+        let _ = sender.send(crate::kernel_processes::list(by_arguments));
+    })?;
+    Ok(receiver.recv_timeout(INVENTORY_LIMIT)??)
 }
 
-/// The path of the program that a process runs, as the kernel knows it.
+/// The start time of one PID right now, or `None` when no such process lives. An error
+/// means the answer is unknown.
 #[cfg(target_os = "macos")]
-fn executable(pid: i32) -> Option<String> {
-    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-    path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
-    Some(String::from_utf8_lossy(&path).into_owned())
+pub fn started(pid: i32) -> Result<Option<String>> {
+    if pid <= 1 {
+        return Err("Invalid process".into());
+    }
+    Ok(crate::kernel_processes::started(pid)?)
 }
 
 /// The start time `ps` reports for one PID right now, or `None` when no such process
 /// exists. An error means the answer is unknown.
+#[cfg(not(target_os = "macos"))]
 pub fn started(pid: i32) -> Result<Option<String>> {
     if pid <= 1 {
         return Err("Invalid process".into());
@@ -462,6 +433,7 @@ mod tests {
         alive.into_iter().map(|(pid, _)| pid).collect()
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn parses_both_ps_layouts_and_refuses_partial_lines() {
         let output = "    1     0     1 Ss   Sat Nov  1 09:00:00 2026 /sbin/launchd\n  812     1   812 S    Sat Nov 21 10:15:30 2026 launchd_sim /s/device-set/AB/data/var/run/launchd_bootstrap.plist\n  900   812   812 Z    Sat Nov 21 10:15:31 2026 (SpringBoard)\n";
@@ -730,7 +702,7 @@ mod tests {
             .iter()
             .find(|p| p.pid == std::process::id() as i32)
             .expect("own process is listed");
-        assert!(!own.zombie && own.started.len() >= 20 && !own.command.is_empty());
+        assert!(!own.zombie && !own.started.is_empty() && !own.command.is_empty());
         // The single-process read used before a signal agrees with the inventory.
         assert_eq!(
             started(own.pid).unwrap().as_deref(),
@@ -738,10 +710,10 @@ mod tests {
         );
     }
 
-    /// The real list must recognize what the fixtures of the supervisor only imitate.
+    /// The scripts of the other tests only imitate what the real list has to recognize.
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_quick_inventory_finds_a_simulator_and_an_app_inside_its_device() {
+    fn the_kernels_list_finds_a_simulator_and_an_app_inside_its_device() {
         let root = std::env::temp_dir().join(format!("cvl-tree-{}", std::process::id()));
         std::fs::create_dir_all(root.join("AB")).unwrap();
         let root = root.canonicalize().unwrap();
@@ -750,39 +722,33 @@ mod tests {
         let name = std::ffi::CString::new(wait.to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         // `cat` waits for a writer, so both keep running.
-        let (launchd, app) = (root.join("launchd_sim"), device.join("Trial"));
-        std::fs::copy("/bin/cat", &launchd).unwrap();
-        std::fs::copy("/bin/cat", &app).unwrap();
-        let mut children = [&launchd, &app].map(|program| {
+        let programs = [root.join(LAUNCHD), device.join("Trial")];
+        let mut children = programs.each_ref().map(|program| {
+            std::fs::copy("/bin/cat", program).unwrap();
             Command::new(program)
                 .arg(&wait)
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap()
         });
-        let quick = inventory();
-        let full = full_inventory();
+        let ids = children.each_ref().map(|child| child.id() as i32);
+        let listed = crate::kernel_processes::list(|name| name == LAUNCHD);
+        let starts = ids.map(|pid| started(pid).unwrap().unwrap());
         for child in &mut children {
             child.kill().unwrap();
             child.wait().unwrap();
         }
         std::fs::remove_dir_all(&root).unwrap();
-        let (quick, full) = (quick.unwrap(), full.unwrap());
-        let device = device.to_str().unwrap();
-        let ids = children.each_ref().map(|child| child.id() as i32);
-        let find = |list: &[Process], pid| list.iter().find(|p| p.pid == pid).unwrap().clone();
-        assert!(is_root(&find(&quick, ids[0]).command, device));
-        assert!(is_device_executable(&find(&quick, ids[1]).command, device));
-        // Both lists name the same process by the same start.
-        for pid in ids {
-            let (quick, full) = (find(&quick, pid), find(&full, pid));
-            assert_eq!(
-                (quick.ppid, quick.pgid, quick.started),
-                (full.ppid, full.pgid, full.started)
-            );
-        }
+        let (listed, device) = (listed.unwrap(), device.to_str().unwrap());
+        let [launchd, app] = ids.map(|pid| listed.iter().find(|p| p.pid == pid).unwrap());
+        assert!(is_root(&launchd.command, device), "{}", launchd.command);
+        // The app is known by its program and not by what it was given.
+        assert_eq!(app.command, programs[1].to_str().unwrap());
+        assert!(is_device_executable(&app.command, device));
+        assert_eq!([&launchd.started, &app.started], starts.each_ref());
+        assert_eq!(launchd.ppid, std::process::id() as i32);
         let mut tree = Tree::new(device);
-        tree.observe(&quick, None);
+        tree.observe(&listed, None);
         assert!(tree.observed && ids.iter().all(|pid| tree.seen.contains_key(pid)));
     }
 

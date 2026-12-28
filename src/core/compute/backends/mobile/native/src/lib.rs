@@ -1,4 +1,6 @@
 //! Descriptor-confined file and owned PTY adapter. Private bounded JSON-lines stdio only.
+#[cfg(target_os = "macos")]
+mod kernel_processes;
 #[cfg(unix)]
 mod lease_supervisor;
 #[cfg(unix)]
