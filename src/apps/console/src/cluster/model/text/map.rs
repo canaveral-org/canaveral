@@ -108,9 +108,14 @@ fn amounts(gauge: Gauge, amount: fn(u64) -> String, unit: &str, whole: String) -
         (None, Some(part), _) => format!("{USE_UNKNOWN}, {part} of {whole} reserved"),
         (None, None, _) => USE_UNKNOWN.into(),
     };
+    // Below an amount with its unit there is no room to say it again.
+    let below = match (&used, &reserved) {
+        (Some(_), Some(part)) => Some(format!("{part} reserved")),
+        _ => short,
+    };
     let first = used.unwrap_or_else(|| USE_UNKNOWN.into());
     Amounts {
-        drawn: std::iter::once(first).chain(short).collect(),
+        drawn: std::iter::once(first).chain(below).collect(),
         spoken,
     }
 }
@@ -177,6 +182,7 @@ pub fn condition(condition: Condition) -> Option<String> {
         Condition::Fenced => "Kept out of the cluster",
         Condition::Draining => "Takes no new work",
         Condition::Unheard => "State not known",
+        Condition::Unreported => "Health not reported",
         Condition::Overcommitted => "More reserved than it may hold",
     };
     Some(text.into())
@@ -441,7 +447,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             Tone::Busy,
         ),
         (
-            machines(|condition| condition == Condition::Unheard),
+            machines(|condition| matches!(condition, Condition::Unheard | Condition::Unreported)),
             "machine does not say how it is",
             "machines do not say how they are",
             Tone::Idle,
@@ -513,7 +519,7 @@ mod tests {
             reserved: share(gib(20), gib(80)),
         });
         assert_eq!(both.spoken, "6.4 of 8 GB in use, 2 GB reserved");
-        assert_eq!(both.drawn, ["6.4 of 8 GB", "2 GB reserved"]);
+        assert_eq!(both.drawn, ["6.4 of 8 GB", "2 reserved"]);
         let reserved = memory_part(Gauge {
             used: None,
             reserved: share(gib(1_056), gib(2_560)),

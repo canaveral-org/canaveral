@@ -382,7 +382,7 @@ pub const REMOVE_TITLE: &str = "Remove the machine";
 pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. The installation refuses while work is reserved on it.";
 pub const FORCE_REMOVE: &str = "Remove with reservations";
 pub const FORCE_REMOVE_TITLE: &str = "Remove the machine with its reservations";
-pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. This does not stop its apps, and what they have reserved stays recorded until it is released. The copies of volumes on it count as outdated from then on, also when the machine comes back.";
+pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. Its apps lose their permission to run and stop within minutes, but nothing here confirms that they did. What they have reserved stays recorded until it is released, and the copies of volumes on it count as outdated. The machine can join again only when neither is left.";
 
 // The defaults for joining nodes.
 pub const DEFAULTS_SECTION: &str = "Defaults for joining machines";
