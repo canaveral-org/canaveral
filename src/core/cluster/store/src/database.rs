@@ -1504,6 +1504,7 @@ fn migrate(
             // Format 74 gates priority levels.
             // Format 75 gates nested volume paths, temporary folders and
             // commands given by name.
+            // Format 76 gates moving a volume to another node.
             // Format 77 gates the earlier settings of a service.
             // None of them changes the SQLite tables.
             56..=77 => {

@@ -265,7 +265,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_volume_snapshots::SNAPSHOT_FORMAT,
             crate::format::before_priority_levels::SNAPSHOT_FORMAT,
             crate::format::before_service_folders::SNAPSHOT_FORMAT,
-            "CNVSNP63",
+            crate::format::before_volume_moves::SNAPSHOT_FORMAT,
             crate::format::before_service_history::SNAPSHOT_FORMAT,
         ]
         .map(|magic| {

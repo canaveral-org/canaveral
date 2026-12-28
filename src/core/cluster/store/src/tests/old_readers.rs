@@ -1,9 +1,10 @@
-//! The old-reader gate, and edits logged by the versions before it.
+//! The old-reader gate for volumes that move, and edits logged by the versions
+//! before it.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_database_servers, before_hostname_backends,
+    before_client_ports, before_database_servers, before_hostname_backends, before_service_folders,
     before_service_history as before_gate, before_service_inputs, before_service_moves,
     before_service_stop, before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION,
     SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
@@ -152,7 +153,12 @@ async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry(
         |service| service.containers[0].command = Some(vec!["server".into()]),
     ];
     for change in changes {
-        service_edits_replay("level_order", before_gate::SCHEMA_VERSION, change).await;
+        service_edits_replay(
+            "level_order",
+            before_service_folders::SCHEMA_VERSION,
+            change,
+        )
+        .await;
     }
 }
 

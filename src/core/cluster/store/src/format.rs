@@ -4,6 +4,10 @@
 //! not know the record or the command that goes back to one, and would keep
 //! none of the settings that an edit replaces.
 //!
+//! Schema 76 gates moving a volume to another node. A move holds a
+//! second copy of the volume, and an earlier reader neither knows that copy
+//! nor that no writer may start while its last part is made.
+//!
 //! Schema 75 gates volumes and temporary folders below a directory, and a
 //! service's own command given by its name. An earlier reader would refuse
 //! them or lose the temporary folders, so its rows would differ.
@@ -87,7 +91,15 @@ pub(crate) mod before_service_history {
 }
 
 #[cfg(test)]
+pub(crate) mod before_volume_moves {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP63";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/51";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/51-vm-dispatch";
+}
+
+#[cfg(test)]
 pub(crate) mod before_service_folders {
+    pub(crate) const SCHEMA_VERSION: u32 = 74;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP62";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/50";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/50-vm-dispatch";
