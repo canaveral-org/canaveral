@@ -770,7 +770,10 @@ async fn dispatch<S: Store + 'static>(
     }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
+            | Endpoint::PriorityLevels
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
