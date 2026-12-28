@@ -800,6 +800,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "tempfile",
  "uuid",
 ]
@@ -895,6 +896,7 @@ name = "canaveral-vm"
 version = "0.10.0"
 dependencies = [
  "canaveral-vm",
+ "flate2",
  "libc",
  "nix",
  "rustix",
@@ -902,6 +904,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "subtle",
+ "tar",
  "tempfile",
  "uuid",
 ]

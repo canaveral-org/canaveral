@@ -21,6 +21,23 @@ export const rustRuns = [
     platformJob: true,
   },
   {
+    job: 'core/microvm-native',
+    command: 'bash tools/ci/microvm-fixture.sh',
+    inventoryCommand: 'cargo test -p canaverald --test microvm_native --locked',
+    targets: ['microvm_native'],
+    platformJob: true,
+    explicitIgnored: [
+      'only_the_pinned_engine_is_installed',
+      'a_command_returns_its_result_and_nothing_stays_behind',
+      'processor_memory_and_disk_limits_hold',
+      'a_microvm_ends_when_its_time_is_up_without_the_node',
+      'a_killed_node_process_finds_its_microvm_again',
+      'start_and_hang',
+      'a_crashed_microvm_is_cleaned_up',
+      'a_node_without_kvm_says_so_and_starts_nothing',
+    ],
+  },
+  {
     job: 'core/apple-helper',
     command: 'cargo test -p canaveral-vm --features testing --lib --test apple_native --locked',
     targets: ['canaveral_vm', 'apple_native'],
