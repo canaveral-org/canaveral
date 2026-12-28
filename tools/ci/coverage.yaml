@@ -7709,6 +7709,7 @@ coverage:
       - job: core/sdk
         tests:
           - transport::a_redirect_is_not_followed
+          - machine::only_the_two_known_keys_meet
           - transport::a_request_carries_its_headers_query_and_body
           - transport::a_response_is_limited_in_size_and_time
           - transport::a_watch_uses_its_protocol_and_closes_when_it_is_dropped
@@ -12347,6 +12348,7 @@ coverage:
       - cli:node log
       - cli:node hardware
       - cli:node report
+      - feature:node-direct-access
     checks:
       - job: core/foundation
         tests:
@@ -12377,6 +12379,8 @@ coverage:
           - canaverald::node_system::look::tests::services_are_read_from_systemctl
           - canaverald::node_system::look::tests::a_log_keeps_the_newest_lines_as_plain_text
           - canaverald::node_system::look::tests::hardware_is_read_from_the_kernel_and_the_network_service
+          - canaverald::node_system::direct::tests::only_a_known_key_reaches_this_one_machine
+          - canaverald::node_system::direct::tests::damaged_keys_open_nothing
           - canaverald-bin::node_enrolment::system::tests::a_request_reaches_the_machine_and_its_answer_the_caller
           - canaverald-bin::node_enrolment::system::tests::control_refuses_a_report_that_does_not_fit_the_contract
           - canaverald-bin::node_enrolment::system::tests::a_control_node_serves_its_own_machine
@@ -12390,6 +12394,8 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_service_restart_names_the_start_that_was_seen
           - canaveral-bin::cli::cluster::tests::an_unsure_service_restart_says_how_to_repeat_it
           - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
+          - canaveral-bin::cli::direct::tests::keys_are_for_one_machine_and_an_unknown_one_lists_the_others
+          - canaveral-bin::cli::direct::tests::an_address_gets_the_port_of_the_machine
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage
