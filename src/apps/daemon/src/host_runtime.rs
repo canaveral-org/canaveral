@@ -17,6 +17,7 @@ enum Action {
     /// Write the host executor's settings for this machine.
     Configure,
     /// Refuse while the executor's records still have containers.
+    #[cfg(feature = "installer")]
     Vacant,
     /// Stop what is left of the containers and take the storage out of use.
     /// Images and volumes stay on disk.
@@ -56,7 +57,7 @@ impl HostRuntime {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "installer"))]
 pub(crate) use linux::suitable;
 
 #[cfg(target_os = "linux")]
@@ -113,6 +114,7 @@ mod linux {
                     self.configure().map_err(failed)?;
                     Ok(json!({"configuration": self.root.join("executor.json")}))
                 }
+                #[cfg(feature = "installer")]
                 Action::Vacant => {
                     crate::takeover::vacant()?;
                     Ok(json!({"vacant": true}))
@@ -391,6 +393,7 @@ mod linux {
     /// Refuse a machine that cannot run containers, and have the runtime
     /// ready before anything on it changes. A setup that is taken over
     /// brings its disk for images along.
+    #[cfg(feature = "installer")]
     pub(crate) fn suitable(brings_images: bool) -> Result<(), Failure> {
         check(Path::new(STATE), brings_images)?;
         fetch(Path::new(STATE)).map(|_| ())

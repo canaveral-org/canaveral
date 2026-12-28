@@ -10,8 +10,24 @@ use canaveral_sdk::{
     testing::{FakeApi, FakeResponse},
     ApiOrigin, CredentialKind,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tempfile::TempDir;
+
+/// The contract of an installation with these operations.
+pub fn contract(operations: impl IntoIterator<Item = String>) -> Value {
+    let paths: Map<_, _> = operations
+        .into_iter()
+        .map(|id| (format!("/{id}"), json!({ "get": { "operationId": id } })))
+        .collect();
+    json!({ "openapi": "3.1.0", "paths": paths })
+}
+
+/// Every operation of this Console but `without`.
+pub fn known(without: &str) -> impl Iterator<Item = String> + '_ {
+    canaveral_sdk::routes()
+        .map(|route| route.operation_id.to_owned())
+        .filter(move |operation| operation != without)
+}
 
 /// A fake installation and profiles in a folder of their own. `store` is the
 /// session of the profile `default`.
@@ -451,6 +467,17 @@ impl Fixture {
         );
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.answer_unmeasured();
+    }
+
+    /// The last hour of Node One, which does not measure what it uses.
+    pub fn answer_unmeasured(&self) {
+        let none = json!({
+            "nodeId": NODE_ONE, "now": 1_798_412_345, "state": "none", "reason": "not_measured",
+            "capacity": { "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30 },
+        });
+        self.api
+            .reply("getNodeMetrics", FakeResponse::new(200, none));
     }
 
     /// What an owner of Example Lab reads on its screen, once each: its
@@ -543,7 +570,7 @@ impl Fixture {
     /// Nothing is in the projects of [`projects`], as their cards read it once.
     pub fn answer_empty_projects(&self) {
         let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
-        for list in ["listRoutes", "listServices", "listVolumes"] {
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
             for _ in 0..2 {
                 self.api
                     .reply(list, FakeResponse::new(200, nothing.clone()));
@@ -797,12 +824,14 @@ impl Fixture {
         self.api.reply("listVms", FakeResponse::new(200, vms()));
     }
 
-    /// The projects of Example Lab and the routes of Example Website, once
-    /// each.
+    /// The projects of Example Lab, and the routes of Example Website with
+    /// the services they send to, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
+        self.api
+            .reply("listServices", FakeResponse::new(200, services()));
     }
 
     /// What the Queue screen reads for Example Website, once each, for its
@@ -1197,7 +1226,12 @@ pub fn machines(count: usize) -> Value {
                 "memoryBytes": memory << 30,
                 "osName": if platform == "macos" { "macOS" } else { "Debian" },
                 "osVersion": if platform == "macos" { "26" } else { "12" },
-                "reportedAt": if index == 3 { seen - 7_500 } else { seen },
+                // Of many machines it went away just now, with its memory full.
+                "reportedAt": match (index, count) {
+                    (3, ..=5) => seen - 7_500,
+                    (3, _) => seen - 740,
+                    _ => seen,
+                },
                 "health": { "healthy": true, "reportedAt": seen },
                 "disk": { "totalBytes": (cpus * 32) << 30,
                           "availableBytes": (cpus * (30 - index as u64 * 7 % 27)) << 30 },
@@ -1269,9 +1303,13 @@ fn machine_metrics(count: usize) -> Vec<Value> {
             "nodeId": machine["id"], "now": newest, "state": "current",
             "capacity": { "cpuMillicores": cpu, "memoryBytes": memory },
         });
-        let part = |salt: u64| 4 + (index as u64 * 53 + salt) % 84;
+        let part = |salt: u64| match (index, count, salt) {
+            (3, 6.., 40) => 97,
+            _ => 4 + (index as u64 * 53 + salt) % 84,
+        };
+        let at = inventory["reportedAt"].as_u64().unwrap();
         let latest = json!({
-            "at": newest, "cpuMillicores": cpu / 100 * part(17), "memoryBytes": memory / 100 * part(40),
+            "at": if index == 0 { newest } else { at }, "cpuMillicores": cpu / 100 * part(17), "memoryBytes": memory / 100 * part(40),
         });
         let mut not = |state: &str, reason: &str, message: &str| {
             metrics["state"] = json!(state);
@@ -1313,6 +1351,10 @@ impl Fixture {
         }
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.api.reply(
+            "getNodeMetrics",
+            FakeResponse::new(200, machine_hour(count, id)),
+        );
         for used in app_uses(count, id) {
             self.api
                 .reply("getServiceMetrics", FakeResponse::new(200, used));
@@ -1427,6 +1469,38 @@ fn app_homes(count: usize) -> Vec<(&'static str, Vec<usize>)> {
     homes.collect()
 }
 
+/// What the machine `id` among `count` used in the last hour, up to its last
+/// numbers. Memory only rises where the machine went away with it full.
+fn machine_hour(count: usize, id: &str) -> Value {
+    let metrics = machine_metrics(count);
+    let mut metrics = metrics.into_iter().find(|of| of["nodeId"] == id).unwrap();
+    let Some(latest) = metrics.get("latest").cloned() else {
+        return metrics;
+    };
+    let last = |name: &str| latest[name].as_u64().unwrap();
+    let whole = |name: &str| metrics["capacity"][name].as_u64().unwrap();
+    let (processor, memory) = (last("cpuMillicores"), last("memoryBytes"));
+    let silent = metrics["now"].as_u64().unwrap() - last("at");
+    if silent >= 3600 {
+        return metrics;
+    }
+    let points = (3600 - silent) / 10;
+    let processor = curve(points, processor, whole("cpuMillicores") / 14, 3);
+    let memory: Vec<_> = if silent > 0 {
+        let rise = |index: u64| memory / 100 * (38 + index * 62 / (points - 1));
+        (0..points).map(rise).collect()
+    } else {
+        curve(points, memory, whole("memoryBytes") / 40, 8)
+    };
+    let nothing = vec![0; points as usize];
+    metrics["points"] = json!({
+        "start": last("at") - (points - 1) * 10, "stepSeconds": 10,
+        "cpuMillicores": processor, "memoryBytes": memory,
+        "networkReceiveBytesPerSecond": nothing, "networkSendBytesPerSecond": nothing,
+    });
+    metrics
+}
+
 /// What `getServiceMetrics` answers for each app on the machine `id` among
 /// `count`. Together they use most of what the machine does. Nobody asks where
 /// the machine itself is not measured now.
@@ -1478,14 +1552,18 @@ impl Fixture {
             self.answer_project();
             self.answer_vms();
             self.answer_queue(true);
-            self.answer_routes();
+            self.answer_projects();
             for (operation, body) in [
+                ("listRoutes", routes()),
                 ("getOrganisation", organisation()),
                 ("getSetupAudit", setup_audit()["items"][0].clone()),
                 ("getProjectKey", project_keys()["items"][0].clone()),
                 ("listDatabases", databases()),
+                // Whole, as the API sends them: several screens read them.
+                ("listServices", service_resources()),
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
+                ("listVms", vms()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
                 ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),
@@ -1499,7 +1577,10 @@ impl Fixture {
                 ),
                 (
                     "explainPlacement",
-                    json!({ "kind": "blocked", "reason": "insufficient_budget" }),
+                    json!({
+                        "decision": { "kind": "blocked", "reason": "insufficient_budget" },
+                        "nodes": [],
+                    }),
                 ),
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));
