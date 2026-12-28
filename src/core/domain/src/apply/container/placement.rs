@@ -2,7 +2,7 @@ use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
-use canaveral_domain_container::eligible;
+use canaveral_domain_container::{eligible, serves};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
@@ -69,6 +69,7 @@ fn choose(
         reason,
         preemption: None,
     };
+    let value = &*permanent::slot_resource(reader, object, value, replica)?;
     if value.state != PermanentState::Desired
         || replica >= value.spec.replica_count()
         || permanent::protection(reader, object)? != PermanentProtection::Local
@@ -277,24 +278,25 @@ pub(in crate::apply) fn replica_steps(
     {
         return Ok(Vec::new());
     }
-    let images_pinned = storage::pinned_images(reader, object, value.generation)?.is_some();
-    let service_block = if !registry_allowed(reader, quota, value.project)? {
-        Some(PlacementBlockReason::ImageSourceNotAllowed)
-    } else if !images_pinned
-        && value
-            .conditions
-            .iter()
-            .any(|condition| condition.reason == IMAGE_RESOLUTION_UNCONFIRMED)
-    {
-        Some(PlacementBlockReason::ImagesUnresolved)
-    } else {
-        None
-    };
+    let registry_allowed = registry_allowed(reader, quota, value.project)?;
+    let unresolved = value
+        .conditions
+        .iter()
+        .any(|condition| condition.reason == IMAGE_RESOLUTION_UNCONFIRMED);
     let local = permanent::protection(reader, object)? == PermanentProtection::Local;
     let clock = maintenance::clock(reader)?.at;
     let nodes = nodes(reader)?;
     let mut steps = Vec::new();
     for replica in 0..value.spec.replica_count() {
+        let value = &*permanent::slot_resource(reader, object, value, replica)?;
+        let images_pinned = storage::pinned_images(reader, object, value.generation)?.is_some();
+        let service_block = if !registry_allowed {
+            Some(PlacementBlockReason::ImageSourceNotAllowed)
+        } else if !images_pinned && unresolved {
+            Some(PlacementBlockReason::ImagesUnresolved)
+        } else {
+            None
+        };
         let reservation = value_reservation(reader, permanent_assignment(object, replica))?;
         let remote_placement = match reservation {
             Some(held) if held.generation == value.generation => RemotePlacementStep::Placed {
@@ -699,8 +701,9 @@ pub(in crate::apply) fn placement(
         return Err(StoreError::Corrupt.into());
     };
     let (value, _) = service(reader, object)?;
+    let slot = permanent::slot_resource(reader, object, &value, replica)?;
     Ok(View::ServicePlacement {
-        images_pinned: storage::pinned_images(reader, object, value.generation)?.is_some(),
+        images_pinned: storage::pinned_images(reader, object, slot.generation)?.is_some(),
         registry_allowed: registry_allowed(reader, quota, value.project)?,
         decision: choose(reader, holds, controller, object, replica, &value, time)?,
     })
@@ -796,7 +799,9 @@ fn dispatch_host(
 
 /// A new host has no run to walk yet: its local pin must be provisioned
 /// before placement can issue a permit. Keep this discovery on control and
-/// require the same live identity and controller-specific mesh grant.
+/// require the same live identity and controller-specific mesh grant. Every
+/// volume request passes here first, so a host that takes no new volumes has
+/// no candidate: an error would also keep it from deleting those it holds.
 pub(in crate::apply) fn enrolled_volume_candidate(
     reader: &impl Reader,
     identity: Identity,
@@ -815,8 +820,6 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     if cluster.roles.control
         || !cluster.roles.host.contains(&HostRole::Volume)
         || !cluster.roles.host.contains(&HostRole::Container)
-        || cluster.budgets.volume_bytes == 0
-        || cluster.placement.draining
         || cluster.tenancy != (NodeTenancy::Dedicated { organisation_id })
         || node.inventory.platform != HostPlatform::Linux
         || !admitted(
@@ -843,6 +846,12 @@ pub(in crate::apply) fn enrolled_volume_candidate(
         Some(c @ Volumes { project, .. }) if project.organisation_id == organisation_id => c,
         _ => return Err(ErrorCode::InvalidRequest.into()),
     };
+    if cluster.budgets.volume_bytes == 0 || cluster.placement.draining {
+        return Ok(View::LocalVolumeCandidate {
+            object: None,
+            next: None,
+        });
+    }
     Ok(match storage::pinned_candidate(reader, host, cursor)? {
         View::LocalVolumeCandidate {
             next: Some(Organisations { .. }),
@@ -883,8 +892,9 @@ pub(in crate::apply) fn volume_work(
                 ..
             } => {
                 let view = permanent::execution(reader, identity, work.object, work.replica)?;
+                // A draining host still has to release a stopped writer.
                 if view.permit != Some(work.permit)
-                    || !eligible(&node, view.resource.project)
+                    || !serves(&node, view.resource.project)
                     || !admitted(
                         reader,
                         &node,
@@ -1182,7 +1192,8 @@ pub(in crate::apply) fn prepare(
             ledger_revision,
         } => {
             let (value, _) = service(reader, object)?;
-            if value.generation != generation
+            let slot = permanent::slot_resource(reader, object, &value, replica)?;
+            if slot.generation != generation
                 || storage::pinned_images(reader, object, generation)?.is_none()
                 || !registry_allowed(reader, quota, value.project)?
             {
@@ -1224,6 +1235,7 @@ pub(in crate::apply) fn prepare(
             node,
         } => {
             let (value, _) = service(reader, object)?;
+            let slot = permanent::slot_resource(reader, object, &value, replica)?.into_owned();
             if let Some(permit) = permanent::report_permit(reader, object, replica)? {
                 let work = PermanentWork {
                     object,
@@ -1240,9 +1252,9 @@ pub(in crate::apply) fn prepare(
                                 | RemoteResult::Absent
                         )
                     } else {
-                        generation < value.generation
+                        generation < slot.generation
                             || value.state == PermanentState::Deleting
-                            || (replica >= value.spec.replica_count()
+                            || (replica >= slot.spec.replica_count()
                                 && permanent::retiring_replica(reader, object, &value)?
                                     .is_some_and(|last| replica <= last))
                     };
@@ -1255,9 +1267,9 @@ pub(in crate::apply) fn prepare(
                 return Ok(plan);
             }
             let target = standing(reader, node)?;
-            if value.generation != generation
+            if slot.generation != generation
                 || !eligible(&target, value.project)
-                || !supported(&target, &value.spec)
+                || !supported(&target, &slot.spec)
                 || storage::pinned_images(reader, object, generation)?.is_none()
                 || !admitted(reader, &target, clock, controller, time)?
                 || !registry_allowed(reader, quota, value.project)?
@@ -1290,20 +1302,21 @@ pub(in crate::apply) fn prepare(
         }
         Release { object, replica } => {
             let (value, _) = service(reader, object)?;
+            let slot = permanent::slot_resource(reader, object, &value, replica)?;
             let workload_id = permanent_assignment(object, replica);
             let reservation = value_reservation(reader, workload_id)?;
             let deleting = value.state == PermanentState::Deleting;
             let retiring = permanent::retiring_replica(reader, object, &value)?
                 .is_some_and(|last| replica == last || (value.spec.stopped() && replica < last));
             let superseded = value.state == PermanentState::Desired
-                && reservation.is_some_and(|held| held.generation < value.generation);
+                && reservation.is_some_and(|held| held.generation < slot.generation);
             // The restart policy declined another execution at this
             // generation, so nothing will reuse the host's reservation.
             let suppressed = value.state == PermanentState::Desired
-                && reservation.is_some_and(|held| held.generation == value.generation)
-                && permanent::restart_suppressed(reader, object, replica, value.generation)?;
+                && reservation.is_some_and(|held| held.generation == slot.generation)
+                && permanent::restart_suppressed(reader, object, replica, slot.generation)?;
             if !retiring
-                && (!(deleting || superseded || suppressed) || replica >= value.visited_slots())
+                && (!(deleting || superseded || suppressed) || replica >= slot.visited_slots())
             {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
@@ -1544,7 +1557,7 @@ fn report(
             permanent::observe_remote_exit(
                 &mut plan,
                 reader,
-                view.resource,
+                permanent::row(reader, work.object)?,
                 work,
                 next.sequence,
                 container,
@@ -1561,7 +1574,7 @@ fn report(
             // Only a cleanup that proved stop, destroy and detach reports
             // absence. It clears a start hold and releases the permit for a
             // fresh offer through the same path as a refused launch.
-            let mut value = view.resource;
+            let mut value = permanent::row(reader, work.object)?;
             let mut plan = Plan::new(Applied::Empty);
             if permanent::retire_absent_remote_run(
                 &mut plan,
@@ -1588,7 +1601,7 @@ fn report(
             .iter()
             .any(|run| run.work == work && run.sample.is_none()) =>
         {
-            let mut value = view.resource;
+            let mut value = permanent::row(reader, work.object)?;
             value.conditions.push(PermanentCondition {
                 reason: match reason {
                     RemoteRefusal::NoExecutor => "no_executor",

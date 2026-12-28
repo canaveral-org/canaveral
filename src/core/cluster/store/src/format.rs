@@ -45,7 +45,6 @@ pub(crate) mod before_canvas_places {
 
 #[cfg(test)]
 pub(crate) mod before_models {
-    pub(crate) const SCHEMA_VERSION: u32 = 63;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP51";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/39";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/39-vm-dispatch";
