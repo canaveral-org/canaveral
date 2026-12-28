@@ -163,7 +163,6 @@ impl ServicePanel {
             (Measure::Memory, needs.memory_bytes, hue::memory(cx)),
         ]
         .map(|(measure, limit, color)| self.chart(used, measure, limit, color, old.is_none(), cx));
-        let axis = |text: &'static str| div().child(text);
         div()
             .id("usage")
             .role(Role::Group)
@@ -172,23 +171,6 @@ impl ServicePanel {
             .flex_col()
             .gap(px(8.))
             .child(div().flex().flex_wrap().gap(px(16.)).children(charts))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_size(px(12.))
-                    .text_color(colors.quiet)
-                    .child(axis(words::HOUR_AGO))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .child(kit::timeline::limit_mark(cx))
-                            .child(words::LIMIT),
-                    )
-                    .child(axis(words::NOW)),
-            )
             .children(old.map(|what| quiet(0, words::no_newer(what))))
             .children(messages)
             .into_any_element()
@@ -236,6 +218,30 @@ impl ServicePanel {
         };
         let limit = (limit > 0).then_some(limit as f32 / top);
         let color = if close { hue::full(cx) } else { color };
+        // What the dashed line is, or that the use is close to it.
+        let mark = if close {
+            look::status("close", Tone::Warning, words::CLOSE_TO_LIMIT, cx).into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .when(limit.is_some(), |this| {
+                    this.child(kit::timeline::limit_mark(cx))
+                        .child(words::LIMIT)
+                })
+                .into_any_element()
+        };
+        let axis = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .text_size(px(12.))
+            .text_color(colors.quiet)
+            .child(words::HOUR_AGO)
+            .child(mark)
+            .child(words::NOW);
         div()
             .id(id)
             .flex_grow(1.)
@@ -273,15 +279,7 @@ impl ServicePanel {
                 color,
                 cx,
             ))
-            .when(close, |this| {
-                let warning = words::CLOSE_TO_LIMIT;
-                this.child(div().text_size(px(12.)).child(look::status(
-                    "close",
-                    Tone::Warning,
-                    warning,
-                    cx,
-                )))
-            })
+            .child(axis)
             .into_any_element()
     }
 

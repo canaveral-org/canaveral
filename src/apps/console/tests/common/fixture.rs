@@ -1368,8 +1368,9 @@ fn copy_use(replica: u64, node: &str, points: &[Option<(u64, u64)>]) -> Value {
 fn curve(count: u64, middle: u64, swing: u64, seed: u64) -> Vec<u64> {
     let wave = |index: u64| {
         let back = (count - 1 - index) as f64;
-        let long = (back / (17. + seed as f64)).sin();
-        let short = (back * (0.9 + seed as f64 / 7.)).sin() * 0.3;
+        let seed = seed as f64;
+        let long = (back / (17. + seed)).sin() * 0.7;
+        let short = (back / (3.1 + seed / 7.)).sin() * (back / 11.).sin() * 0.6;
         (middle as f64 + swing as f64 * (long + short)).max(0.) as u64
     };
     (0..count).map(wave).collect()
