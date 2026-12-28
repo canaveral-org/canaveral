@@ -11,7 +11,6 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use common::{click, machine_id, open, settle, spoken, visit, Fixture, LAB, PROJECT};
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use serde_json::json;
 
 async fn at_home(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
     let (window, shell) = open(cx, fixture.connection()).await;
@@ -31,10 +30,13 @@ fn cluster() -> Fixture {
     for _ in 0..2 {
         fixture.answer_cluster(5);
     }
-    let none = json!({ "items": [], "nextCursor": null });
-    fixture
-        .api
-        .reply("listRoutes", FakeResponse::new(200, none));
+    // Home reads them for itself, and so do the cards.
+    for _ in 0..2 {
+        let routes = FakeResponse::new(200, common::routes());
+        fixture.api.reply("listRoutes", routes);
+    }
+    let claim = FakeResponse::new(200, common::hostname());
+    fixture.api.reply("getHostname", claim);
     fixture
 }
 
@@ -44,12 +46,14 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
     let (window, shell) = at_home(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        "3 things need a look. 5 machines · 7 services",
-        // A machine, an app that keeps stopping and one without room.
+        "4 things need a look. 5 machines · 7 services",
+        "2 addresses",
+        // A machine, an address without its service, and an app without room.
         "Maple, Machine, Away for 2 hours",
+        "app.example.com, Example Website, Its service no longer",
         "render, Example Website, 0 of 2 healthy. No machine has enough room left",
         "Open the cluster. Processor 42% in use together. ",
-        "Of the 3 of 4 that are measured. Birch. Runs the cluster",
+        "3 of 5 machines measured. Birch. Runs the cluster",
         "Open project Example Website",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");

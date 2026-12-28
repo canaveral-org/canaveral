@@ -62,30 +62,46 @@ fn grid(
     least: f32,
     most: f32,
 ) -> Stateful<Div> {
-    let place = move || {
-        div()
-            .flex()
-            .flex_grow(1.)
-            .flex_basis(px(least))
-            .min_w_0()
-            .max_w(px(most))
-    };
-    let cards = cards
-        .into_iter()
-        .enumerate()
-        .map(|(index, card)| place().mb_4().id(index).role(Role::ListItem).child(card));
-    // Without these the last row would be shared by fewer and wider cards. Rows of
-    // only these have no height, so the space between rows belongs to the cards.
-    let rest = (0..6).map(|_| place());
-    div()
+    let cards = cards.into_iter().enumerate().map(|(index, card)| {
+        let place = place(least, most).mb_4().id(index);
+        place.role(Role::ListItem).child(card).into_any_element()
+    });
+    rows(cards.collect(), least, most)
         .id(id)
         .role(Role::List)
         .aria_label(name)
+}
+
+/// Things in columns of the same width, as many as fit, for inside a card. A
+/// column is between `least` and `most` wide.
+pub fn columns(things: Vec<AnyElement>, least: f32, most: f32) -> impl IntoElement {
+    let things = things.into_iter();
+    let things = things.map(|thing| {
+        let place = place(least, most).mb_4();
+        place.child(thing).into_any_element()
+    });
+    rows(things.collect(), least, most)
+}
+
+fn place(least: f32, most: f32) -> Div {
+    div()
+        .flex()
+        .flex_grow(1.)
+        .flex_basis(px(least))
+        .min_w_0()
+        .max_w(px(most))
+}
+
+fn rows(places: Vec<AnyElement>, least: f32, most: f32) -> Div {
+    // Without these the last row would be shared by fewer and wider cards. Rows of
+    // only these have no height, so the space between rows belongs to the cards.
+    let rest = (0..6).map(|_| place(least, most));
+    div()
         .flex()
         .flex_wrap()
         .gap_x_4()
         .mb(px(-16.))
-        .children(cards)
+        .children(places)
         .children(rest)
 }
 

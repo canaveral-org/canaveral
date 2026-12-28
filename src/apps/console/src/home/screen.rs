@@ -55,7 +55,7 @@ pub struct HomeScreen {
 impl HomeScreen {
     pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let work = api::cluster_work(cx);
+        let work = api::all_work(cx);
         let choice = ProjectChoice::shared(cx);
         let cards = cx.new(|_| ProjectCards::new(navigate.clone()));
         let mut this = Self {
@@ -144,7 +144,7 @@ impl HomeScreen {
 
     fn shown(&self, map: &ClusterMap, work: &Work, cx: &App) -> AnyElement {
         let concerns = model::concerns(map, work);
-        let (tone, says) = model::headline(map, &concerns);
+        let (tone, says) = model::headline(map, work, &concerns);
         let amounts = model::amounts(map, work);
         let said = format!("{says}. {amounts}");
         let headline = div()
@@ -156,7 +156,14 @@ impl HomeScreen {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().flex_none().child(mark(tone, 14.)))
+                    // Capitals and digits are higher than the middle of the line.
+                    .child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .top(px(2.))
+                            .child(mark(tone, 14.)),
+                    )
                     .child(
                         div()
                             .min_w_0()
@@ -239,20 +246,20 @@ impl HomeScreen {
             .gap_2()
             .child(rings)
             .children(words::measured(&full).map(|words| kit::quiet(words, cx)));
-        let machines = map.machines.iter().map(|it| machine(it, cx));
+        let machines = map.machines.iter();
+        let machines = machines.map(|it| machine(it, cx).into_any_element());
+        // Two beside each other at least, or they go below the rings.
         let machines = div()
-            .flex()
-            .flex_wrap()
-            .flex_1()
+            .flex_grow(1.)
+            .flex_basis(px(420.))
             .min_w_0()
-            .gap_x_6()
-            .gap_y_4()
-            .children(machines);
+            .child(kit::columns(machines.collect(), 188., 280.));
         let inside = div()
             .flex()
             .flex_wrap()
-            .items_center()
-            .gap_8()
+            .items_start()
+            .gap_x_8()
+            .gap_y_6()
             .child(rings)
             .child(machines)
             .into_any_element();
@@ -357,7 +364,9 @@ fn machine(machine: &Machine, cx: &App) -> impl IntoElement {
         .flex()
         .items_center()
         .gap_3()
-        .w(px(208.))
+        .w_full()
+        // As high as a ring.
+        .min_h(px(54.))
         .child(
             div()
                 .flex_none()

@@ -23,6 +23,10 @@ pub fn look_at(count: usize) -> String {
     }
 }
 
+/// The headline when all is well but for an address that does not take traffic
+/// yet, or not any more.
+pub const ADDRESSES_CHANGING: &str = "Healthy, but not every address is ready";
+
 /// How a virtual machine does that is not well.
 pub fn vm(tone: Tone) -> &'static str {
     match tone {
@@ -39,14 +43,10 @@ pub fn more(count: usize) -> String {
     }
 }
 
-/// Beside the rings, unless they are of every machine.
+/// Below the rings, unless they are of every machine.
 pub fn measured(full: &Fullness) -> Option<String> {
-    (full.measured > 0 && full.measured < full.machines).then(|| {
-        format!(
-            "Of the {} of {} that are measured",
-            full.measured, full.machines
-        )
-    })
+    (full.measured > 0 && full.measured < full.machines)
+        .then(|| format!("{} of {} machines measured", full.measured, full.machines))
 }
 
 /// The card of the machines, for a screen reader.

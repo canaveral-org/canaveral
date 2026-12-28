@@ -5,10 +5,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use canaveral_sdk::types::{
-    Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics, NodeState,
-    NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
-    PermanentState, PlacementBlockReason, ServiceResource, VmResource, VolumeCondition,
-    VolumePlacement, VolumeResource, VolumeState,
+    HostnameStatus, Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics,
+    NodeState, NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
+    PermanentState, PlacementBlockReason, RouteResource, ServiceResource, VmResource,
+    VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::{
@@ -28,6 +28,10 @@ pub struct Work {
     pub services: Vec<ServiceResource>,
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
+    /// The addresses, and the claims of those with a hostname. The map has no
+    /// place for them, so only Home reads them.
+    pub routes: Vec<RouteResource>,
+    pub hostnames: Vec<HostnameStatus>,
     /// The name of each project that these are in.
     pub projects: HashMap<Id, String>,
     /// How many projects the account cannot see inside.

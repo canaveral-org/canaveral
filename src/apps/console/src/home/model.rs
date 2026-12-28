@@ -1,17 +1,17 @@
 //! What Home says about everything that runs, made from what the map of the
 //! cluster reads.
 
-use canaveral_sdk::types::{Id, ServiceResource};
+use canaveral_sdk::types::Id;
 
 use super::text;
-use crate::model::{
-    databases::ServiceName,
-    look::{Kind, Tone},
-    map::{ClusterMap, Gauge, Kind as Of, Machine, Work},
-    route::Route,
-    services,
-    text::{map as map_text, services as service_text},
-    volumes::volume_rows,
+use crate::{
+    model::{
+        look::{Kind, Tone},
+        map::{ClusterMap, Gauge, Kind as Of, Machine, Work},
+        route::Route,
+        text::map as map_text,
+    },
+    project_canvas::map::{Answers, Map, Thing},
 };
 
 /// Something that someone has to look at.
@@ -44,9 +44,8 @@ impl Concern {
 /// it.
 pub fn concerns(map: &ClusterMap, work: &Work) -> Vec<Concern> {
     let mut found: Vec<_> = machines(map).collect();
-    found.extend(work.services.iter().filter_map(|it| service(it, work)));
+    found.extend(things(work));
     found.extend(vms(map));
-    found.extend(volumes(work));
     found.sort_by_key(|concern| {
         (
             concern.tone != Tone::Danger,
@@ -80,18 +79,57 @@ fn machines(map: &ClusterMap) -> impl Iterator<Item = Concern> + '_ {
     })
 }
 
-fn service(service: &ServiceResource, work: &Work) -> Option<Concern> {
-    let (tone, what, _) = service_text::standing_with(service, services::copies(service));
-    let place = &service.project;
-    needs_a_look(tone).then(|| Concern {
-        kind: Some(Kind::Service),
-        id: service.id,
-        name: service.spec.name.clone(),
-        project: work.projects.get(&place.project_id).cloned(),
-        what,
-        tone,
-        opens: Route::Service(place.organisation_id, place.project_id, service.id),
+/// The blocks of every project, as its canvas has them. Home and the canvas
+/// then say the same of each.
+fn blocks(work: &Work) -> Map {
+    Map::new(Answers {
+        services: &work.services,
+        volumes: &work.volumes,
+        routes: &work.routes,
+        hostnames: Some(&work.hostnames),
+        nodes: &[],
     })
+}
+
+/// The services, volumes and addresses that need a look.
+fn things(work: &Work) -> Vec<Concern> {
+    let blocks = blocks(work).blocks;
+    let services = work.services.iter();
+    let services = services.map(|it| (Thing::Service(it.id), &it.project));
+    let volumes = work.volumes.iter();
+    let volumes = volumes.map(|it| (Thing::Volume(it.id), &it.project));
+    let routes = work.routes.iter();
+    let routes = routes.map(|it| (Thing::Route(it.id), &it.project));
+    let all = services.chain(volumes).chain(routes);
+    all.filter_map(|(thing, place)| {
+        let block = blocks.get(&thing)?;
+        let state = block.state.as_ref().filter(|it| needs_a_look(it.tone))?;
+        let (organisation, project) = (place.organisation_id, place.project_id);
+        let (kind, id, opens) = match thing {
+            Thing::Service(id) => (Kind::Service, id, Route::Service(organisation, project, id)),
+            Thing::Route(id) => (
+                Kind::Address,
+                id,
+                Route::RouteDetail(organisation, project, id),
+            ),
+            Thing::Volume(id) => (
+                Kind::Volume,
+                id,
+                Route::ProjectCanvas(organisation, project),
+            ),
+            Thing::New => return None,
+        };
+        Some(Concern {
+            kind: Some(kind),
+            id,
+            name: block.label.clone(),
+            project: work.projects.get(&project).cloned(),
+            what: state.text.clone(),
+            tone: state.tone,
+            opens,
+        })
+    })
+    .collect()
 }
 
 /// The map knows how a virtual machine does, and why one waits.
@@ -119,28 +157,9 @@ fn vms(map: &ClusterMap) -> impl Iterator<Item = Concern> + '_ {
     })
 }
 
-fn volumes(work: &Work) -> impl Iterator<Item = Concern> + '_ {
-    let services: Vec<_> = work.services.iter().map(ServiceName::from).collect();
-    let rows = volume_rows(&work.volumes, Some(&services), &[]);
-    let rows = rows.into_iter().zip(&work.volumes);
-    rows.filter(|(row, _)| needs_a_look(row.tone))
-        .map(|(row, volume)| {
-            let place = &volume.project;
-            Concern {
-                kind: Some(Kind::Volume),
-                id: row.id,
-                name: row.name,
-                project: work.projects.get(&place.project_id).cloned(),
-                what: row.state,
-                tone: row.tone,
-                opens: Route::ProjectCanvas(place.organisation_id, place.project_id),
-            }
-        })
-}
-
 /// How everything is, in a few words. It is as sure as what was read allows,
-/// and the map of the cluster says the same.
-pub fn headline(map: &ClusterMap, concerns: &[Concern]) -> (Tone, String) {
+/// and the map of the cluster says the same of what it shows.
+pub fn headline(map: &ClusterMap, work: &Work, concerns: &[Concern]) -> (Tone, String) {
     if let Some(worst) = concerns.first() {
         return (worst.tone, text::look_at(concerns.len()));
     }
@@ -148,7 +167,16 @@ pub fn headline(map: &ClusterMap, concerns: &[Concern]) -> (Tone, String) {
     if nothing {
         return (Tone::Idle, text::NOTHING.into());
     }
-    map_text::summary(map, true)
+    let summary = map_text::summary(map, true);
+    let changing = blocks(work).blocks.into_iter().filter(|(thing, block)| {
+        let busy = block.state.as_ref().map(|state| state.tone) == Some(Tone::Busy);
+        matches!(thing, Thing::Route(_)) && busy
+    });
+    match (summary.0, changing.count()) {
+        // The map does not know the addresses.
+        (Tone::Active, 1..) => (Tone::Busy, text::ADDRESSES_CHANGING.into()),
+        _ => summary,
+    }
 }
 
 /// How much there is of each, under the headline.
@@ -158,6 +186,7 @@ pub fn amounts(map: &ClusterMap, work: &Work) -> String {
         (work.services.len(), "service", "services"),
         (work.vms.len(), "virtual machine", "virtual machines"),
         (work.volumes.len(), "volume", "volumes"),
+        (work.routes.len(), "address", "addresses"),
     ]
     .into_iter()
     .filter(|(count, ..)| *count > 0)
@@ -173,22 +202,22 @@ pub struct Fullness {
     /// Each from 0 to 1, or none where nothing is measured.
     pub processor: Option<f32>,
     pub memory: Option<f32>,
-    /// How many machines this is of, and how many it could be of.
+    /// How many machines this is of, and how many there are. One that only runs
+    /// the cluster need not be measured, so without that it does not count.
     pub measured: usize,
     pub machines: usize,
 }
 
-/// How full the machines are that are measured. One that is away is left out,
-/// because its numbers are old, and so is one that only runs the cluster and is
-/// not measured. Any other without a measurement counts as missing.
+/// How full the machines are that are measured now. The numbers of one that is
+/// away are old, so it counts as not measured.
 pub fn fullness(map: &ClusterMap) -> Fullness {
-    let is_measured =
-        |machine: &&Machine| machine.processor.used.is_some() && machine.memory.used.is_some();
-    let here = map.machines.iter();
-    let here = here.filter(|machine| !machine.condition.is_gone());
-    let counts = |machine: &&Machine| !machine.only_control || is_measured(machine);
-    let here: Vec<_> = here.filter(counts).collect();
-    let measured: Vec<_> = here.iter().copied().filter(is_measured).collect();
+    let is_measured = |machine: &&Machine| {
+        let known = machine.processor.used.is_some() && machine.memory.used.is_some();
+        known && !machine.condition.is_gone()
+    };
+    let measured: Vec<_> = map.machines.iter().filter(is_measured).collect();
+    let counted = map.machines.iter();
+    let counted = counted.filter(|machine| !machine.only_control || is_measured(machine));
     let sum = |pick: fn(&Machine) -> Gauge| {
         let used = measured.iter().filter_map(|machine| pick(machine).used);
         let (part, whole) = used.fold((0_f64, 0_f64), |(part, whole), used| {
@@ -200,7 +229,7 @@ pub fn fullness(map: &ClusterMap) -> Fullness {
         processor: sum(|machine| machine.processor),
         memory: sum(|machine| machine.memory),
         measured: measured.len(),
-        machines: here.len(),
+        machines: counted.count(),
     }
 }
 
@@ -266,7 +295,7 @@ mod tests {
         assert_eq!(concerns[0].opens, Route::Node(shop));
         assert_eq!(concerns[1].opens, Route::ProjectCanvas(shop, shop));
         assert!(matches!(concerns[2].opens, Route::Service(..)));
-        let headline = headline(&map, &concerns);
+        let headline = headline(&map, &work, &concerns);
         assert_eq!(headline, (danger, "3 things need a look".into()));
     }
 
@@ -275,7 +304,7 @@ mod tests {
         let nodes = [node(TWO, "Two", 1_100)];
         let says = |nodes: &[_], work: &Work| {
             let map = draw(nodes, Some(work), 1_100);
-            headline(&map, &concerns(&map, work))
+            headline(&map, work, &concerns(&map, work))
         };
         let nothing = Work::default();
         assert_eq!(says(&[], &nothing), (Tone::Idle, text::NOTHING.into()));
@@ -287,6 +316,67 @@ mod tests {
             ..Work::default()
         };
         assert_eq!(says(&nodes, &work).0, Tone::Busy);
+    }
+
+    /// An address of the service of [`api`], and what its claim says.
+    fn site(port: &str, claim: &str) -> Work {
+        let of = json!({ "organisationId": ONE, "projectId": ONE });
+        let mut service = api(vec![on(TWO)], vec![(0, "running", 0)], json!([]));
+        let ports = json!([{ "name": "http", "port": 8080 }]);
+        service.spec.workload.config.containers[0].ports = serde_json::from_value(ports).unwrap();
+        let route = json!({
+            "id": DATA, "version": 1, "generation": 1, "state": "desired",
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+            "observed": [], "project": of,
+            "spec": { "name": "site", "schemaVersion": 1,
+                "workload": { "kind": "route", "config": {
+                    "listener": { "kind": "https", "hostname": "shop.example.com" },
+                    "backend": { "kind": "service", "serviceId": service.id, "port": port },
+                    "audience": "public" } } },
+        });
+        let hostname = json!({
+            "routeId": DATA, "hostname": "shop.example.com", "generation": 1, "state": claim,
+            "txtName": "_canaveral.shop.example.com", "txtValue": "proof",
+            "nodes": [TWO], "readyNodes": [TWO], "verification": null,
+            "certificate": { "state": "ready", "expiresAt": null, "failureReason": null,
+                             "lastAttemptAt": null, "wrappingKeyIssue": null },
+        });
+        Work {
+            services: vec![service],
+            routes: vec![serde_json::from_value(route).unwrap()],
+            hostnames: vec![serde_json::from_value(hostname).unwrap()],
+            projects: [(ONE.parse().unwrap(), "Shop".into())].into(),
+            ..Work::default()
+        }
+    }
+
+    #[test]
+    fn an_address_counts_as_much_as_a_service() {
+        let nodes = [node(TWO, "Two", 1_100)];
+        let look = |work: &Work| {
+            let map = draw(&nodes, Some(work), 1_100);
+            let concerns = concerns(&map, work);
+            (headline(&map, work, &concerns), concerns)
+        };
+        let (says, concerns) = look(&site("http", "active"));
+        assert_eq!(says, (Tone::Active, "Everything is healthy".into()));
+        assert!(concerns.is_empty(), "{concerns:?}");
+        // Someone still has to add its DNS record.
+        let (says, concerns) = look(&site("http", "pending"));
+        assert_eq!(says, (Tone::Busy, text::ADDRESSES_CHANGING.into()));
+        assert!(concerns.is_empty(), "{concerns:?}");
+        // Its service does not have the port that it sends to.
+        let (says, concerns) = look(&site("gone", "active"));
+        assert_eq!(says, (Tone::Danger, "1 thing needs a look".into()));
+        let [address] = &concerns[..] else {
+            panic!("{concerns:?}");
+        };
+        assert_eq!(address.name, "shop.example.com");
+        assert_eq!(
+            (address.kind, address.place()),
+            (Some(Kind::Address), "Shop".into())
+        );
+        assert!(matches!(address.opens, Route::RouteDetail(..)));
     }
 
     #[test]
@@ -320,8 +410,9 @@ mod tests {
         map.machines[1].memory.used = Share::new(0, 4);
         assert_eq!(says(&map), (Some(0.625), Some(0.125), 2, 2));
         // What a machine used before it went away says nothing about now.
+        map.machines[1].only_control = false;
         map.machines[1].condition = Condition::Away(100);
-        assert_eq!(says(&map), (Some(0.25), Some(0.25), 1, 1));
+        assert_eq!(says(&map), (Some(0.25), Some(0.25), 1, 2));
     }
 
     #[test]
