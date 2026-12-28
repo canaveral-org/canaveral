@@ -172,7 +172,7 @@ async fn a_route_with_all_its_connections_is_full(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     for expected in [
         "Full, new visitors are refused",
-        "the node's connections are used up",
+        "the machine's connections are used up",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }

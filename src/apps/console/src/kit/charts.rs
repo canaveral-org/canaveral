@@ -36,7 +36,7 @@ pub fn meter(
 ) -> impl IntoElement {
     let (name, value) = (name.into(), value.into());
     let full = share.unwrap_or(0.).clamp(0., 1.);
-    let bar = div().w_full().h(px(6.)).rounded_full();
+    let bar = div().w_full().h(super::points(6.)).rounded_full();
     let bar = if share.is_some() {
         bar.bg(hsla(palette(cx).tile))
     } else {
@@ -72,7 +72,7 @@ pub fn meter(
                 div()
                     .h_full()
                     // Something is never drawn as nothing.
-                    .min_w(px(6.))
+                    .min_w(super::points(6.))
                     .w(relative(full))
                     .rounded_full()
                     .bg(filling(full, color, cx)),
@@ -286,6 +286,24 @@ pub fn copies(
         .children(squares)
 }
 
+/// How many there are of a kind, by its picture. What it is in says the same
+/// in words.
+pub fn count(kind: Kind, count: usize, cx: &App) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .text_color(hsla(palette(cx).quiet))
+        .child(
+            Symbol::Kind(kind)
+                .icon()
+                .size_3p5()
+                .text_color(kind_color(kind, cx)),
+        )
+        .child(count.to_string())
+}
+
 /// A line from the thing on a card to what it is joined to. When that is
 /// nothing the line and its end are dashed, and `nothing` says so.
 pub fn joined(
@@ -299,16 +317,17 @@ pub fn joined(
     let line = gpui_kit::canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
+            let by = |n: f32| super::points(n).to_pixels(window.rem_size());
             // It leaves the middle of the symbol above.
-            let from = point(bounds.left() + px(16.), bounds.top() - px(12.));
+            let from = point(bounds.left() + by(16.), bounds.top() - by(12.));
             let end = point(bounds.right(), bounds.center().y);
             let mut path = PathBuilder::stroke(px(1.5));
             if !is_joined {
                 path = path.dash_array(&[px(3.), px(3.)]);
             }
             path.move_to(from);
-            path.line_to(point(from.x, end.y - px(8.)));
-            path.curve_to(point(from.x + px(8.), end.y), point(from.x, end.y));
+            path.line_to(point(from.x, end.y - by(8.)));
+            path.curve_to(point(from.x + by(8.), end.y), point(from.x, end.y));
             path.line_to(end);
             if let Ok(path) = path.build() {
                 window.paint_path(path, color);
@@ -316,7 +335,7 @@ pub fn joined(
         },
     )
     .flex_none()
-    .w(px(36.))
+    .w(super::points(36.))
     .h_8();
     let end = div()
         .flex()
@@ -380,7 +399,7 @@ pub fn chip(
         .child(
             div()
                 .flex_none()
-                .w(px(3.))
+                .w(super::points(3.))
                 .h_full()
                 .bg(kind_color(kind, cx)),
         )

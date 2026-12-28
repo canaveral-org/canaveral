@@ -24,7 +24,16 @@ use crate::model::text;
 
 /// Cards beside each other, as many as fit, read out as one list.
 pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
-    grid(id, name, cards)
+    grid(id, name, cards, 260., 400.)
+}
+
+/// The same for cards with a picture, which gets the room that there is.
+pub fn large_cards(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, 280., 520.)
 }
 
 /// The same for cards of very different heights, such as one with a form: each
@@ -34,17 +43,23 @@ pub fn uneven_cards(
     name: &'static str,
     cards: Vec<AnyElement>,
 ) -> impl IntoElement {
-    grid(id, name, cards).items_start()
+    grid(id, name, cards, 260., 400.).items_start()
 }
 
-fn grid(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> Stateful<Div> {
+fn grid(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+    least: f32,
+    most: f32,
+) -> Stateful<Div> {
     let place = move || {
         div()
             .flex()
             .flex_grow(1.)
-            .flex_basis(super::points(260.))
+            .flex_basis(super::points(least))
             .min_w_0()
-            .max_w(super::points(400.))
+            .max_w(super::points(most))
     };
     let cards = cards
         .into_iter()
@@ -383,7 +398,7 @@ pub fn empty(
 
 /// Three blocks that are not there yet, joined as they would be on a canvas,
 /// with the symbol in the middle one.
-fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
+pub(super) fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
     let color = hsla(palette(cx).control_edge);
     div()
         .relative()
@@ -404,12 +419,13 @@ fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
 }
 
 fn paint_outline(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let middle = bounds.center();
+    let (middle, rem) = (bounds.center(), window.rem_size());
     let half = |width: f32, height: f32, x: f32, y: f32| {
-        let center = middle + point(px(x), px(y));
+        let by = |n: f32| super::points(n).to_pixels(rem);
+        let center = middle + point(by(x), by(y));
         Bounds {
-            origin: center - point(px(width), px(height)),
-            size: gpui_kit::size(px(width * 2.), px(height * 2.)),
+            origin: center - point(by(width), by(height)),
+            size: gpui_kit::size(by(width * 2.), by(height * 2.)),
         }
     };
     let center = half(40., 32., 0., 0.);

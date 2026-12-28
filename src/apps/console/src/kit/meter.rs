@@ -13,14 +13,14 @@ pub fn meter(part: f32, color: Hsla, cx: &App) -> impl IntoElement {
     let color = if part >= HIGH { hue::full(cx) } else { color };
     div()
         .w_full()
-        .h(px(4.))
+        .h(super::points(4.))
         .rounded_full()
         .bg(cx.theme().foreground.opacity(0.09))
         .child(
             div()
                 .h_full()
                 .w(relative(part))
-                .min_w(px(4.))
+                .min_w(super::points(4.))
                 .rounded_full()
                 .bg(color),
         )

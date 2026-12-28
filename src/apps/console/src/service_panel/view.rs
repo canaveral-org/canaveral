@@ -19,7 +19,7 @@ use super::{
 use crate::{
     kit::{self, hue, timeline::Line, Icon},
     model::{
-        format,
+        errors, format,
         live::LiveState,
         route::Route,
         services::{self, Copy, CopyState, Rest},
@@ -139,7 +139,7 @@ impl ServicePanel {
         let colors = colors(cx);
         let reading = self.usage.as_ref().map(|(_, usage, _)| usage.read(cx));
         let failed = match reading.map(|usage| usage.state()) {
-            Some(LiveState::Failed(wording)) => Some(wording.what.as_ref()),
+            Some(LiveState::Failed(wording)) => Some(wording),
             _ => None,
         };
         let unknown = Usage::default();
@@ -155,7 +155,12 @@ impl ServicePanel {
         });
         let answered = self.used.is_some() || failed.is_some();
         if answered && !used.is_known() {
-            let unread = failed.map(|_| {
+            let unread = failed.map(|wording| {
+                if !self.measures && *wording == errors::USE_NOT_MEASURED {
+                    // Reading again does not help.
+                    let text = format!("{} {}", wording.what, wording.then);
+                    return quiet(0, text).into_any_element();
+                }
                 let reload: Reload = |this, cx| {
                     if let Some((_, usage, _)) = &this.usage {
                         usage.update(cx, |live, cx| live.reload(cx));
@@ -193,7 +198,7 @@ impl ServicePanel {
                     .gap(kit::points(16.))
                     .children(charts),
             )
-            .children(old.map(|what| quiet(0, words::no_newer(what))))
+            .children(old.map(|wording| quiet(0, words::no_newer(&wording.what))))
             .children(messages)
             .into_any_element()
     }
@@ -331,7 +336,11 @@ impl ServicePanel {
                 words::PROCESSOR,
                 format::cpu(needs.cpu_millicores),
             ),
-            limit("memory", words::MEMORY, words::size(needs.memory_bytes)),
+            limit(
+                "memory",
+                words::MEMORY,
+                format::exact_bytes(needs.memory_bytes),
+            ),
         ];
         let cards = look::cards("limit-cards", words::LIMITS, limits);
         look::part("limits", words::LIMITS, None, cards, cx)
@@ -625,7 +634,7 @@ impl ServicePanel {
                     cx,
                 ))
             }));
-            let size = said("size", size.map(words::size).unwrap_or_default())
+            let size = said("size", size.map(format::exact_bytes).unwrap_or_default())
                 .flex_none()
                 .text_color(colors.quiet);
             ended(index, Kind::Volume, text, size, cx)
@@ -1035,6 +1044,14 @@ fn ended(
 
 impl Render for ServicePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((_, usage, _)) = &self.usage {
+            usage.update(cx, |live, cx| live.seen(cx));
+            // Its observer does not run for a read that starts while this is
+            // drawn, and what was read before may be hours old.
+            if matches!(usage.read(cx).state(), LiveState::Loading) {
+                self.used = None;
+            }
+        }
         let content = self.content(cx);
         if self.beside.is_some() {
             self.beside(content, cx)
