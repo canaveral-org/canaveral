@@ -2504,6 +2504,22 @@ async fn placement_reply(
                 fenced,
             }
         }
+        placement::Request::PinnedImages { nonce, images } => {
+            if !services.replicated || nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let node = subject.actor();
+            let query = QueryKind::PinnedImages { node, images };
+            let View::PinnedImages(pinned) = leader_view(store, controller, query).await? else {
+                return Err(crypto_error());
+            };
+            placement::Reply::PinnedImages {
+                nonce,
+                controller,
+                recipient: subject,
+                pinned,
+            }
+        }
         placement::Request::SettledPermits { nonce } => {
             if !services.replicated || nonce.is_nil() {
                 return Err(Failure::Api(ErrorCode::InvalidRequest));
