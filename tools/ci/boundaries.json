@@ -167,6 +167,7 @@
     "canaverald::storage_host::member": "storage converted",
     "canaverald::storage_host::service": "storage converted",
     "canaverald::transport": "foundation converted",
+    "canaverald::unknown_callers": "identity",
     "canaverald::watch": "foundation converted",
     "canaverald::workload_host": "unsplit host compute CVRL-97"
   },

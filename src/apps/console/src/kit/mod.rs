@@ -275,6 +275,22 @@ pub fn named_main_action(
     )
 }
 
+/// The [`main_action`] of a form that takes something away for good.
+pub fn danger_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .danger()
+            .label(label)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
 /// A one-line text field with a visible label, which is also its name for a
 /// screen reader. A secret field hides what is typed and does not expose it.
 /// A clone is the same field.
@@ -779,8 +795,8 @@ pub fn live<T>(
 /// why, and Try again when connecting again could help.
 pub fn signed_out(
     texts: Vec<String>,
-    can_retry: bool,
-    retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    action: Option<&'static str>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
     div()
@@ -788,8 +804,8 @@ pub fn signed_out(
         .flex_col()
         .gap_4()
         .child(paragraphs("unavailable", texts, cx))
-        .when(can_retry, move |this| {
-            this.child(button("try-again", TRY_AGAIN, retry))
+        .when_some(action, move |this, label| {
+            this.child(button("try-again", label, on_click))
         })
 }
 
@@ -825,9 +841,13 @@ pub fn open_dialog_while(
             .close_button(dismissable)
             .keyboard(dismissable)
             .overlay_closable(dismissable)
-            // Enter is for what has the focus. From a choice, which does
-            // nothing with it, it would close the dialog without an answer.
-            .on_ok(|_, _, _| false)
+            // Enter is for what has the focus, so it goes on to a button.
+            // From a choice, which does nothing with it, it would close the
+            // dialog without an answer.
+            .on_ok(|_, _, cx| {
+                cx.propagate();
+                false
+            })
             .child(content.clone())
     });
 }

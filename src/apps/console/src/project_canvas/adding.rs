@@ -23,6 +23,8 @@ pub struct Adding {
     pub at: Option<BlockPosition>,
     /// The service was made, and the project was not read since.
     made: Option<Id>,
+    /// Someone waits for that service, so it is selected when it is there.
+    awaited: bool,
 }
 
 impl Adding {
@@ -40,6 +42,10 @@ impl Adding {
 
     pub fn made(&self) -> Option<Id> {
         self.made
+    }
+
+    pub fn awaited(&self) -> bool {
+        self.awaited
     }
 
     /// Opens the form for a service of `project`. It leaves through
@@ -78,8 +84,9 @@ impl Adding {
     }
 
     /// The service was made, and its block waits for the project to have it.
-    pub fn finish(&mut self, service: Id, cx: &mut App) {
-        self.made = Some(service);
+    /// Nobody is taken to one that is not `awaited`.
+    pub fn finish(&mut self, service: Id, awaited: bool, cx: &mut App) {
+        (self.made, self.awaited) = (Some(service), awaited);
         if let Some(block) = &mut self.block {
             block.draft = false;
             block.state = Some(words::just_made());
