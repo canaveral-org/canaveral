@@ -8,7 +8,8 @@ use gpui_kit::{
         ActiveTheme as _,
     },
     div, svg, Action, App, AppContext as _, Context, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Subscription, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, Subscription,
+    Window,
 };
 
 /// A key that is for the list and not for the text.
@@ -81,6 +82,7 @@ impl SearchField {
             .child(
                 Input::new(&self.state)
                     .id("search")
+                    .role(Role::SearchInput)
                     .aria_label(self.label)
                     .prefix(icon),
             )

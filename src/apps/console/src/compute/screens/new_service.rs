@@ -85,6 +85,8 @@ pub struct NewServiceScreen {
     showing: bool,
     /// How wide the form is, once it was drawn.
     width: Option<Pixels>,
+    /// Whether the form shows the block that it makes.
+    pictured: bool,
     /// Whose session ended before it was known whether their service was made.
     lost: Option<Id>,
     _subscriptions: Vec<Subscription>,
@@ -153,8 +155,15 @@ impl NewServiceScreen {
             made: None,
             showing: false,
             width: None,
+            pictured: true,
             lost: None,
         }
+    }
+
+    /// The form beside a canvas that shows the block of [`Self::block`].
+    pub fn beside_canvas(mut self) -> Self {
+        self.pictured = false;
+        self
     }
 
     /// Someone goes to another screen, or closes the panel that this is in. A
@@ -168,7 +177,9 @@ impl NewServiceScreen {
     /// even to undo to.
     fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.forget(cx);
+        let pictured = self.pictured;
         *self = Self::blank(self.project, self.navigate.clone(), window, cx);
+        self.pictured = pictured;
         cx.notify();
     }
 

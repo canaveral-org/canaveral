@@ -295,7 +295,7 @@ async fn upgrade<S: Store + 'static>(
     mut parts: Parts,
     caller: TargetGrant,
 ) -> ApiResult<Response> {
-    let remote = match host::check_local(state.capability_node, caller.target) {
+    let remote = match state.capability_local.check_target(caller.target) {
         Ok(()) => false,
         Err(ErrorCode::CapabilityRemote) if state.capability_remote_files => true,
         Err(error) => return Err(error.into()),

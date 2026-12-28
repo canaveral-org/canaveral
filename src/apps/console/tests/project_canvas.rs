@@ -1,12 +1,14 @@
 //! A project on its canvas, against a fake API with a made-up shop.
 
+#[path = "project_canvas/adding.rs"]
+mod adding;
 mod common;
 
 use std::time::Duration;
 
 use canaveral_console::{
     api::Session,
-    canvas::{BlockId, BlockPosition},
+    canvas::{BlockId, BlockPosition, BlockView, Zoom},
     model::route::Route,
     project_canvas::{map::Thing, screen::ProjectCanvas},
     shell::Shell,
@@ -139,8 +141,8 @@ fn positions(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) -> Vec<Blo
     cx.update(|cx| {
         let view = screen.read(cx).view().expect("the canvas is drawn");
         let canvas = view.read(cx).canvas();
-        (0..)
-            .map_while(|block| canvas.block_position(BlockId(block)))
+        (0..100)
+            .filter_map(|block| canvas.block_position(BlockId(block)))
             .collect()
     })
 }
