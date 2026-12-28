@@ -35,8 +35,8 @@ pub const LAST_WORDS: &str = "It wrote last:";
 
 /// How large the service is now, such as "3 copies, 0.5 CPU, 512 MB each".
 pub fn size_now(copies: u64, each: (u64, u64)) -> String {
-    let [cpu, memory] = typed(each);
-    form::size(copies, &cpu, &memory)
+    let [cpu, _] = typed(each);
+    form::size(copies, &cpu, &form::chosen(each.1))
 }
 
 /// The change of a container, by its name when there are several.
@@ -177,5 +177,5 @@ pub fn volume_health(health: VolumeHealth) -> &'static str {
 }
 
 pub fn volume_size(bytes: u64) -> String {
-    form::amount(bytes)
+    form::chosen(bytes)
 }

@@ -166,6 +166,8 @@ pub(super) fn choice<V: 'static>(
 /// How much one container of each copy gets.
 struct Container {
     name: String,
+    /// What it has now, when it is there already.
+    kept: Option<(u64, u64)>,
     size: Size,
     cpu: Field,
     memory: Field,
@@ -175,6 +177,7 @@ impl Container {
     fn new(name: &str, size: Size, window: &mut Window, cx: &mut App) -> Self {
         Self {
             name: name.into(),
+            kept: None,
             size,
             cpu: Field::new("service-cpu", words::CPU_FIELD, false, window, cx),
             memory: Field::new("service-memory", words::MEMORY_FIELD, false, window, cx),
@@ -189,9 +192,13 @@ impl Container {
         }
     }
 
+    /// The same in thousandths of a CPU and in bytes.
     fn exact(&self, cx: &App) -> Result<(u64, u64), Wording> {
-        let [cpu, memory] = self.amounts(cx);
-        form::size(&cpu, &memory)
+        let amounts = self.amounts(cx);
+        match self.kept {
+            Some(kept) => form::resized(kept, &amounts),
+            None => form::size(&amounts[0], &amounts[1]),
+        }
     }
 }
 
@@ -218,7 +225,8 @@ impl Sizing {
         let config = &spec.workload.config;
         let containers = config.containers.iter().map(|one| {
             let each = (one.resources.cpu_millicores, one.resources.memory_bytes);
-            let container = Container::new(&one.name, Size::of(each), window, cx);
+            let mut container = Container::new(&one.name, Size::of(each), window, cx);
+            container.kept = Some(each);
             let [cpu, memory] = form::typed(each);
             container.cpu.set(&cpu, window, cx);
             container.memory.set(&memory, window, cx);
@@ -238,6 +246,16 @@ impl Sizing {
     /// The CPUs and the memory of a size of one's own, for each container.
     pub fn fields(&self) -> impl Iterator<Item = [&Field; 2]> {
         self.containers.iter().map(|one| [&one.cpu, &one.memory])
+    }
+
+    /// What each container gets, checked, and whether that is something else
+    /// than it has.
+    pub fn exact(&self, cx: &App) -> Result<Vec<((u64, u64), bool)>, Wording> {
+        let each = self.containers.iter().map(|one| {
+            let exact = one.exact(cx)?;
+            Ok((exact, one.kept != Some(exact)))
+        });
+        each.collect()
     }
 
     /// The CPUs and memory of each container, as they would be typed.
@@ -269,16 +287,17 @@ impl Sizing {
     }
 
     /// Whether a copy fits on one of `machines` when container `index` gets
-    /// `each`. The others stay as they are, as far as they can be read.
+    /// `each`. The others stay as they are, as far as they can be read. When
+    /// they are too large without it, it is only held against the machines by
+    /// itself, or no size could be chosen for any of them.
     fn fits(&self, machines: &Machines, index: usize, each: (u64, u64), cx: &App) -> bool {
         let others = self.containers.iter().enumerate();
         let others = others.filter(|(other, _)| *other != index);
-        let whole = others
-            .filter_map(|(_, one)| one.exact(cx).ok())
-            .fold(each, |sum, one| {
-                (sum.0.saturating_add(one.0), sum.1.saturating_add(one.1))
-            });
-        machines.fit(whole)
+        let others = form::sum(others.filter_map(|(_, one)| one.exact(cx).ok()));
+        match machines.fit(others) {
+            true => machines.fit(form::sum([others, each])),
+            false => machines.fit(each),
+        }
     }
 }
 
@@ -297,8 +316,13 @@ impl<V: 'static> Drawing<'_, V> {
     /// How many copies, drawn, and how much each of them gets.
     pub fn parts(&self, sizing: &Sizing, cx: &Context<V>) -> Vec<AnyElement> {
         let several = sizing.containers.len() > 1;
+        // Who may not know the machines hears nothing of them.
+        let largest = self.machines.largest();
+        let largest = largest.map(|room| words::largest(room, several));
         let sizes = sizing.containers.iter().enumerate();
         let sizes = sizes.map(|(index, one)| {
+            // Said once, with the first bars.
+            let largest = largest.clone().filter(|_| index == 0);
             let own = (one.size == Size::Own).then(|| {
                 let fields = [&one.cpu, &one.memory];
                 beside(fields.map(|field| field.render(cx).into_any_element()))
@@ -306,24 +330,32 @@ impl<V: 'static> Drawing<'_, V> {
             let name = words::each(several.then_some(one.name.as_str()));
             div()
                 .id(("container", index))
+                .when(several, |group| {
+                    group
+                        .role(Role::Group)
+                        .aria_label(words::container(&one.name))
+                })
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(self.steps(sizing, index, name, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(self.steps(sizing, index, name, cx))
+                        .children(largest.map(|text| quiet("largest", vec![text], cx))),
+                )
                 .children(own)
                 .into_any_element()
         });
         let alone = sizing
             .alone
             .then(|| quiet("alone", vec![words::ONE_COPY.into()], cx));
-        // Who may not know the machines hears nothing of them.
-        let largest = self.machines.largest();
-        let largest = largest.map(|room| quiet("largest", vec![words::largest(room)], cx));
         [self.copies(sizing, cx)]
             .into_iter()
             .chain(alone)
             .chain(sizes)
-            .chain(largest)
             .collect()
     }
 

@@ -8295,6 +8295,7 @@ coverage:
           - services::copies_that_wait_for_different_reasons_are_told_apart
           - services::the_size_is_changed_on_the_version_read
           - services::a_size_is_held_against_the_machines_only_when_it_changes
+          - services::several_containers_are_held_against_the_machines_together
           - services::a_service_with_a_volume_stays_at_one_copy
           - services::a_service_is_stopped_and_started_again
           - services::a_change_is_sent_on_the_newest_version_with_the_same_settings

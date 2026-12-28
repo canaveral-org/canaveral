@@ -148,6 +148,13 @@ impl Machines {
     }
 }
 
+/// What several containers take together.
+pub fn sum(each: impl IntoIterator<Item = (u64, u64)>) -> (u64, u64) {
+    each.into_iter().fold((0, 0), |sum: (u64, u64), one| {
+        (sum.0.saturating_add(one.0), sum.1.saturating_add(one.1))
+    })
+}
+
 /// One copy more or less, within what the contract takes.
 pub fn step(copies: u64, more: bool) -> Option<u64> {
     let copies = match more {
@@ -441,6 +448,22 @@ pub fn size(cpu: &str, memory: &str) -> Result<(u64, u64), Wording> {
     Ok((cpu, memory_bytes(memory).ok_or(errors::MEMORY_INVALID)?))
 }
 
+/// The same for a container that has `kept`: an amount that reads as it did
+/// stays, also when it is nothing that a person could type, such as no CPU.
+pub fn resized(kept: (u64, u64), [cpu, memory]: &[String; 2]) -> Result<(u64, u64), Wording> {
+    let had = typed(kept);
+    let cpu = match *cpu == had[0] {
+        true => Some(kept.0),
+        false => millicores(cpu),
+    };
+    let memory = match *memory == had[1] {
+        true => Some(kept.1),
+        false => memory_bytes(memory),
+    };
+    let cpu = cpu.ok_or(errors::CPUS_INVALID)?;
+    Ok((cpu, memory.ok_or(errors::MEMORY_INVALID)?))
+}
+
 /// Checks the form for `platform` of the image that was found. Everything that
 /// cannot be sent is said with the part of the form that it is in.
 pub fn service(
@@ -647,6 +670,18 @@ mod tests {
             assert_eq!(Size::of(each), Size::Own);
         }
         assert_eq!(Size::of((1_000, 1 << 30)), Size::Medium);
+    }
+
+    #[test]
+    fn an_amount_that_nobody_changes_stays_what_it_is() {
+        let kept = (0, 1000);
+        let shown = typed(kept);
+        assert_eq!(resized(kept, &shown), Ok(kept));
+        let more = |cpu: &str, memory: &str| resized(kept, &[cpu.into(), memory.into()]);
+        assert_eq!(more(&shown[0], "1 GB"), Ok((0, 1 << 30)));
+        assert_eq!(more("0.5", &shown[1]), Ok((500, 1000)));
+        assert_eq!(more("0.0", &shown[1]), Err(errors::CPUS_INVALID));
+        assert_eq!(more(&shown[0], "0 GB"), Err(errors::MEMORY_INVALID));
     }
 
     #[test]

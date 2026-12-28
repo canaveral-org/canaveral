@@ -265,14 +265,14 @@ pub fn copy_note(copy: &Copy) -> String {
 fn amounts(amounts: &PermanentResourceAmounts) -> String {
     let mut parts = vec![
         new_service::processor(amounts.cpu_millicores),
-        format!("{} memory", new_service::amount(amounts.memory_bytes)),
+        format!("{} memory", new_service::chosen(amounts.memory_bytes)),
     ];
     for (bytes, kind) in [
         (amounts.disk_bytes, "disk"),
         (amounts.gpu_memory_bytes, "GPU memory"),
     ] {
         if bytes > 0 {
-            parts.push(format!("{} {kind}", new_service::amount(bytes)));
+            parts.push(format!("{} {kind}", new_service::chosen(bytes)));
         }
     }
     parts.join(", ")

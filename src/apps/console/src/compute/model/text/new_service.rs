@@ -88,9 +88,14 @@ fn cpus(typed: &str) -> String {
 /// What the sizes are of: a copy, or one container of it.
 pub fn each(container: Option<&str>) -> String {
     match container {
-        Some(name) => format!("Container {name} gets in each copy"),
+        Some(name) => format!("{} gets in each copy", self::container(name)),
         None => "Each copy gets".into(),
     }
+}
+
+/// What tells the fields of several containers apart.
+pub fn container(name: &str) -> String {
+    format!("Container {name}")
 }
 
 /// A step of the size to choose.
@@ -126,10 +131,23 @@ pub fn amount(bytes: u64) -> String {
     format!("{} GB", gib.trim_end_matches(".0"))
 }
 
-/// What the bars of the sizes are held against.
-pub fn largest((cpu, memory): (u64, u64)) -> String {
+/// A size in bytes that someone chose. It is exact where it is whole in one of
+/// the units, as it is in the form that changes it.
+pub fn chosen(bytes: u64) -> String {
+    let [_, memory] = typed((0, bytes));
+    match bytes {
+        0 => "0 MB".into(),
+        whole if whole.is_multiple_of(1 << 20) => memory,
+        other => amount(other),
+    }
+}
+
+/// What the bars of the sizes are held against. They are those of a container
+/// when a copy has `several`.
+pub fn largest((cpu, memory): (u64, u64), several: bool) -> String {
+    let what = if several { "a container" } else { "a copy" };
     format!(
-        "The bars show how much of the largest machine a copy takes: {} and {}.",
+        "The bars show how much of the largest machine {what} takes: {} and {}.",
         format::cpu(cpu),
         amount(memory)
     )
@@ -244,5 +262,11 @@ mod tests {
     fn sizes_are_said_as_the_map_of_the_cluster_says_them() {
         let said = [1, 256 << 20, 69 << 20, 1 << 30, 1536 << 20, 16 << 30].map(amount);
         assert_eq!(said, ["1 MB", "256 MB", "69 MB", "1 GB", "1.5 GB", "16 GB"]);
+    }
+
+    #[test]
+    fn a_size_that_someone_chose_is_said_exactly() {
+        let said = [0, 1280 << 20, 2 << 40, (300 << 20) + 5].map(chosen);
+        assert_eq!(said, ["0 MB", "1280 MB", "2 TB", "300 MB"]);
     }
 }

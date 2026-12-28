@@ -22,8 +22,6 @@ const CARD: f32 = 160.;
 
 pub struct SizeForm {
     sizing: Sizing,
-    /// What each container had when the form opened, as it would be typed.
-    start: Vec<[String; 2]>,
     organisation: Id,
     architecture: String,
     /// The machines, for whoever may know them.
@@ -40,10 +38,8 @@ impl SizeForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sizing = Sizing::of(spec, window, cx);
         Self {
-            start: sizing.amounts(cx),
-            sizing,
+            sizing: Sizing::of(spec, window, cx),
             organisation,
             architecture: spec.workload.config.architecture.as_str().into(),
             _observing: nodes
@@ -79,21 +75,15 @@ impl SizeForm {
     /// What was chosen and typed, checked. A container that stays as it is
     /// keeps what it has, also when it is nothing that could be typed here.
     pub fn entry(&self, cx: &App) -> Result<SizeEntry, Wording> {
-        let amounts = self.sizing.amounts(cx);
-        let each = amounts.iter().zip(&self.start).map(|(now, before)| {
-            let [cpu, memory] = now;
-            let changed = (now != before).then(|| form::size(cpu, memory));
-            changed.transpose()
-        });
-        let each: Vec<_> = each.collect::<Result<_, _>>()?;
-        let sum = amounts.iter().fold((0_u64, 0_u64), |sum, [cpu, memory]| {
-            let (cpu, memory) = form::size(cpu, memory).unwrap_or_default();
-            (sum.0.saturating_add(cpu), sum.1.saturating_add(memory))
-        });
-        if each.iter().any(Option::is_some) && !self.machines(cx).fit(sum) {
+        let each = self.sizing.exact(cx)?;
+        let whole = form::sum(each.iter().map(|(exact, _)| *exact));
+        if each.iter().any(|(_, changed)| *changed) && !self.machines(cx).fit(whole) {
             return Err(errors::NO_MACHINE_FITS);
         }
-        Ok((self.sizing.copies(), each))
+        let each = each
+            .into_iter()
+            .map(|(exact, changed)| changed.then_some(exact));
+        Ok((self.sizing.copies(), each.collect()))
     }
 }
 

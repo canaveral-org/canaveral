@@ -22,7 +22,7 @@ use canaveral_sdk::{
 };
 use common::{
     blocked, click, click_far, copy_report, dialog_open, focused, open, operations, placed, press,
-    retype, running_service, settle, spoken, value, visit, Fixture, LAB, NODE_ONE, NODE_TWO,
+    retype, running_service, settle, spoken, value, visit, walk, Fixture, LAB, NODE_ONE, NODE_TWO,
     PROJECT, SERVICE,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
@@ -670,6 +670,59 @@ async fn a_size_is_held_against_the_machines_only_when_it_changes(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+async fn several_containers_are_held_against_the_machines_together(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.api.reply("getMe", ok(common::operator()));
+    no_routes(&fixture);
+    answer_list(&fixture);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    // Each of the two is too large for the machine by itself. The first asks
+    // for no memory, which is nothing that can be typed.
+    let mut service = healthy();
+    let containers = &mut service["spec"]["workload"]["config"]["containers"];
+    containers[0]["resources"]["cpuMillicores"] = json!(3000);
+    containers[0]["resources"]["memoryBytes"] = json!(0);
+    let mut proxy = containers[0].clone();
+    proxy["name"] = json!("proxy");
+    proxy["ports"] = json!([]);
+    proxy["healthCheck"] = Value::Null;
+    containers.as_array_mut().unwrap().push(proxy);
+    let mut machines = common::machines(1);
+    machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(2000);
+    fixture.api.reply("listNodes", ok(machines));
+    fixture.api.reply("getService", ok(service.clone()));
+    visit(cx, window, &shell, service_route());
+    settle(cx);
+    change(cx, window, "change-size");
+    // A size can be chosen for each all the same.
+    let said = spoken(cx, window);
+    assert!(!said.contains("Small, 0.25 CPU, 256 MB, "), "{said}");
+    expect(&said, &["the largest machine a container takes"]);
+    let open = dialog(cx, &shell);
+    let fields = cx.update(|cx| open.read(cx).inside().to_vec());
+    retype(cx, window, &fields[0], "0.5");
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &open),
+        Stage::Editing(Some(errors::NO_MACHINE_FITS)),
+        "the other is still too large"
+    );
+    retype(cx, window, &fields[2], "0.25");
+    fixture.api.reply("editService", ok(service.clone()));
+    fixture.api.reply("getService", ok(service.clone()));
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    // The memory that nobody changed is still none.
+    let mut spec = service["spec"].clone();
+    let containers = &mut spec["workload"]["config"]["containers"];
+    containers[0]["resources"]["cpuMillicores"] = json!(500);
+    containers[1]["resources"]["cpuMillicores"] = json!(250);
+    assert_eq!(sent(&fixture, "editService")[0].body["spec"], spec);
+}
+
+#[gpui_kit::test]
 async fn a_service_with_a_volume_stays_at_one_copy(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let mut service = healthy();
@@ -882,6 +935,8 @@ async fn one_of_several_containers_is_changed(cx: &mut TestAppContext) {
             "Container proxy gets in each copy",
         ],
     );
+    // The fields of one are told apart from those of the other.
+    assert_eq!(walk::problems(cx, window), Vec::<String>::new());
     let open = dialog(cx, &shell);
     let field = cx.update(|cx| open.read(cx).inside()[2].clone());
     retype(cx, window, &field, "0.25");

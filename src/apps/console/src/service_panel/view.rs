@@ -154,7 +154,7 @@ impl ServicePanel {
                 words::PROCESSOR,
                 form::processor(needs.cpu_millicores),
             ),
-            limit("memory", words::MEMORY, form::amount(needs.memory_bytes)),
+            limit("memory", words::MEMORY, form::chosen(needs.memory_bytes)),
         ];
         let cards = look::cards("limit-cards", words::LIMITS, limits);
         look::part("limits", words::LIMITS, None, cards, cx)
