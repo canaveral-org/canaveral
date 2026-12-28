@@ -42,6 +42,54 @@ struct FollowerDelay {
     release: tokio::sync::Notify,
 }
 
+/// One voter's Raft time, for a fixture that decides itself when leadership
+/// moves. A busy machine can hold up a leader for longer than an election
+/// waits, and a move that the test did not cause ends its scenario. A voter
+/// starts an election only when its own time says that the leader is gone, so
+/// time stands still for followers except while the fixture waits for a leader
+/// in [`elected`]. The leader keeps real time: its leases still run out, and it
+/// reconnects to voters after a cut. Sleeps, and so heartbeats and deadlines,
+/// are always real.
+struct ElectionClock(std::sync::Mutex<ElectionTime>);
+
+struct ElectionTime {
+    /// Real time that passed while this voter's time stood still.
+    skipped: Duration,
+    held: Option<std::time::Instant>,
+}
+
+impl ElectionClock {
+    fn new(held: bool) -> Self {
+        Self(std::sync::Mutex::new(ElectionTime {
+            skipped: Duration::ZERO,
+            held: held.then(|| TokioClock.now()),
+        }))
+    }
+
+    fn hold(&self) {
+        let mut time = self.0.lock().unwrap();
+        time.held.get_or_insert_with(|| TokioClock.now());
+    }
+
+    fn run(&self) {
+        let mut time = self.0.lock().unwrap();
+        if let Some(since) = time.held.take() {
+            time.skipped += TokioClock.now().saturating_duration_since(since);
+        }
+    }
+}
+
+impl Clock for ElectionClock {
+    fn now(&self) -> std::time::Instant {
+        let time = self.0.lock().unwrap();
+        time.held.unwrap_or_else(|| TokioClock.now()) - time.skipped
+    }
+
+    fn sleep(&self, duration: Duration) -> Task<'_, ()> {
+        TokioClock.sleep(duration)
+    }
+}
+
 impl Clock for FollowerDelay {
     fn now(&self) -> std::time::Instant {
         TokioClock.now()
@@ -125,6 +173,7 @@ pub(super) struct TestVoter {
     leaf_key: KeyPair,
     issued: Issued,
     pub(super) listener: Option<TcpListener>,
+    elections: Option<Arc<ElectionClock>>,
 }
 
 impl TestVoter {
@@ -146,6 +195,7 @@ impl TestVoter {
             leaf_key,
             issued,
             listener: Some(TcpListener::bind("127.0.0.1:0").await.unwrap()),
+            elections: None,
         }
     }
 
@@ -223,6 +273,9 @@ impl TestVoter {
         .unwrap_or_else(|_| panic!("seed {SEED}: previous transport did not close"));
         let mut options = ReplicationOptions::new(transport);
         options.timing_seed = SEED;
+        if let Some(elections) = &self.elections {
+            options.clock = elections.clone();
+        }
         options.membership_domain_effect = Some(Arc::new(ControlDomainEffect));
         options.gate = Arc::new(ControlRenewalGate::new(
             feature,
@@ -648,7 +701,12 @@ async fn fixed_voters_with_clock(
     };
     let mut voters = Vec::new();
     for id in ids {
-        voters.push(TestVoter::new(id, directory().unwrap()).await);
+        let mut voter = TestVoter::new(id, directory().unwrap()).await;
+        if matches!(fixture, VoterFixture::VmMove { .. }) {
+            // The first voter leads while the others join.
+            voter.elections = Some(Arc::new(ElectionClock::new(!voters.is_empty())));
+        }
+        voters.push(voter);
     }
     eprintln!("renewal Raft transport seed {SEED}");
     let network = MemoryNetwork::new(SEED, clock);
@@ -782,7 +840,7 @@ async fn fixed_voters_with_clock(
         &voters,
     )
     .await;
-    let checkpoint = tokio::time::timeout(DEADLINE, async {
+    let checkpoint = tokio::time::timeout(SETTLE_LIMIT, async {
         let mut tick = tokio::time::interval(Duration::from_millis(20));
         loop {
             tick.tick().await;
@@ -1822,7 +1880,7 @@ pub(super) async fn renew_over_mtls(
     let exchange = async |attempt| {
         let mut stream = connect_heartbeat(endpoint, ca, client).await;
         send_heartbeat(&mut stream, heartbeat, attempt).await;
-        tokio::time::timeout(DEADLINE, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
+        tokio::time::timeout(SETTLE_LIMIT, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
             .await
             .unwrap()
             .unwrap()
@@ -1883,7 +1941,7 @@ async fn heartbeat_exchange(
 ) -> Reply {
     let mut stream = heartbeat_connection(endpoint, ca, client).await;
     send_heartbeat(&mut stream, heartbeat, attempt).await;
-    tokio::time::timeout(DEADLINE, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
+    tokio::time::timeout(SETTLE_LIMIT, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
         .await
         .unwrap()
         .unwrap()
@@ -1919,7 +1977,7 @@ pub(super) async fn connect_heartbeat(
     root: &PublicControlCa,
     identity: (&KeyPair, &Issued),
 ) -> tokio_rustls::client::TlsStream<TcpStream> {
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         loop {
             if let Ok(stream) =
                 connect(&[endpoint], std::slice::from_ref(root), Some(identity)).await
@@ -1938,7 +1996,10 @@ pub(super) async fn elected(
     stores: &[Arc<SqliteStore>],
     excluded: Option<usize>,
 ) -> usize {
-    let result = tokio::time::timeout(Duration::from_secs(45), async {
+    for clock in voters.iter().filter_map(|voter| voter.elections.as_ref()) {
+        clock.run();
+    }
+    let result = tokio::time::timeout(SETTLE_LIMIT, async {
         let mut poll = tokio::time::interval(Duration::from_millis(20));
         loop {
             poll.tick().await;
@@ -1957,6 +2018,11 @@ pub(super) async fn elected(
     })
     .await;
     if let Ok(index) = result {
+        for (follower, voter) in voters.iter().enumerate() {
+            if let Some(clock) = voter.elections.as_ref().filter(|_| follower != index) {
+                clock.hold();
+            }
+        }
         return index;
     }
     for (index, store) in stores.iter().enumerate() {
