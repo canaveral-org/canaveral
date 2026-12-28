@@ -12,7 +12,7 @@ pub(super) async fn run(
     target: NodeActor,
     (object, mut spec, images): (Object, PermanentSpec, ServiceImages),
     rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
-) {
+) -> (tempfile::TempDir, Object) {
     let project = object.collection.project().unwrap();
     let tenant = project.organisation_id;
     let pin = volume_object(project, Uuid::new_v4());
@@ -207,6 +207,117 @@ pub(super) async fn run(
         replacement.step(&send).await,
         Err(ErrorCode::VolumeNotReady)
     );
+    (directory, pin)
+}
+
+/// Take away the worker's volume budget and drain it. It gets no new volumes,
+/// but either one alone must not stop the work on those it holds.
+async fn close(store: &SqliteStore, operator: Actor, controller: NodeActor, worker: NodeActor) {
+    let host = async || {
+        let nodes = cluster(store).await.unwrap().nodes;
+        nodes.into_iter().find(|n| n.id == worker.node_id).unwrap()
+    };
+    let open = host().await;
+    let budgets = NodeBudgets {
+        volume_bytes: 0,
+        ..open.cluster.budgets
+    };
+    let configure = Mutation::ConfigureNode {
+        node: worker,
+        name: None,
+        roles: None,
+        budgets: Some(budgets),
+        tenancy: None,
+    };
+    change(store, operator, Some(open.version), configure).await;
+    let drain = Mutation::SetPlacementHold {
+        node: worker,
+        expected_revision: host().await.cluster.ledger_revision,
+        hold: PlacementHold {
+            fenced: false,
+            draining: true,
+        },
+    };
+    change(store, Actor::Node(controller), None, drain).await;
+    let host = host().await.cluster;
+    assert!(host.budgets.volume_bytes == 0 && host.placement.draining);
+}
+
+async fn change(store: &SqliteStore, actor: Actor, if_match: Option<Version>, mutation: Mutation) {
+    let Outcome::V1(applied) = store
+        .propose(Command::V2(CommandV2 {
+            actor,
+            at: now(),
+            operation: operation(Uuid::new_v4().as_bytes()),
+            if_match,
+            mutation,
+        }))
+        .await
+        .unwrap();
+    assert!(
+        !matches!(
+            applied,
+            Applied::Rejected(_) | Applied::PermanentVersionConflict { .. }
+        ),
+        "{applied:?}"
+    );
+}
+
+/// Delete a volume that a service used and close its host before the host
+/// hears about it. `disks` is the root on which `run` provisioned the volume.
+pub(super) async fn removal(
+    store: &SqliteStore,
+    operator: Actor,
+    controller: NodeActor,
+    worker: NodeActor,
+    (service, pin): (Object, Object),
+    disks: &Path,
+    rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
+) {
+    use crate::remote_placement::PlacementReconciler;
+    let tenant = pin.collection.project().unwrap().organisation_id;
+    let read = async |kind| {
+        store
+            .read(Query {
+                actor: Actor::Node(controller),
+                at: 0,
+                kind,
+            })
+            .await
+            .unwrap()
+            .map(|reply| reply.value)
+    };
+    let volume = async || read(QueryKind::VolumeCopy { object: pin }).await;
+    let used = QueryKind::PermanentExecution {
+        object: service,
+        replica: 0,
+    };
+    let Ok(View::PermanentExecution(used)) = read(used).await else {
+        panic!("missing service")
+    };
+    let delete = Mutation::DeletePermanent { object: service };
+    change(store, operator, Some(used.resource.version), delete).await;
+    let mut reconcile = PlacementReconciler::new(controller);
+    for _ in 0..4 {
+        reconcile.step(store, false, None, None).await.unwrap();
+    }
+    let Ok(View::VolumeCopy { volume: held, .. }) = volume().await else {
+        panic!("missing volume")
+    };
+    let delete = Mutation::DeleteVolume { object: pin };
+    change(store, operator, Some(held.version), delete).await;
+    close(store, operator, controller, worker).await;
+    assert!(matches!(
+        volume().await,
+        Ok(View::VolumeCopy { volume, copy: Some(_) }) if volume.state == VolumeState::Deleting
+    ));
+
+    let mut disk = MemberDisk::new(disks.canonicalize().unwrap());
+    let send = async |request| rpc(1, tenant, request).await;
+    disk.step(&send).await.unwrap(); // open against the floor snapshot
+    disk.step(&send).await.unwrap(); // delete and report
+    assert_eq!(volume().await.err(), Some(ErrorCode::NotFound));
+    disk.step(&send).await.unwrap(); // nothing is left
 }
 
 // Model the worker's receipts here to test authority and transport. The
@@ -217,6 +328,7 @@ pub(super) async fn writer(
     controller: NodeActor,
     worker: NodeActor,
     object: Object,
+    closed: bool,
     rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
     ready: impl AsyncFn() -> Option<canaveral_domain::PermanentWork>,
 ) {
@@ -278,6 +390,9 @@ pub(super) async fn writer(
     assert!(rpc(1, tenant, step(Some(attach))).await.is_err());
     assert_eq!(ready().await.unwrap().permit, permit);
     assert!(next().await.is_none());
+    if closed {
+        close(store, operator, controller, worker).await;
+    }
     let version = execution().await.resource.version;
     let result = store
         .propose(Command::V2(CommandV2 {

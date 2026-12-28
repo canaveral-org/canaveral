@@ -127,6 +127,21 @@ impl ServiceWithVolume {
         work
     }
 
+    fn delete_service(&mut self) {
+        let version = permanent::row(&self.tx, self.service).ok().unwrap().version;
+        resource_reply(run(
+            &mut self.tx,
+            command(
+                self.owner,
+                11,
+                Some(version),
+                Mutation::DeletePermanent {
+                    object: self.service,
+                },
+            ),
+        ));
+    }
+
     fn cleanup(&mut self) -> Applied {
         let offer = RemotePlacement::Offer {
             object: self.service,
@@ -717,15 +732,48 @@ fn refused_launch_keeps_the_permit_until_its_volume_detaches() {
 fn withdrawn_offer_keeps_the_permit_until_its_volume_detaches() {
     let mut f = service_with_volume();
     let work = f.attach();
-    let version = permanent::row(&f.tx, f.service).ok().unwrap().version;
-    resource_reply(run(
-        &mut f.tx,
-        command(
-            f.owner,
-            11,
-            Some(version),
-            Mutation::DeletePermanent { object: f.service },
-        ),
-    ));
+    f.delete_service();
     f.finish(work);
+}
+
+#[test]
+fn a_host_that_takes_no_new_volumes_still_detaches_and_deletes_its_own() {
+    for close in [
+        (|n| n.cluster.budgets.volume_bytes = 0) as fn(&mut Node),
+        |n| n.cluster.budgets.volume_bytes = 1,
+        |n| n.cluster.placement.draining = true,
+    ] {
+        let mut f = service_with_volume();
+        let work = f.attach();
+        let mut host = fixture_node(&f.tx, SECOND);
+        close(&mut host);
+        put_node(&mut f.tx, host);
+        f.delete_service();
+        f.finish(work);
+        let object = f.service;
+        for _ in 0..2 {
+            let release = RemotePlacement::Release { object, replica: 0 };
+            let released = remote(&mut f.tx, CONTROL, release);
+            assert!(!matches!(released, Applied::Rejected(_)), "{released:?}");
+        }
+        let object = f.volume;
+        let query = QueryKind::VolumeCopy { object };
+        let Ok(View::VolumeCopy { volume, .. }) = read_as(&f.tx, Actor::Node(SECOND), query) else {
+            panic!("missing service volume")
+        };
+        let delete = Mutation::DeleteVolume { object };
+        let deleting = run(
+            &mut f.tx,
+            command(f.owner, 18, Some(volume.version), delete),
+        );
+        assert!(
+            matches!(&deleting, Applied::Resource(Resource::Volume(v)) if v.state == VolumeState::Deleting),
+            "{deleting:?}"
+        );
+        let delete = f.begin(19, VolumeOperation::Delete);
+        assert!(matches!(delete, Applied::VolumeDispatch(_)), "{delete:?}");
+        assert_eq!(f.report_volume(20, VolumeEvent::Deleted), Applied::Empty);
+        let ledger = mutation::cluster_view::ledger(&OwnerView::reader(&f.tx), SECOND.node_id);
+        assert!(!ledger.unwrap().has_volume_copies());
+    }
 }
