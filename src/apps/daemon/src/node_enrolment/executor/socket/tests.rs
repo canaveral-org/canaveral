@@ -375,13 +375,13 @@ async fn the_socket_opens_only_in_a_directory_the_executor_controls() {
 
     std::fs::remove_file(&host.socket).unwrap();
     std::fs::write(&host.socket, b"not a socket").unwrap();
-    assert!(host.bind().is_err());
+    assert!(host.bind(false).is_err());
     assert_eq!(std::fs::read(&host.socket).unwrap(), b"not a socket");
     std::fs::remove_file(&host.socket).unwrap();
 
     let directory = host.socket.parent().unwrap();
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o770)).unwrap();
-    assert!(host.bind().is_err());
+    assert!(host.bind(false).is_err());
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
