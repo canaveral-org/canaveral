@@ -5,13 +5,14 @@ mod common;
 use std::time::Duration;
 
 use canaveral_console::{
+    api::Session,
     model::{route::Route, text::map as words},
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, dialog_open, machine_id, no_use, node_usage, nodes, open, operations, press, settle,
-    spoken, spread, visit, Fixture, NODE_ONE,
+    click, contract, dialog_open, known, machine_id, no_use, node_usage, nodes, open, operations,
+    press, settle, spoken, spread, visit, Fixture, NODE_ONE,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -107,7 +108,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
         &tree,
         &[
             "Away for 2 hours. 4 CPUs",
-            words::LAST_KNOWN,
+            "Last heard from on 14 December 2025, 21:55 UTC.",
             words::REMOVE_AWAY,
         ],
     );
@@ -199,6 +200,80 @@ async fn a_failed_read_of_what_apps_use_can_be_repeated(cx: &mut TestAppContext)
         ],
     );
     assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn the_last_hour_of_a_machine_ends_where_it_went_silent(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(6);
+    let (window, _) = on_map(cx, &fixture).await;
+    let opened = |cx: &mut TestAppContext, index: usize| {
+        fixture.answer_machine(6, &machine_id(index));
+        click(cx, window, format!("open-{}", machine_id(index)));
+        spoken(cx, window)
+    };
+    let tree = opened(cx, 1);
+    assert_spoken(&tree, &["Memory in the last hour: at most "]);
+    assert!(!tree.contains("nothing for the last"), "{tree}");
+    let tree = opened(cx, 3);
+    let silent = "Memory in the last hour: at most 97%, nothing for the last 12 minutes";
+    assert_spoken(&tree, &["Away for 12 minutes", silent]);
+    // Nothing is measured on a Mac.
+    let tree = opened(cx, 4);
+    assert!(!tree.contains("in the last hour"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_machine_that_does_not_say_how_much_it_has_is_not_full(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let hour = json!({
+        "nodeId": machine_id(1), "now": 1_765_756_800, "state": "current",
+        "capacity": { "cpuMillicores": 4000, "memoryBytes": 0 },
+        "points": { "start": 1_765_756_780, "stepSeconds": 10,
+                    "cpuMillicores": [1000, 2000, 1000], "memoryBytes": [100, 200, 100],
+                    "networkReceiveBytesPerSecond": [0, 0, 0],
+                    "networkSendBytesPerSecond": [0, 0, 0] },
+    });
+    let reply = FakeResponse::new(200, hour);
+    fixture.api.reply("getNodeMetrics", reply);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Processor in the last hour: at most 50%"]);
+    assert!(!tree.contains("Memory in the last hour"), "{tree}");
+
+    // The next look asks only for what is new.
+    fixture.answer_cluster(2);
+    fixture.answer_machine(2, &machine_id(1));
+    next_look(cx, window);
+    let queries: Vec<_> = fixture
+        .api
+        .requests()
+        .into_iter()
+        .filter(|sent| sent.operation == "getNodeMetrics")
+        .map(|sent| format!("{:?}", sent.query))
+        .collect();
+    assert_eq!(queries.len(), 2);
+    assert!(!queries[0].contains("since"), "{queries:?}");
+    assert!(queries[1].contains("1765756800"), "{queries:?}");
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_the_last_hour_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let failed = FakeResponse::problem(500, "internal");
+    fixture.api.reply("getNodeMetrics", failed);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    assert_spoken(&spoken(cx, window), &[words::HOUR_FAILED]);
+    click(cx, window, "retry-hour");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Memory in the last hour: at most "]);
+    assert!(!tree.contains(words::HOUR_FAILED), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -560,6 +635,27 @@ async fn a_failed_read_of_the_use_leaves_what_is_reserved(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+async fn an_older_installation_without_measurements_is_noticed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let missing = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("listNodeMetrics", missing);
+    fixture.answer_cluster(2);
+    let contract = contract(known("listNodeMetrics"));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
+    let (window, _) = on_map(cx, &fixture).await;
+    settle(cx);
+    // Only the measurements are missing, so the map stays.
+    assert_spoken(&spoken(cx, window), &["% reserved"]);
+    let older = cx.update(|cx| {
+        let session = Session::global(cx).read(cx);
+        session.compatibility().is_some_and(|found| found.older())
+    });
+    assert!(older);
+}
+
+#[gpui_kit::test]
 async fn a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture
@@ -657,7 +753,10 @@ async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut Test
         })
         .unwrap();
     assert_spoken(&tree, &[r#""role": "Complementary""#]);
-    assert!(!tree.contains("% in use"), "{tree}");
+    // Neither on the bars of its apps nor on its rings.
+    for old in ["% in use", "CPUs in use"] {
+        assert!(!tree.contains(old), "{old}: {tree}");
+    }
     settle(cx);
     assert_spoken(&spoken(cx, window), &[used]);
 }

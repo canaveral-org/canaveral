@@ -3548,6 +3548,73 @@ impl Validate for EphemeralCapacity {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EphemeralChoice {
+    pub access: EphemeralNetworkAccess,
+    pub architecture: String,
+    pub image: String,
+    pub kind: EphemeralKind,
+    pub minimum: ResourceAmounts,
+    pub workload_kind: EphemeralChoiceWorkloadKind,
+}
+
+impl Validate for EphemeralChoice {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.access.validate().map_err(|e| e.within("access"))?;
+        validate::field(&self.architecture, "architecture", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.architecture.validate().map_err(|e| e.within("architecture"))?;
+        validate::field(&self.image, "image", &[Check::MinLength(1), Check::MaxLength(512)])?;
+        self.image.validate().map_err(|e| e.within("image"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.minimum.validate().map_err(|e| e.within("minimum"))?;
+        self.workload_kind.validate().map_err(|e| e.within("workloadKind"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EphemeralChoiceWorkloadKind {
+    #[serde(rename = "general")]
+    General,
+    #[serde(rename = "macos_guest")]
+    MacosGuest,
+    #[serde(rename = "ios_simulator")]
+    IosSimulator,
+}
+
+impl EphemeralChoiceWorkloadKind {
+    pub const ALL: &'static [Self] = &[Self::General, Self::MacosGuest, Self::IosSimulator];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::MacosGuest => "macos_guest",
+            Self::IosSimulator => "ios_simulator",
+        }
+    }
+}
+
+impl Validate for EphemeralChoiceWorkloadKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EphemeralChoices {
+    pub items: Vec<EphemeralChoice>,
+}
+
+impl Validate for EphemeralChoices {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.items.validate().map_err(|e| e.within("items"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EphemeralGeneration {
     pub generation: EphemeralGenerationNumber,
 }
@@ -7645,6 +7712,22 @@ impl Validate for NodeDefaultsPatch {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeGoBackRequest {
+    pub boot_id: Id,
+    pub version: String,
+}
+
+impl Validate for NodeGoBackRequest {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.boot_id.validate().map_err(|e| e.within("bootId"))?;
+        validate::field(&self.version, "version", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeIdentityPatch {
     pub endpoints: Vec<String>,
     pub mesh_public_key: String,
@@ -7857,6 +7940,23 @@ impl Validate for NodeMetricsList {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNightHours {
+    pub from: u64,
+    pub to: u64,
+}
+
+impl Validate for NodeNightHours {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.from, "from", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(23))])?;
+        self.from.validate().map_err(|e| e.within("from"))?;
+        validate::field(&self.to, "to", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(23))])?;
+        self.to.validate().map_err(|e| e.within("to"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodePage {
     pub items: Vec<Node>,
     #[serde(deserialize_with = "validate::present")]
@@ -7955,6 +8055,248 @@ impl Validate for NodeState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeSystem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub node_id: Id,
+    pub now: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_at: Option<Timestamp>,
+    pub state: NodeSystemState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<NodeSystemReport>,
+}
+
+impl Validate for NodeSystem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.now.validate().map_err(|e| e.within("now"))?;
+        self.reported_at.validate().map_err(|e| e.within("reportedAt"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        self.system.validate().map_err(|e| e.within("system"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeSystemReceipt {
+    pub message: String,
+    pub outcome: NodeSystemReceiptOutcome,
+}
+
+impl Validate for NodeSystemReceipt {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.outcome.validate().map_err(|e| e.within("outcome"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeSystemReceiptOutcome {
+    #[serde(rename = "accepted")]
+    Accepted,
+    #[serde(rename = "changed")]
+    Changed,
+    #[serde(rename = "unsupported")]
+    Unsupported,
+    #[serde(rename = "busy")]
+    Busy,
+    #[serde(rename = "refused")]
+    Refused,
+    #[serde(rename = "undelivered")]
+    Undelivered,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+impl NodeSystemReceiptOutcome {
+    pub const ALL: &'static [Self] = &[Self::Accepted, Self::Changed, Self::Unsupported, Self::Busy, Self::Refused, Self::Undelivered, Self::Unknown];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Changed => "changed",
+            Self::Unsupported => "unsupported",
+            Self::Busy => "busy",
+            Self::Refused => "refused",
+            Self::Undelivered => "undelivered",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl Validate for NodeSystemReceiptOutcome {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeSystemReport {
+    pub actions: Vec<String>,
+    pub boot_id: Id,
+    pub health: NodeSystemReportHealth,
+    pub name: String,
+    pub restarting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<NodeSystemUpdates>,
+    pub version: String,
+}
+
+impl Validate for NodeSystemReport {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.actions, "actions", &[Check::MaxItems(32), Check::Items(&[Check::MaxLength(64)])])?;
+        self.actions.validate().map_err(|e| e.within("actions"))?;
+        self.boot_id.validate().map_err(|e| e.within("bootId"))?;
+        self.health.validate().map_err(|e| e.within("health"))?;
+        validate::field(&self.name, "name", &[Check::MaxLength(64)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.restarting.validate().map_err(|e| e.within("restarting"))?;
+        self.updates.validate().map_err(|e| e.within("updates"))?;
+        validate::field(&self.version, "version", &[Check::MaxLength(64)])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeSystemReportHealth {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub state: NodeSystemReportHealthState,
+}
+
+impl Validate for NodeSystemReportHealth {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.message, "message", &[Check::MaxLength(512)])?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeSystemReportHealthState {
+    #[serde(rename = "checking")]
+    Checking,
+    #[serde(rename = "healthy")]
+    Healthy,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+impl NodeSystemReportHealthState {
+    pub const ALL: &'static [Self] = &[Self::Checking, Self::Healthy, Self::Failed];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Checking => "checking",
+            Self::Healthy => "healthy",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+impl Validate for NodeSystemReportHealthState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeSystemRequest {
+    pub boot_id: Id,
+}
+
+impl Validate for NodeSystemRequest {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.boot_id.validate().map_err(|e| e.within("bootId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeSystemState {
+    #[serde(rename = "current")]
+    Current,
+    #[serde(rename = "outdated")]
+    Outdated,
+    #[serde(rename = "none")]
+    None,
+}
+
+impl NodeSystemState {
+    pub const ALL: &'static [Self] = &[Self::Current, Self::Outdated, Self::None];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Outdated => "outdated",
+            Self::None => "none",
+        }
+    }
+}
+
+impl Validate for NodeSystemState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeSystemUpdates {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<NodeNightHours>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_trial: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_version: Option<String>,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+}
+
+impl Validate for NodeSystemUpdates {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.checked_at.validate().map_err(|e| e.within("checkedAt"))?;
+        validate::field(&self.install, "install", &[Check::MaxLength(64)])?;
+        self.install.validate().map_err(|e| e.within("install"))?;
+        validate::field(&self.message, "message", &[Check::MaxLength(512)])?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.night_hours.validate().map_err(|e| e.within("nightHours"))?;
+        self.on_trial.validate().map_err(|e| e.within("onTrial"))?;
+        validate::field(&self.pending_version, "pendingVersion", &[Check::MaxLength(64)])?;
+        self.pending_version.validate().map_err(|e| e.within("pendingVersion"))?;
+        validate::field(&self.previous_version, "previousVersion", &[Check::MaxLength(64)])?;
+        self.previous_version.validate().map_err(|e| e.within("previousVersion"))?;
+        validate::field(&self.state, "state", &[Check::MaxLength(64)])?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        validate::field(&self.track, "track", &[Check::MaxLength(64)])?;
+        self.track.validate().map_err(|e| e.within("track"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum NodeTenancy {
@@ -8017,6 +8359,91 @@ impl Validate for NodeTenancyShared {
     fn validate(&self) -> Result<(), Invalid> {
         validate::field(&self.kind, "kind", &[Check::Const("\"shared\"")])?;
         self.kind.validate().map_err(|e| e.within("kind"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeUpdateSettings {
+    pub boot_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<NodeUpdateSettingsInstall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<NodeNightHours>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_older: Option<bool>,
+    pub track: NodeUpdateSettingsTrack,
+}
+
+impl Validate for NodeUpdateSettings {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.boot_id.validate().map_err(|e| e.within("bootId"))?;
+        self.install.validate().map_err(|e| e.within("install"))?;
+        self.night_hours.validate().map_err(|e| e.within("nightHours"))?;
+        self.take_older.validate().map_err(|e| e.within("takeOlder"))?;
+        self.track.validate().map_err(|e| e.within("track"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeUpdateSettingsInstall {
+    #[serde(rename = "at-once")]
+    AtOnce,
+    #[serde(rename = "night")]
+    Night,
+    #[serde(rename = "approval")]
+    Approval,
+}
+
+impl NodeUpdateSettingsInstall {
+    pub const ALL: &'static [Self] = &[Self::AtOnce, Self::Night, Self::Approval];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AtOnce => "at-once",
+            Self::Night => "night",
+            Self::Approval => "approval",
+        }
+    }
+}
+
+impl Validate for NodeUpdateSettingsInstall {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeUpdateSettingsTrack {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "dev")]
+    Dev,
+    #[serde(rename = "nightly")]
+    Nightly,
+    #[serde(rename = "stable")]
+    Stable,
+}
+
+impl NodeUpdateSettingsTrack {
+    pub const ALL: &'static [Self] = &[Self::None, Self::Dev, Self::Nightly, Self::Stable];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Dev => "dev",
+            Self::Nightly => "nightly",
+            Self::Stable => "stable",
+        }
+    }
+}
+
+impl Validate for NodeUpdateSettingsTrack {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

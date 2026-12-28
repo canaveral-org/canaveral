@@ -127,6 +127,13 @@ network_unit_record!(
     ProjectNetworkSequenceKey => ProjectNetworkSequence, Version, ExecutionRevision;
     read network_sequence; stage stage_network_sequence
 );
+
+/// The counter behind [`ProjectNetworkSequenceKey`], for a restored control
+/// node.
+pub(in crate::apply) fn network_sequence_counter() -> RecordKey {
+    ProjectNetworkSequenceKey.record_key()
+}
+
 // Ingress still stages its own routes and claims through raw keys until
 // CVRL-100 converts it; `ingress_sources` only reads them.
 network_record!(

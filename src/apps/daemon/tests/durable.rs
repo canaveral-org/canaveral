@@ -11,6 +11,11 @@ mod common;
 mod microvm_host;
 #[path = "durable/secrets.rs"]
 mod secrets;
+#[cfg(target_os = "macos")]
+#[path = "durable/simulator_host.rs"]
+mod simulator_host;
+#[path = "durable/state_backup.rs"]
+mod state_backup;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -24,7 +29,7 @@ use std::{
         process::ExitStatusExt,
     },
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Output, Stdio},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -48,7 +53,7 @@ struct WorkingDirectory {
 impl WorkingDirectory {
     /// The names in the runtime directory of a running daemon, once it has
     /// written its status report. A start removes the old report, and each
-    /// write goes through a `.tmp` file that a kill can leave behind.
+    /// write goes through an unfinished one, which can be there at any moment.
     async fn settled_runtime_files(&self) -> std::collections::BTreeSet<String> {
         timeout(TIMEOUT, async {
             loop {
@@ -56,7 +61,7 @@ impl WorkingDirectory {
                     std::fs::read_dir(self.path().join("run"))
                         .unwrap()
                         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-                        .filter(|name| !name.starts_with(".tmp"))
+                        .filter(|name| !name.starts_with(".canaveral-report-"))
                         .collect();
                 if names.contains("status.json") {
                     return names;

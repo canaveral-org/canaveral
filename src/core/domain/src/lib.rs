@@ -3,6 +3,7 @@
 //! Phase 0 types and deterministic state machine.
 
 mod apply;
+mod backup_key;
 #[cfg(doctest)]
 mod boundary_fixtures;
 mod cluster_records;
@@ -41,6 +42,9 @@ pub use wire::{WatchMessage, WatchRefusal};
 // the crate-private globs above; only the items named below are public, at the
 // `canaveral_domain::X` paths callers already use.
 pub use apply::compose::StatelessReplacement;
+pub use backup_key::{
+    encode_backup_unlock, parse_backup_unlock, BackupKeyRequest, BACKUP_KEY_CONTEXT,
+};
 pub use canaveral_domain_cluster::{
     control_authority_lost, eligible_control_learner, member_write_needs_membership,
     permanent_assignment, valid_mesh_endpoint, Bucket, CapacityLedger, ControlCaIssuer,
@@ -54,10 +58,10 @@ pub use canaveral_domain_cluster::{
     MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
 pub use canaveral_domain_environment::{
-    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralImage, EphemeralKind,
-    EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy, EphemeralPreemption,
-    EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState, ImageSource, LeaseScope,
-    LeaseTarget, NetworkAccess,
+    BulkLeaseRefusal, EphemeralAdmission, EphemeralChoice, EphemeralHoldGrant, EphemeralImage,
+    EphemeralKind, EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy,
+    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState,
+    ImageSource, LeaseScope, LeaseTarget, NetworkAccess, SIMULATOR_RESOURCES,
 };
 pub use canaveral_domain_identity::{
     authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
@@ -101,6 +105,7 @@ pub use cluster_records::{
     ExecutionLossBounds, LossTimingProfile, LossTimingProvenance, MeshDrainBounds,
     ProtectedHostLiveness, ProtectedHostLoss, RelayAuthority,
 };
+pub use container::EXECUTOR_CONTROL_CHANGE_FEATURE;
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
     plan_lost, plan_visit, process_arguments_valid, process_items_valid,

@@ -28,7 +28,7 @@ const FIELDS: [(&str, &str, &str); 4] = [
 ];
 
 /// What the form offers to choose from, and in which words.
-const ARCHITECTURES: [(&str, &str); 2] = [("x86_64", "x86-64"), ("aarch64", "ARM64")];
+const ARCHITECTURES: [&str; 2] = ["x86_64", "aarch64"];
 const ROLES: [(HostRoleV1, &str); 11] = [
     (HostRoleV1::Container, "Containers"),
     (HostRoleV1::Vm, "A virtual machine"),
@@ -75,9 +75,8 @@ struct Lists {
 
 pub struct PlacementScreen {
     session: Entity<Session>,
-    /// The sign-in that the choices and the answer belong to. See
-    /// [`Session::epoch`].
-    epoch: Option<u64>,
+    /// Whose choices and answer these are.
+    account: Option<Id>,
     form: Option<Form>,
     chosen: Chosen,
     /// What the pickers offer, read once an operator opens the screen.
@@ -93,7 +92,7 @@ impl PlacementScreen {
         let session = Session::global(cx);
         Self {
             _session: cx.observe(&session, |this, _, cx| this.session_changed(cx)),
-            epoch: session.read(cx).epoch(),
+            account: session.read(cx).state().me().map(|me| me.account.id),
             session,
             form: None,
             chosen: Chosen::default(),
@@ -105,11 +104,14 @@ impl PlacementScreen {
 
     /// Drops what belongs to another sign-in, which may be at another
     /// installation: its nodes and organisations mean nothing there, and the
-    /// answer would be asked for again with them.
+    /// answer would be asked for again with them. While the API only does
+    /// not answer, it is still the same person.
     fn session_changed(&mut self, cx: &mut Context<Self>) {
-        let epoch = self.session.read(cx).epoch();
-        if epoch != self.epoch {
-            self.epoch = epoch;
+        let session = self.session.read(cx);
+        let account = session.state().me().map(|me| me.account.id);
+        let away = account.is_none() && session.is_reconnecting();
+        if account != self.account && !away {
+            self.account = account;
             self.chosen.organisation = None;
             self.chosen.node = None;
             self.answer = None;
@@ -168,7 +170,7 @@ impl PlacementScreen {
             Ok(amounts) => {
                 self.problem = None;
                 let query = PlacementQuery {
-                    architecture: ARCHITECTURES[self.chosen.architecture].0.into(),
+                    architecture: ARCHITECTURES[self.chosen.architecture].into(),
                     role: ROLES[self.chosen.role].0.clone(),
                     bucket: BUCKETS[self.chosen.bucket].0,
                     amounts,
@@ -297,7 +299,7 @@ impl PlacementScreen {
                 fixed(
                     "architecture",
                     cluster::ARCHITECTURE,
-                    words(&ARCHITECTURES),
+                    ARCHITECTURES.map(nodes::processor).into(),
                     self.chosen.architecture,
                     |chosen, index| chosen.architecture = index,
                 ),

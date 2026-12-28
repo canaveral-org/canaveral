@@ -3,6 +3,8 @@
 //! module, and gets plain data and [`canaveral_sdk::Error`] back.
 
 mod changes;
+#[path = "../update/api/compatibility.rs"]
+mod compatibility;
 #[path = "../storage/api/databases.rs"]
 mod databases;
 #[path = "../compute/api/ephemeral.rs"]
@@ -57,7 +59,7 @@ pub use ingress::{
 };
 pub use live::{Live, WithSpec};
 pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
-pub use map::{cluster_work, node_metrics, node_usages, service_uses};
+pub use map::{cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
@@ -74,6 +76,7 @@ pub use project_canvas::place_blocks;
 use crate::{
     bridge,
     model::{
+        compatibility::Compatibility,
         errors::{self, Wording},
         session::{self as model, Attempt, ProfileRow, SignedOut},
     },
@@ -253,6 +256,19 @@ impl Connection {
                 self.picked = true;
             }
         }
+    }
+
+    /// Where this person's size of text is kept: beside the profiles, not
+    /// with one of them. `None` where no profiles are in use.
+    pub fn text_size_file(&self) -> Option<PathBuf> {
+        let profiles = match &self.source {
+            Source::Settings(settings) => match &settings.profiles_root {
+                Some(root) => root.clone(),
+                None => ProfileStore::shared().ok()?.root().to_owned(),
+            },
+            Source::Given { profile, .. } => profile.as_ref()?.0.root().to_owned(),
+        };
+        Some(profiles.parent()?.join("console-text-size"))
     }
 
     /// The address as it is shown, before it is checked.
@@ -471,6 +487,13 @@ pub struct Session {
     /// Looks for changes by other programs while profiles are in use.
     /// Dropping the session ends it.
     poll: Option<Task<()>>,
+    /// How the installation differs from this Console, once it was compared.
+    compatibility: Option<Compatibility>,
+    /// Whether it was compared since the person signed in.
+    compared: bool,
+    /// How often a difference went away or became another one.
+    changes: u64,
+    comparing: Option<Task<()>>,
 }
 
 struct SessionGlobal(Entity<Session>);
@@ -503,6 +526,10 @@ pub fn init(connection: Connection, cx: &mut App) {
             made_link: None,
             connecting: None,
             poll: None,
+            compatibility: None,
+            compared: false,
+            changes: 0,
+            comparing: None,
         };
         session.connect(cx);
         session
@@ -683,6 +710,8 @@ impl Session {
     pub fn report(&mut self, error: &Error, cx: &mut Context<Self>) {
         if self.client.is_some() && expired(error) {
             self.failed(error, cx);
+        } else {
+            let _ = self.suspect(error, false, cx);
         }
     }
 
@@ -778,6 +807,10 @@ impl Session {
     fn set(&mut self, state: model::Session, cx: &mut Context<Self>) {
         if state != model::Session::Connecting {
             self.connecting = None;
+        }
+        if state.me().is_none() {
+            // The next sign-in can be to another installation.
+            self.forget_comparison();
         }
         self.state = state;
         cx.notify();

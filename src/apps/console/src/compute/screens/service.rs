@@ -140,9 +140,10 @@ impl ServiceScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        change.describe = match done {
-            Some(_) => errors::describe_service_removal,
-            None => errors::describe_service_change,
+        let removes = done.is_some();
+        change.describe = match removes {
+            true => errors::describe_service_removal,
+            false => errors::describe_service_change,
         };
         self.show(change, form, done, window, cx);
     }
@@ -157,6 +158,10 @@ impl ServiceScreen {
     ) {
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
+        // The note of a removal says which service it is, with what is lost.
+        if let Some(read) = self.loaded(cx).filter(|_| !removes) {
+            change_dialog::about(&self.dialog, read.resource.spec.name, cx);
+        }
     }
 
     /// Opens the dialog that stops the service, or starts it when it is
@@ -351,6 +356,7 @@ impl ServiceScreen {
             ..Form::default()
         };
         self.open(change, form, Some(done), window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Reads the nodes for an operator, and what the copies wrote before they
