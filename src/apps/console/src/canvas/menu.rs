@@ -5,9 +5,10 @@ use gpui_kit::{point, px, Context, Pixels, Point, Window};
 
 use super::{
     geometry::Place,
+    scene::Item,
     view::{words, CanvasEvent, CanvasView, Gesture},
-    Action, BlockId, BlockPosition, BlockView, Command, ConnectionId, ConnectionState, Refusal,
-    Zoom,
+    Action, BlockId, BlockPosition, BlockView, Command, ConnectionId, ConnectionState, GroupId,
+    Refusal, Zoom,
 };
 use crate::kit::menu::{Menu, MenuEntry};
 
@@ -15,9 +16,20 @@ use crate::kit::menu::{Menu, MenuEntry};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Subject {
     Block(BlockId),
+    /// A collapsed group.
+    Group(GroupId),
     Line(ConnectionId),
     /// An empty spot, at this place on the canvas.
     Spot(Place),
+}
+
+impl Subject {
+    fn of(item: Item) -> Self {
+        match item {
+            Item::Block(id) => Self::Block(id),
+            Item::Group(id) => Self::Group(id),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +37,10 @@ pub(super) enum Choice {
     /// Open or change this block, draw a line from it, or remove it.
     Do(Action),
     BlockCommand(&'static str),
+    /// Collapse the group of the block.
+    Collapse(GroupId),
+    /// Show the blocks of the group again.
+    Expand,
     RemoveLine,
     KeepLine,
     Command(&'static str),
@@ -68,6 +84,9 @@ impl CanvasView {
     pub(super) fn entries(&self, subject: Subject) -> Vec<Vec<Entry>> {
         let mut sections = match subject {
             Subject::Block(id) => self.block_entries(id),
+            Subject::Group(_) => {
+                vec![vec![Entry::new("Show its blocks", Choice::Expand, Ok(()))]]
+            }
             Subject::Line(id) => vec![self.line_entries(id)],
             Subject::Spot(_) => vec![
                 self.commands
@@ -97,6 +116,12 @@ impl CanvasView {
             Some(Entry::new(label, Choice::Do(action), answer))
         };
         let line = offered(Action::ConnectFrom, "Draw a line").filter(|_| !node.dots.is_empty());
+        let collapse = |group| {
+            let mut groups = self.canvas.groups();
+            let label = groups.find_map(|(id, label, _)| (id == group).then_some(label));
+            let label = format!("Collapse {}", label.unwrap_or("its group"));
+            Entry::new(label, Choice::Collapse(group), Ok(()))
+        };
         let commands = self.canvas.commands(id).into_iter().map(|command| {
             Entry::new(
                 command.label,
@@ -114,6 +139,7 @@ impl CanvasView {
             .flatten()
             .collect(),
             commands.collect(),
+            self.canvas.group_of(id).map(collapse).into_iter().collect(),
             offered(Action::Remove, "Remove…").into_iter().collect(),
         ]
     }
@@ -144,7 +170,7 @@ impl CanvasView {
             (Subject::Line(line.id), self.camera.to_view(along))
         } else if let Some(node) = block.and_then(|id| self.scene.node(id)) {
             let below = point(node.area.x, node.area.bottom());
-            (Subject::Block(node.id), self.camera.to_view(below))
+            (Subject::of(node.id), self.camera.to_view(below))
         } else {
             (Subject::Spot(self.camera.to_canvas(middle)), middle)
         };
@@ -157,7 +183,7 @@ impl CanvasView {
     pub(super) fn open_menu_at(&mut self, at: Place, window: &mut Window, cx: &mut Context<Self>) {
         let place = self.camera.to_canvas(at);
         let subject = if let Some(index) = self.block_at(place) {
-            Subject::Block(self.scene.nodes[index].id)
+            Subject::of(self.scene.nodes[index].id)
         } else if let Some(line) = self.line_at(place) {
             Subject::Line(line)
         } else {
@@ -175,7 +201,8 @@ impl CanvasView {
     ) {
         // An entry is about this one, so nothing else stays selected.
         let selection = match subject {
-            Subject::Block(id) => Some((Some(id), None)),
+            Subject::Block(id) => Some((Some(Item::Block(id)), None)),
+            Subject::Group(id) => Some((Some(Item::Group(id)), None)),
             Subject::Line(id) => Some((None, Some(id))),
             Subject::Spot(_) => None,
         };
@@ -212,13 +239,13 @@ impl CanvasView {
             .flatten()
             .map(|entry| entry.choice)
             .collect();
-        let name = match subject {
-            Subject::Block(id) => self
-                .scene
-                .node(id)
-                .map_or_else(String::new, |node| node.visual.label.clone()),
-            Subject::Line(_) => "Line".into(),
-            Subject::Spot(_) => "Canvas".into(),
+        let node = selection
+            .and_then(|(item, _)| item)
+            .and_then(|item| self.scene.node(item));
+        let name = match (subject, node) {
+            (_, Some(node)) => node.visual.label.clone(),
+            (Subject::Spot(_), _) => "Canvas".into(),
+            _ => "Line".into(),
         };
         let place: Point<Pixels> = self.bounds.origin + point(px(at.x), px(at.y));
         let menu = Menu::open(
@@ -251,6 +278,7 @@ impl CanvasView {
     pub(super) fn menu_applies(&self) -> bool {
         match &self.menu {
             Some((Subject::Block(id), _)) => self.scene.node(*id).is_some(),
+            Some((Subject::Group(id), _)) => self.scene.node(Item::Group(*id)).is_some(),
             Some((Subject::Line(id), _)) => self.scene.lines.iter().any(|line| line.id == *id),
             Some((Subject::Spot(_), _)) | None => true,
         }
@@ -260,7 +288,9 @@ impl CanvasView {
         self.notice = None;
         cx.notify();
         match (subject, choice) {
-            (Subject::Block(id), Choice::Do(Action::Open)) => self.open(id, cx),
+            (Subject::Block(id), Choice::Do(Action::Open)) => self.open(id.into(), cx),
+            (Subject::Block(_), Choice::Collapse(group)) => self.fold(*group, true, cx),
+            (Subject::Group(id), Choice::Expand) => self.fold(id, false, cx),
             (Subject::Block(id), Choice::Do(Action::ConnectFrom)) => {
                 self.select(Some(id), cx);
                 self.start_with_keys(cx);
