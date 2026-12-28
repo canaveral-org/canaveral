@@ -238,6 +238,17 @@ owned!(
     encode |id| id.map_or(Record::Pruned, Record::VolumeName),
 );
 
+/// A model's row. Its ID is never used again after the model is gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct ModelKey(pub(in crate::apply::storage) Uuid);
+
+owned!(
+    ModelKey, Option<Resource>,
+    key |key| RecordKey::Subject(Subject::Object(obj(Collection::Models, key.0))),
+    decode Record::Resource(resource) => Some(resource), Record::Tombstone => None;
+    encode |resource| resource.map_or(Record::Tombstone, Record::Resource),
+);
+
 /// A volume's row in its project's live set, which lists volumes that are
 /// not yet deleted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

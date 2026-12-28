@@ -1,0 +1,123 @@
+name: Test round
+# Runs every check that `npm run check:stack` plans for a commit, side by side,
+# and writes one table with the results. Push the commit to a `check/**` branch.
+# This is no required check.
+#
+# It must never cost money. Every job runs only while the repository is public,
+# where standard hosted runners are free, names its runner literally and has a
+# time limit. Caches are only restored: the store is full with those of `main`.
+on:
+  push:
+    branches: ['check/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: round-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+jobs:
+  plan:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      round: ${{ steps.plan.outputs.round }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The plan compares with the merge base on main.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - run: npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund
+      - id: plan
+        run: node tools/ci/round.mjs plan
+  checks:
+    needs: plan
+    if: github.event.repository.visibility == 'public'
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      max-parallel: 40
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The repository tools read the history and the release tags.
+          fetch-depth: ${{ matrix.tools && '0' || '1' }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: ./.github/actions/cargo-cache
+        if: ${{ !matrix.console }}
+        with:
+          platform: ubuntu-24.04
+          build: ${{ matrix.cache }}
+      # Cargo would install it at first use, which fails when several start at once.
+      - name: Install the pinned Rust toolchain
+        working-directory: ${{ matrix.console && 'src/apps/console' || '.' }}
+        run: rustup toolchain install
+      - name: Install the libraries that GPUI links on Linux
+        if: matrix.console
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+      - name: Install the repository's checkers
+        if: matrix.tools
+        env:
+          DENY: cargo-deny-0.22.0-x86_64-unknown-linux-musl
+          DENY_SHA256: 98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786
+        run: |
+          npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          go env GOPATH | sed 's|$|/bin|' >> "$GITHUB_PATH"
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/$DENY.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$DENY.tar.gz"
+          printf '%s  %s\n' "$DENY_SHA256" "$RUNNER_TEMP/$DENY.tar.gz" | shasum -a 256 --check
+          tar -xzf "$RUNNER_TEMP/$DENY.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$DENY" >> "$GITHUB_PATH"
+      - name: Run the checks
+        timeout-minutes: 35
+        env:
+          ROUND_GROUP: ${{ matrix.group }}
+          RESULT: ${{ runner.temp }}/round/${{ matrix.id }}.json
+        run: node tools/ci/round.mjs run "$RESULT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: round-${{ matrix.id }}
+          path: ${{ runner.temp }}/round/${{ matrix.id }}.json
+          retention-days: 1
+  summary:
+    needs: [plan, checks]
+    if: always() && github.event.repository.visibility == 'public' && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/round
+          pattern: round-*
+          merge-multiple: true
+      - name: Write the table
+        env:
+          ROUND_PLAN: ${{ needs.plan.outputs.round }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/round"
+          node tools/ci/round.mjs summary "$RUNNER_TEMP/round"

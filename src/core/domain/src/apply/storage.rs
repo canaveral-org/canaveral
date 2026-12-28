@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 pub(super) mod database;
 mod images;
 pub(in crate::apply) mod keys;
+pub(super) mod models;
 pub(in crate::apply) mod snapshots;
 pub(super) use images::{forget_images, pin_images, pinned_images};
 use keys::{
