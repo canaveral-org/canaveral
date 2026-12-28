@@ -385,6 +385,19 @@ fn fill_in_a_secret(
     retype(cx, window, &row[1], "only-for-ada");
 }
 
+/// Creates the service, whose answer never comes.
+fn lose_the_answer(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    fixture: &Fixture,
+    screen: &Entity<NewServiceScreen>,
+) {
+    fixture.api.disconnect("createService");
+    fixture.api.disconnect("createService");
+    click_far(cx, window, "create");
+    assert!(matches!(stage(cx, screen), Stage::Uncertain(_)));
+}
+
 fn expect_blank(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) {
     assert_eq!(fields(cx, screen), [""; 6]);
     let image = cx.update(|cx| screen.read(cx).image().clone());
@@ -399,6 +412,7 @@ async fn sign_out_of_a_form(cx: &mut TestAppContext, newer: bool) {
     let fixture = Fixture::signed_in();
     let (window, shell, screen) = on_form(cx, &fixture).await;
     fill_in_a_secret(cx, window, &fixture, &screen);
+    lose_the_answer(cx, window, &fixture, &screen);
     visit(cx, window, &shell, Route::Connection);
     let signed_out = FakeResponse::new(204, Value::Null);
     fixture.api.reply("signOut", signed_out);
@@ -419,6 +433,10 @@ async fn sign_out_of_a_form(cx: &mut TestAppContext, newer: bool) {
     visit(cx, window, &shell, Route::NewService(id(LAB), id(PROJECT)));
     let tree = spoken(cx, window);
     assert!(!tree.contains("only-for-ada"), "{tree}");
+    assert!(
+        !tree.contains(&*errors::SERVICE_MAY_EXIST.what),
+        "nobody else hears of it: {tree}"
+    );
     // Nothing of the old form was asked for again.
     assert_eq!(sent(&fixture, "lookupImage").len(), 1);
 }
@@ -438,10 +456,7 @@ async fn a_form_that_waits_to_retry_is_free_again_after_the_session_ended(cx: &m
     let fixture = Fixture::signed_in();
     let (window, shell, screen) = on_form(cx, &fixture).await;
     fill_in_a_secret(cx, window, &fixture, &screen);
-    fixture.api.disconnect("createService");
-    fixture.api.disconnect("createService");
-    click_far(cx, window, "create");
-    assert!(matches!(stage(cx, &screen), Stage::Uncertain(_)));
+    lose_the_answer(cx, window, &fixture, &screen);
     let ended = FakeResponse::problem(401, "unauthenticated");
     fixture.api.reply("createService", ended);
     click_far(cx, window, "retry");
@@ -455,6 +470,13 @@ async fn a_form_that_waits_to_retry_is_free_again_after_the_session_ended(cx: &m
     click(cx, window, "try-again");
     assert!(matches!(session(cx), State::SignedIn(_)));
     visit(cx, window, &shell, Route::NewService(id(LAB), id(PROJECT)));
+    expect(
+        &spoken(cx, window),
+        &[
+            &errors::SERVICE_MAY_EXIST.what,
+            &errors::SERVICE_MAY_EXIST.then,
+        ],
+    );
     answer_image(&fixture, json!([version("x86_64", true, &[], json!([]))]));
     look_up(cx, window, &screen, "nginx:1.29");
     fixture.api.reply("createService", made());

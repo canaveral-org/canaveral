@@ -91,6 +91,8 @@ pub struct NewServiceScreen {
     made: Option<Id>,
     /// Nobody left since it was drawn last.
     showing: bool,
+    /// Whose session ended before it was known whether their service was made.
+    lost: Option<Id>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -151,6 +153,7 @@ impl NewServiceScreen {
             sent: None,
             made: None,
             showing: false,
+            lost: None,
         }
     }
 
@@ -178,7 +181,18 @@ impl NewServiceScreen {
         let account = state.me().map(|me| me.account.id);
         let other = account.is_some() && account != self.account;
         if self.account.is_some() && (ended || other) {
+            let mutations = Mutations::global(cx).read(cx);
+            let lost = self.sent.is_some_and(|(id, _)| {
+                matches!(mutations.state(id), Some(MutationState::Sending))
+                    || mutations.may_have_committed(id)
+            });
+            let lost = self.account.filter(|_| lost);
             self.start_over(window, cx);
+            self.lost = lost;
+        }
+        // Only the same person hears of it, once they are back.
+        if account.is_some() && self.lost.take() == account {
+            self.stage = Stage::Editing(Some(errors::SERVICE_MAY_EXIST));
         }
         self.account = account.or(self.account);
         cx.notify();

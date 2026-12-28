@@ -136,6 +136,13 @@ pub const CHANGE_UNCERTAIN: Wording = w(
     "The Console has read it again. If the change is not there, make it again.",
 );
 
+/// The session ended before it was known whether a service was made. The form
+/// is empty again by then.
+pub const SERVICE_MAY_EXIST: Wording = w(
+    "The service may have been made, but its answer was lost.",
+    "Look for it in the list of services. If it is not there, make it again.",
+);
+
 /// A role that the installation does not define. The command line tool
 /// refuses it too.
 pub const ROLES_INVALID: Wording = w(
@@ -1404,6 +1411,7 @@ mod tests {
             variable_twice("A"),
             variable_value("A"),
             CHANGE_UNCERTAIN,
+            SERVICE_MAY_EXIST,
             CHOICE_MISSING,
             CREDENTIAL_UNAVAILABLE,
             PROJECT_NOT_EMPTY,

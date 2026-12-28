@@ -299,7 +299,7 @@ mod tests {
         titles.push(new_service().title());
         titles.sort_unstable();
         titles.dedup();
-        assert_eq!(titles.len(), Route::all().count() + 8);
+        assert_eq!(titles.len(), Route::all().count() + 9);
     }
 
     #[test]
