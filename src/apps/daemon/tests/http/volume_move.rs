@@ -528,6 +528,7 @@ fn every_volume_move_state_is_in_the_contract() {
         names("VolumeMoveBlock"),
         json!([
             MoveInProgress,
+            SnapshotInProgress,
             VolumeNotReady,
             PlacementUnsupported,
             SameNode,

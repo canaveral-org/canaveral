@@ -204,6 +204,7 @@ fn cost(preview: &Value) -> Option<String> {
                 "Nothing has used the volume yet, so there is no data to keep.".into()
             }
             "snapshot_in_progress" => "Another snapshot of the volume is being made.".into(),
+            "move_in_progress" => "The volume is on its way to another machine.".into(),
             "node_unavailable" => "The machine that has the volume is not available.".into(),
             "node_outdated" => "The machine that has the volume needs newer software.".into(),
             "node_full" => format!("The machine has no room for {reserved} MiB more."),
@@ -437,6 +438,8 @@ mod tests {
         );
         preview["block"] = json!("volume_unused");
         assert!(cost(&preview).unwrap().starts_with("Nothing has used"));
+        preview["block"] = json!("move_in_progress");
+        assert!(cost(&preview).unwrap().contains("another machine"));
         preview["block"] = json!("something_new");
         assert_eq!(cost(&preview), None);
     }
