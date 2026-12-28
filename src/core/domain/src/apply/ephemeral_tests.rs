@@ -6185,6 +6185,59 @@ fn an_offered_admission_picks_only_what_a_node_offers() {
 }
 
 #[test]
+fn an_offered_admission_uses_the_place_that_was_cleared_for_it() {
+    let (mut tx, owner) = sandbox_world(1);
+    let (victim, urgent) = (id(9_001), id(9_002));
+    let offers = [offer(HOST, &["here:1"])];
+    let admit = |tx: &mut MemoryTransaction, op, lease| {
+        let expected = choose_offered(tx, &offers).unwrap();
+        let admit = Mutation::AdmitOfferedEphemeral {
+            expected,
+            lease_id: id(lease),
+        };
+        state(
+            send(tx, CONTROL_ACTOR, op, 10, admit),
+            EphemeralState::Admitted,
+        );
+        expected.request_id
+    };
+    let low = EphemeralSpec {
+        priority: 0,
+        preemptible: true,
+        ..sandbox("here:1")
+    };
+    send(&mut tx, owner, 9_001, 10, submit(PROJECT, victim, low));
+    assert_eq!(admit(&mut tx, 9_002, 9_010), victim);
+    let high = EphemeralSpec {
+        priority: 7,
+        ..sandbox("here:1")
+    };
+    send(&mut tx, owner, 9_003, 10, submit(PROJECT, urgent, high));
+    let trigger = EphemeralPreemption::HigherPriority {
+        project: PROJECT,
+        request_id: urgent,
+        generation: LIVE,
+    };
+    let notice = Mutation::NoticeEphemeralPreemption { trigger };
+    let noticed = notices(send(&mut tx, CONTROL_ACTOR, 9_004, 10, notice));
+    assert_eq!(noticed.len(), 1);
+    let release = Mutation::ReleaseEphemeral {
+        project: PROJECT,
+        request_id: victim,
+        generation: LIVE,
+    };
+    send(&mut tx, owner, 9_005, 10, release);
+    let destroy = Mutation::DestroyEphemeral {
+        project: PROJECT,
+        request_id: victim,
+        generation: LIVE,
+        lease_id: id(9_010),
+    };
+    send(&mut tx, HOST_ACTOR, 9_006, 10, destroy);
+    assert_eq!(admit(&mut tx, 9_007, 9_011), urgent);
+}
+
+#[test]
 fn an_offered_admission_is_refused_once_its_plan_no_longer_holds() {
     let request = id(9_001);
     type Change = fn(&mut MemoryTransaction, Actor);

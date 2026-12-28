@@ -183,9 +183,7 @@ impl super::microvm::Host {
             return Err(local("microvm_host_requires_root"));
         }
         let settings = Settings::read(&self.config)?;
-        let (subject, _) = MemberState::read(&self.state_dir)?
-            .ok_or_else(|| local("microvm_host_enrolment_missing"))?
-            .local_identity()?;
+        let (_, subject) = enrolled(&self.state_dir)?;
         private_file::private_state_dir(&settings.root).map_err(engine_unavailable)?;
         let owner = File::create(settings.root.join("owner.lock")).map_err(engine_unavailable)?;
         owner
@@ -266,10 +264,15 @@ impl Worker {
                 reports: reports.values().take(MAX_REPORTS).copied().collect(),
             };
             let sent = poll.reports.clone();
+            let member = enrolled(&self.state_dir);
+            // Everything here belongs to the node this process started for.
+            if matches!(&member, Ok((_, subject)) if *subject != self.subject) {
+                return Err(local("microvm_host_node_changed"));
+            }
             // The lease deadlines in the answer count from this sample.
             let sampled = self.runtime.clock_sample().map_err(engine_unavailable)?;
             let mut pause = IDLE;
-            match tokio::time::timeout(DEADLINE, exchange(&self.state_dir, self.subject, poll))
+            match tokio::time::timeout(DEADLINE, exchange(member, poll))
                 .await
                 .unwrap_or(Err(Failure::Network))
             {
@@ -376,8 +379,12 @@ fn step(
         Ok(LeaseProgress::Failed) => Some(LeaseOutcome::Failed),
         Ok(LeaseProgress::Removed) => Some(LeaseOutcome::Removed),
         Ok(LeaseProgress::Pending) => None,
-        // These come before anything is created for the lease.
-        Err(error @ (LeaseError::Media(_) | LeaseError::EngineUnavailable)) if admitted => {
+        // Nothing of the lease is on this host after these.
+        Err(
+            error @ (LeaseError::Media(_)
+            | LeaseError::EngineUnavailable
+            | LeaseError::Unstartable(_)),
+        ) if admitted => {
             tracing::warn!(condition = "microvm_host_request_refused", request = %request.id, ?error, "this node cannot run the requested microVM");
             Some(LeaseOutcome::Failed)
         }
@@ -388,10 +395,24 @@ fn step(
     }
 }
 
+/// The node enrolled in `state_dir`. The daemon usually runs under an account
+/// of its own, and its files belong to the same account as the directory.
+fn enrolled(state_dir: &Path) -> Result<(MemberState, SubjectId), Failure> {
+    use std::os::unix::fs::MetadataExt;
+    let missing = || local("microvm_host_enrolment_missing");
+    let account = std::fs::metadata(state_dir).map_err(|_| missing())?.uid();
+    let state = MemberState::read_from(state_dir, account)?.ok_or_else(missing)?;
+    let (subject, _) = state.local_identity()?;
+    Ok((state, subject))
+}
+
 /// Poll control over the node's own certificate.
-async fn exchange(state_dir: &Path, expected: SubjectId, poll: Poll) -> Result<Leases, Failure> {
-    let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
-    let mut stream = member::connect_as(&state, expected).await?;
+async fn exchange(
+    member: Result<(MemberState, SubjectId), Failure>,
+    poll: Poll,
+) -> Result<Leases, Failure> {
+    let (state, subject) = member?;
+    let mut stream = member::connect_as(&state, subject).await?;
     write_frame(&mut stream, &Request::MicroVmV1 { poll }, REQUEST_LIMIT).await?;
     match read_frame(&mut stream, REPLY_BYTES).await? {
         Reply::MicroVmV1 { leases } => Ok(leases),

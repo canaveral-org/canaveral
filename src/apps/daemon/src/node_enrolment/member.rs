@@ -203,7 +203,7 @@ impl MemberState {
     }
 
     /// Read the state that `account` keeps in `directory`.
-    fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
+    pub(super) fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
         let state: Option<Self> = load_from(&directory.join(FILE), account)?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0

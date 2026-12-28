@@ -9553,6 +9553,7 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_offered_admission_picks_only_what_a_node_offers
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_offered_admission_is_refused_once_its_plan_no_longer_holds
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_offered_admission_uses_the_place_that_was_cleared_for_it
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_offer_covers_only_whole_sizes_up_to_its_largest
           - command_roundtrip::command_roundtrip
 
@@ -17464,6 +17465,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::compute::microvm::tests::a_guest_is_ready_only_once_its_agent_answers
+          - canaverald::compute::microvm::tests::a_start_that_can_never_succeed_fails_and_a_passing_refusal_is_retried
           - canaverald::compute::microvm::tests::a_guest_whose_agent_never_answers_is_removed
           - canaverald::compute::microvm::tests::slow_preparation_or_a_restart_leaves_the_guest_its_whole_boot_time
   - capabilities:
@@ -17496,7 +17498,7 @@ coverage:
       - feature:linux-microvm-runs-from-the-queue
     checks:
       - job: core/microvm-native
-        tests: [microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind]
+        tests: [microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind, microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join]
   - capabilities:
       - feature:linux-microvm-never-sent-to-a-node-without-kvm
     checks:
