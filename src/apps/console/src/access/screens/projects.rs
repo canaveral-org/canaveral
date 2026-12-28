@@ -1,23 +1,25 @@
 //! The projects of one organisation. Projects belong to an organisation, so
-//! the screen first offers the organisations the account can see, then lists
-//! the projects of the one chosen. An owner of the organisation creates one.
+//! the screen first offers the organisations the account can see, then shows a
+//! card with a small picture of each project of the one chosen. An owner of the
+//! organisation creates one.
 
 use std::rc::Rc;
 
 use canaveral_sdk::types::{Id, OrganisationRole};
 use gpui_kit::{
-    div, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, WeakEntity, Window,
+    div, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Session},
-    kit::{self, ListRow, MainAction},
-    model::{route::Route, text, text::projects as words},
+    kit::{self, MainAction, Symbol},
+    model::{live::LiveState, text, text::projects as words},
 };
 
 use super::{
     change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    project_cards::{ProjectCards, MOST_READ},
     scope::ProjectChoice,
     Navigate,
 };
@@ -27,23 +29,31 @@ pub struct ProjectsScreen {
     /// The organisation chosen, and its projects. Every screen of a project's
     /// workloads shares it.
     choice: Entity<ProjectChoice>,
-    navigate: Navigate,
+    cards: Entity<ProjectCards>,
     dialog: Option<WeakEntity<ChangeDialog>>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl ProjectsScreen {
     pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let choice = ProjectChoice::shared(cx);
+        let cards = cx.new(|_| ProjectCards::new(navigate));
         Self {
             _observing: [
-                cx.observe(&session, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, session, cx| {
+                    // Someone else may see less.
+                    if session.read(cx).state().me().is_none() {
+                        this.cards.update(cx, |cards, _| cards.forget());
+                    }
+                    cx.notify();
+                }),
                 cx.observe(&choice, |_, _, cx| cx.notify()),
+                cx.observe(&cards, |_, _, cx| cx.notify()),
             ],
             session,
             choice,
-            navigate,
+            cards,
             dialog: None,
         }
     }
@@ -112,48 +122,68 @@ impl ProjectsScreen {
         self.dialog = Some(change_dialog::open(change, window, cx).downgrade());
     }
 
-    fn list(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+    /// Reads what is in the projects, while their cards are on screen.
+    fn look_into(&self, cx: &mut Context<Self>) {
+        let choice = self.choice.read(cx);
+        let (Some(organisation), Some(projects)) = (choice.organisation(), choice.projects())
+        else {
+            return;
+        };
+        let Some(projects) = projects.read(cx).state().loaded() else {
+            return;
+        };
+        let ids = projects.iter().map(|project| project.id);
+        let ids = ids.take(MOST_READ).collect();
+        self.cards
+            .update(cx, |cards, cx| cards.look_into(organisation, ids, cx));
+    }
+
+    /// Stops reading what is in the projects while another screen shows.
+    pub fn rest(&self, cx: &mut App) {
+        self.cards.update(cx, |cards, _| cards.rest());
+    }
+
+    fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choice = self.choice.read(cx);
         let (organisation, projects) = (choice.organisation()?, choice.projects()?);
+        let state = projects.read(cx).state();
+        if *state == LiveState::Empty {
+            // The button is in the bar above.
+            let text = if self.owns(organisation, cx) {
+                words::EMPTY_THEN
+            } else {
+                words::EMPTY
+            };
+            let title = words::EMPTY_TITLE;
+            let empty = kit::empty("no-projects", Symbol::Projects, title, text, None, cx);
+            return Some(empty.into_any_element());
+        }
         let reload = projects.clone();
-        let navigate = self.navigate.clone();
-        Some(
-            kit::live(
-                "projects-data",
-                projects.read(cx).state(),
-                kit::LiveText {
-                    loading: words::LOADING,
-                    empty: vec![words::EMPTY.into()],
-                },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-                |projects| {
-                    let rows = projects
-                        .iter()
-                        .map(|project| {
-                            let navigate = navigate.clone();
-                            let route = Route::ProjectCanvas(organisation, project.id);
-                            ListRow {
-                                main: project.name.clone(),
-                                beside: words::row_detail(project),
-                                name: words::row_name(project),
-                                current: false,
-                                actions: vec![kit::action(
-                                    ElementId::Name(format!("open-{}", project.id).into()),
-                                    words::OPEN,
-                                    Some(words::open(project)),
-                                    true,
-                                    move |_, window, cx| navigate(route, window, cx),
-                                )
-                                .into_any_element()],
-                            }
-                        })
-                        .collect();
-                    kit::rows("projects", words::LIST, rows, cx).into_any_element()
-                },
-                cx,
-            )
-            .into_any_element(),
-        )
+        let shown = kit::live(
+            "projects-data",
+            state,
+            kit::LiveText {
+                loading: words::LOADING,
+                empty: Vec::new(),
+            },
+            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            |projects| {
+                let cards = projects.iter().enumerate();
+                let cards = cards.map(|(index, project)| {
+                    let shown = self.cards.read(cx);
+                    shown.card(organisation, project, index < MOST_READ, cx)
+                });
+                let looked_into = projects.iter().take(MOST_READ);
+                let unread = self.cards.read(cx);
+                let unread = unread.unread(looked_into.map(|project| project.id));
+                div()
+                    .child(kit::large_cards("projects", words::LIST, cards.collect()))
+                    .children(unread)
+                    .into_any_element()
+            },
+            cx,
+        );
+        Some(shown.into_any_element())
     }
 }
 
@@ -162,13 +192,13 @@ impl Render for ProjectsScreen {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
+        self.look_into(cx);
         let instead = ProjectChoice::no_organisation(&self.choice, cx);
         let list = self.list(cx);
         div()
             .flex()
             .flex_col()
             .gap_6()
-            .max_w_128()
             .children(instead)
             .children(list)
             .into_any_element()

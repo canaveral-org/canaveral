@@ -14,20 +14,58 @@ use canaveral_supervisor::{
     Instant,
 };
 
+/// Send the same request until the voter answers, as a host does. A busy voter
+/// can miss the time limit of one exchange. A refusal is an answer, and a
+/// failed authentication still fails.
 async fn exchange(
     endpoint: SocketAddr,
     root: &PublicControlCa,
     host: &(KeyPair, Issued, Heartbeat),
     request: crate::node_enrolment::promise::Request,
 ) -> Reply {
-    exchange_request(
-        endpoint,
-        root,
-        Some((&host.0, &host.1)),
-        Request::PromiseV1 { request },
-    )
+    let request = Request::PromiseV1 { request };
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        loop {
+            let client = Some((&host.0, &host.1));
+            match exchange_request(endpoint, root, client, request.clone()).await {
+                Err(error) if unanswered(&error) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                other => break other.unwrap(),
+            }
+        }
+    })
     .await
-    .unwrap()
+    .expect("the voter did not answer")
+}
+
+fn unanswered(error: &Failure) -> bool {
+    matches!(error, Failure::Network)
+        || matches!(
+            member::control_contact_condition(error),
+            Some("control_endpoint_unreachable" | "control_tls_incomplete")
+        )
+}
+
+/// The voter's signed roster, asked for again while it gives none.
+async fn attested_roster(
+    state: &member::MemberState,
+    key: &KeyPair,
+    endpoint: SocketAddr,
+) -> Signed {
+    let request = || crate::node_enrolment::promise::Request::Roster;
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        loop {
+            if let Some(roster) =
+                member::vm_sessions::promise_exchange(state, key, endpoint, request()).await
+            {
+                break roster;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the voter did not attest its roster")
 }
 
 pub(super) async fn exchange_request(
@@ -136,6 +174,40 @@ async fn assert_applied_trust_claims_nothing_current(
             },
         ),
         ("output", Request::OutputPollV1 { retained: vec![] }),
+        (
+            "backup",
+            Request::BackupV1 {
+                request: Default::default(),
+            },
+        ),
+        (
+            "microvm",
+            Request::MicroVmV1 {
+                poll: super::super::super::microvm::Poll {
+                    capacity: None,
+                    reports: vec![],
+                },
+            },
+        ),
+        (
+            "simulators",
+            Request::SimulatorsV1 {
+                poll: super::super::super::simulators::Poll {
+                    architecture: String::new(),
+                    devices: Default::default(),
+                    memory_mib: 0,
+                    reports: vec![],
+                },
+            },
+        ),
+        (
+            "simulator line",
+            Request::SimulatorLineV1 {
+                lease: Uuid::new_v4(),
+                offer: canaveral_mobile_control::SimulatorControl::advertisement(),
+            },
+        ),
+        ("client", Request::ClientPollV1),
     ];
     // Keep each batch below the per-prefix TLS handshake limit.
     for batch in requests.chunks(3) {
@@ -167,6 +239,31 @@ async fn assert_applied_trust_claims_nothing_current(
     }
 }
 
+/// Propose a leader's command, and repeat the same operation while a busy
+/// machine makes the leader's lease lapse. The authority stays the same, so a
+/// new leader or term still fails.
+async fn propose_led(
+    store: &SqliteStore,
+    authority: canaveral_store::replication::LeaderCommandAuthority,
+    command: Command,
+) -> canaveral_store::replication::LeaderCommandReceipt {
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        let mut retry = tokio::time::interval(Duration::from_millis(20));
+        loop {
+            retry.tick().await;
+            match store
+                .propose_leader_command(authority, command.clone())
+                .await
+            {
+                Err(canaveral_domain::StoreError::Unavailable) => continue,
+                other => break other.unwrap(),
+            }
+        }
+    })
+    .await
+    .expect("the leader's command did not settle")
+}
+
 async fn admit_grant(store: &SqliteStore, checkpoint: &Checkpoint, heartbeat: Heartbeat) {
     let result = store
         .read(Query {
@@ -189,14 +286,18 @@ async fn admit_grant(store: &SqliteStore, checkpoint: &Checkpoint, heartbeat: He
     .unwrap();
     let authority = store.leader_command_authority().await.unwrap();
     let command = renewal::prepare(heartbeat, &roster, admission, authority).unwrap();
-    let receipt = store
-        .propose_leader_command(authority, command)
-        .await
-        .unwrap();
+    let receipt = propose_led(store, authority, command).await;
     assert_eq!(receipt.outcome, Outcome::V1(Applied::Empty));
 }
 
 fn split(network: &MemoryNetwork, voters: &[TestVoter], split: bool) {
+    if split {
+        // A cut voter has to notice that its contact is getting old. Its time
+        // stands still again once [`elected`] has found the leader.
+        for clock in voters.iter().filter_map(|voter| voter.elections.as_ref()) {
+            clock.run();
+        }
+    }
     let a = voters[0].subject.node_id;
     let b = voters[1].subject.node_id;
     network.cut(a, b, split);
@@ -269,24 +370,23 @@ async fn authenticated_pair_promises_cross_a_voter_restart_heal_and_second_cut()
             .collect(),
     };
     let authority = leader.leader_command_authority().await.unwrap();
-    let receipt = leader
-        .propose_leader_command(
-            authority,
-            Command::V2(CommandV2 {
-                actor: Actor::Internal,
-                at: 0,
-                if_match: None,
-                operation: Some(Operation {
-                    id: Uuid::from_u128(83_100),
-                    fingerprint: Fingerprint::of(b"pair promise timing"),
-                }),
-                mutation: Mutation::SetLossTimingProfile {
-                    profile: Box::new(profile),
-                },
+    let receipt = propose_led(
+        leader,
+        authority,
+        Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            if_match: None,
+            operation: Some(Operation {
+                id: Uuid::from_u128(83_100),
+                fingerprint: Fingerprint::of(b"pair promise timing"),
             }),
-        )
-        .await
-        .unwrap();
+            mutation: Mutation::SetLossTimingProfile {
+                profile: Box::new(profile),
+            },
+        }),
+    )
+    .await;
     assert_eq!(receipt.outcome, Outcome::V1(Applied::Empty));
 
     // Apply each host's initial ordinary authority independently. Before
@@ -312,24 +412,11 @@ async fn authenticated_pair_promises_cross_a_voter_restart_heal_and_second_cut()
     .unwrap();
     let state =
         member::MemberState::vm_pair_fixture(hosts[0].1.clone(), &checkpoint, endpoints.to_vec());
-    let (a, b) = tokio::join!(
-        member::vm_sessions::promise_exchange(
-            &state,
-            &hosts[0].0,
-            endpoints[0],
-            PromiseRequest::Roster
-        ),
-        member::vm_sessions::promise_exchange(
-            &state,
-            &hosts[0].0,
-            endpoints[1],
-            PromiseRequest::Roster
-        ),
+    let (first, second) = tokio::join!(
+        attested_roster(&state, &hosts[0].0, endpoints[0]),
+        attested_roster(&state, &hosts[0].0, endpoints[1]),
     );
-    let attestations = [
-        a.expect("first pinned voter"),
-        b.expect("second pinned voter"),
-    ];
+    let attestations = [first, second];
     let scope = VerifiedRoster::verify(&roster, hosts[0].2.policy.duration, &attestations).unwrap();
     let request = |heartbeat| scope.requests(heartbeat).unwrap().next().unwrap();
     let send = |index: usize, heartbeat| {
@@ -366,7 +453,21 @@ async fn authenticated_pair_promises_cross_a_voter_restart_heal_and_second_cut()
     let started = tokio::time::Instant::now();
     // Roster attestations and refused reservations write no record.
     assert!(evidence.records().is_empty());
-    let old = signed(send(0, first).await);
+    // One try only: a repeat would hide an answer that came too late.
+    let old = signed(
+        exchange_request(
+            endpoints[0],
+            &roots[0],
+            Some((&hosts[0].0, &hosts[0].1)),
+            Request::PromiseV1 {
+                request: PromiseRequest::Reserve {
+                    promise: Box::new(request(first)),
+                },
+            },
+        )
+        .await
+        .unwrap(),
+    );
     let elapsed = started.elapsed();
     assert_promise_records(&evidence.records(), std::slice::from_ref(&old));
     assert!(

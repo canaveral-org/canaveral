@@ -11,6 +11,8 @@ pub mod acme;
 mod api;
 mod auth;
 mod capability_store;
+#[doc(hidden)]
+pub mod client_stream;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 #[path = "config/compose.rs"]
@@ -20,7 +22,6 @@ pub mod compose;
 #[path = "config/compose.rs"]
 mod compose;
 pub mod compute;
-#[doc(hidden)]
 pub mod container_output;
 pub mod control_features;
 pub mod control_membership;
@@ -29,19 +30,25 @@ pub mod control_proof;
 pub mod control_renewal;
 mod cursor;
 use access::remote as capability_channel;
+/// The targets of nodes that connect to this one, for the daemon's program.
+#[doc(hidden)]
+pub mod capability_lines {
+    pub use crate::access::{
+        contract_error, Answer, Ask, CarriedConnector, CarriedTargets, Carrier, Job,
+        DISPLAY_FRAME_BYTES,
+    };
+}
 
 mod diagnostics;
-// This scheduler step has fixture ports until installed hosts can supply verified offers.
-#[cfg(feature = "testing")]
+#[doc(hidden)]
 pub mod ephemeral_scheduler;
-#[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub)]
-mod ephemeral_scheduler;
 mod host;
 pub mod ingress;
 mod limits;
 #[doc(hidden)]
 pub mod metrics;
+#[doc(hidden)]
+pub mod node_system;
 pub mod openapi;
 // The local reconciler and the workload driver it steps are public only to
 // the integration tests, through the `testing` feature.
@@ -66,7 +73,9 @@ pub mod storage_host;
 mod storage_host;
 #[doc(hidden)]
 pub use storage_host::member as member_volumes;
+mod secret_custody;
 mod transport;
+mod unknown_callers;
 mod watch;
 #[cfg(feature = "testing")]
 pub mod workload_host;
@@ -91,10 +100,12 @@ pub use api::{
 
 pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};
 pub use host::{
-    executor_features_beside, initialise, initialise_durable, initialise_durable_with_loss_policy,
-    inventory, Bootstrap, LossBootstrap, NodeIdentity, EXECUTOR_FEATURES_FILE,
+    executor_features_beside, host_inventory, initialise, initialise_durable,
+    initialise_durable_with_loss_policy, inventory, Bootstrap, LossBootstrap, NodeIdentity,
+    CONTROL_CHANGE_FEATURE, EXECUTOR_FEATURES_FILE,
 };
 pub use limits::Limits;
+pub use secret_custody::{Sealing, SecretCustody, SecretIntent};
 pub use transport::{serve_ports, BoundListener, ListenConfig};
 pub use watch::ChangeSignal;
 
@@ -107,13 +118,17 @@ use canaveral_domain::{ErrorCode, Problem, StoreError, Timestamp};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ApiError(ErrorCode);
+pub(crate) struct ApiError(
+    ErrorCode,
+    /// Seconds before the next attempt, when they are not the code's own.
+    Option<u32>,
+);
 
 type ApiResult<T> = Result<T, ApiError>;
 
 impl From<ErrorCode> for ApiError {
     fn from(code: ErrorCode) -> Self {
-        Self(code)
+        Self(code, None)
     }
 }
 
@@ -138,6 +153,10 @@ impl IntoResponse for ApiError {
 }
 
 impl ApiError {
+    fn retry_after(code: ErrorCode, seconds: u32) -> Self {
+        Self(code, Some(seconds))
+    }
+
     fn with_detail(self, detail: String) -> Response {
         self.problem_response(Some(detail))
     }
@@ -160,9 +179,11 @@ impl ApiError {
         );
         match self.0 {
             ErrorCode::RateLimited | ErrorCode::LossRetentionFull => {
-                headers.insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+                headers.insert(header::RETRY_AFTER, HeaderValue::from(self.1.unwrap_or(60)));
             }
-            ErrorCode::CapabilityBusy | ErrorCode::LeaseKeyClaimRaced => {
+            ErrorCode::CapabilityBusy
+            | ErrorCode::LeaseKeyClaimRaced
+            | ErrorCode::ClientConnectionLimit => {
                 headers.insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
             }
             ErrorCode::HostnameVerificationLimited => {

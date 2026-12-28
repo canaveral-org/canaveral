@@ -66,8 +66,8 @@ async fn the_organisations_are_listed(cx: &mut TestAppContext) {
     let (window, _) = on_organisations(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        "Example Lab, Active, 3 members, 2 projects",
-        "Example Works, Active, 9 members, 4 projects",
+        "Example Lab, 3 members, 2 projects",
+        "Example Works, 9 members, 4 projects",
         &words::open("Example Lab"),
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -184,7 +184,7 @@ async fn an_operator_creates_an_organisation_for_someone_else(cx: &mut TestAppCo
     assert!(!dialog_open(cx, window));
     let tree = spoken(cx, window);
     assert!(!tree.contains(credential), "{tree}");
-    assert!(tree.contains("Example Studio, Active, 1 member, 0 projects"));
+    assert!(tree.contains("Example Studio, 1 member, 0 projects"));
 }
 
 #[gpui_kit::test]
@@ -204,7 +204,7 @@ async fn an_operator_creates_an_organisation_of_their_own(cx: &mut TestAppContex
     let member: Id = body["firstOwnerId"].as_str().unwrap().parse().unwrap();
     assert_ne!(member.to_string(), ADA);
     assert!(!dialog_open(cx, window));
-    assert!(spoken(cx, window).contains("Example Studio, Active, 1 member, 0 projects"));
+    assert!(spoken(cx, window).contains("Example Studio, 1 member, 0 projects"));
     let reads = operations(&fixture);
     assert_eq!(reads.iter().filter(|read| *read == "getMe").count(), 2);
 }

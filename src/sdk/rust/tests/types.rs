@@ -313,3 +313,50 @@ fn the_service_member_output_shape_is_generated() {
     assert!(decoded.stderr.truncated);
     assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
 }
+
+#[test]
+fn a_system_image_is_read_with_and_without_a_publisher() {
+    let listed = json!({
+        "id": "00000000-0000-0000-0000-000000000001",
+        "system": "debian",
+        "version": "13",
+        "name": "Debian 13",
+        "build": "20260101-1",
+        "architecture": "aarch64",
+        "downloadBytes": 4096,
+        "source": "https://images.example.com/debian.qcow2",
+        "checksum": format!("sha256:{}", "ab".repeat(32)),
+        "superseded": false,
+        "usedBy": ["00000000-0000-0000-0000-000000000002"],
+    });
+    let mut own = listed.clone();
+    for field in ["version", "build", "downloadBytes", "source"] {
+        own[field] = Value::Null;
+    }
+    let list = json!({"images": [listed, own]});
+    assert_round_trips("SystemImageList", &list, "system images");
+    let list: types::SystemImageList = serde_json::from_value(list).unwrap();
+    assert_eq!(
+        list.images[0].id.to_string(),
+        "00000000-0000-0000-0000-000000000001"
+    );
+    assert_eq!(list.images[1].source, None);
+}
+
+/// A program may log what it is about to send. A field that the API only takes,
+/// such as a password or a secret's value, is left out there and sent all the same.
+#[test]
+fn a_write_only_field_is_sent_but_not_printed() {
+    let body = types::SecretPut {
+        name: "token".into(),
+        value_base64: "c3ludGhldGlj".into(),
+    };
+    assert_eq!(
+        format!("{body:?}"),
+        r#"SecretPut { name: "token", value_base64: "[redacted]" }"#
+    );
+    assert_eq!(
+        json!(body),
+        json!({"name": "token", "valueBase64": "c3ludGhldGlj"})
+    );
+}

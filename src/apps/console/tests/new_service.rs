@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     api::Session,
     model::{errors, route::Route, session::Session as State, text::new_service as words},
@@ -87,7 +89,14 @@ fn look_up(
 }
 
 fn fields(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) -> Vec<String> {
-    let fields = cx.update(|cx| screen.read(cx).fields().map(Clone::clone));
+    let fields = cx.update(|cx| {
+        screen
+            .read(cx)
+            .fields()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     fields.iter().map(|field| value(cx, field)).collect()
 }
 
@@ -136,8 +145,10 @@ fn made() -> FakeResponse {
 /// What the screen of the new service and the list ask for.
 fn answer_new_service(fixture: &Fixture) {
     let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
-    let routes = FakeResponse::new(200, none);
-    fixture.api.reply("listRoutes", routes);
+    for operation in ["listRoutes", "listVolumes"] {
+        let none = FakeResponse::new(200, none.clone());
+        fixture.api.reply(operation, none);
+    }
     let used = FakeResponse::new(200, common::no_use());
     fixture.api.reply("getServiceMetrics", used);
     fixture.answer_services();
@@ -677,11 +688,14 @@ async fn a_form_that_waits_to_retry_is_free_again_after_the_session_ended(cx: &m
     assert_eq!(session(cx), State::Expired);
     expect_blank(cx, &screen);
 
-    // Signed in again, the same form takes the next service.
+    // Signed in again with the command line tool, which the Console notices by
+    // itself, the same form takes the next service.
     fixture.answer_me();
     fixture.answer_services();
     visit(cx, window, &shell, Route::Connection);
-    click(cx, window, "try-again");
+    fixture.save_session_for(fixture.api.client().origin());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
     assert!(matches!(session(cx), State::SignedIn(_)));
     visit(cx, window, &shell, Route::NewService(id(LAB), id(PROJECT)));
     expect(

@@ -454,10 +454,10 @@ fn permanent_reason<R: Reader>(
     if permanent::restart_blocked(reader, object, replica, value.generation)? {
         return Ok(None);
     }
-    let service = matches!(value.spec.workload, PermanentConfig::Service(_));
-    // Nothing on the cluster starts a virtual machine that it cannot restart
-    // on another machine, however much room there is.
-    if !service && permanent::protection(reader, object)? != PermanentProtection::FailoverProtected
+    let executor = placement::for_executor(reader, object, value)?;
+    // Nothing on the cluster starts a virtual machine without a Linux guest
+    // that it cannot restart on another machine, however much room there is.
+    if !executor && permanent::protection(reader, object)? != PermanentProtection::FailoverProtected
     {
         return Ok(Some((WaitReason::Machine, None)));
     }
@@ -472,11 +472,11 @@ fn permanent_reason<R: Reader>(
     if matches!(volumes.access, VolumeAccess::Blocked(_)) {
         return Ok(Some((WaitReason::NotReady, None)));
     }
-    if service && !placement::ready(reader, &environment::Quota, object, value)? {
+    if executor && !placement::ready(reader, &environment::Quota, object, value)? {
         return Ok(Some((WaitReason::NotReady, None)));
     }
     let hosts = judge.hosts(|node| {
-        if service {
+        if executor {
             // The room is judged with the ledgers that are loaded already.
             let request = placement::host_request(
                 reader,

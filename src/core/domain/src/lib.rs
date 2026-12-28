@@ -3,6 +3,7 @@
 //! Phase 0 types and deterministic state machine.
 
 mod apply;
+mod backup_key;
 #[cfg(doctest)]
 mod boundary_fixtures;
 mod cluster_records;
@@ -29,7 +30,7 @@ pub(crate) use apply::{Reader, Record, RecordKey, Transaction};
 pub(crate) use canaveral_domain_cluster::*;
 // Cluster's crate, at the module path domain code names it by.
 pub(crate) use canaveral_domain_cluster as cluster;
-pub use canaveral_domain_compute::{VmBoot, VmSpec};
+pub use canaveral_domain_compute::{VmBoot, VmSpec, LINUX_VM_FEATURE};
 pub(crate) use canaveral_domain_environment::*;
 pub(crate) use canaveral_domain_network::{hostname::*, hostname_order::*, ingress::*};
 pub(crate) use canaveral_domain_storage::*;
@@ -41,6 +42,9 @@ pub use wire::{WatchMessage, WatchRefusal};
 // the crate-private globs above; only the items named below are public, at the
 // `canaveral_domain::X` paths callers already use.
 pub use apply::compose::StatelessReplacement;
+pub use backup_key::{
+    encode_backup_unlock, parse_backup_unlock, BackupKeyRequest, BACKUP_KEY_CONTEXT,
+};
 pub use canaveral_domain_cluster::{
     control_authority_lost, eligible_control_learner, member_write_needs_membership,
     permanent_assignment, valid_mesh_endpoint, Bucket, CapacityLedger, ControlCaIssuer,
@@ -54,9 +58,10 @@ pub use canaveral_domain_cluster::{
     MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
 pub use canaveral_domain_environment::{
-    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralKind, EphemeralLease,
-    EphemeralNotice, EphemeralPolicy, EphemeralPreemption, EphemeralRequest, EphemeralScope,
-    EphemeralSpec, EphemeralState, ImageSource, LeaseScope, LeaseTarget, NetworkAccess,
+    BulkLeaseRefusal, EphemeralAdmission, EphemeralChoice, EphemeralHoldGrant, EphemeralImage,
+    EphemeralKind, EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy,
+    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState,
+    ImageSource, LeaseScope, LeaseTarget, NetworkAccess, SIMULATOR_RESOURCES,
 };
 pub use canaveral_domain_identity::{
     authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
@@ -85,13 +90,14 @@ pub use canaveral_domain_network::{
     MAX_HOSTNAME_PRIVATE_KEY_BYTES, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, default_volume_name, volume_consumer_id, volume_detach_proof_id,
-    volume_engine_id, volume_object, Database, DatabaseEngine, DatabaseSpec, Model, ModelCopy,
-    ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec, Volume, VolumeAccess,
-    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
-    VolumeExposure, VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction,
-    VolumeRefusal, VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, VolumeUsage,
-    MAX_MODEL_FILES, MAX_MODEL_NODES,
+    database_object, default_volume_name, secret_object, volume_consumer_id,
+    volume_detach_proof_id, volume_engine_id, volume_object, Database, DatabaseEngine,
+    DatabaseSpec, Model, ModelCopy, ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec,
+    SealedSecret, Secret, SecretsKeyId, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
+    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
+    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
+    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES,
+    MAX_MODEL_NODES, MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -101,21 +107,23 @@ pub use cluster_records::{
 };
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
-    plan_visit, process_arguments_valid, process_items_valid, service_volume_destination_valid,
-    slot_withdrawing, start_arguments_valid, EnvironmentVariable, HealthCheck, ImageName,
-    RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository,
-    RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage,
-    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
-    VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS,
+    plan_lost, plan_visit, process_arguments_valid, process_items_valid,
+    service_volume_destination_valid, slot_withdrawing, start_arguments_valid, ClientPrincipal,
+    ClientTarget, EnvironmentVariable, HealthCheck, ImageName, LostAction, LostPermit,
+    ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
+    RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
+    ServiceEndpointPage, ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec,
+    ServiceVolumeRef, VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES,
+    MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
+    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
 };
+pub use container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
-    issuer_deadline, Applied, Collection, Command, CommandV2, ErrorCode, Fingerprint, Mutation,
-    Object, Operation, Outcome, Problem, ProjectRoleChange, ProjectRoleChangeActor, ProjectScope,
-    Resource, Timestamp, Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Applied, Collection, Command, CommandV2, ErrorCode,
+    Fingerprint, Mutation, Object, Operation, Outcome, Problem, ProjectRoleChange,
+    ProjectRoleChangeActor, ProjectScope, Resource, Timestamp, Version, CLOCK_TICK_CAP,
 };
 pub use permanent::{
     ClusterVmOffer, ImageRef, PermanentCondition, PermanentConditionType, PermanentConfig,

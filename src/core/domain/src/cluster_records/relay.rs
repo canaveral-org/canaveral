@@ -147,6 +147,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         // The lease may be on any node; the domain checks the actor's active
         // control role.
         Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
@@ -238,6 +239,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
         | Mutation::SetCertificateClock { .. }
+        | Mutation::RegisterSecretsKey { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -266,6 +268,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AdvanceClock { .. }
         | Mutation::RemotePlacement { .. }
         | Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
@@ -340,6 +343,9 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::ManagePermanent { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::EditVolume { .. }

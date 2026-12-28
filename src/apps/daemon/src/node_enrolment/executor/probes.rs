@@ -14,8 +14,8 @@ struct Sample {
 }
 
 /// The newest result of each check. A result only counts in the boot that
-/// made it, and no execution outlives its executor, so neither this row nor
-/// [`Acknowledged`] is flushed to the disk.
+/// made it, and memory outlives every executor of that boot, so neither this
+/// row nor [`Acknowledged`] is flushed to the disk.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
@@ -210,7 +210,7 @@ mod linux {
         pub(in crate::node_enrolment::executor) fn open(
             queue: &Queue,
             intent: &Intent,
-            namespace: File,
+            namespace: Arc<File>,
             address: Ipv4Addr,
         ) -> Result<Self, Failure> {
             let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
@@ -237,7 +237,7 @@ mod linux {
                 });
             }
             Ok(Self {
-                namespace: Arc::new(namespace),
+                namespace,
                 address,
                 checks,
                 journal: read_samples(queue, intent)?,
@@ -422,6 +422,7 @@ mod tests {
             ports: vec![ServicePort {
                 name: "http".into(),
                 port: 8080,
+                clients: None,
             }],
             health_check: Some(HealthCheck {
                 port: "http".into(),
@@ -538,6 +539,7 @@ mod tests {
             ports: vec![ServicePort {
                 name: "http".into(),
                 port: 8080,
+                clients: None,
             }],
             health_check: Some(HealthCheck {
                 port: "http".into(),
@@ -629,6 +631,7 @@ mod tests {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: Some(HealthCheck {
                     port: "http".into(),

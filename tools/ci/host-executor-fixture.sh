@@ -8,21 +8,19 @@ cc -std=c17 -O2 -Wall -Wextra -Werror -static -o "$downloads/host-http" \
   src/core/compute/backends/container/tests/fixtures/host_http.c
 sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
 
+# Through a file: Node can crash while it reads a pipe that Cargo still writes to.
+cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json-render-diagnostics > "$downloads/messages.json"
 test_bins=$(
-  cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json |
-    node -e '
-      const messages = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
-      for (const message of messages)
-        if (message.reason === "compiler-message" && message.message.rendered)
-          process.stderr.write(message.message.rendered);
-      for (const kind of ["bin", "lib"]) {
-        const target = messages.find(message => message.reason === "compiler-artifact" &&
-          message.target.name === "canaverald" && message.target.kind.includes(kind) &&
-          message.profile.test && message.executable);
-        if (!target) process.exit(1);
-        console.log(target.executable);
-      }
-    '
+  node -e '
+    const messages = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => JSON.parse(line));
+    for (const kind of ["bin", "lib"]) {
+      const target = messages.find(message => message.reason === "compiler-artifact" &&
+        message.target.name === "canaverald" && message.target.kind.includes(kind) &&
+        message.profile.test && message.executable);
+      if (!target) process.exit(1);
+      console.log(target.executable);
+    }
+  ' "$downloads/messages.json"
 )
 { read -r test_bin; read -r lib_test_bin; } <<<"$test_bins"
 # The private bind mount must also be visible to this fixture's containerd.
@@ -30,10 +28,28 @@ test_bins=$(
 sudo install -d -m 0700 -- "$fixture/service-mounts"
 sudo mount --bind "$fixture/service-mounts" "$fixture/service-mounts"
 sudo mount --make-private "$fixture/service-mounts"
+# An upgrade stops the engine and starts the new one while containers run. A
+# case asks for that with a file, and waits until the file is gone.
+restart_engine_on_request() {
+  while grep -qx "$1" <<<"$(jobs -pr)"; do
+    if sudo test -e "$fixture/restart-engine"; then
+      sudo -n kill -TERM "$engine"
+      wait "$engine" || true
+      start_container_engine
+      sudo rm -- "$fixture/restart-engine"
+    fi
+    sleep 0.2
+  done
+  wait "$1"
+}
 for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_goes_on_when_its_executor_restarts \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow
 do
   # Match the fixture's distinct owner even if a later case fails.
@@ -42,8 +58,16 @@ do
       namespace=org-00000000000000000000000000000002 ;;
     *::enrolled_container_reopens_its_managed_volume_after_an_executor_restart)
       namespace=org-00000000000000000000000000000003 ;;
-    *::enrolled_container_sees_its_managed_volume_grow)
+    *::enrolled_container_ends_by_itself_when_its_service_is_stopped)
       namespace=org-00000000000000000000000000000004 ;;
+    *::enrolled_container_ends_at_its_deadline_without_an_executor)
+      namespace=org-00000000000000000000000000000005 ;;
+    *::enrolled_container_that_its_keeper_ended_reports_no_exit)
+      namespace=org-00000000000000000000000000000006 ;;
+    *::enrolled_container_goes_on_when_its_executor_restarts)
+      namespace=org-00000000000000000000000000000007 ;;
+    *::enrolled_container_sees_its_managed_volume_grow)
+      namespace=org-00000000000000000000000000000008 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
@@ -52,7 +76,8 @@ do
       sysctl -qw net.bridge.bridge-nf-call-iptables=0
     fi
     exec "$1" --exact "$2" --ignored --nocapture
-  ' fixture "$test_bin" "$case_name"
+  ' fixture "$test_bin" "$case_name" &
+  restart_engine_on_request "$!"
   check_container_fixture_cleanup
 done
 
@@ -73,10 +98,17 @@ done
 
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
 
-# Mounted volumes: a full disk under one, one left paused and a restored one.
+# Mounted volumes: a full disk under one, one left paused, a restored one, and
+# one that a control node restored from a backup takes over.
 # Their mounts end with their namespace.
 sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --test-threads 1 \
   storage_host::local::service::linux::native::
+
+# The keeper as root, with groups and processes of its own.
+sudo -n "$test_bin" host_keeper::native::the_keeper_ --ignored
+sudo -n "$test_bin" host_keeper::native::a_lost_keeper_ --ignored
+# With the guest's own systemd.
+sudo -n "$test_bin" host_keeper::native::the_installed_service_ --ignored
 
 # The executor as root, with callers under other accounts.
 sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored

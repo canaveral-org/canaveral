@@ -10,16 +10,19 @@ use crate::{
     local,
     local_cli::{Failure, Output},
     local_status::{self, Monitor},
-    node_enrolment, private_file,
+    node_enrolment, private_file, state_backup,
 };
 use canaveral_domain::{ErrorCode, LossTimingProfile};
 use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
 use canaverald::{
-    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, serve_ports, ApiPorts,
-    Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
+    capability_lines::CarriedConnector, control_features::OrdinaryRenewal,
+    initialise_durable_with_loss_policy, serve_ports, ApiPorts, Bootstrap, BoundListener,
+    CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
+use futures_util::{future::Shared, FutureExt};
 use std::{
     fs::File,
+    future::Future,
     io::Read,
     net::SocketAddr,
     path::PathBuf,
@@ -34,6 +37,7 @@ pub(super) struct ResolvedServe {
     acme_directory: canaverald::acme::Directory,
     acme_enabled: bool,
     acme_wrapping_key_file: PathBuf,
+    service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
     protected_host_failover: Option<bool>,
@@ -50,6 +54,7 @@ pub(super) struct ResolvedServe {
     replication_bind: Option<SocketAddr>,
     renewal: u64,
     registry_imports: Option<PathBuf>,
+    model_downloads: node_enrolment::models::Downloads,
     listen: ListenConfig,
     /// The control-role listener checks. They only apply once the daemon
     /// knows it is not a separate host member, so startup reports them at
@@ -57,6 +62,8 @@ pub(super) struct ResolvedServe {
     enrolment: Result<Enrolment, Failure>,
     installation_name: String,
     node_name: String,
+    backup_dir: Option<PathBuf>,
+    backup_minutes: u64,
 }
 
 struct Enrolment {
@@ -137,6 +144,12 @@ impl ResolvedServe {
             return Err(local("invalid node certificate renewal interval"));
         }
         let registry_imports = flags.registry_imports.or(file.registry_imports);
+        let model_downloads = node_enrolment::models::Downloads::new(
+            flags.model_download_hosts.or(file.model_download_hosts),
+            flags
+                .model_download_bytes_per_second
+                .or(file.model_download_bytes_per_second),
+        )?;
         let defaults = Limits::default();
         let listen = ListenConfig {
             bind: flags
@@ -187,6 +200,24 @@ impl ResolvedServe {
             .acme_wrapping_key_file
             .or(file.acme_wrapping_key_file)
             .unwrap_or_else(|| state.join("hostname-wrapping-key"));
+        let backup_dir = flags.backup_dir.or(file.backup_dir);
+        let backup_minutes = flags
+            .backup_minutes
+            .or(file.backup_minutes)
+            .unwrap_or(state_backup::DEFAULT_MINUTES);
+        if !(1..=1_440).contains(&backup_minutes) {
+            return Err(local("backup_minutes must be between 1 and 1440"));
+        }
+        if backup_dir
+            .as_ref()
+            .is_some_and(|folder| !folder.is_absolute())
+        {
+            return Err(local("backup_dir must be an absolute path"));
+        }
+        let service_secrets_key_file = flags
+            .service_secrets_key_file
+            .or(file.service_secrets_key_file)
+            .unwrap_or_else(|| state.join("service-secrets-wrapping-key"));
         let installation_name = flags
             .installation_name
             .or(file.installation_name)
@@ -232,6 +263,7 @@ impl ResolvedServe {
             acme_directory,
             acme_enabled,
             acme_wrapping_key_file,
+            service_secrets_key_file,
             control,
             ordinary_renewal,
             protected_host_failover,
@@ -247,10 +279,13 @@ impl ResolvedServe {
             replication_bind,
             renewal,
             registry_imports,
+            model_downloads,
             listen,
             enrolment,
             installation_name,
             node_name,
+            backup_dir,
+            backup_minutes,
         })
     }
 }
@@ -271,6 +306,7 @@ pub(super) async fn stage_join(resolved: ResolvedServe) -> Result<(), Failure> {
     let _state_lock = node_enrolment::lock_state(&state)?;
     let member = installed_member(&state, control, replication_bind)?;
     if control {
+        node_enrolment::simulators::refuse_control(&state)?;
         node_enrolment::BootstrapReplica::prepare_learner(
             &state,
             &local_status::store_path(&state)?,
@@ -344,16 +380,19 @@ pub(super) struct Member {
     runtime: PathBuf,
     renewal: u64,
     mesh: node_enrolment::mesh::Config,
+    model_downloads: node_enrolment::models::Downloads,
     monitor: Monitor,
     signals: Signals,
 }
 
 pub(super) struct Control {
+    backup: Option<state_backup::Settings>,
     state_lock: File,
     signals: Signals,
     acme_directory: canaverald::acme::Directory,
     acme_enabled: bool,
     acme_wrapping_key_file: PathBuf,
+    service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
     protected_host_failover: Option<bool>,
@@ -369,6 +408,7 @@ pub(super) struct Control {
     node_name: String,
     certificate_seconds: u64,
     images: crate::remote_placement::ImageResolver,
+    model_downloads: node_enrolment::models::Downloads,
     listener: Option<BoundListener>,
     change_signal: Option<canaverald::ChangeSignal>,
     monitor: Monitor,
@@ -390,6 +430,7 @@ pub(super) async fn compose(
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -405,10 +446,13 @@ pub(super) async fn compose(
         replication_bind,
         renewal,
         registry_imports,
+        model_downloads,
         listen,
         enrolment,
         installation_name,
         node_name,
+        backup_dir,
+        backup_minutes,
     } = resolved;
     let state_lock = node_enrolment::lock_state(&state)?;
     let member = if installed_join {
@@ -432,6 +476,7 @@ pub(super) async fn compose(
                 runtime,
                 renewal,
                 mesh,
+                model_downloads,
                 monitor,
                 signals,
             })));
@@ -466,6 +511,7 @@ pub(super) async fn compose(
     let monitor = Monitor::start(&state, &runtime, installed_join)?;
     let database = local_status::store_path(&state)?;
     let mut replica = if let Some(member) = learner {
+        node_enrolment::simulators::refuse_control(&state)?;
         Some(
             node_enrolment::BootstrapReplica::prepare_learner(
                 &state,
@@ -570,12 +616,23 @@ pub(super) async fn compose(
         }
         (true, _) => return Err(local("lab_settings_require_replicated_control")),
     };
+    let backup = replication.is_some().then(|| state_backup::Settings {
+        state: state.clone(),
+        wrapping_keys: [
+            acme_wrapping_key_file.clone(),
+            service_secrets_key_file.clone(),
+        ],
+        folder: backup_dir,
+        every: Duration::from_secs(backup_minutes * 60),
+    });
     Ok(Composition::Control(Box::new(Control {
+        backup,
         state_lock,
         signals,
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -591,6 +648,7 @@ pub(super) async fn compose(
         node_name,
         certificate_seconds,
         images,
+        model_downloads,
         listener,
         change_signal,
         monitor,
@@ -618,6 +676,26 @@ pub(super) async fn run(composition: Composition, launch: Launch) -> Result<(), 
     }
 }
 
+/// Start `work` once `held` is over, or never when `stop` comes first.
+async fn unless_stopped(
+    held: impl Future<Output = ()>,
+    mut stop: tokio::sync::watch::Receiver<()>,
+    work: impl Future<Output = ()>,
+) {
+    tokio::select! {
+        biased;
+        _ = stop.changed() => return,
+        () = held => {}
+    }
+    work.await;
+}
+
+/// Start `work` once `held` is over.
+async fn after<T>(held: Shared<impl Future<Output = ()>>, work: impl Future<Output = T>) -> T {
+    held.await;
+    work.await
+}
+
 async fn run_member(role: Member) -> Result<(), Failure> {
     let Member {
         _state_lock,
@@ -626,6 +704,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         runtime,
         renewal,
         mesh,
+        model_downloads,
         monitor,
         signals,
     } = role;
@@ -634,17 +713,22 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         result = node_enrolment::run_member(member, &state, &runtime, renewal, mesh.member(), Default::default(), signals.wait()) => result,
         () = node_enrolment::metrics::measure_machine(&state, &metrics, None) => Err(local("machine metrics stopped")),
         () = node_enrolment::metrics::send_machine(&state, &metrics) => Err(local("machine metrics stopped")),
+        () = node_enrolment::system::run(&state, canaverald::node_system::SOCKET.as_ref(), None, true) => Err(local("machine system reports stopped")),
+        // Boxed, like the control role: its future is too deep to lay out inline.
+        () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Member(&state))) => Err(local("AI model downloads stopped")),
         _ = monitor.run_member() => Err(local("local status monitor stopped")),
     }
 }
 
 async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     let Control {
+        backup,
         state_lock: _state_lock,
         signals,
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -660,6 +744,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         node_name,
         certificate_seconds,
         images,
+        model_downloads,
         listener,
         change_signal,
         monitor,
@@ -730,13 +815,19 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 enrolment.enable_ordinary_renewal(&store, ordinary_renewal).await?;
             }
         }
-        let first_host = replica.as_ref().filter(|replica| {
-            replica.is_bootstrap()
-                && host
-                && ordinary_renewal.enabled()
-                && node_enrolment::executor::is_configured()
+        // Every control node can run containers through its host executor,
+        // also one that joined as a host and became a control node later.
+        let host_role = replica.as_ref().filter(|_| {
+            host && ordinary_renewal.enabled() && node_enrolment::executor::is_configured()
         });
-        let member_mesh = first_host.map(|_| {
+        let local_volumes = control
+            && host
+            && serves_volumes(
+                replica.as_ref().is_some_and(|replica| !replica.is_bootstrap()),
+                node_enrolment::executor::is_configured(),
+                &state,
+            );
+        let member_mesh = host_role.map(|_| {
             let member_mesh = mesh.clone().member();
             enrolment.set_local_placement_probe(member_mesh.probe.clone());
             member_mesh
@@ -746,7 +837,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let volumes = {
             let stop = stop_receiver.clone();
             async {
-                if control && host {
+                if local_volumes {
                     bootstrap.node.run_local_volumes(
                         Arc::clone(&store),
                         &state,
@@ -757,11 +848,38 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             }
         };
         #[cfg(not(target_os = "linux"))]
-        let volumes = std::future::ready(());
+        let volumes = {
+            let _ = local_volumes;
+            std::future::ready(())
+        };
+        let copies = Arc::new(state_backup::copies::Copies::new(
+            &state,
+            store.identity(),
+        ));
+        if backup.is_some() {
+            enrolment.offer_backups(Arc::clone(&copies));
+        }
+        let fence = Arc::new(node_enrolment::Fence::new(&state, enrolment.bound_address()));
+        enrolment.fence_with(Arc::clone(&fence));
+        // After a restore, anything that lets work run waits. The API answers.
+        // It also waits until this node knows that it was not replaced itself.
+        let held = async {
+            if replication.is_some() {
+                fence.clear(&store).await;
+            }
+            state_backup::hold(&state).await;
+        }
+        .shared();
+        let stop = stop_receiver.clone();
         let output_relay = Arc::clone(&enrolment.output);
+        let client_relay = Arc::clone(&enrolment.clients);
         let hub = Arc::clone(&enrolment.metrics);
+        let systems = Arc::clone(&enrolment.systems);
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
+        let microvms = Arc::clone(&enrolment.microvms);
+        let lines = Arc::clone(&enrolment.lines);
+        let agents = Arc::clone(&microvms);
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -771,6 +889,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             change_signal.clone(),
             stop_receiver,
         );
+        let transport = unless_stopped(held.clone(), stop.clone(), transport);
+        let volumes = unless_stopped(held.clone(), stop, volumes);
         if !system && bootstrap.setup_credential.is_some() {
             use std::io::Write;
             let mut stdout = std::io::stdout();
@@ -786,12 +906,21 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             };
         }
 
+        let (backup_sender, backup_status) = tokio::sync::watch::channel(Default::default());
+        let backups = async {
+            match backup {
+                Some(settings) => state_backup::run(&store, settings, &copies, backup_sender).await,
+                None => std::future::pending().await,
+            }
+        };
         let inventory = async {
-            if host && first_host.is_none() {
-                bootstrap
-                    .node
-                    .report(&*store, &state, change_signal.clone())
-                    .await;
+            if host {
+                let node = bootstrap.node;
+                node.report(&*store, &state, change_signal.clone(), !local_volumes, async || {
+                    host_role.is_none()
+                        || node_enrolment::reports_from_its_store(&store, node.actor()).await
+                })
+                .await;
                 return Err(local("host role stopped"));
             }
             std::future::pending::<Result<(), Failure>>().await
@@ -806,9 +935,16 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     Diagnostics::sqlite(&store, host, started, bootstrap.node.actor().incarnation);
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
+                diagnostics.clients = Some(client_relay);
                 diagnostics.metrics = Arc::clone(&hub);
+                diagnostics.systems = Arc::clone(&systems);
+                diagnostics.offers = Arc::clone(&microvms.offers);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
+                diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
+                    Arc::clone(&store),
+                    service_secrets_key_file,
+                )));
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
                         tracing::warn!("models cannot be looked up: no usable TLS client");
@@ -838,10 +974,16 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 let ports = ApiPorts {
                     store: Arc::clone(&store),
                     diagnostics: Some(diagnostics),
-                    // No production TargetConnector exists yet, so capability
-                    // calls are refused. The gap is named here, in the
-                    // composition root, until one is bound.
-                    capabilities: CapabilityPorts::Refusing,
+                    // MicroVMs and simulators on workers are the only targets
+                    // that control reaches. Calls for any other target are
+                    // refused.
+                    capabilities: CapabilityPorts::Local {
+                        node: bootstrap.node.actor(),
+                        connector: Arc::new(CarriedConnector {
+                            targets: lines,
+                            others: agents,
+                        }),
+                    },
                 };
                 serve_ports(listener, ports, signals.wait())
                     .await
@@ -863,7 +1005,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                         change_signal.as_ref(),
                     )
                 };
-                if let Some((replica, member_mesh)) = first_host.zip(member_mesh) {
+                if let Some((replica, member_mesh)) = host_role.zip(member_mesh) {
                     let enrolling =
                         enrol_bootstrap_host(async || replica.host_member(&state, &store).await);
                     tokio::pin!(enrolling);
@@ -882,20 +1024,23 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                                 &runtime,
                                 renewal,
                                 member_mesh,
-                                Default::default(),
+                                node_enrolment::MemberServices {
+                                    executor_volumes: !local_volumes,
+                                    ..Default::default()
+                                },
                                 std::future::pending(),
                             )
                             .await;
                             tracing::error!(
                                 condition = "bootstrap_host_role_stopped",
                                 error = ?result.err(),
-                                "first voter host role stopped",
+                                "host role of this control node stopped",
                             );
                         }
                         Err(error) => {
                             tracing::error!(
                                 condition = "bootstrap_host_enrolment_stopped", %error,
-                                "first voter host enrolment stopped",
+                                "host role of this control node could not start",
                             );
                             drop(member_mesh);
                         }
@@ -905,7 +1050,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     }
                 }
                 control_mesh().await;
-                if first_host.is_none() {
+                if host_role.is_none() {
                     return Err(local("local mesh supervision stopped"));
                 }
                 tracing::error!(
@@ -922,23 +1067,41 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 }
                 std::future::pending::<()>().await;
             };
+            let store_stopped = async {
+                store.stopped().await;
+                tracing::error!(
+                    condition = "control_store_stopped",
+                    cause = ?store.unavailable_cause(),
+                    "control can't go on with its store and ends"
+                );
+                end_within(STORE_STOPPED_DEADLINE);
+            };
             let result = tokio::select! {
-                _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled()) => Err(local("local status monitor stopped")),
+                () = store_stopped => Err(local(STORE_STOPPED)),
+                _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled(), &backup_status) => Err(local("local status monitor stopped")),
                 result = control_plane => result,
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
                 () = node_enrolment::metrics::send_machine(&state, &metrics), if replication.is_some() => Err(local("machine metrics stopped")),
+                () = node_enrolment::system::run(&state, canaverald::node_system::SOCKET.as_ref(), Some((&systems, bootstrap.node.actor())), replication.is_some()) => Err(local("machine system reports stopped")),
+                () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Control {
+                    store: &store, signal: change_signal.as_ref(), node: bootstrap.node.actor(),
+                })) => Err(local("AI model downloads stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
-                _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
+                _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
+                () = backups => Err(local("state backups stopped")),
+                error = fence.stopped() => Err(error),
+                () = fence.watch(&store), if control && replication.is_some() => Err(local("replacement check stopped")),
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
                     if control && replication.is_some() && acme_enabled => Err(local("hostname order worker stopped")),
                 () = crate::remote_placement::activate_vm_dispatch(&store),
                     if control && replication.is_some() && ordinary_renewal.enabled() => Err(local("protected VM dispatch activation stopped")),
-                () = node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile),
+                () = after(held.clone(), node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile)),
                     if control && replication.is_some() => Err(local("protected host detector stopped")),
+                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms.offers, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
                 () = drive_clock(&store, replication.is_some(), change_signal.as_ref()), if control => Err(local("clock driver stopped")),
             };
             let _ = stop_enrolment.send(());
@@ -949,12 +1112,39 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     }
     .await;
 
-    let close = Arc::try_unwrap(store)
-        .map_err(|_| local("control role still holds the store"))?
-        .shutdown()
-        .await
-        .map_err(|_| local("could not close the durable store"));
+    let close = match Arc::try_unwrap(store) {
+        Ok(store) => store
+            .shutdown()
+            .await
+            .map_err(|_| local("could not close the durable store")),
+        Err(_) => Err(local("control role still holds the store")),
+    };
     result.and(close)
+}
+
+/// Whether this process serves the volumes of its machine. With a host
+/// executor, those of a joined host belong to that executor, also before the
+/// host role runs. This process keeps serving the first voter's, and those of
+/// a joined host that an earlier version already served here.
+fn serves_volumes(joined: bool, executor: bool, state: &std::path::Path) -> bool {
+    !(joined && executor) || state.join("volumes").exists()
+}
+
+const STORE_STOPPED: &str = "control ended because its store could not read or save its data, \
+     or refused a change. It has to start again. The log lines before this one name the cause, \
+     often a disk that is full or broken";
+
+/// How long control may take to stop after its store did.
+const STORE_STOPPED_DEADLINE: Duration = Duration::from_secs(20);
+
+/// Ends the process, also when a task keeps it from stopping. Nobody sends a
+/// signal here, so no service manager would end it.
+fn end_within(limit: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(limit);
+        tracing::error!(condition = "control_store_stopped", "{STORE_STOPPED}");
+        std::process::exit(2);
+    });
 }
 
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
@@ -994,6 +1184,16 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_host_leaves_its_volumes_to_its_executor() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(!serves_volumes(true, true, state.path()));
+        assert!(serves_volumes(false, true, state.path()));
+        assert!(serves_volumes(true, false, state.path()));
+        std::fs::create_dir(state.path().join("volumes")).unwrap();
+        assert!(serves_volumes(true, true, state.path()));
+    }
+
+    #[test]
     fn resolve_merges_flags_over_the_file_and_platform_defaults() {
         let file = Settings {
             control: Some(false),
@@ -1025,6 +1225,10 @@ mod tests {
         assert_eq!(
             resolved.acme_wrapping_key_file,
             PathBuf::from("/nonexistent/state/hostname-wrapping-key")
+        );
+        assert_eq!(
+            resolved.service_secrets_key_file,
+            PathBuf::from("/nonexistent/state/service-secrets-wrapping-key")
         );
         assert!(!resolved.ordinary_renewal.enabled());
         assert_eq!(resolved.protected_host_failover, None);
