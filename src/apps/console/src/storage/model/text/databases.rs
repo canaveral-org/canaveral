@@ -24,7 +24,7 @@ pub const NO_SERVICE: &str = "This project has no service to connect a database 
 
 pub const NEW: &str = "New database";
 /// Said before a database is created.
-pub const NEW_INTRO: &str = "A managed database of this project. A PostgreSQL database gets 10 GiB of disk space on one node and starts right away. It starts without a connection; connect it to a service once it is created. A project that holds a database cannot be deleted.";
+pub const NEW_INTRO: &str = "A managed database of this project. A PostgreSQL database gets 10 GB of disk space on one machine and starts right away. It starts without a connection; connect it to a service once it is created. A project that holds a database cannot be deleted.";
 pub const DATABASE_NAME: &str = "Name: lowercase letters, digits and hyphens";
 pub const ENGINE: &str = "Engine";
 pub const CREATE: &str = "Create";
@@ -42,11 +42,11 @@ pub const DISCONNECT_INTRO: &str =
 
 pub const START: &str = "Start";
 pub const START_TITLE: &str = "Start the database";
-pub const START_INTRO: &str = "The database starts on its node with the data it had.";
+pub const START_INTRO: &str = "The database starts on its machine with the data it had.";
 
 pub const STOP: &str = "Stop";
 pub const STOP_TITLE: &str = "Stop the database";
-pub const STOP_INTRO: &str = "Services cannot use the database until it is started again. Its data stays on its node, and so does the disk space it takes. Its memory and CPU are given back.";
+pub const STOP_INTRO: &str = "Services cannot use the database until it is started again. Its data stays on its machine, and so does the disk space it takes. Its memory and CPU are given back.";
 
 pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete the database";
