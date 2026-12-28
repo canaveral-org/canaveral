@@ -12546,6 +12546,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::canvas_tests::moving_blocks_leaves_room_for_every_other_change
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_removed_project_takes_its_canvas_along
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_snapshot_with_a_broken_canvas_is_refused
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_secret_keeps_its_place_on_the_canvas_until_it_is_deleted
   - capabilities:
       - command:CreateDatabase
       - command:BindDatabase

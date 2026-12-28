@@ -1870,7 +1870,7 @@ components:
         y: {type: integer, format: int32, minimum: -1000000, maximum: 1000000}
     CanvasKind:
       type: string
-      enum: [service, vm, route, volume, database]
+      enum: [service, vm, route, volume, database, secret]
     ProjectMember:
       type: object
       additionalProperties: false

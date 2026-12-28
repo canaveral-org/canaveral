@@ -941,6 +941,7 @@ fn block_object(project: ProjectScope, place: &CanvasPlace) -> Object {
             CanvasKind::Route => permanent(PermanentKind::Route),
             CanvasKind::Volume => Collection::Volumes { project },
             CanvasKind::Database => Collection::Databases { project },
+            CanvasKind::Secret => Collection::Secrets { project },
         },
         id: place.id,
     }

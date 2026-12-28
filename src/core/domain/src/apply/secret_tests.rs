@@ -507,3 +507,33 @@ fn an_entry_logged_before_secrets_existed_keeps_its_result() {
     let after = f.send(f.owner, Some(version(&renamed)), rename("after"));
     version(&after);
 }
+
+/// The canvas holds where a secret is, by its ID, and forgets it with the
+/// secret.
+#[test]
+fn a_secret_keeps_its_place_on_the_canvas_until_it_is_deleted() {
+    let mut f = with_key();
+    let object = secret_object(f.project, id(780));
+    secret(f.send(f.owner, None, create(object, "api-token")));
+    let place = |number| CanvasPlace {
+        kind: CanvasKind::Secret,
+        id: id(number),
+        x: 340,
+        y: 20,
+    };
+    let mut put = |f: &mut Fixture, places: &[CanvasPlace]| {
+        let moved = Mutation::PlaceCanvasBlocks {
+            project: f.project,
+            places: places.to_vec(),
+        };
+        assert_eq!(f.send(f.owner, None, moved), Applied::Empty);
+        match read_as(&f.tx, f.owner, QueryKind::ProjectCanvas(f.project)) {
+            Ok(View::ProjectCanvas(canvas)) => canvas.places,
+            other => panic!("expected a canvas, got {other:?}"),
+        }
+    };
+    assert_eq!(put(&mut f, &[place(780), place(781)]), [place(780)]);
+    let delete = Mutation::DeleteSecret { object };
+    assert_eq!(f.send(f.owner, Some(1), delete), Applied::Empty);
+    assert_eq!(put(&mut f, &[]), []);
+}
