@@ -10,6 +10,7 @@ use crate::registry::local::{self, Checks, Importer};
 use crate::registry::{Archive, LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
+pub(crate) mod keeper;
 mod output;
 pub use output::OutputReader;
 mod rpc;
