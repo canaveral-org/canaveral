@@ -268,6 +268,7 @@ impl Shell {
                 choice.choose_project(project, cx);
             });
         }
+        self.screens.reopened(self.route(), cx);
         self.screens.left_for(self.route(), cx);
         self.session.read(cx).keep_place(self.route());
         // A button at the end of the history is disabled and cannot keep the

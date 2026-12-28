@@ -1,0 +1,108 @@
+//! What the dialog that changes the size of a service shows, and what it
+//! sends.
+
+use canaveral_sdk::types::{Id, Node, ServiceSpec};
+use gpui_kit::{
+    App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window,
+};
+
+use super::sizing::{Drawing, Sizing};
+use crate::{
+    api::Live,
+    kit::{self, Field},
+    model::{
+        errors::{self, Wording},
+        service_create::{self as form, Machines, SizeEntry},
+    },
+};
+
+/// The least width of a card, of which two fit beside each other in a dialog.
+const CARD: f32 = 160.;
+
+pub struct SizeForm {
+    sizing: Sizing,
+    organisation: Id,
+    architecture: String,
+    /// The machines, for whoever may know them.
+    nodes: Option<Entity<Live<Vec<Node>>>>,
+    editing: bool,
+    _observing: Option<Subscription>,
+}
+
+impl SizeForm {
+    pub fn new(
+        spec: &ServiceSpec,
+        organisation: Id,
+        nodes: Option<Entity<Live<Vec<Node>>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            sizing: Sizing::of(spec, window, cx),
+            organisation,
+            architecture: spec.workload.config.architecture.as_str().into(),
+            _observing: nodes
+                .as_ref()
+                .map(|nodes| cx.observe(nodes, |_, _, cx| cx.notify())),
+            nodes,
+            editing: true,
+        }
+    }
+
+    /// Whether the dialog takes changes now.
+    pub fn edit(&mut self, editing: bool) {
+        self.editing = editing;
+    }
+
+    pub fn sizing(&self) -> &Sizing {
+        &self.sizing
+    }
+
+    /// Every field that Enter sends the form from.
+    pub fn fields(&self) -> Vec<Field> {
+        self.sizing.fields().flatten().cloned().collect()
+    }
+
+    fn machines(&self, cx: &App) -> Machines {
+        let nodes = self.nodes.as_ref();
+        let nodes = nodes.and_then(|nodes| nodes.read(cx).state().loaded());
+        nodes.map_or_else(Machines::default, |nodes| {
+            Machines::of(nodes, &self.architecture, self.organisation)
+        })
+    }
+
+    /// What was chosen and typed, checked. A container that stays as it is
+    /// keeps what it has, also when it is nothing that could be typed here.
+    pub fn entry(&self, cx: &App) -> Result<SizeEntry, Wording> {
+        let each = self.sizing.exact(cx)?;
+        let whole = form::sum(each.iter().copied());
+        let each = each.into_iter().zip(self.sizing.kept());
+        let changed: Vec<_> = each
+            .map(|(now, kept)| (kept != Some(now)).then_some(now))
+            .collect();
+        if changed.iter().any(Option::is_some) && !self.machines(cx).fit(whole) {
+            return Err(errors::NO_MACHINE_FITS);
+        }
+        Ok((self.sizing.copies(), changed))
+    }
+}
+
+impl Render for SizeForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let machines = self.machines(cx);
+        let drawing = Drawing {
+            machines: &machines,
+            editing: self.editing,
+            of: |this: &mut Self| this.editing.then_some(&mut this.sizing),
+            width: CARD,
+        };
+        // The same surface as in the form of a new service.
+        kit::card::card(cx)
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_3()
+            .children(drawing.parts(&self.sizing, cx))
+    }
+}

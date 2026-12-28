@@ -198,8 +198,8 @@ impl NodesScreen {
         let read = node.read(cx).name(cx);
         let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
         let lit = reads.map.downgrade();
-        node.update(cx, |node, _| {
-            node.machine = machine;
+        node.update(cx, |node, cx| {
+            node.show(machine, cx);
             node.point = Some(Rc::new(move |app, on, cx| {
                 let _ = lit.update(cx, |map, cx| map.point(At::Panel, app, on, cx));
             }));

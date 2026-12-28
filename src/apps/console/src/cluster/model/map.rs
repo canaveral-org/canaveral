@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use canaveral_sdk::types::{
     Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics, NodeState,
-    NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentState, PlacementBlockReason,
-    ServiceResource, VmResource, VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
+    NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
+    PermanentState, PlacementBlockReason, ServiceResource, VmResource, VolumeCondition,
+    VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::{
@@ -53,7 +54,7 @@ pub struct Share {
 }
 
 impl Share {
-    fn new(part: u64, whole: u64) -> Option<Self> {
+    pub fn new(part: u64, whole: u64) -> Option<Self> {
         (whole > 0).then_some(Self { part, whole })
     }
 
@@ -134,6 +135,14 @@ pub enum Kind {
     Volume,
 }
 
+/// What one copy of an app reserves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// In thousandths of a CPU.
+    pub processor: u64,
+    pub memory: u64,
+}
+
 /// An app, a virtual machine or a volume, on one machine or on none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tile {
@@ -149,6 +158,8 @@ pub struct Tile {
     pub copies: usize,
     /// The size of a volume.
     pub bytes: Option<u64>,
+    /// What each copy of an app reserves.
+    pub room: Option<Room>,
     /// Whether it is being removed.
     pub removing: bool,
     /// The worst of its copies.
@@ -591,6 +602,17 @@ fn place(map: &mut ClusterMap, work: &Work) {
     let mut placed: HashMap<Id, Vec<Tile>> = HashMap::new();
     let mut homes: HashMap<Id, Vec<Id>> = HashMap::new();
     for service in &work.services {
+        let containers = &service.spec.workload.config.containers;
+        let sum = |pick: fn(&PermanentResourceAmounts) -> u64| {
+            let each = containers
+                .iter()
+                .map(|container| pick(&container.resources));
+            each.fold(0, u64::saturating_add)
+        };
+        let room = Room {
+            processor: sum(|amounts| amounts.cpu_millicores),
+            memory: sum(|amounts| amounts.memory_bytes),
+        };
         let tile = |copies: usize, tone| Tile {
             app: service.id,
             kind: Kind::App,
@@ -598,6 +620,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             colour: colours[&service.id],
             copies,
             bytes: None,
+            room: Some(room),
             removing: service.state == PermanentState::Deleting,
             tone,
             project: project(service.project.project_id),
@@ -651,6 +674,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             colour: colours[&vm.id],
             copies: 1,
             bytes: None,
+            room: None,
             removing: vm.state == PermanentState::Deleting,
             tone: vm_tone(vm),
             project: project(vm.project.project_id),
@@ -683,6 +707,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             colour: colours[&app],
             copies: 1,
             bytes: Some(volume.spec.size_bytes),
+            room: None,
             removing: volume.state == VolumeState::Deleting,
             tone: volume_tone(volume),
             project: project(volume.project.project_id),
@@ -812,6 +837,7 @@ mod tests {
             colour: 0,
             copies: 1,
             bytes: None,
+            room: None,
             removing: false,
             tone: Tone::Good,
             project: None,

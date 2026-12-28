@@ -486,7 +486,7 @@ mod tests {
             fields[8],
             (
                 "Headroom",
-                "0.5 CPUs, 1 GB memory, 10 GB disk, 0 bytes GPU memory".into()
+                "0.5 CPU, 1 GB memory, 10 GB disk, 0 bytes GPU memory".into()
             )
         );
         assert_eq!(fields[9], ("Ledger revision", "7".into()));

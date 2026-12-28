@@ -172,30 +172,6 @@ pub const NOTHING_CHANGED: Wording = w(
 /// A change of a service that changes nothing.
 pub const SERVICE_NOT_CHANGED: Wording = w("Nothing was changed.", "Change something, or cancel.");
 
-/// A number of copies that is not one the contract takes.
-pub const COPIES_INVALID: Wording = w(
-    "The number of copies must be a whole number from 1 to 32.",
-    "Enter how many copies to run.",
-);
-
-/// No copies at all, which would stop the service.
-pub const COPIES_ZERO: Wording = w(
-    "A service has at least one copy.",
-    "Stop the service to run none. It keeps its settings and its number of copies.",
-);
-
-/// More than one copy of a service that writes to a volume.
-pub const COPIES_WITH_VOLUME: Wording = w(
-    "This service uses a volume, and only one copy can write to it.",
-    "Keep it at one copy.",
-);
-
-/// A container that asks for nothing.
-pub const AMOUNTS_ZERO: Wording = w(
-    "A container has to ask for something.",
-    "Enter the CPU and the memory that it needs.",
-);
-
 /// Ports that are not a name and a number each.
 pub const PORTS_INVALID: Wording = w(
     "The ports are not in the expected form.",
@@ -1407,6 +1383,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         HostnameWrappingKeyUnavailable => w(
             "The key that protects certificates is not available.",
+            ASK_OPERATOR,
+        ),
+        SecretQuota => w(
+            "The project has as many secrets as it may.",
+            "Delete one that no service uses.",
+        ),
+        SecretInUse => w(
+            "A service still uses this secret.",
+            "Remove it from the service first.",
+        ),
+        SecretUnresolved => w(
+            "The service names a secret that this project does not have.",
+            "Choose a secret of this project.",
+        ),
+        SecretsSingleControl => w(
+            "Secrets need a cluster with one control node for now.",
+            ASK_OPERATOR,
+        ),
+        SecretsKeyUnavailable => w(
+            "This control node does not have the key that protects secrets.",
             ASK_OPERATOR,
         ),
         SharedWebListenerRequired => w(

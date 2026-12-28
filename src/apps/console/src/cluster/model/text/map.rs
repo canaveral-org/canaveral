@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::{
     super::{
+        fills::Takes,
         format,
         map::{
             ClusterMap, Condition, Gauge, Kind, Machine, Reason, Share, Tile, Unmeasured, Waiting,
@@ -49,7 +50,10 @@ pub const WORK_LOADING: &str = "Looking for what runs…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
 pub const METRICS_FAILED: &str = "What the machines use could not be read.";
 pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
+pub const USES_FAILED: &str = "What each app uses could not be read.";
 pub const APPS: &str = "Apps";
+/// What fills a machine besides the apps that are listed.
+pub const REST: &str = "Everything else";
 
 fn count(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
@@ -281,6 +285,28 @@ pub fn open_tile(item: &Tile) -> String {
     }
 }
 
+/// Such as "Memory 40% in use, 25% reserved", or nothing if neither is known.
+fn percents(name: &str, gauge: Gauge) -> Option<String> {
+    let used = gauge
+        .used
+        .map(|share| format!("{}% in use", share.percent()));
+    let reserved = gauge.reserved;
+    let reserved = reserved.map(|share| format!("{}% reserved", share.percent()));
+    let said: Vec<_> = used.into_iter().chain(reserved).collect();
+    (!said.is_empty()).then(|| format!("{name} {}", said.join(", ")))
+}
+
+/// What `name` takes of its machine, for a screen reader.
+pub fn takes(name: String, takes: &Takes) -> String {
+    let parts = [
+        Some(name),
+        percents(PROCESSOR, takes.processor),
+        percents(MEMORY, takes.memory),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    parts.join(". ")
+}
+
 /// All that a card shows, for a screen reader.
 pub fn machine_name(machine: &Machine) -> String {
     let mut parts = vec![machine.name.clone(), about(machine)];
@@ -289,15 +315,8 @@ pub fn machine_name(machine: &Machine) -> String {
         parts.push(NO_APPS.into());
     }
     for (name, gauge) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
-        let used = gauge
-            .used
-            .map(|share| format!("{}% in use", share.percent()));
         let reserved = gauge.reserved.filter(|_| !machine.only_control);
-        let reserved = reserved.map(|share| format!("{}% reserved", share.percent()));
-        let said: Vec<_> = used.into_iter().chain(reserved).collect();
-        if !said.is_empty() {
-            parts.push(format!("{name} {}", said.join(", ")));
-        }
+        parts.extend(percents(name, Gauge { reserved, ..gauge }));
     }
     if let Some(why) = &machine.unmeasured {
         let message = why.message.as_deref();
@@ -323,20 +342,13 @@ pub fn machine_name(machine: &Machine) -> String {
 
 /// Why something waits, in a sentence.
 pub fn reason(reason: &Reason) -> String {
-    use canaveral_sdk::types::PlacementBlockReason::*;
-    match reason {
-        Reason::Choosing => "A machine is being chosen.".into(),
-        Reason::Blocked(NoEligibleHost) => "No machine can take it.".into(),
-        Reason::Blocked(InsufficientBudget) => "No machine has enough room left.".into(),
-        Reason::Blocked(ArchitectureMismatch) => "No machine has the processor it needs.".into(),
-        Reason::Blocked(reason) => {
-            // The rest of the Console says node.
-            let text = permanent::block_reason(reason).replace("node", "machine");
-            let mut letters = text.chars();
-            let first = letters.next().map(|first| first.to_uppercase().to_string());
-            format!("{}{}.", first.unwrap_or_default(), letters.as_str())
-        }
-    }
+    let Reason::Blocked(reason) = reason else {
+        return "A machine is being chosen.".into();
+    };
+    let text = permanent::block_reason(reason);
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), letters.as_str())
 }
 
 pub fn waiting_name(waiting: &Waiting) -> String {

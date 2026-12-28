@@ -52,8 +52,12 @@ pub mod scope;
 pub mod secret_dialog;
 #[path = "../compute/screens/service.rs"]
 pub mod service;
+#[path = "../compute/screens/service_size.rs"]
+pub mod service_size;
 #[path = "../compute/screens/services.rs"]
 pub mod services;
+#[path = "../compute/screens/sizing.rs"]
+pub mod sizing;
 #[path = "../access/screens/start.rs"]
 pub mod start;
 #[path = "../compute/screens/vm.rs"]
@@ -343,6 +347,16 @@ impl Screens {
         }
     }
 
+    /// Tells a screen that was kept that someone comes back to it.
+    pub fn reopened(&self, route: Route, cx: &mut App) {
+        let Route::ProjectCanvas(organisation, project) = route else {
+            return;
+        };
+        if let Some(screen) = self.project_canvas(organisation, project).cloned() {
+            screen.update(cx, |screen, cx| screen.reopened(cx));
+        }
+    }
+
     /// The canvas of a project, if it is the one kept.
     /// The canvas of a project. It is made when it is not the one kept.
     pub fn open_canvas(
@@ -384,9 +398,9 @@ impl Screens {
                 Some(screen.project().read(cx).state().loaded()?.name.clone())
             }
             Route::Service(organisation, project, id) => {
-                let screen = self.service(organisation, project, id)?.read(cx);
-                let read = screen.service().read(cx);
-                Some(read.state().loaded()?.resource.spec.name.clone())
+                let service = self.service(organisation, project, id)?;
+                let read = service.read(cx).shown(cx)?;
+                Some(read.resource.spec.name.clone())
             }
             Route::Vm(organisation, project, id) => {
                 let read = self.vm(organisation, project, id)?.read(cx).vm().read(cx);
