@@ -526,6 +526,7 @@ test('every workflow job runs on a free standard runner', () => {
     { 'runs-on': '${{ inputs.runner }}' }, { 'runs-on': '${{ vars.RUNNER }}' }, { 'runs-on': "${{ matrix.os || 'ubuntu-24.04-16core' }}" },
     matrix({ os: ['ubuntu-24.04', 'macos-15-large'] }), matrix({ include: [{ os: 'ubuntu-24.04' }, { name: 'none' }] }),
     matrix({ os: ['ubuntu-24.04'], include: [{ os: 'macos-26-xlarge' }] }), matrix({ os: '${{ fromJSON(inputs.runners) }}' }),
+    { uses: 'example/ci/.github/workflows/build.yaml@main' }, { uses: './../other/build.yaml' },
     matrix({ os: ['ubuntu-24.04'], include: '${{ fromJSON(needs.plan.outputs.more) }}' }), matrix({}), matrix('${{ fromJSON(needs.plan.outputs.build) }}'),
   ]) assert.equal(refused(job), 1, JSON.stringify(job));
 });
