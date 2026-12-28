@@ -38,6 +38,7 @@ fn main() {
             session,
             size: (800, 600),
             scale,
+            machines: None,
             steps: Vec::new(),
         })
         .unwrap();
@@ -73,6 +74,10 @@ fn canvas_pictures() {
     let file = folder.path().join("canvas.png");
     for (appearance, scale) in [(Appearance::Light, 1.), (Appearance::Dark, 2.)] {
         let palette = Palette::of(appearance);
+        let (card, readout) = match appearance {
+            Appearance::Light => (Rgb(0xf0eeea), Rgb(0x99500f)),
+            Appearance::Dark => (Rgb(0x252321), Rgb(0xeda06a)),
+        };
         for moment in [Moment::Rest, Moment::Fits] {
             canvas::render(samples::sample(), moment, appearance, (1000, 720), scale)
                 .unwrap()
@@ -87,9 +92,11 @@ fn canvas_pictures() {
             // The first counter and the first readout, right of its name.
             for (x, y) in [(380, 90), (810, 150)] {
                 let faded = moment == Moment::Fits && x == 380;
-                let card = at(x, y) == colour(palette.raised);
+                let card = at(x, y) == colour(card);
                 assert_eq!(card, !faded, "{context} at {x}, {y}");
             }
+            // The meter of the first readout has the colour of its kind.
+            assert_eq!(at(700, 239), colour(readout), "{context}");
             // The line that is being drawn leaves the third counter.
             let drawn = at(450, 490) == colour(palette.accent);
             assert_eq!(drawn, moment == Moment::Fits, "{context}");

@@ -7966,6 +7966,26 @@ coverage:
           - nodes::an_edit_sends_only_what_changed
           - nodes::an_edit_on_an_old_version_says_so_and_reads_again
           - nodes::a_removal_says_why_it_was_refused
+          - cluster_map::the_map_says_how_full_each_machine_is_and_what_runs_there
+          - cluster_map::a_machine_that_only_runs_the_cluster_says_so
+          - cluster_map::projects_without_access_are_said_and_not_guessed_at
+          - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
+          - cluster_map::the_empty_place_adds_a_machine
+          - canaveral_console::model::map::tests::a_machine_is_away_once_the_others_report_without_it
+          - canaveral_console::model::map::tests::the_only_machine_that_runs_the_cluster_is_never_away
+          - canaveral_console::model::map::tests::a_machine_that_only_runs_the_cluster_is_not_measured
+          - canaveral_console::model::map::tests::machines_are_in_the_order_people_count_in
+          - canaveral_console::model::map::tests::a_ring_is_what_is_reserved_of_all_there_is
+          - canaveral_console::model::map::tests::a_machine_without_a_budget_is_not_too_full
+          - canaveral_console::model::map::tests::copies_are_on_their_machines_and_the_rest_waits
+          - canaveral_console::model::map::tests::nothing_on_a_machine_that_is_away_looks_healthy
+          - canaveral_console::model::map::tests::a_virtual_machine_is_healthy_only_while_every_machine_is_there
+          - canaveral_console::model::map::tests::a_machine_is_empty_only_when_nothing_can_be_there_unseen
+          - canaveral_console::model::map::tests::everything_is_healthy_only_when_each_thing_is
+          - canaveral_console::model::map::tests::a_volume_is_on_a_machine_only_where_that_is_known
+          - canaveral_console::model::map::tests::apps_have_colours_of_their_own_while_there_are_enough
+          - canaveral_console::model::map::tests::the_cards_fit_every_window
+          - canaveral_console::kit::hue::tests::every_hue_stands_out_from_the_surfaces_it_is_on
           - canaveral_console::model::text::nodes::tests::capacity_is_written_with_units
           - canaveral_console::model::format::tests::processors_are_counted_in_cpus
           - canaveral_console::model::format::tests::exact_sizes_read_back
@@ -16501,6 +16521,7 @@ coverage:
         tests:
           - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
           - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits
+          - canaveral_console::canvas::tests::geometry::a_value_that_was_not_measured_leaves_a_gap
           - canaveral_console::canvas::tests::geometry::a_moved_block_settles_in_line_with_others_before_the_grid
           - canaveral_console::canvas::tests::geometry::the_camera_moves_no_further_than_needed_to_show_a_block
           - canaveral_console::canvas::tests::view::scrolling_moves_around_and_pinching_zooms_around_the_pointer
@@ -16517,6 +16538,9 @@ coverage:
           - canaveral_console::canvas::tests::view::a_block_that_breaks_or_is_unknown_leaves_the_rest_working
           - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
+          - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
+          - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
+          - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 
   - capabilities:

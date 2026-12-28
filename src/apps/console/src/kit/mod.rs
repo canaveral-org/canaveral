@@ -2,12 +2,21 @@
 //! one that names GPUI Kit's component library, so the library can be changed
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
+pub mod card;
+mod colors;
+pub mod hue;
+pub mod machine;
+pub mod mark;
+pub mod meter;
+mod paint;
+pub mod ring;
 pub mod theme;
+pub mod tile;
 
 use std::rc::Rc;
 
 use gpui_kit::{
-    base::actions::Cancel,
+    base::{actions::Cancel, A11yDisabledExt as _},
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
@@ -22,14 +31,17 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use gpui_kit::component::IconName as Icon;
+
+pub use colors::colors;
 
 /// Prepares the component library and its theme.
 pub fn init(cx: &mut App) {
@@ -311,6 +323,50 @@ pub fn choice(
                 .text_color(cx.theme().muted_foreground),
         )
         .child(group)
+}
+
+/// Makes `surface` one large button with this name, such as a card. It needs
+/// an edge, which shows the focus.
+pub fn pressable(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    surface: Div,
+    on_press: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    Pressable {
+        id: id.into(),
+        name: name.into(),
+        surface,
+        on_press: Rc::new(on_press),
+    }
+}
+
+#[derive(IntoElement)]
+struct Pressable {
+    id: ElementId,
+    name: SharedString,
+    surface: Div,
+    on_press: OnSelect,
+}
+
+impl RenderOnce for Pressable {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
+        let focus = focus.read(cx).clone().tab_index(0).tab_stop(true);
+        let ring = cx.theme().ring;
+        let on_press = self.on_press;
+        self.surface
+            .id(self.id)
+            .test_support()
+            .role(Role::Button)
+            .aria_label(self.name)
+            .track_focus(&focus)
+            .cursor_pointer()
+            .focus_visible(move |style| style.border_color(ring))
+            .on_click(move |_, window, cx| on_press(window, cx))
+            // A screen scrolls only to the controls that are wrapped in this.
+            .a11y_disabled(false)
+    }
 }
 
 /// One of any number of choices, such as a project, as a button that shows the

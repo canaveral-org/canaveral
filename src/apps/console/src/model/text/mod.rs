@@ -12,6 +12,8 @@ pub mod databases;
 pub mod dialogs;
 #[path = "../../cluster/model/text/installation.rs"]
 pub mod installation;
+#[path = "../../cluster/model/text/map.rs"]
+pub mod map;
 #[path = "../../access/model/text/members.rs"]
 pub mod members;
 #[path = "../../cluster/model/text/nodes.rs"]
@@ -248,6 +250,11 @@ pub fn use_profile(name: &str) -> String {
 /// The name of the button that removes a profile.
 pub fn remove_profile(name: &str) -> String {
     format!("Remove profile {name}")
+}
+
+/// The second button, which does it. The first one is still beside it.
+pub fn remove_profile_now(name: &str) -> String {
+    format!("Remove profile {name} now")
 }
 
 /// The question before a profile is removed, one paragraph each.

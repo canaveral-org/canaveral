@@ -4,6 +4,8 @@
 
 mod common;
 
+use std::collections::{HashSet, VecDeque};
+
 use canaveral_console::{
     api::Session,
     model::{route::Route, text},
@@ -114,8 +116,10 @@ async fn every_signed_out_screen_works_with_only_a_keyboard(cx: &mut TestAppCont
     walk_screens(cx, window, &shell);
 }
 
-/// Buttons that end what the walk needs. `tests/sign_in.rs` covers them.
+/// Buttons that end what the walk needs: the second removes the profile in
+/// use. `tests/sign_in.rs` and `tests/profiles.rs` cover them.
 const NOT_PRESSED: &[&str] = &[text::SIGN_OUT];
+const NOT_PRESSED_ID: &str = "confirm-remove";
 
 #[gpui_kit::test]
 async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
@@ -124,8 +128,12 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
     let (mut dialogs, mut menus) = (0, 0);
     for route in every_screen() {
         visit(cx, window, &shell, route);
-        for button in walk::buttons(&Tree::read(cx, window)) {
-            if NOT_PRESSED.contains(&button.name.as_str()) {
+        let mut waiting = VecDeque::from(walk::buttons(&Tree::read(cx, window)));
+        let mut known: HashSet<_> = waiting.iter().map(|it| it.element.clone()).collect();
+        while let Some(button) = waiting.pop_front() {
+            if NOT_PRESSED.contains(&button.name.as_str())
+                || button.element.contains(NOT_PRESSED_ID)
+            {
                 continue;
             }
             let place = format!("{}, {}", route.title(), button.name);
@@ -148,6 +156,19 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
                 continue;
             }
             if tree.dialog().is_none() {
+                // It can have shown more of the same screen.
+                if cx.update(|cx| shell.read(cx).route()) == route {
+                    let mut more = walk::buttons(&tree);
+                    more.retain(|button| known.insert(button.element.clone()));
+                    if !more.is_empty() {
+                        let found = walk::problems(cx, window);
+                        problems.extend(found.iter().map(|it| format!("{place}: {it}")));
+                        // Now, because another button can take them away.
+                        for button in more.into_iter().rev() {
+                            waiting.push_front(button);
+                        }
+                    }
+                }
                 continue;
             }
             dialogs += 1;
