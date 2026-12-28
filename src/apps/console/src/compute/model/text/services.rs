@@ -66,7 +66,7 @@ pub const STOPPING: &str = "Stopping";
 pub const STOPPED: &str = "Stopped";
 pub const NO_COPY: &str = "No copy runs.";
 /// A node out of contact may still run one.
-pub const NO_COPY_REPORTED: &str = "No node reports a copy.";
+pub const NO_COPY_REPORTED: &str = "No machine reports a copy.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
 pub const LAST_ERROR_LOADING: &str = "Asking the machines what the service wrote…";
