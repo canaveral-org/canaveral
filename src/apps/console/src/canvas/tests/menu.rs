@@ -20,7 +20,7 @@ fn command(name: &'static str, answer: Result<(), Refusal>) -> Command {
 
 impl Stage {
     /// The entries of the open menu, with why some cannot be chosen.
-    fn menu(&self, cx: &App) -> Vec<String> {
+    pub(super) fn menu(&self, cx: &App) -> Vec<String> {
         let view = self.view.read(cx);
         let Some((subject, _)) = &view.menu else {
             return Vec::new();

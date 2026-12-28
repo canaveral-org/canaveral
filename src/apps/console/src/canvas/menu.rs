@@ -128,10 +128,13 @@ impl CanvasView {
             Some(Entry::new(label, Choice::Do(action), answer))
         };
         let line = offered(Action::ConnectFrom, "Draw a line").and_then(|entry| {
-            if node.dots.iter().any(|dot| dot.starts) {
-                return Some(entry);
-            }
-            let answer = Err(self.refusal_to_start(node)?);
+            let starts = node.dots.iter().filter(|dot| dot.starts);
+            let mut answers = starts.map(|dot| self.canvas.may_start(dot.block, &dot.port));
+            let answer = match answers.next() {
+                Some(Err(_)) if answers.any(|answer| answer.is_ok()) => Ok(()),
+                Some(first) => first,
+                None => Err(self.refusal_to_start(node)?),
+            };
             Some(Entry { answer, ..entry })
         });
         let collapse = |group| {

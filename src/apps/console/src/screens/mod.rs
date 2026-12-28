@@ -24,6 +24,8 @@ pub mod installation;
 pub mod map;
 #[path = "../compute/screens/new_service.rs"]
 pub mod new_service;
+#[path = "../storage/screens/new_volume.rs"]
+pub mod new_volume;
 #[path = "../cluster/screens/node.rs"]
 pub mod node;
 #[path = "../cluster/screens/nodes.rs"]
@@ -519,6 +521,9 @@ impl Screens {
         if let Some(projects) = self.projects().filter(|_| route != Route::Projects) {
             projects.update(cx, |screen, cx| screen.rest(cx));
         }
+        if let Some(routes) = self.routes().filter(|_| route != Route::Routes) {
+            routes.update(cx, |screen, _| screen.rest());
+        }
     }
 
     pub fn projects(&self) -> Option<&Entity<ProjectsScreen>> {
@@ -583,6 +588,8 @@ impl Screens {
                 Some(screen.update(cx, |screen, cx| screen.tools(cx)))
             }
             Route::Services => ServicesScreen::tools(self.services()?, cx),
+            Route::VirtualMachines => VmsScreen::tools(self.vms()?, cx),
+            Route::Routes => RoutesScreen::tools(self.routes()?, cx),
             Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
             _ => None,
         }
@@ -595,7 +602,10 @@ impl Screens {
         match route {
             Route::Projects => ProjectsScreen::main_action(self.projects()?, cx),
             Route::Services => ServicesScreen::main_action(self.services()?, cx),
+            Route::VirtualMachines => VmsScreen::main_action(self.vms()?, cx),
+            Route::Routes => RoutesScreen::main_action(self.routes()?, cx),
             Route::Databases => DatabasesScreen::main_action(self.databases()?, cx),
+            Route::Organisations => OrganisationsScreen::main_action(self.organisations()?, cx),
             _ => None,
         }
     }

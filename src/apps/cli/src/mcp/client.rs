@@ -1,6 +1,7 @@
 use super::{
     app::App,
     files::{Arrival, Source},
+    video::Video,
     Failure, Options,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -577,7 +578,7 @@ impl Target<'_> {
         })
     }
 
-    /// Like [`Self::invoke`], for an app or the elements on the screen.
+    /// Like [`Self::invoke`], for what takes a device longer.
     pub async fn invoke_slowly(
         &self,
         channel: Uuid,
@@ -682,6 +683,38 @@ impl Target<'_> {
                 let _ = calls.make("files.download", Some(first + 1), close).await;
             }
             saved
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
+    /// Stop a recording and bring it here.
+    pub async fn recording(
+        &self,
+        channel: Uuid,
+        mutation: u64,
+        id: Option<Uuid>,
+        recording: u64,
+        mut video: Video,
+    ) -> Result<u64> {
+        let result = async {
+            let mut calls = self.calls(channel, id).await?;
+            let stop = json!({"step": "stop", "recording": recording});
+            let ready = calls.make("display.record", Some(mutation), stop).await?;
+            let invalid = || Problem::local("invalid_api_response");
+            let bytes = ready["manifest"]["bytes"].as_u64().ok_or_else(invalid)?;
+            while video.bytes < bytes {
+                let read = json!({"step": "read", "recording": recording,
+                    "offset": video.bytes, "limit": PART_BYTES});
+                let part = calls.make("display.record", None, read).await?;
+                let data = part["data"].as_str().ok_or_else(invalid)?;
+                let data = STANDARD.decode(data).map_err(|_| invalid())?;
+                if data.is_empty() || part["offset"] != video.bytes {
+                    return Err(invalid());
+                }
+                video.append(&data)?;
+            }
+            video.finish(ready["manifest"]["sha256"].as_str().ok_or_else(invalid)?)?;
+            Ok(bytes)
         };
         self.evict_if_ended(result.await, false).await
     }
