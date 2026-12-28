@@ -65,7 +65,6 @@ pub(crate) mod before_service_internet {
 
 #[cfg(test)]
 pub(crate) mod before_vm_settings {
-    pub(crate) const SCHEMA_VERSION: u32 = 68;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP56";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/44";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/44-vm-dispatch";
