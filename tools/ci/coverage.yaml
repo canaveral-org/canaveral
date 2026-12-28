@@ -4792,6 +4792,7 @@ coverage:
           - canaverald::compute::microvm::tests::a_lease_ends_at_an_earlier_deadline_that_a_restored_control_node_knows
           - canaverald-bin::node_enrolment::executor::worker::routed::tests::only_a_network_that_stays_unlisted_is_left_over
           - canaverald-bin::state_backup::tests::keeps_the_newest_and_the_last_of_each_day
+          - canaverald-bin::state_backup::tests::backups_from_a_clock_that_was_ahead_do_not_push_out_the_others
           - canaverald-bin::state_backup::tests::removes_only_old_backups_of_this_installation
           - canaverald-bin::state_backup::tests::copies_only_into_a_folder_that_is_there
           - canaverald-bin::state_backup::tests::a_backup_never_fills_the_disk

@@ -1055,6 +1055,7 @@ type PinCursors = BTreeMap<(Uuid, u64, Uuid), canaveral_domain::LocalVolumeCurso
 struct Admission {
     joins: std::sync::Mutex<Window>,
     reanchors: std::sync::Mutex<Window>,
+    replacements: std::sync::Mutex<Window>,
     members: std::sync::Mutex<MemberWindow>,
     renewals: std::sync::Mutex<MemberWindow>,
     checkpoints: std::sync::Mutex<MemberWindow>,
@@ -1201,6 +1202,7 @@ impl Default for Admission {
         Self {
             joins: Window::new(JOIN_QUOTA).into(),
             reanchors: Window::new(REANCHOR_QUOTA).into(),
+            replacements: Window::new(REANCHOR_QUOTA).into(),
             members: std::sync::Mutex::default(),
             // Up to two rounds in five seconds, two RPCs per round, for
             // eight host executions and one ordinary supervisor mailbox.
@@ -1772,11 +1774,15 @@ async fn connection(
         // The proof carries its own authority. A machine that joined after
         // the backup is a stranger here, and may still show it.
         let answer = match services.fence {
-            Some(fence) => fence.answer(store, ca, &proof).await,
+            Some(fence) => {
+                let admit = || Admission::visitor(&limits.replacements, peer_addr);
+                fence.answer(store, ca, &proof, admit).await
+            }
             None => Err(crypto_error()),
         };
         let reply = match answer {
             Ok(proof) => Reply::Checkpoint { proof: Some(proof) },
+            Err(Failure::Api(code)) => Reply::Rejected { code },
             Err(_) => Reply::Rejected {
                 code: ErrorCode::InvalidCredentials,
             },

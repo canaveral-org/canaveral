@@ -325,7 +325,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
             .unwrap();
         assert!(!output.status.success());
         let said = String::from_utf8_lossy(&output.stderr);
-        assert!(said.contains("which took its place"), "{said}");
+        assert!(said.contains("took the place of this one"), "{said}");
         assert!(lost.join("superseded.json").exists());
     }
     // The restored one is still welcome.

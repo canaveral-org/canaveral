@@ -1,5 +1,8 @@
 use super::{
-    super::tests::{write, write_content, INSTALLATION},
+    super::{
+        tests::{write, write_content, INSTALLATION},
+        RECENT,
+    },
     *,
 };
 use std::{cell::Cell, fs, os::unix::fs::PermissionsExt};
@@ -107,12 +110,14 @@ async fn a_backup_from_a_wrong_clock_does_not_stop_the_copies() {
     let machines = Machines::new();
     let ask = async |request| machines.answer(request).await;
     let now = crate::node_enrolment::now();
-    // The control node's clock was a day ahead when it made one, and this
-    // machine has it.
+    // The control node's clock was hours ahead when it made a few, and this
+    // machine has them.
     for directory in [machines.made(), machines.kept()] {
         fs::create_dir_all(&directory).unwrap();
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
-        write(&directory, INSTALLATION, now + 86_400);
+        for step in 0..RECENT as u64 {
+            write(&directory, INSTALLATION, now + 8 * 3600 - step * 900);
+        }
     }
     assert!(!machines.fetch(ask).await.unwrap());
     assert_eq!(machines.copies.newest(), None);

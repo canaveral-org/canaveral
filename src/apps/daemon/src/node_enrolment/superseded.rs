@@ -89,17 +89,20 @@ impl Fence {
     }
 
     /// Answer a proof with this node's own. Only one signed by this node or
-    /// by its replacement gets an answer.
+    /// by its replacement gets an answer. Everyone can ask, so any other is
+    /// refused before it costs a read, and `admit` limits the rest.
     pub(super) async fn answer(
         &self,
         store: &SqliteStore,
         ca: &Authority,
         proof: &Proof,
+        admit: impl FnOnce() -> Result<(), Failure>,
     ) -> Result<Proof, Failure> {
-        let own = latest(store, ca).await?;
-        if !proof.has_valid_signature(&own.checkpoint, ca.node.node_id) {
+        if !proof.is_signed_with(&ca.certificate, ca.node.node_id) {
             return Err(crypto_error());
         }
+        admit()?;
+        let own = latest(store, ca).await?;
         self.check(proof, &own.checkpoint, ca.node.node_id);
         Ok(own)
     }
@@ -116,7 +119,7 @@ impl Fence {
         }
         tracing::error!(
             condition = "control_superseded",
-            "this control node was restored on another machine and stops"
+            "a newer control node took the place of this one, which stops"
         );
     }
 
@@ -201,9 +204,9 @@ fn is_local(endpoint: SocketAddr) -> bool {
 
 fn replaced() -> Failure {
     super::local(
-        "this control node was restored from a backup on another machine, which took its place; \
-         it must not run again. To use this machine for something else, uninstall Canaveral and \
-         delete its state first",
+        "a newer control node took the place of this one: it was restored from a backup, or the \
+         state on this machine is an old copy. This one must not run again. To use this machine \
+         for something else, uninstall Canaveral and delete its state first",
     )
 }
 

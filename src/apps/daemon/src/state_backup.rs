@@ -48,6 +48,9 @@ const CHECK: Duration = Duration::from_secs(20);
 const RECENT: usize = 4;
 const DAYS: u64 = 7;
 const DAY: u64 = 24 * 60 * 60;
+/// A backup dated later than this many seconds from now was made while the
+/// clock was wrong. It must not pass for the newest one.
+const AHEAD: u64 = 300;
 
 /// The files a control node cannot be rebuilt without, besides its store.
 const IDENTITY: [&str; 3] = [
@@ -369,17 +372,16 @@ fn list(directory: &Path, installation: uuid::Uuid) -> io::Result<Vec<(u64, Path
 }
 
 /// Which of `times`, newest first, to keep: the newest few, and the last one
-/// of each of the past days.
+/// of each of the past days. Those from a clock that was ahead come on top, a
+/// few of them: they must not push out the ones made since.
 fn kept(times: &[u64], now: u64) -> Vec<bool> {
+    let ahead = times.partition_point(|at| *at > now + AHEAD);
     let mut day = None;
-    times
-        .iter()
-        .enumerate()
-        .map(|(index, &at)| {
-            let last_of_day = day.replace(at / DAY) != Some(at / DAY);
-            index < RECENT || (last_of_day && now.saturating_sub(at) < DAYS * DAY)
-        })
-        .collect()
+    let past = times[ahead..].iter().enumerate().map(|(index, &at)| {
+        let last_of_day = day.replace(at / DAY) != Some(at / DAY);
+        index < RECENT || (last_of_day && now.saturating_sub(at) < DAYS * DAY)
+    });
+    (0..ahead).map(|index| index < RECENT).chain(past).collect()
 }
 
 fn prune(directory: &Path, installation: uuid::Uuid, now: u64) -> io::Result<()> {
@@ -446,7 +448,10 @@ pub(crate) async fn run(
     status.send_modify(|status| {
         status.last_backup_at = list(&settings.state.join(DIRECTORY), installation)
             .ok()
-            .and_then(|found| Some(found.first()?.0));
+            .and_then(|found| {
+                let limit = crate::node_enrolment::now() + AHEAD;
+                found.into_iter().map(|(at, _)| at).find(|at| *at <= limit)
+            });
     });
     let mut last: Option<(tokio::time::Instant, Basis)> = None;
     let mut incomplete = None;

@@ -58,6 +58,32 @@ fn keeps_the_newest_and_the_last_of_each_day() {
 }
 
 #[test]
+fn backups_from_a_clock_that_was_ahead_do_not_push_out_the_others() {
+    let directory = tempfile::tempdir().unwrap();
+    let now = 20 * DAY + DAY / 2;
+    // More than are kept, hours ahead on the same day.
+    let ahead: Vec<_> = (0..=RECENT as u64)
+        .map(|step| write(directory.path(), INSTALLATION, now + 8 * 3600 - step * 900))
+        .collect();
+    let mut made = Vec::new();
+    for step in 0..=RECENT as u64 {
+        let at = now + step * 900;
+        made.push(write(directory.path(), INSTALLATION, at));
+        prune(directory.path(), INSTALLATION, at).unwrap();
+        for (age, path) in made.iter().rev().enumerate() {
+            assert_eq!(path.exists(), age < RECENT, "{step} {age}");
+        }
+    }
+    for (index, path) in ahead.iter().enumerate() {
+        assert_eq!(path.exists(), index < RECENT, "{index}");
+    }
+    // They go like any other once their time has passed.
+    prune(directory.path(), INSTALLATION, now + 9 * DAY).unwrap();
+    assert_eq!(list(directory.path(), INSTALLATION).unwrap().len(), RECENT);
+    assert!(!made[1].exists());
+}
+
+#[test]
 fn removes_only_old_backups_of_this_installation() {
     let directory = tempfile::tempdir().unwrap();
     let now = 20 * DAY + DAY / 2;

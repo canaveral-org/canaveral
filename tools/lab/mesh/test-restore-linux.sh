@@ -393,7 +393,7 @@ ends() { ! kill -0 "$1" 2>/dev/null; }
 control moved
 moved=$serving
 wait_for 30 ends "$moved"
-grep -q 'which took its place' "$scratch/moved.log"
+grep -q 'took the place of this one' "$scratch/moved.log"
 echo 'ASSERT LOST_CONTROL_STOPS_AT_ANOTHER_ADDRESS'
 
 # The first one never stopped. It gets its network back while the restored
@@ -404,7 +404,7 @@ kill -0 "$old"
 unplug fresh
 plug control
 wait_for 90 ends "$old"
-grep -q 'which took its place' "$scratch/control.log"
+grep -q 'took the place of this one' "$scratch/control.log"
 unplug control
 plug fresh
 echo 'ASSERT LOST_CONTROL_STOPS_AT_THE_SHARED_ADDRESS'

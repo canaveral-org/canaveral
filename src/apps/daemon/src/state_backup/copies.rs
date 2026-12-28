@@ -6,7 +6,7 @@
 
 use super::{
     free, list, name, partial, prune, publish, refuse_without_room, remove_unfinished, sealed,
-    DIRECTORY, FETCHED,
+    AHEAD, DIRECTORY, FETCHED,
 };
 use crate::{local_cli::Failure, node_enrolment::now, private_file};
 use canaveral_domain::ErrorCode;
@@ -29,9 +29,6 @@ const ASK: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_secs(2);
 /// How often to ask again for one part.
 const RETRIES: u32 = 5;
-/// A backup dated later than this many seconds from now was made while the
-/// clock was wrong. It must not pass for the newest one.
-const AHEAD: u64 = 300;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

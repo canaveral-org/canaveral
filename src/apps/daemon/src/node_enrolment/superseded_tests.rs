@@ -35,7 +35,10 @@ async fn a_control_node_stops_for_good_only_when_a_restored_one_took_its_place()
 
     // It finds itself.
     let same = signed(fixture.checkpoint.clone(), own).await;
-    let answer = fence.answer(&fixture.store, own, &same).await.unwrap();
+    let answer = fence
+        .answer(&fixture.store, own, &same, || Ok(()))
+        .await
+        .unwrap();
     assert_eq!(answer.checkpoint, fixture.checkpoint);
     running();
 
@@ -51,7 +54,9 @@ async fn a_control_node_stops_for_good_only_when_a_restored_one_took_its_place()
         .authorities
         .insert(node, stranger.certificate.clone());
     let forged = signed(forged, &stranger).await;
-    assert!(fence.answer(&fixture.store, own, &forged).await.is_err());
+    let unasked = || panic!("a stranger takes no turn");
+    let answer = fence.answer(&fixture.store, own, &forged, unasked).await;
+    assert!(answer.is_err());
     running();
     let mut elsewhere = newer.clone();
     elsewhere.installation_id = Uuid::from_u128(1);
@@ -59,18 +64,29 @@ async fn a_control_node_stops_for_good_only_when_a_restored_one_took_its_place()
         peer.identity.installation_id = elsewhere.installation_id;
     }
     let elsewhere = signed(elsewhere, own).await;
-    let _ = fence.answer(&fixture.store, own, &elsewhere).await;
+    let _ = fence
+        .answer(&fixture.store, own, &elsewhere, || Ok(()))
+        .await;
+    running();
+
+    // Too many questions from one place wait for a later turn.
+    let restored = signed(newer, own).await;
+    let full = || Err(Failure::Api(ErrorCode::RateLimited));
+    let answer = fence.answer(&fixture.store, own, &restored, full).await;
+    assert!(matches!(answer, Err(Failure::Api(ErrorCode::RateLimited))));
     running();
 
     // The restored node also learns where the lost one stands.
-    let restored = signed(newer, own).await;
-    let answer = fence.answer(&fixture.store, own, &restored).await.unwrap();
+    let answer = fence
+        .answer(&fixture.store, own, &restored, || Ok(()))
+        .await
+        .unwrap();
     assert_eq!(answer.checkpoint, fixture.checkpoint);
     let said = tokio::time::timeout(Duration::from_secs(1), fence.stopped())
         .await
         .expect("a replaced control node stops")
         .to_string();
-    assert!(said.contains("which took its place"), "{said}");
+    assert!(said.contains("took the place of this one"), "{said}");
     assert!(lock_state(state.path()).is_err());
 }
 
