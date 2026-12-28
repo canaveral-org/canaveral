@@ -13,7 +13,7 @@ use common::{
     click, dialog_open, machine_id, node_usage, nodes, open, operations, settle, spoken, visit,
     Fixture,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::json;
 
 async fn on_map(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
