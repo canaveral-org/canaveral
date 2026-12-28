@@ -409,7 +409,7 @@ pub async fn build<S: Store + 'static>(
     }
     let limits = config.limits;
     let state = build_state_with_connector(ports, config, shutdown).await?;
-    let missing = || async { crate::ApiError(ErrorCode::NotFound) };
+    let missing = || async { crate::ApiError::from(ErrorCode::NotFound) };
     let bound = bind(canaveral_api::OPERATIONS, BINDINGS).map_err(|unbound| {
         tracing::error!(
             ?unbound,
@@ -419,13 +419,15 @@ pub async fn build<S: Store + 'static>(
     })?;
     let api = register(&bound)
         .fallback(missing)
-        .method_not_allowed_fallback(|| async { crate::ApiError(ErrorCode::MethodNotAllowed) })
+        .method_not_allowed_fallback(|| async {
+            crate::ApiError::from(ErrorCode::MethodNotAllowed)
+        })
         .layer(middleware::from_fn(move |request, next| {
             request_log(request, next, limits)
         }))
         .with_state(state);
     let missing_api = || async {
-        let mut response = crate::ApiError(ErrorCode::NotFound).into_response();
+        let mut response = crate::ApiError::from(ErrorCode::NotFound).into_response();
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -561,7 +563,7 @@ async fn request_log(mut request: Request, next: Next, limits: Limits) -> Respon
     request.extensions_mut().insert(limits);
     let mut response = match tokio::time::timeout(limits.request_timeout, next.run(request)).await {
         Ok(response) => response,
-        Err(_) => crate::ApiError(ErrorCode::RequestTimeout).into_response(),
+        Err(_) => crate::ApiError::from(ErrorCode::RequestTimeout).into_response(),
     };
     if response.status() == StatusCode::REQUEST_TIMEOUT {
         response
@@ -886,7 +888,7 @@ async fn dispatch<S: Store + 'static>(
     };
     match outcome {
         Applied::PermanentVersionConflict { version } => {
-            let mut response = crate::ApiError(ErrorCode::VersionConflict).into_response();
+            let mut response = crate::ApiError::from(ErrorCode::VersionConflict).into_response();
             set_etag(&mut response, version);
             Ok(response)
         }

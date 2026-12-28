@@ -1,7 +1,8 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Counts the reads made for a caller, and not the server's own.
+/// Counts the reads made for a caller. The server's own are left out, and with
+/// them the lookup of a lease key.
 struct Reads {
     store: Arc<MemoryStore>,
     count: AtomicUsize,
@@ -63,6 +64,10 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
         async move { server.send(Method::GET, "/me", &auth, None, None).await }
     };
     me(f.auth("member").clone()).await.assert_status(200);
+    let project = f.project_path();
+    let key = || server.send(Method::GET, &project, f.auth("project_key"), None, None);
+    let with_key = key().await.status;
+    assert!(matches!(with_key, 200 | 403 | 404), "{with_key}");
 
     // More than the burst passes, because some comes back in the meantime.
     let mut refused = 0;
@@ -70,7 +75,7 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
         store.count.store(0, Ordering::SeqCst);
         let reply = me(unknown(refused)).await;
         if reply.status == 429 {
-            assert_eq!(reply.headers["retry-after"], "60");
+            assert_eq!(reply.headers["retry-after"], "1");
             reply.code(ErrorCode::RateLimited);
             assert_eq!(
                 store.count.load(Ordering::SeqCst),
@@ -88,9 +93,24 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
     // The same address, over its limit: who is signed in works on.
     for _ in 0..300 {
         me(f.auth("member").clone()).await.assert_status(200);
+        assert_eq!(key().await.status, with_key);
         let limited = me(unknown(0)).await.status;
         assert!(matches!(limited, 401 | 429), "{limited}");
     }
+    // So does who signs in only now.
+    let session = server
+        .send(
+            Method::PUT,
+            &format!("/auth/sessions/{}", Uuid::new_v4()),
+            &Auth::default(),
+            Some(login_body(f.operator_account, PASSWORD)),
+            None,
+        )
+        .await;
+    session.assert_status(201);
+    let signed_in = Auth::bearer(session.json()["token"].as_str().unwrap());
+    while me(unknown(0)).await.status != 429 {}
+    me(signed_in).await.assert_status(200);
 
     // Every other way in shares the limit, and answers as its contract says.
     let watch = watch_path("project", &f);
@@ -126,7 +146,12 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
                 "{} instead of {otherwise}",
                 reply.status
             );
-            *count += usize::from(reply.status == 429);
+            if reply.status == 429 {
+                reply.code(ErrorCode::RateLimited);
+                // Other limits ask for a minute.
+                assert_eq!(reply.headers["retry-after"], "1");
+                *count += 1;
+            }
         }
         server
             .send(Method::GET, &hidden, &unknown(n), None, None)

@@ -107,13 +107,17 @@ use canaveral_domain::{ErrorCode, Problem, StoreError, Timestamp};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ApiError(ErrorCode);
+pub(crate) struct ApiError(
+    ErrorCode,
+    /// Seconds before the next attempt, when they are not the code's own.
+    Option<u32>,
+);
 
 type ApiResult<T> = Result<T, ApiError>;
 
 impl From<ErrorCode> for ApiError {
     fn from(code: ErrorCode) -> Self {
-        Self(code)
+        Self(code, None)
     }
 }
 
@@ -138,6 +142,10 @@ impl IntoResponse for ApiError {
 }
 
 impl ApiError {
+    fn retry_after(code: ErrorCode, seconds: u32) -> Self {
+        Self(code, Some(seconds))
+    }
+
     fn with_detail(self, detail: String) -> Response {
         self.problem_response(Some(detail))
     }
@@ -160,7 +168,7 @@ impl ApiError {
         );
         match self.0 {
             ErrorCode::RateLimited | ErrorCode::LossRetentionFull => {
-                headers.insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+                headers.insert(header::RETRY_AFTER, HeaderValue::from(self.1.unwrap_or(60)));
             }
             ErrorCode::CapabilityBusy
             | ErrorCode::LeaseKeyClaimRaced

@@ -6,7 +6,7 @@
 //! and programs behind the same address that are signed in. This only decides
 //! what is worth a read: every request still settles its caller as before.
 
-use crate::{api::State, auth::Prefix, ApiResult};
+use crate::{api::State, auth::Prefix, ApiError, ApiResult};
 use canaveral_domain::{Actor, ErrorCode, QueryKind, Store, Verifier};
 use std::{
     collections::BTreeMap,
@@ -18,8 +18,16 @@ use std::{
 /// What a source may send at once, and how fast one of those comes back.
 const BURST: u32 = 200;
 const REFILL: Duration = Duration::from_millis(50);
+/// Seconds until a source has something back, in the header's whole seconds.
+const RETRY_AFTER: u32 = 1;
 /// How long an accepted credential passes before it is looked up again.
 const KNOWN_FOR: Duration = Duration::from_secs(300);
+/// How long it may still pass after that without being accepted once more. So
+/// one that is used at least every `KNOWN_FOR` is never counted, and one that
+/// was removed does not pass for ever.
+const KNOWN_AT_MOST: Duration = Duration::from_secs(600);
+/// How long one of its requests has to look it up before another one does.
+const LOOKUP: Duration = Duration::from_secs(10);
 const MAX_ENTRIES: usize = 4096;
 
 #[derive(Default)]
@@ -29,33 +37,60 @@ pub(crate) struct UnknownCallers(Mutex<Entries>);
 struct Entries {
     /// When each source has its whole burst back.
     refilled: BTreeMap<Prefix, Instant>,
-    /// Until when each accepted credential passes.
-    known: BTreeMap<Verifier, Instant>,
+    known: BTreeMap<Verifier, Known>,
 }
 
-/// One request counted against its source, before its credential is known.
-pub(crate) struct Counted {
-    source: Prefix,
+/// A credential that was accepted.
+#[derive(Clone, Copy)]
+struct Known {
+    look_up: Instant,
+    until: Instant,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum Pass {
+    /// Accepted recently.
+    Known,
+    /// Accepted before, and this request finds out whether it still is.
+    Again,
+    /// Counted against its source.
+    Counted,
+}
+
+/// A request that has to find out whether its credential is accepted. Dropped
+/// before that is settled, it costs its source nothing.
+pub(crate) struct Lookup<'a> {
+    callers: &'a UnknownCallers,
+    counted: Option<Prefix>,
     verifier: Verifier,
+    accepted: Option<bool>,
 }
 
 impl Entries {
-    /// `None` for a credential that needs no count.
-    fn count(
-        &mut self,
-        source: Prefix,
-        verifier: Verifier,
-        at: Instant,
-    ) -> Result<Option<Counted>, ErrorCode> {
-        if self.known.get(&verifier).is_some_and(|until| at < *until) {
-            return Ok(None);
+    fn pass(&mut self, source: Prefix, verifier: Verifier, at: Instant) -> Result<Pass, ErrorCode> {
+        if let Some(known) = self.known.get_mut(&verifier) {
+            if at < known.look_up {
+                return Ok(Pass::Known);
+            }
+            if at < known.until {
+                known.look_up = at + LOOKUP;
+                return Ok(Pass::Again);
+            }
         }
         let refilled = self.refilled.get(&source).map_or(at, |time| at.max(*time)) + REFILL;
         if refilled - at > REFILL * BURST {
             return Err(ErrorCode::RateLimited);
         }
-        insert(&mut self.refilled, source, refilled, at);
-        Ok(Some(Counted { source, verifier }))
+        insert(&mut self.refilled, source, refilled, at, |until| *until);
+        Ok(Pass::Counted)
+    }
+
+    fn accept(&mut self, verifier: Verifier, at: Instant) {
+        let known = Known {
+            look_up: at + KNOWN_FOR,
+            until: at + KNOWN_AT_MOST,
+        };
+        insert(&mut self.known, verifier, known, at, |known| known.until);
     }
 
     fn give_back(&mut self, source: Prefix) {
@@ -67,42 +102,77 @@ impl Entries {
 
 /// Keeps the map bounded: entries that have passed go first, then the one
 /// that passes soonest.
-fn insert<K: Copy + Ord>(map: &mut BTreeMap<K, Instant>, key: K, until: Instant, at: Instant) {
+fn insert<K: Copy + Ord, V>(
+    map: &mut BTreeMap<K, V>,
+    key: K,
+    value: V,
+    at: Instant,
+    until: impl Fn(&V) -> Instant,
+) {
     if map.len() >= MAX_ENTRIES && !map.contains_key(&key) {
-        map.retain(|_, until| at < *until);
+        map.retain(|_, value| at < until(value));
         if map.len() >= MAX_ENTRIES {
-            let soonest = map.iter().min_by_key(|(_, until)| **until);
+            let soonest = map.iter().min_by_key(|(_, value)| until(value));
             if let Some(key) = soonest.map(|(key, _)| *key) {
                 map.remove(&key);
             }
         }
     }
-    map.insert(key, until);
+    map.insert(key, value);
+}
+
+impl Lookup<'_> {
+    /// `Some(true)` for an accepted credential, `Some(false)` for one that
+    /// nobody has, `None` when that could not be read.
+    pub(crate) fn settle(mut self, accepted: Option<bool>) {
+        self.accepted = accepted;
+    }
+}
+
+impl Drop for Lookup<'_> {
+    fn drop(&mut self) {
+        let Ok(mut entries) = self.callers.0.lock() else {
+            return;
+        };
+        match self.accepted {
+            Some(true) => entries.accept(self.verifier, Instant::now()),
+            Some(false) => {
+                entries.known.remove(&self.verifier);
+                return;
+            }
+            None => {}
+        }
+        if let Some(source) = self.counted {
+            entries.give_back(source);
+        }
+    }
 }
 
 impl UnknownCallers {
-    /// Count one request with `verifier`, unless it was accepted recently.
-    /// Refused when `source` has nothing left.
-    pub(crate) fn count(&self, source: IpAddr, verifier: Verifier) -> ApiResult<Option<Counted>> {
+    /// `None` for a credential that was accepted recently. Any other one is
+    /// looked up, and refused when `source` has nothing left.
+    pub(crate) fn count(
+        &self,
+        source: IpAddr,
+        verifier: Verifier,
+    ) -> ApiResult<Option<Lookup<'_>>> {
+        let source = source.into();
         let mut entries = self.0.lock().map_err(|_| ErrorCode::Internal)?;
-        Ok(entries.count(source.into(), verifier, Instant::now())?)
+        let pass = entries
+            .pass(source, verifier, Instant::now())
+            .map_err(|code| ApiError::retry_after(code, RETRY_AFTER))?;
+        Ok((pass != Pass::Known).then(|| Lookup {
+            callers: self,
+            counted: (pass == Pass::Counted).then_some(source),
+            verifier,
+            accepted: None,
+        }))
     }
 
-    /// Settle a count: `Some(true)` for an accepted credential, `Some(false)`
-    /// for one that nobody has, `None` when that could not be read.
-    pub(crate) fn settle(&self, counted: Option<Counted>, accepted: Option<bool>) {
-        let Some(Counted { source, verifier }) = counted else {
-            return;
-        };
-        if accepted == Some(false) {
-            return;
-        }
+    /// Remember a credential that was just issued.
+    pub(crate) fn accepted(&self, verifier: Verifier) {
         if let Ok(mut entries) = self.0.lock() {
-            entries.give_back(source);
-            if accepted == Some(true) {
-                let at = Instant::now();
-                insert(&mut entries.known, verifier, at + KNOWN_FOR, at);
-            }
+            entries.accept(verifier, Instant::now());
         }
     }
 
@@ -130,7 +200,7 @@ impl UnknownCallers {
         let (Actor::Session(verifier) | Actor::ProjectKey(verifier)) = actor else {
             return Ok(());
         };
-        let Some(counted) = self.count(source, verifier)? else {
+        let Some(lookup) = self.count(source, verifier)? else {
             return Ok(());
         };
         let accepted = match state.read(actor, QueryKind::Session).await {
@@ -140,7 +210,7 @@ impl UnknownCallers {
             Err(error) if error.0 == ErrorCode::Unauthenticated => Some(false),
             Err(_) => None,
         };
-        self.settle(Some(counted), accepted);
+        lookup.settle(accepted);
         Ok(())
     }
 }
@@ -161,7 +231,7 @@ mod tests {
 
     fn burst(entries: &mut Entries, source: Prefix, at: Instant) -> u32 {
         (0..)
-            .find(|_| entries.count(source, verifier(), at).is_err())
+            .find(|_| entries.pass(source, verifier(), at).is_err())
             .unwrap()
     }
 
@@ -182,53 +252,106 @@ mod tests {
         assert_eq!(burst(&mut entries, one, much_later), 200);
     }
 
+    /// Someone who keeps working passes at every moment of an hour, while the
+    /// same address never has anything left.
     #[test]
-    fn an_accepted_credential_is_not_counted_for_five_minutes() {
+    fn a_credential_in_use_is_never_counted() {
+        let mut entries = Entries::default();
+        let (address, known, start) = (source(1).into(), verifier(), Instant::now());
+        entries.accept(known, start);
+        let mut looked_up = 0;
+        for second in 0..3600 {
+            let at = start + Duration::from_secs(second);
+            burst(&mut entries, address, at);
+            if entries.pass(address, known, at).unwrap() == Pass::Again {
+                looked_up += 1;
+                // The others go on while one looks it up.
+                assert_eq!(entries.pass(address, known, at), Ok(Pass::Known));
+                entries.accept(known, at);
+            }
+        }
+        assert_eq!(looked_up, 11);
+        // Used just before it is looked up, and next as late as is allowed.
+        let last = start + KNOWN_FOR * 11 + KNOWN_FOR - Duration::from_secs(1);
+        assert_eq!(entries.pass(address, known, last), Ok(Pass::Known));
+        burst(&mut entries, address, last + KNOWN_FOR);
+        let next = entries.pass(address, known, last + KNOWN_FOR);
+        assert_eq!(next, Ok(Pass::Again));
+    }
+
+    /// Whether its lookups end or not, a removed credential is counted again.
+    #[test]
+    fn a_removed_credential_does_not_pass_for_ever() {
+        let mut entries = Entries::default();
+        let (address, removed, start) = (source(1).into(), verifier(), Instant::now());
+        entries.accept(removed, start);
+        let looked_up = (0..KNOWN_AT_MOST.as_secs())
+            .filter(|second| {
+                let at = start + Duration::from_secs(*second);
+                entries.pass(address, removed, at).unwrap() == Pass::Again
+            })
+            .count();
+        assert_eq!(looked_up, 30);
+        let end = start + KNOWN_AT_MOST;
+        assert_eq!(entries.pass(address, removed, end), Ok(Pass::Counted));
+        burst(&mut entries, address, end);
+        assert!(entries.pass(address, removed, end).is_err());
+    }
+
+    #[test]
+    fn an_accepted_credential_costs_nothing_and_a_refused_one_is_forgotten() {
         let callers = UnknownCallers::default();
         let known = verifier();
-        let counted = callers.count(source(1), known).unwrap();
-        assert!(counted.is_some());
-        callers.settle(counted, Some(true));
-        let mut entries = callers.0.lock().unwrap();
-        let at = Instant::now();
-        // It gave back what it was counted for.
-        assert!(entries.refilled[&source(1).into()] <= at);
-        burst(&mut entries, source(1).into(), at);
-        assert!(matches!(
-            entries.count(source(1).into(), known, at),
-            Ok(None)
-        ));
-        let expired = at + KNOWN_FOR;
-        burst(&mut entries, source(1).into(), expired);
-        assert!(entries.count(source(1).into(), known, expired).is_err());
+        let lookup = callers.count(source(1), known).unwrap().unwrap();
+        lookup.settle(Some(true));
+        assert!(callers.count(source(1), known).unwrap().is_none());
+        assert!(callers.0.lock().unwrap().refilled[&source(1).into()] <= Instant::now());
+        let expire = || {
+            let mut entries = callers.0.lock().unwrap();
+            entries.known.get_mut(&known).unwrap().look_up = Instant::now();
+        };
+        expire();
+        let lookup = callers.count(source(1), known).unwrap().unwrap();
+        assert!(lookup.counted.is_none());
+        lookup.settle(Some(true));
+        assert!(callers.count(source(1), known).unwrap().is_none());
+        expire();
+        let lookup = callers.count(source(1), known).unwrap().unwrap();
+        lookup.settle(Some(false));
+        let lookup = callers.count(source(1), known).unwrap().unwrap();
+        assert!(lookup.counted.is_some());
     }
 
     #[test]
     fn a_failed_read_costs_nothing_and_an_unknown_credential_stays_counted() {
-        let callers = UnknownCallers::default();
         for (accepted, left) in [(None, 200), (Some(false), 199)] {
-            let counted = callers.count(source(1), verifier()).unwrap();
-            callers.settle(counted, accepted);
+            let callers = UnknownCallers::default();
+            let lookup = callers.count(source(1), verifier()).unwrap().unwrap();
+            lookup.settle(accepted);
             let mut entries = callers.0.lock().unwrap();
             assert!(entries.known.is_empty());
             let at = entries.refilled[&source(1).into()] - REFILL * (200 - left);
             assert_eq!(burst(&mut entries, source(1).into(), at), left);
-            entries.refilled.clear();
         }
+        // A caller that went away before the read ended.
+        let callers = UnknownCallers::default();
+        drop(callers.count(source(1), verifier()).unwrap());
+        assert!(callers.0.lock().unwrap().refilled[&source(1).into()] <= Instant::now());
     }
 
     #[test]
     fn the_entries_stay_bounded() {
         let mut map = BTreeMap::new();
         let at = Instant::now();
+        let add = |map: &mut _, key, until, at| insert(map, key, until, at, |until| *until);
         for key in 0..MAX_ENTRIES + 10 {
-            insert(&mut map, key, at + Duration::from_secs(key as u64 + 1), at);
+            add(&mut map, key, at + Duration::from_secs(key as u64 + 1), at);
         }
         assert_eq!(map.len(), MAX_ENTRIES);
         // The ones that pass soonest went.
         assert_eq!(map.first_key_value().map(|(key, _)| *key), Some(10));
         let later = at + Duration::from_secs(MAX_ENTRIES as u64);
-        insert(&mut map, 0, later + Duration::from_secs(1), later);
+        add(&mut map, 0, later + Duration::from_secs(1), later);
         assert_eq!(map.len(), 11);
     }
 }

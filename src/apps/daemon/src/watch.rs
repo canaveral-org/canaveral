@@ -23,7 +23,7 @@ use std::{
 };
 use tokio::{
     sync::{watch, OwnedSemaphorePermit, Semaphore},
-    time::{interval_at, timeout, Instant, MissedTickBehavior},
+    time::{interval_at, timeout, timeout_at, Instant, MissedTickBehavior},
 };
 use uuid::Uuid;
 
@@ -238,17 +238,15 @@ pub(crate) async fn upgrade<S: Store + 'static>(
     let pending = state.watch_limits.handshake()?;
     let actor = auth::authenticate(&parts.headers)
         .map_or(Actor::Anonymous, |credentials| credentials.actor);
-    state
-        .unknown_callers
-        .check(&state, crate::api::source(&parts.extensions), actor)
-        .await?;
+    // When the store does not answer in time, the stream says so itself.
+    let deadline = Instant::now() + READ_LIMIT.min(state.config.limits.request_timeout / 2);
+    let source = crate::api::source(&parts.extensions);
+    let known = state.unknown_callers.check(&state, source, actor);
+    if let Ok(known) = timeout_at(deadline, known).await {
+        known?;
+    }
     let changes = state.config.change_signal.subscribe();
-    let access = match timeout(
-        READ_LIMIT.min(state.config.limits.request_timeout / 2),
-        prepare_access(&state, actor, scope, cursor),
-    )
-    .await
-    {
+    let access = match timeout_at(deadline, prepare_access(&state, actor, scope, cursor)).await {
         Ok(access) => access,
         Err(_) => Err(WatchRefusal::StoreUnavailable),
     };

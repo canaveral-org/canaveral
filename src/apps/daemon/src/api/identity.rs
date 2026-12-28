@@ -699,6 +699,7 @@ pub(super) async fn issue_lease_key<S: Store + 'static>(
             .await;
         match result {
             Ok(Applied::Empty) => {
+                state.unknown_callers.accepted(verifier);
                 return Ok(
                     (StatusCode::CREATED, Json(json!({ "leaseKey": token }))).into_response()
                 );
