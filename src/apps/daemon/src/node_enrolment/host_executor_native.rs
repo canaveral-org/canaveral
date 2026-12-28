@@ -1155,7 +1155,7 @@ async fn run(case: Case) {
                 tokio::time::timeout(Duration::from_secs(30), async {
                     while version(object).await.is_some() {
                         let passed = host_member
-                            .pass(&probe, Some(&queue), &mut exchange)
+                            .pass(&probe, Some(executor.as_ref()), &mut exchange)
                             .await
                             .is_ok();
                         planner
@@ -1360,7 +1360,7 @@ async fn run(case: Case) {
     let mut host_member = placement::Member::open(&daemon, subject).unwrap();
     let queue = executor::Queue::open(queue_path.clone(), subject).unwrap();
     host_member
-        .pass(&probe, Some(&queue), &mut |request, probe| {
+        .pass(&probe, Some(executor.as_ref()), &mut |request, probe| {
             contact_placement(&state, &key, request, probe)
         })
         .await
@@ -1413,7 +1413,9 @@ async fn run(case: Case) {
                 !worker.is_finished(),
                 "host executor stopped during readiness"
             );
-            let _ = host_member.pass(&probe, Some(&queue), &mut exchange).await;
+            let _ = host_member
+                .pass(&probe, Some(executor.as_ref()), &mut exchange)
+                .await;
             if let Ok(placement::Reply::Endpoints { page, .. }) = contact_placement(
                 &state,
                 &key,
@@ -1589,7 +1591,7 @@ async fn run(case: Case) {
             // The member loop runs at its production pacing, so the client's
             // sustained lookups see the real report cadence.
             let passed = host_member
-                .pass(&probe, Some(&queue), &mut exchange)
+                .pass(&probe, Some(executor.as_ref()), &mut exchange)
                 .await
                 .is_ok();
             if client_dispatch.is_none() {
@@ -1782,7 +1784,9 @@ async fn run(case: Case) {
     tokio::time::timeout(Duration::from_secs(45), async {
         let mut withdrew = false;
         loop {
-            let _ = host_member.pass(&probe, Some(&queue), &mut exchange).await;
+            let _ = host_member
+                .pass(&probe, Some(executor.as_ref()), &mut exchange)
+                .await;
             assert!(
                 namespace_pin.exists(),
                 "health failure stopped or replaced the server"
@@ -1811,7 +1815,9 @@ async fn run(case: Case) {
     assert!(initial_cutoff > 0);
     tokio::time::timeout(Duration::from_secs(100), async {
         while queue.sample().unwrap().1 .0 / 1_000_000 <= initial_cutoff {
-            let _ = host_member.pass(&probe, Some(&queue), &mut exchange).await;
+            let _ = host_member
+                .pass(&probe, Some(executor.as_ref()), &mut exchange)
+                .await;
             assert!(namespace_pin.exists(), "server lost its project attachment");
             tokio::time::sleep(Duration::from_millis(750)).await;
         }
@@ -1859,7 +1865,9 @@ async fn run(case: Case) {
                 populated(),
                 "the original cgroup emptied during control restart"
             );
-            let _ = host_member.pass(&probe, Some(&queue), &mut exchange).await;
+            let _ = host_member
+                .pass(&probe, Some(executor.as_ref()), &mut exchange)
+                .await;
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
     })
@@ -1908,7 +1916,7 @@ async fn run(case: Case) {
     let version = tokio::time::timeout(Duration::from_secs(45), async {
         loop {
             let passed = host_member
-                .pass(&probe, Some(&queue), &mut exchange)
+                .pass(&probe, Some(executor.as_ref()), &mut exchange)
                 .await
                 .is_ok();
             planner
@@ -1954,7 +1962,7 @@ async fn run(case: Case) {
         );
         loop {
             let passed = host_member
-                .pass(&probe, Some(&queue), &mut exchange)
+                .pass(&probe, Some(executor.as_ref()), &mut exchange)
                 .await
                 .is_ok();
             planner
@@ -2034,7 +2042,7 @@ async fn run(case: Case) {
                     .await
                     .unwrap();
                 let passed = host_member
-                    .pass(&probe, Some(&queue), &mut exit_exchange)
+                    .pass(&probe, Some(executor.as_ref()), &mut exit_exchange)
                     .await
                     .is_ok();
                 if let Some(progress) = committed.get() {
