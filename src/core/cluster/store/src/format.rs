@@ -1,6 +1,6 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 60 gates volume names, managers, reported usage and growing a volume
+//! Schema 65 gates volume names, managers, reported usage and growing a volume
 //! in use. An earlier reader cannot decode those log entries or name rows, and
 //! would drop the new fields of a volume. Schema 59 gates service volume
 //! destinations. Keep the store, snapshot and peer gates together so the
@@ -12,13 +12,13 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 60;
+pub(crate) const SCHEMA_VERSION: u32 = 65;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP48";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP53";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/36";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/41";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/36-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/41-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_volume_names {

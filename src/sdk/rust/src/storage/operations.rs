@@ -7,9 +7,15 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{ListOptions};
+use crate::generated::options::{ListOptions, LookUpModelOptions};
 
 crate::operations::operations! {
+    /// Look up a published AI model before adding it.
+    ///
+    /// `lookUpModel`: `GET /model-lookup`
+    look_up_model: LOOK_UP_MODEL
+        () query [options: LookUpModelOptions]
+        -> crate::types::ModelListing;
     /// List databases.
     ///
     /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
