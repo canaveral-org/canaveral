@@ -14,6 +14,7 @@ use canaveral_sdk::{
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
         ProjectKey, ProjectMember, RouteResource, ServiceResource, SetupAudit, VmResource,
+        VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
@@ -26,7 +27,7 @@ use super::{expired, Session};
 use crate::{
     bridge,
     model::{
-        databases::ServiceName,
+        databases::{ServiceName, UsedVolume},
         errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
         live::LiveState,
@@ -506,17 +507,33 @@ decode!(
     EphemeralPolicy,
     EphemeralQueue,
     IngressStatus,
-    DatabaseResource
+    DatabaseResource,
+    VolumeResource
 );
 
-/// A service of a project, by its ID and name only. A service whose spec this
-/// version cannot read in full is still one that a database can be connected
-/// to, so the rest of it is not decoded.
+/// A service of a project, by its ID, its name and its volumes. A service whose
+/// spec this version cannot read in full is still one that a database can be
+/// connected to, so the rest of it is not decoded.
 impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
-        Some(Self { id, name })
+        let containers = value.pointer("/spec/workload/config/containers");
+        let containers = containers.and_then(Value::as_array).into_iter().flatten();
+        let volumes = containers
+            .filter_map(|container| container.get("volumes")?.as_array())
+            .flatten()
+            .filter_map(|used| {
+                Some(UsedVolume {
+                    id: used.get("id")?.as_str()?.parse().ok()?,
+                    folder: used
+                        .get("destination")
+                        .and_then(Value::as_str)
+                        .map(Into::into),
+                })
+            })
+            .collect();
+        Some(Self { id, name, volumes })
     }
 }
 
@@ -1017,6 +1034,16 @@ pub fn databases(
 /// Reads the databases of a project again.
 pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
     reload_project_list::<DatabaseResource>(organisation, project, cx);
+}
+
+/// The volumes of a project: `listVolumes`, every page, shared.
+pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VolumeResource>>> {
+    project_list(
+        organisation,
+        project,
+        move |client, page| client.list_volumes(organisation, project, page),
+        cx,
+    )
 }
 
 /// The services of a project, by name, that a database can be connected to:

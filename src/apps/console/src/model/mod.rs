@@ -20,3 +20,5 @@ pub mod services;
 pub mod session;
 pub mod specs;
 pub mod text;
+#[path = "../storage/model/volumes.rs"]
+pub mod volumes;

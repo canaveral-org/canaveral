@@ -1,16 +1,14 @@
-//! The managed databases of a project. The screen first offers the
-//! organisations and their projects, then lists the databases of the project
-//! chosen: each one's engine and the service it is connected to, by name. It
-//! creates a PostgreSQL or SQLite database, and connects one to a service of
-//! the same project or disconnects it.
+//! What a project keeps: its managed databases and its volumes, each with the
+//! service that it belongs to. The screen creates a PostgreSQL or SQLite
+//! database, and connects one to a service of the same project or disconnects
+//! it. Volumes come and go with what the services ask for.
 //!
-//! A connection is saved intent, and the screen says so: it shows what the
-//! API keeps, never whether the database runs or the service uses it, and no
-//! credential.
+//! A connection is saved intent: the screen shows what the API keeps, never
+//! whether the database runs or the service uses it, and no credential.
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{DatabaseResource, Id};
+use canaveral_sdk::types::{DatabaseResource, Id, Node, VolumeResource};
 use gpui_kit::{
     div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, WeakEntity, Window,
@@ -18,11 +16,13 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, MainAction, Symbol},
     model::{
         databases::{self, ServiceName},
         live::LiveState,
-        text::databases as words,
+        look::Kind,
+        text::{databases as words, volumes as volume_words},
+        volumes::{volume_rows, VolumeRow},
     },
 };
 
@@ -32,13 +32,15 @@ use super::{
     scope::ProjectChoice,
 };
 
-/// The project chosen, its databases and the services they can be connected
-/// to.
+/// The project chosen, what it keeps and the services that use it.
 struct Chosen {
     key: (Id, Id),
     databases: Entity<Live<Vec<DatabaseResource>>>,
+    volumes: Entity<Live<Vec<VolumeResource>>>,
     services: Entity<Live<Vec<ServiceName>>>,
-    _observing: [Subscription; 2],
+    /// Only an operator may read these, for the names on the volumes.
+    nodes: Option<Entity<Live<Vec<Node>>>>,
+    _observing: Vec<Subscription>,
 }
 
 pub struct DatabasesScreen {
@@ -94,8 +96,7 @@ impl DatabasesScreen {
         self.dialog.as_ref()?.upgrade()
     }
 
-    /// Reads the databases and services of the project chosen, once it
-    /// changes.
+    /// Reads what the project chosen keeps, once it changes.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let chosen = self.choice.read(cx).chosen();
         if chosen == self.chosen.as_ref().map(|chosen| chosen.key) {
@@ -103,28 +104,70 @@ impl DatabasesScreen {
         }
         self.chosen = chosen.map(|key @ (organisation, project)| {
             let databases = live::databases(organisation, project, cx);
+            let volumes = live::volumes(organisation, project, cx);
             let services = live::services(organisation, project, cx);
+            let me = self.session.read(cx).state().me();
+            let operator = me.is_some_and(|me| me.account.operator);
+            let nodes = operator.then(|| live::nodes(cx));
+            let mut observing = vec![
+                cx.observe(&databases, |_, _, cx| cx.notify()),
+                cx.observe(&volumes, |_, _, cx| cx.notify()),
+                cx.observe(&services, |_, _, cx| cx.notify()),
+            ];
+            observing.extend(
+                nodes
+                    .iter()
+                    .map(|nodes| cx.observe(nodes, |_, _, cx| cx.notify())),
+            );
             Chosen {
                 key,
-                _observing: [
-                    cx.observe(&databases, |_, _, cx| cx.notify()),
-                    cx.observe(&services, |_, _, cx| cx.notify()),
-                ],
                 databases,
+                volumes,
                 services,
+                nodes,
+                _observing: observing,
             }
         });
         cx.notify();
     }
 
-    /// Reads the databases and the services again. A read that is on its way
+    /// Reads the databases, the volumes and the services again. A read that is on its way
     /// is replaced.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(chosen) = &self.chosen else {
             return;
         };
         chosen.databases.update(cx, |live, cx| live.reload(cx));
+        chosen.volumes.update(cx, |live, cx| live.reload(cx));
         chosen.services.update(cx, |live, cx| live.reload(cx));
+    }
+
+    /// "New database", once a project is chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        this.read(cx).chosen.as_ref()?;
+        let this = this.clone();
+        Some(MainAction {
+            id: "new-database",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create(window, cx));
+            }),
+        })
+    }
+
+    /// Refresh, for the bar above.
+    pub fn tools(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        this.read(cx).chosen.as_ref()?;
+        let this = this.clone();
+        let refresh = kit::action(
+            "refresh-databases",
+            words::REFRESH,
+            Some(words::REFRESH_NAME.into()),
+            true,
+            move |_, _, cx| this.update(cx, |this, cx| this.refresh(cx)),
+        );
+        Some(refresh.into_any_element())
     }
 
     /// The database `id` as it was read, and the services as they were read,
@@ -260,36 +303,44 @@ impl DatabasesScreen {
     }
 
     fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Chosen {
-            databases,
-            services,
-            ..
-        } = self.chosen.as_ref()?;
+        let chosen = self.chosen.as_ref()?;
+        let databases = chosen.databases.read(cx).state();
+        let volumes = chosen.volumes.read(cx).state();
+        if matches!((databases, volumes), (LiveState::Empty, LiveState::Empty)) {
+            return Some(
+                kit::empty(
+                    "storage-empty",
+                    Symbol::Storage,
+                    words::EMPTY,
+                    words::EMPTY_THEN,
+                    None,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        // A kind that the project has none of takes no room.
+        let has_databases = !matches!(databases, LiveState::Empty);
+        let has_volumes = !matches!(volumes, LiveState::Empty);
+        let databases = has_databases.then(|| self.databases_section(chosen, cx));
+        let volumes = has_volumes.then(|| self.volumes_section(chosen, cx));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_8()
+                .children(databases)
+                .children(volumes)
+                .into_any_element(),
+        )
+    }
+
+    fn databases_section(&self, chosen: &Chosen, cx: &Context<Self>) -> AnyElement {
+        let services = chosen.services.clone();
         let names = loaded_services(services.read(cx).state());
         // Connecting needs a service to choose.
         let can_connect = names.as_ref().is_some_and(|names| !names.is_empty());
-        let this = cx.entity().downgrade();
-        let actions = kit::row(
-            "database-actions",
-            vec![
-                kit::action(
-                    "new-database",
-                    words::NEW,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create(window, cx)),
-                )
-                .into_any_element(),
-                kit::action(
-                    "refresh-databases",
-                    words::REFRESH,
-                    Some(words::REFRESH_NAME.into()),
-                    true,
-                    cx.listener(|this, _, _, cx| this.refresh(cx)),
-                )
-                .into_any_element(),
-            ],
-        );
+        let this = cx.weak_entity();
         let reload_services = services.clone();
         let services_state = kit::live(
             "services-data",
@@ -302,40 +353,93 @@ impl DatabasesScreen {
             |_| div().into_any_element(),
             cx,
         );
-        let reload = databases.clone();
+        let reload = chosen.databases.clone();
         let list = kit::live(
             "databases-data",
-            databases.read(cx).state(),
+            chosen.databases.read(cx).state(),
             kit::LiveText {
                 loading: words::LOADING,
-                empty: vec![words::EMPTY.into(), words::EMPTY_THEN.into()],
+                empty: Vec::new(),
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |databases| {
-                let rows = databases
+                let cards = databases
                     .iter()
-                    .map(|database| row(database, names.as_deref(), can_connect, &this))
+                    .map(|database| card(database, names.as_deref(), can_connect, &this, cx))
                     .collect();
-                kit::rows("databases", words::LIST, rows, cx).into_any_element()
+                kit::cards("databases", words::LIST, cards).into_any_element()
             },
             cx,
         );
-        Some(
+        let content = div().flex().flex_col().gap_4().child(list).children(
+            names
+                .is_none_or(|names| names.is_empty())
+                .then_some(services_state),
+        );
+        kit::wide_section("databases-section", words::LIST, content, cx).into_any_element()
+    }
+
+    fn volumes_section(&self, chosen: &Chosen, cx: &Context<Self>) -> AnyElement {
+        let services = loaded_services(chosen.services.read(cx).state());
+        let nodes = chosen.nodes.as_ref();
+        let nodes = nodes.and_then(|nodes| nodes.read(cx).state().loaded());
+        let reload = chosen.volumes.clone();
+        let list = kit::live(
+            "volumes-data",
+            chosen.volumes.read(cx).state(),
+            kit::LiveText {
+                loading: volume_words::LOADING,
+                empty: Vec::new(),
+            },
+            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            |volumes| {
+                let nodes = nodes.map(Vec::as_slice).unwrap_or_default();
+                let cards = volume_rows(volumes, services.as_deref(), nodes)
+                    .iter()
+                    .map(|row| volume_card(row, cx))
+                    .collect();
+                kit::cards("volumes", volume_words::LIST, cards).into_any_element()
+            },
+            cx,
+        );
+        kit::wide_section("volumes-section", volume_words::LIST, list, cx).into_any_element()
+    }
+}
+
+/// A volume by its folder, joined to the services that use it, with how it does
+/// and where it is.
+fn volume_card(row: &VolumeRow, cx: &App) -> AnyElement {
+    let id = |part: &str| ElementId::Name(format!("{part}-{}", row.id).into());
+    let nothing = if row.services.is_some() {
+        volume_words::UNUSED
+    } else {
+        volume_words::SERVICES_UNKNOWN
+    };
+    let node = row.node.as_deref();
+    kit::card(
+        id("volume"),
+        volume_words::row_name(row),
+        None,
+        vec![
+            kit::card_head(
+                Symbol::Kind(Kind::Volume),
+                row.name.clone(),
+                row.size.clone(),
+                cx,
+            )
+            .into_any_element(),
+            kit::joined(Kind::Service, volume_words::users(row), nothing, cx).into_any_element(),
             div()
                 .flex()
-                .flex_col()
+                .items_center()
+                .justify_between()
                 .gap_3()
-                .child(kit::note(
-                    "database-intent",
-                    vec![words::INTENT.into(), words::INTENT_THEN.into()],
-                    cx,
-                ))
-                .child(actions)
-                .child(services_state)
-                .child(list)
+                .child(kit::status(id("state"), row.tone, row.state.clone(), cx))
+                .children(node.map(|node| kit::quiet(volume_words::on(node), cx)))
                 .into_any_element(),
-        )
-    }
+        ],
+    )
+    .into_any_element()
 }
 
 /// The services, once they have been read: none is a read that found none.
@@ -347,14 +451,16 @@ fn loaded_services(state: &LiveState<Vec<ServiceName>>) -> Option<Vec<ServiceNam
     }
 }
 
-/// The row of one database, with Connect or Change service, and Disconnect
-/// while it is connected.
-fn row(
+/// One database and the service it is meant for, joined by a line. It says
+/// nothing of whether it runs, which is not known here. With Connect or Change
+/// service, and Disconnect while it is connected.
+fn card(
     database: &DatabaseResource,
     services: Option<&[ServiceName]>,
     can_connect: bool,
     this: &WeakEntity<DatabasesScreen>,
-) -> ListRow {
+    cx: &App,
+) -> AnyElement {
     let id = database.id;
     let connected = database.service_id.is_some();
     let connect = if connected {
@@ -388,13 +494,29 @@ fn row(
             .into_any_element(),
         );
     }
-    ListRow {
-        main: database.spec.name.clone(),
-        beside: words::row_detail(database, services),
-        name: words::row_name(database, services),
-        current: false,
-        actions,
-    }
+    let connection = words::service(database, services);
+    kit::card(
+        ElementId::Name(format!("database-{id}").into()),
+        words::row_name(database, services),
+        None,
+        vec![
+            kit::card_head(
+                Symbol::Kind(Kind::Database),
+                database.spec.name.clone(),
+                words::engine(&database.spec.engine),
+                cx,
+            )
+            .into_any_element(),
+            kit::joined(Kind::Service, connection, words::NOT_CONNECTED, cx).into_any_element(),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(actions)
+                .into_any_element(),
+        ],
+    )
+    .into_any_element()
 }
 
 impl Render for DatabasesScreen {
@@ -407,8 +529,7 @@ impl Render for DatabasesScreen {
             .flex()
             .flex_col()
             .gap_6()
-            .max_w_128()
-            .child(self.choice.clone())
+            .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .into_any_element()
     }

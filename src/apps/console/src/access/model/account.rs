@@ -9,6 +9,7 @@ use canaveral_sdk::types::{Id, Me, OrganisationListItem, OrganisationRole};
 /// One organisation of the account, ready to show.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MembershipRow {
+    pub id: Id,
     /// The organisation's name, or its ID when the API did not list it.
     pub organisation: String,
     pub role: OrganisationRole,
@@ -20,6 +21,7 @@ pub fn membership_rows(me: &Me, names: &HashMap<Id, String>) -> Vec<MembershipRo
         .memberships
         .iter()
         .map(|membership| MembershipRow {
+            id: membership.organisation_id,
             organisation: names
                 .get(&membership.organisation_id)
                 .cloned()

@@ -162,15 +162,14 @@ impl Render for ProjectsScreen {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
-        let choice = self.choice.read(cx);
-        let picker = choice.organisation_picker(self.choice.clone(), cx);
+        let instead = ProjectChoice::no_organisation(&self.choice, cx);
         let list = self.list(cx);
         div()
             .flex()
             .flex_col()
             .gap_6()
             .max_w_128()
-            .child(picker)
+            .children(instead)
             .children(list)
             .into_any_element()
     }

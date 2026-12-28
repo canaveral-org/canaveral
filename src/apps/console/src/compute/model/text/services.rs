@@ -10,6 +10,7 @@ use canaveral_sdk::types::{
 use super::permanent;
 use crate::model::{
     format,
+    look::Tone,
     services::{self, Copy, CopyState, LastError},
 };
 
@@ -134,6 +135,65 @@ fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
 
 pub fn row_name(service: &ServiceResource) -> String {
     format!("{}, {}", service.spec.name, status(service))
+}
+
+/// How a service does in a few words, such as "2 of 3 healthy. Starting", and
+/// how each of its copies does. The worst copy decides.
+pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
+    let copies = services::copies(service);
+    let wanted = copies
+        .iter()
+        .filter(|copy| copy.state != CopyState::Removing);
+    let states: Vec<_> = wanted.map(|copy| copy_standing(&copy.state)).collect();
+    let tones = states.iter().map(|(_, tone, _)| *tone).collect();
+    if service.state == PermanentState::Deleting {
+        return (Tone::Busy, "Being removed".into(), tones);
+    }
+    let count = service.spec.workload.config.replicas as usize;
+    let healthy = services::count(&copies, HEALTHY);
+    let Some((_, tone, words)) = states.into_iter().max_by_key(|(rank, ..)| *rank) else {
+        return (Tone::Idle, "No copies".into(), tones);
+    };
+    let words = match (count, healthy) {
+        (1, _) => words,
+        (_, healthy) if healthy == count => format!("{healthy} of {count} healthy"),
+        _ => format!("{healthy} of {count} healthy. {words}"),
+    };
+    (tone, words, tones)
+}
+
+/// How bad a state of a copy is next to the others, and what it is.
+fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
+    let (rank, tone, words) = match copy {
+        CopyState::Healthy => (0, Tone::Active, "Healthy"),
+        CopyState::Removing => (0, Tone::Busy, "Being removed"),
+        CopyState::Unreported => (1, Tone::Idle, "Not reported yet"),
+        CopyState::Other(other) => return (1, Tone::Idle, format!("Other state ({other})")),
+        CopyState::Starting => (2, Tone::Busy, "Starting"),
+        CopyState::Waiting => (2, Tone::Busy, "Choosing a node"),
+        CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
+        CopyState::Unhealthy => (3, Tone::Warning, "Not healthy yet"),
+        CopyState::Uncertain => (4, Tone::Warning, "Its node does not answer"),
+        CopyState::Blocked(reason) => {
+            let reason = permanent::block_reason(reason);
+            let mut letters = reason.chars();
+            let first = letters.next().into_iter().flat_map(char::to_uppercase);
+            return (5, Tone::Warning, first.chain(letters).collect());
+        }
+        CopyState::Stopped => (6, Tone::Danger, "Stopped"),
+        CopyState::Broken => (7, Tone::Danger, "Keeps stopping"),
+    };
+    (rank, tone, words.into())
+}
+
+/// The ports of a service, such as "http 8080", when it has any.
+pub fn ports_of(service: &ServiceResource) -> Option<String> {
+    let containers = service.spec.workload.config.containers.iter();
+    let ports: Vec<_> = containers
+        .flat_map(|container| &container.ports)
+        .map(|port| format!("{} {}", port.name, port.port))
+        .collect();
+    (!ports.is_empty()).then(|| ports.join(", "))
 }
 
 pub fn open(service: &ServiceResource) -> String {

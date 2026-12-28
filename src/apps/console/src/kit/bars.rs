@@ -232,11 +232,14 @@ impl MainAction {
 }
 
 /// The bar above a screen. `before` is Back and Forward, `notice` something
-/// about the whole application, such as a lost connection.
+/// about the whole application, such as a lost connection, `place` where the
+/// screen looks, such as the organisation, and `tools` what it offers besides.
 pub fn top_bar(
     before: Vec<AnyElement>,
     title: impl Into<SharedString>,
+    place: Vec<AnyElement>,
     notice: Option<AnyElement>,
+    tools: Option<AnyElement>,
     action: Option<MainAction>,
 ) -> impl IntoElement {
     div()
@@ -255,8 +258,18 @@ pub fn top_bar(
                 .ml(px(-8.))
                 .children(before),
         )
-        .child(div().flex_1().min_w_0().child(super::title(title)))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(div().min_w_0().child(super::title(title)))
+                .children(place),
+        )
         .children(notice)
+        .children(tools)
         .children(action.map(MainAction::render))
 }
 

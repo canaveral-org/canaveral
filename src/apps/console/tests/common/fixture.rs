@@ -793,27 +793,40 @@ pub fn databases() -> Value {
     json!({ "items": [orders(), cache()], "nextCursor": null, "watchCursor": "d1" })
 }
 
-/// A service of Example Website, as `listServices` lists it. The Databases
-/// screen reads only its state, ID and name, so the rest of its spec is left out.
+/// A service of Example Website, as `listServices` lists it. The Storage
+/// screen reads only its state, ID, name and volumes, so the rest of its spec is
+/// left out.
 pub fn service(id: &str, name: &str) -> Value {
     json!({ "id": id, "version": 1, "state": "desired", "spec": { "name": name, "schemaVersion": 1 } })
 }
 
-/// The services of Example Website, as `listServices` answers.
+/// The services of Example Website, as `listServices` answers. The API keeps
+/// its uploads on a volume.
 pub fn services() -> Value {
+    let mut api = service(SERVICE, "Example API");
+    api["spec"]["workload"] = json!({ "config": { "containers": [
+        { "name": "api", "volumes": [{ "id": UPLOADS, "destination": "/var/lib/uploads" }] },
+    ] } });
     json!({
-        "items": [service(SERVICE, "Example API"), service(WORKER, "Example Worker")],
+        "items": [api, service(WORKER, "Example Worker")],
         "nextCursor": null, "watchCursor": null,
     })
 }
 
 impl Fixture {
-    /// The projects of Example Lab, and the databases and services of
+    /// The volumes of Example Website, once.
+    pub fn answer_volumes(&self) {
+        self.api
+            .reply("listVolumes", FakeResponse::new(200, volumes()));
+    }
+
+    /// The projects of Example Lab, and the databases, volumes and services of
     /// Example Website, once each.
     pub fn answer_databases(&self) {
         self.answer_projects();
         self.api
             .reply("listDatabases", FakeResponse::new(200, databases()));
+        self.answer_volumes();
         self.api
             .reply("listServices", FakeResponse::new(200, services()));
     }
@@ -932,4 +945,29 @@ impl Fixture {
         self.api
             .reply("listServices", FakeResponse::new(200, service_resources()));
     }
+}
+
+/// The volume that Example API keeps its uploads on, and one that its node still
+/// prepares.
+pub const UPLOADS: &str = "7a000000-0000-4000-8000-000000000001";
+pub const INDEX: &str = "7a000000-0000-4000-8000-000000000002";
+
+fn listed_volume(id: &str, bytes: u64, conditions: Value, observed: Value) -> Value {
+    json!({
+        "id": id, "version": 2, "generation": 1, "state": "desired", "conditions": conditions,
+        "observed": observed, "project": scope(),
+        "spec": { "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
+    })
+}
+
+/// The volumes of Example Website, as `listVolumes` answers.
+pub fn volumes() -> Value {
+    let attached = json!({ "attached": true, "copyId": NODE_ONE, "sizeBytes": 10_737_418_240_u64 });
+    json!({
+        "items": [
+            listed_volume(UPLOADS, 10_737_418_240, json!([]), attached),
+            listed_volume(INDEX, 2_147_483_648, json!(["provision_pending"]), Value::Null),
+        ],
+        "nextCursor": null, "watchCursor": "v1",
+    })
 }

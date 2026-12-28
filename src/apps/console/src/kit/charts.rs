@@ -9,7 +9,7 @@ use gpui_kit::{
     Window,
 };
 
-use super::look::{dot, hsla, kind_color, palette};
+use super::look::{dot, hsla, kind_color, palette, Symbol};
 use crate::model::{
     look::{percent, Kind, Tone, ALMOST_FULL},
     text,
@@ -284,6 +284,72 @@ pub fn copies(
         .flex_wrap()
         .gap_1()
         .children(squares)
+}
+
+/// A line from the thing on a card to what it is joined to. When that is
+/// nothing the line and its end are dashed, and `nothing` says so.
+pub fn joined(
+    kind: Kind,
+    name: Option<String>,
+    nothing: &'static str,
+    cx: &App,
+) -> impl IntoElement {
+    let is_joined = name.is_some();
+    let color = hsla(palette(cx).control_edge);
+    let line = gpui_kit::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            // It leaves the middle of the symbol above.
+            let from = point(bounds.left() + px(16.), bounds.top() - px(12.));
+            let end = point(bounds.right(), bounds.center().y);
+            let mut path = PathBuilder::stroke(px(1.5));
+            if !is_joined {
+                path = path.dash_array(&[px(3.), px(3.)]);
+            }
+            path.move_to(from);
+            path.line_to(point(from.x, end.y - px(8.)));
+            path.curve_to(point(from.x + px(8.), end.y), point(from.x, end.y));
+            path.line_to(end);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .flex_none()
+    .w(px(36.))
+    .h_8();
+    let end = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .h_8()
+        .px_3()
+        .rounded(px(8.))
+        .text_sm();
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .child(line)
+        .child(match name {
+            Some(name) => end
+                .bg(hsla(palette(cx).tile))
+                .child(
+                    Symbol::Kind(kind)
+                        .icon()
+                        .flex_none()
+                        .size_4()
+                        .text_color(kind_color(kind, cx)),
+                )
+                .child(div().min_w_0().truncate().child(name)),
+            None => end
+                .border_1()
+                .border_dashed()
+                .border_color(color)
+                .text_color(hsla(palette(cx).quiet))
+                .child(nothing),
+        })
 }
 
 /// Something by its name, in the place where it is, such as a service on a

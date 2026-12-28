@@ -8,12 +8,20 @@ use crate::model::{
     text::databases::ENGINES,
 };
 
-/// A service of the project, as a database's connection names it. The
-/// Databases screen needs only its ID and its name.
+/// A service of the project, as the Storage screen names it: by its ID and its
+/// name, with the volumes that its containers use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceName {
     pub id: Id,
     pub name: String,
+    pub volumes: Vec<UsedVolume>,
+}
+
+/// A volume that a service uses, and the folder that its containers see.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsedVolume {
+    pub id: Id,
+    pub folder: Option<String>,
 }
 
 impl ServiceName {
@@ -137,10 +145,12 @@ mod tests {
             ServiceName {
                 id: api,
                 name: "Example API".into(),
+                volumes: Vec::new(),
             },
             ServiceName {
                 id: worker,
                 name: "Example Worker".into(),
+                volumes: Vec::new(),
             },
         ];
         assert_eq!(binding(Some(1), &services, None), Ok(worker));

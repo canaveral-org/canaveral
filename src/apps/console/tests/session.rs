@@ -118,8 +118,7 @@ async fn the_account_screen_shows_who_is_signed_in(cx: &mut TestAppContext) {
     for expected in [
         "Signed in as Ada Example",
         "Ada Example",
-        "15 December 2025",
-        text::OPERATOR,
+        "Account made on 15 December 2025",
         "Example Lab, Owner",
         "Example Works, Member",
     ] {
