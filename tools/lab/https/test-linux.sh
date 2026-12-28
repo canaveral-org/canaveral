@@ -9,7 +9,8 @@ set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [[ $# == 1 && -x $1 && -x $(dirname "$1")/canaveral ]] || { echo 'usage: test-linux.sh CANAVERALD' >&2; exit 2; }
 if [[ $EUID != 0 ]]; then exec sudo -n --preserve-env=CNV_HTTPS_RUNTIME,CNV_HTTPS_LOG_LINES bash "$0" "$1"; fi
-if [[ ${CNV_HTTPS_INSIDE:-} != 1 ]]; then
+# Clean-up kills every process it can see, so go on only as process 1.
+if [[ ${CNV_HTTPS_INSIDE:-} != 1 || $$ != 1 ]]; then
   export CNV_HTTPS_INSIDE=1
   exec unshare --mount --pid --fork --kill-child --mount-proc --propagation private bash "$0" "$(realpath "$1")"
 fi
@@ -73,8 +74,8 @@ for program in node go openssl jq nft conntrack ip nsenter curl mkfs.ext4; do
   command -v "$program" >/dev/null || fail "missing $program"
 done
 mkdir -p "$runtime" "$host"/{run,state,images,queue,guard} "$world"
-# The test's own namespaces and mesh markers hide the machine's.
-for directory in /run/netns /run/canaveral-mesh; do
+# The test's own namespaces, mesh markers and container state hide the machine's.
+for directory in /run/netns /run/canaveral-mesh /run/canaveral-executor /run/containerd; do
   if mkdir "$directory" 2>/dev/null; then made+=("$directory"); fi
   mount -t tmpfs -o mode=0700 tmpfs "$directory"
 done

@@ -35,22 +35,56 @@ fn proof(status: &HostnameStatus) -> String {
         "Add a TXT record {} with the value {}, then run verify",
         status.txt_name, status.txt_value
     );
-    let found = match status.verification.as_ref().map(|proof| &proof.result) {
-        None => return format!("The hostname is not verified yet. {add}."),
-        Some(Proof::Matched) => return "The TXT record is right. Run verify again.".into(),
-        Some(Proof::TokenMissing) => "DNS does not have the TXT record yet.",
-        Some(Proof::LookupFailed) => "The DNS lookup of the TXT record failed.",
-        Some(Proof::LookupTimedOut) => "The DNS server did not answer in time.",
-        Some(Proof::AnswerLimitExceeded) => "DNS has too many TXT records at this name.",
-        Some(Proof::InvalidAnswer) => {
+    match status.verification.as_ref().map(|proof| &proof.result) {
+        None => format!("The hostname is not verified yet. {add}."),
+        Some(Proof::Matched) => "The TXT record is right. Run verify again.".into(),
+        Some(Proof::TokenMissing) => format!("DNS does not have the TXT record yet. {add} again."),
+        Some(Proof::HostnameUnavailable) => HELD.into(),
+        Some(result) => format!("{} {add} again.", lookup(result)),
+    }
+}
+
+const HELD: &str = "Another route already holds this hostname.";
+
+/// Why DNS gave no usable answer about the TXT record.
+fn lookup(result: &Proof) -> &'static str {
+    match result {
+        Proof::LookupFailed => "The DNS lookup of the TXT record failed.",
+        Proof::LookupTimedOut => "The DNS server did not answer in time.",
+        Proof::AnswerLimitExceeded => "DNS has too many TXT records at this name.",
+        Proof::InvalidAnswer => {
             "DNS answered with an alias or another record instead of the TXT record itself."
         }
-        Some(Proof::HostnameUnavailable) => {
-            return "Another route already holds this hostname.".into()
+        Proof::Matched | Proof::TokenMissing | Proof::HostnameUnavailable | Proof::Unknown(_) => {
+            "The last verification failed."
         }
-        Some(Proof::Unknown(_)) => "The last verification failed.",
-    };
-    format!("{found} {add} again.")
+    }
+}
+
+/// Why the check that comes before each certificate request did not pass.
+/// Canaveral repeats that check by itself.
+fn recheck(status: &HostnameStatus) -> String {
+    let again = "Canaveral checks again by itself.";
+    match status.verification.as_ref().map(|proof| &proof.result) {
+        None | Some(Proof::Matched) => {
+            format!("The TXT record could not be confirmed at the last check. {again}")
+        }
+        Some(Proof::TokenMissing) => format!(
+            "The TXT record was gone when it was checked again. Put back the TXT record {} with the value {}. {again}",
+            status.txt_name, status.txt_value
+        ),
+        Some(Proof::HostnameUnavailable) => HELD.into(),
+        Some(result @ (Proof::LookupFailed | Proof::LookupTimedOut)) => format!(
+            "{} {again} If it stays, check the DNS servers of the domain and of the control node.",
+            lookup(result)
+        ),
+        Some(result) => format!(
+            "{} Only the TXT record {} with the value {} belongs there. {again}",
+            lookup(result),
+            status.txt_name,
+            status.txt_value
+        ),
+    }
 }
 
 fn certificate(status: &HostnameStatus, now: u64) -> String {
@@ -67,9 +101,16 @@ fn certificate(status: &HostnameStatus, now: u64) -> String {
         Certificate::Withdrawing => "The certificate is being withdrawn.".to_owned(),
         Certificate::Unknown(state) => format!("The certificate state is {state}."),
     };
-    if let Some(reason) = certificate.failure_reason.as_ref() {
-        line.push(' ');
-        line.push_str(refusal(reason));
+    match certificate.failure_reason.as_ref() {
+        None => {}
+        Some(Failure::ProofRecheckFailed) => {
+            line.push(' ');
+            line.push_str(&recheck(status));
+        }
+        Some(reason) => {
+            line.push(' ');
+            line.push_str(refusal(reason));
+        }
     }
     if certificate.wrapping_key_issue.is_some() {
         line.push_str(" The control node lacks the right wrapping key for certificates.");
@@ -92,7 +133,7 @@ fn certificate(status: &HostnameStatus, now: u64) -> String {
 fn refusal(reason: &Failure) -> &'static str {
     match reason {
         Failure::Cancelled => "The last request was cancelled.",
-        Failure::ProofRecheckFailed => "The TXT record was gone when it was checked again.",
+        Failure::ProofRecheckFailed => "The TXT record could not be confirmed.",
         Failure::CreationUncertain => "It is not known whether the last request was accepted.",
         Failure::OrderRejected => "The certificate authority refused the request.",
         Failure::ChallengeTimedOut => "The certificate authority did not finish its check in time.",
@@ -133,7 +174,7 @@ fn waits(reason: &Node) -> Option<&'static str> {
             "is not available for ingress. If it joined again, withdraw the hostname and claim it again."
         }
         Node::ListenerRequired => {
-            "has no public address and ports. An operator sets them with set-shared-web-listeners."
+            "does not have both port 80 and port 443 on a public address. A certificate needs port 80, HTTPS needs port 443. An operator reserves both with set-shared-web-listeners."
         }
         Node::NodeUpgradeRequired => "runs a version that cannot serve HTTPS. Update it.",
         Node::NetworkAddressUnavailable => "has no free address in the project network.",
@@ -209,6 +250,35 @@ mod tests {
         assert_eq!(
             failed,
             ["The certificate could not be requested. The certificate authority could not reach port 80 of the hostname. Check the address in DNS, the router and the firewall. The next attempt starts in about 5 minutes."]
+        );
+
+        let rechecked = |result: &str| {
+            explain(
+                &status(json!({
+                    "verification": {
+                        "result": result, "observedAt": 100, "generation": 2,
+                        "verifier": { "nodeId": NODE, "incarnation": 1 },
+                    },
+                    "certificate": {
+                        "state": "ready", "expiresAt": 9000, "lastAttemptAt": 100,
+                        "failureReason": "proof_recheck_failed",
+                    },
+                    "nodeStatus": [{ "nodeId": NODE, "reason": "listener_required" }],
+                })),
+                130,
+            )
+        };
+        // The record may still be there when nobody could look.
+        assert_eq!(
+            rechecked("lookup_timed_out"),
+            [
+                "The certificate is ready. The DNS server did not answer in time. Canaveral checks again by itself. If it stays, check the DNS servers of the domain and of the control node.".to_owned(),
+                format!("Node {NODE}: does not have both port 80 and port 443 on a public address. A certificate needs port 80, HTTPS needs port 443. An operator reserves both with set-shared-web-listeners."),
+            ]
+        );
+        assert_eq!(
+            rechecked("token_missing")[0],
+            "The certificate is ready. The TXT record was gone when it was checked again. Put back the TXT record _canaveral.www.example.com with the value canaveral-v1=example. Canaveral checks again by itself."
         );
 
         assert_eq!(
