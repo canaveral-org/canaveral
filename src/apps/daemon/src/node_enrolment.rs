@@ -52,7 +52,9 @@ pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport, BOOTSTRAP_
 pub(crate) use control::{listen, loss_detector, reports_from_its_store, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
-pub(crate) use member::{join, lock_directory, lock_state, run_member, Join, MemberState};
+pub(crate) use member::{
+    join, lock_directory, lock_state, run_member, Join, MemberServices, MemberState,
+};
 pub(crate) use mesh::Advertise as MeshAdvertise;
 
 /// Private state refuses group-writable parents, including a scratch

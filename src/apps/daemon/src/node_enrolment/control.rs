@@ -1077,6 +1077,8 @@ const LOCAL_MESH_PLAN: &str = "local_mesh_plan";
 /// longer matches. The fetch reads the snapshot again up to
 /// `MESH_POSITION_RETRIES` times before answering `Unavailable`.
 const MESH_POSITION_MOVED: &str = "mesh_plan_position_moved";
+/// This voter does not lead, so it refused what only the leader answers.
+const NOT_LEADING: &str = "control_does_not_lead";
 
 /// The precise local reason behind a failure answered `Unavailable`.
 fn local_cause(failure: &Failure) -> Option<&'static str> {
@@ -1159,14 +1161,22 @@ async fn note_store_answer(
             code: ErrorCode::Unavailable
         }
     ) {
-        Some(match named {
-            Some(cause) => cause,
-            None => store_unavailable_cause(services.store, services.replicated).await,
-        })
+        match named {
+            // The host asks each voter in turn, and another one leads.
+            Some(NOT_LEADING) if another_leads(services.store).await => None,
+            Some(cause) if cause != NOT_LEADING => Some(cause),
+            _ => Some(store_unavailable_cause(services.store, services.replicated).await),
+        }
     } else {
         None
     };
     services.limits.store_unavailable.answered(request, cause);
+}
+
+/// Whether a majority of the voters just followed another one than this.
+async fn another_leads(store: &SqliteStore) -> bool {
+    let barrier = store.leader_barrier().await;
+    barrier.is_ok_and(|barrier| barrier.leader.node_id != store.identity().node_id)
 }
 
 impl Default for Admission {
@@ -2070,7 +2080,7 @@ async fn placement_reply(
         _ => true,
     };
     if !leads {
-        return Err(Failure::Api(ErrorCode::Unavailable));
+        return Err(Failure::Local(NOT_LEADING));
     }
     let result = match request {
         placement::Request::Poll { nonce, after } => {
