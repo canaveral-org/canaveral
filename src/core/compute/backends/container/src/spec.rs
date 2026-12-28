@@ -56,6 +56,14 @@ impl Execution {
             self.permit.0
         )
     }
+    /// The name of the replica's cgroup under the delegated parent.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn group(self, root: uuid::Uuid) -> String {
+        let mut hash = Sha256::new();
+        hash.update(root.as_bytes());
+        hash.update(self.owner());
+        format!("r-{:x}", hash.finalize())
+    }
     /// The engine object name of `member`: its container ID, snapshot key,
     /// task ID and member cgroup.
     pub(crate) fn object(self, prefix: ObjectPrefix, member: &MemberName) -> String {
@@ -265,6 +273,9 @@ pub struct ContainerSpec {
     pub name: MemberName,
     pub image: ImageDigest,
     pub command: Vec<String>,
+    /// Where the process starts. Absent is the image's root directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<String>,
     /// Nonsecret literals. Secrets appear only as references.
     pub environment: BTreeMap<String, String>,
     pub limits: Limits,
@@ -278,27 +289,34 @@ pub struct ReplicaSpec {
     pub containers: Vec<ContainerSpec>,
 }
 
-#[cfg(any(target_os = "linux", test))]
 use canaveral_domain::absolute_guest_path;
 
-fn env_key(key: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= 128
-        && key.bytes().enumerate().all(|(index, ch)| {
-            ch.is_ascii_alphabetic() || ch == b'_' || (index > 0 && ch.is_ascii_digit())
+pub(crate) fn command_valid(command: &[String]) -> bool {
+    canaveral_domain::start_arguments_valid(command)
+}
+
+/// Where a program without a path is looked for when the image does not say.
+pub(crate) const DEFAULT_PATH: &str =
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// A directory of the image to start in. The kernel's own directories hold
+/// links that lead elsewhere.
+pub(crate) fn working_directory_valid(directory: &str) -> bool {
+    absolute_guest_path(directory)
+        && !["/proc", "/sys", "/dev"].iter().any(|system| {
+            directory
+                .strip_prefix(system)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
 }
 
-/// The control API checks declared commands with this same rule.
-pub(crate) fn command_valid(command: &[String]) -> bool {
-    canaveral_domain::process_arguments_valid(command)
-}
-
+/// An image's variables and a service's own, each within the service bound.
 pub(crate) fn environment_valid(environment: &BTreeMap<String, String>) -> bool {
-    environment.len() <= 64
-        && environment
-            .iter()
-            .all(|(key, value)| env_key(key) && value.len() <= 4096 && !value.contains('\0'))
+    environment.len() <= 2 * canaveral_domain::MAX_ENVIRONMENT_VARIABLES
+        && environment.iter().all(|(name, value)| {
+            canaveral_domain::environment_name_valid(name)
+                && canaveral_domain::environment_value_valid(value)
+        })
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -310,6 +328,10 @@ impl ReplicaSpec {
                 let limits = spec.limits;
                 names.insert(&spec.name)
                     && command_valid(&spec.command)
+                    && spec
+                        .working_directory
+                        .as_deref()
+                        .is_none_or(working_directory_valid)
                     && environment_valid(&spec.environment)
                     && limits.valid()
                     && spec.ports.len() <= 64

@@ -33,6 +33,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             installation_name: "Test installation".into(),
             node_name: "Ingress node".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,
@@ -129,7 +130,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
         replicas: 1,
         containers: vec![ServiceContainer {
             name: "web".into(),
-            image: ImageRef { id: id(1) },
+            image: ImageRef { id: id(1) }.into(),
             resources: Resources {
                 cpu_millicores: 100,
                 ..Default::default()
@@ -144,7 +145,9 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             secrets: vec![],
             command: None,
             args: None,
+            environment: None,
         }],
+        stopped: false,
     });
     let route_spec = |port| {
         PermanentConfig::Route(RouteSpec {

@@ -885,3 +885,7 @@ rmdir "$pin_dir/leftover"
 grep -q '^OK uninstall-retry$' "$scratch/uninstall-retry.log"
 ip -n "$a" -o link show | awk -F ': ' '$2 == "mesh-wg" { print "Owned WireGuard link survived uninstall" > "/dev/stderr"; exit 1 }'
 [[ ! -e $pin_dir ]]
+
+stage "a link created from the host keeps its socket there"
+"$fixture" --exact linux::host_link::tests::host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued \
+  --ignored --nocapture

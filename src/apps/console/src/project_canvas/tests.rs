@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use canaveral_sdk::types::{Id, Node, RouteResource, ServiceResource, VolumeResource};
+use canaveral_sdk::types::{
+    HostnameStatus, Id, Node, RouteResource, ServiceResource, VolumeResource,
+};
 use serde_json::{json, Value};
 
 use super::{
     layout::arrange,
-    map::{Answers, Line, Map, Thing},
+    map::{service_draft, Answers, Line, Map, Thing},
     provider::ProjectBlocks,
     text,
 };
@@ -27,6 +29,7 @@ struct Project {
     volumes: Vec<VolumeResource>,
     routes: Vec<RouteResource>,
     nodes: Vec<Node>,
+    hostnames: Option<Vec<HostnameStatus>>,
 }
 
 impl Project {
@@ -36,6 +39,7 @@ impl Project {
             volumes: &self.volumes,
             routes: &self.routes,
             nodes: &self.nodes,
+            hostnames: self.hostnames.as_deref(),
         })
     }
 
@@ -227,13 +231,13 @@ fn an_address_says_whether_it_takes_traffic() {
             "serving",
             "node_connection_limit_exhausted",
             Tone::Danger,
-            "Too many connections",
+            "Full, new visitors are refused",
         ),
         (
             "serving",
             "project_connection_share_exhausted",
             Tone::Danger,
-            "Too many connections",
+            "Full, new visitors are refused",
         ),
         ("inert", "publication_required", Tone::Idle, "Not published"),
         (
@@ -247,11 +251,94 @@ fn an_address_says_whether_it_takes_traffic() {
         assert_eq!(said, Some((tone, text.into())), "{state} {reason}");
     }
 
-    // A hostname is claimed and not published, and the API says of every one
-    // that it is not published. That is not how the address does.
+    // A port that was never published is not in the answer at all.
+    project.services[0].ingress_routes = None;
+    assert_eq!(state(&project.map(), thing), (Tone::Idle, "Not published"));
+
+    // A hostname is claimed, not published. What is said of a port is not how
+    // it does.
     let listener = json!({ "kind": "https", "hostname": "shop.example" });
     project.routes[0].spec.workload.config.listener = serde_json::from_value(listener).unwrap();
     assert_eq!(told(&mut project, "inert", "publication_required"), None);
+}
+
+#[test]
+fn a_hostname_does_as_its_claim_says() {
+    let mut project = Project::default();
+    project.service("web", &[]);
+    project.route("shop.example", 1, "http");
+    let thing = Thing::Route(id(1, 1));
+    // Not read yet, so nothing is said.
+    assert_eq!(project.map().blocks[&thing].state, None);
+    project.hostnames = Some(Vec::new());
+    assert_eq!(state(&project.map(), thing), (Tone::Idle, "Not published"));
+
+    let other = "4d000000-0000-4000-8000-000000000002";
+    let both = [NODE, other];
+    for (claim, certificate, ready, tone, text) in [
+        ("active", "ready", 2, Tone::Active, "Published"),
+        ("active", "renewing", 2, Tone::Active, "Published"),
+        (
+            "active",
+            "ready",
+            1,
+            Tone::Warning,
+            "1 of 2 nodes take its traffic",
+        ),
+        (
+            "active",
+            "ready",
+            0,
+            Tone::Danger,
+            "No node takes its traffic",
+        ),
+        ("verified", "ready", 0, Tone::Busy, "Being opened"),
+        (
+            "verified",
+            "issuing",
+            0,
+            Tone::Busy,
+            "Getting its certificate",
+        ),
+        (
+            "active",
+            "expired",
+            2,
+            Tone::Danger,
+            "Its certificate has expired",
+        ),
+        (
+            "verified",
+            "failed",
+            0,
+            Tone::Danger,
+            "It could not get a certificate",
+        ),
+        (
+            "pending",
+            "not_requested",
+            0,
+            Tone::Busy,
+            "Waiting for its DNS record",
+        ),
+        ("withdrawing", "withdrawing", 2, Tone::Busy, "Being closed"),
+        ("released", "withdrawing", 0, Tone::Idle, "Not published"),
+        ("lent", "ready", 2, Tone::Idle, "Other state (lent)"),
+    ] {
+        let status = json!({
+            "routeId": id(1, 1), "hostname": "shop.example", "generation": 1, "state": claim,
+            "verification": null, "txtName": "_canaveral.shop.example", "txtValue": "proof",
+            "nodes": both, "readyNodes": both[..ready],
+            "certificate": { "state": certificate, "expiresAt": null, "failureReason": null,
+                             "lastAttemptAt": null, "wrappingKeyIssue": null },
+        });
+        project.hostnames = Some(vec![serde_json::from_value(status).unwrap()]);
+        assert_eq!(
+            state(&project.map(), thing),
+            (tone, text),
+            "{claim}, {certificate}, {ready} ready"
+        );
+    }
 }
 
 #[test]
@@ -291,6 +378,24 @@ fn the_worst_copy_decides_how_a_service_does() {
             "2 of 3 healthy. No node has enough of its budget free"
         )
     );
+}
+
+#[test]
+fn a_service_that_someone_stopped_is_not_shown_as_broken() {
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.stopped = Some(true);
+    web.replica_steps = None;
+    let thing = Thing::Service(id(2, 1));
+    assert_eq!(state(&project.map(), thing), (Tone::Busy, "Stopping"));
+
+    let web = &mut project.services[0];
+    web.observed = Vec::new();
+    let stopped = json!([{ "type": "stopped", "reason": "stopped_on_request", "since": 9 }]);
+    web.conditions = serde_json::from_value(stopped).unwrap();
+    let map = project.map();
+    assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
+    assert!(map.blocks[&thing].copies.is_empty());
 }
 
 #[test]
@@ -527,4 +632,44 @@ fn only_what_works_may_be_done_with_a_block() {
     assert_eq!(answer(&canvas, service, Action::Look), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
+}
+
+#[test]
+fn a_thing_is_described_in_one_line_without_repeating_it() {
+    let (service, volume) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
+    let about = [
+        text::about(Thing::Route(id(1, 1)), Some("TCP port 5432")),
+        text::about(service, Some("On 2 nodes")),
+        text::about(service, Some("Service")),
+        text::about(volume, Some("Volume, 10 GiB")),
+        text::about(volume, None),
+    ];
+    assert_eq!(
+        about,
+        [
+            "Address, TCP port 5432",
+            "Service, on 2 nodes",
+            "Service",
+            "Volume, 10 GiB",
+            "Volume"
+        ]
+    );
+}
+
+#[test]
+fn a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies() {
+    let draft = service_draft("shop", None, 2);
+    assert!(draft.draft);
+    assert_eq!(
+        (draft.label.as_str(), draft.detail.as_deref()),
+        ("shop", Some("Service"))
+    );
+    // None of them runs, so none is filled.
+    assert_eq!(draft.copies, [Tone::Idle; 2]);
+    assert_eq!(draft.state.unwrap().text, "Not created yet");
+
+    // More than a block can draw are counted in words.
+    let draft = service_draft("shop", Some("nginx:1.29".into()), 9);
+    assert_eq!(draft.detail.as_deref(), Some("nginx:1.29"));
+    assert_eq!(draft.state.unwrap().text, "Not created yet, 9 copies");
 }

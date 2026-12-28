@@ -562,17 +562,10 @@ fn check_append(
         (suffix, request.entries.len())
     };
     let applied = raft::last_applied(tx)?;
-    // Let the joint prefix apply before checking a final certificate. Even
-    // an empty matched append can carry the leader's commit of that prefix.
-    let seal_boundary = suffix.iter().position(|entry| {
-        super::membership_seal::required_applied(entry)
-            .is_some_and(|required| applied.is_none_or(|through| through.index < required.index))
-    });
-    let (suffix, limit) = if let Some(kept) = seal_boundary {
-        (&suffix[..kept], limit - suffix.len() + kept)
-    } else {
-        (suffix, limit)
-    };
+    // Let the prefix apply before checking an entry against it. Even an
+    // empty matched append can carry the leader's commit of that prefix.
+    let kept = super::membership_seal::judged(tx, suffix, applied)?;
+    let (suffix, limit) = (&suffix[..kept], limit - suffix.len() + kept);
     let entries = gate_entries(suffix);
     let term = vote.leader_id().term;
     if ((entries.iter().any(|entry| entry.voter_sets.is_some())

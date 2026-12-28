@@ -437,6 +437,96 @@ async fn a_service_says_which_volumes_it_uses(cx: &mut TestAppContext) {
     expect(&spoken(cx, window), &[&format!("{NODE_TWO} at /data")]);
 }
 
+#[gpui_kit::test]
+async fn a_service_shows_its_image_by_name_and_its_variables(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut service = one_copy("ready", 0);
+    let container = &mut service["spec"]["workload"]["config"]["containers"][0];
+    container["image"] = common::found_image(json!([]))["image"].clone();
+    container["environment"] = json!([{ "name": "LOG_LEVEL", "value": "info" },
+                                      { "name": "LONG", "value": "x".repeat(100) }]);
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    click_far(cx, window, "technical");
+    let long = format!("LOG_LEVEL=info, LONG={}…", "x".repeat(40));
+    let image = "docker.io/library/nginx:1.29 (sha256:0123456789ab)";
+    let tree = spoken(cx, window);
+    expect(&tree, &[image, &long]);
+    assert!(!tree.contains("Image ID"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn an_image_that_cannot_be_fetched_says_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let steps = vec![blocked(0, "images_unresolved")];
+    let mut service = running_service(SERVICE, "example-api", 1, Vec::new(), Some(steps));
+    service["spec"]["workload"]["config"]["containers"][0]["image"] =
+        common::found_image(json!([]))["image"].clone();
+    let why = "docker.io/library/nginx: the registry says this image does not exist.";
+    service["conditions"] = json!([{ "type": "reference_unresolved",
+        "reason": "registry_resolution_unconfirmed", "message": why }]);
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    let tree = spoken(cx, window);
+    expect(&tree, &[why]);
+    assert!(!tree.contains("registry_resolution_unconfirmed"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_service_names_its_public_image(cx: &mut TestAppContext) {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for (tag, shown) in [(Some("1.29"), ":1.29"), (None, "")] {
+        let fixture = Fixture::signed_in();
+        let mut service = one_copy("ready", 0);
+        let mut image =
+            json!({ "registry": "docker.io", "repository": "library/nginx", "digest": digest });
+        if let Some(tag) = tag {
+            image["tag"] = json!(tag);
+        }
+        service["spec"]["workload"]["config"]["containers"][0]["image"] = image;
+        let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+        click_far(cx, window, "technical");
+        let tree = spoken(cx, window);
+        expect(
+            &tree,
+            &[&format!(
+                "docker.io/library/nginx{shown} (sha256:{})",
+                "a".repeat(12)
+            )],
+        );
+        assert!(!tree.contains("Image ID"), "{tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_service_that_waits_for_an_image_or_an_update_says_what_helps(cx: &mut TestAppContext) {
+    let public = json!({ "registry": "docker.io", "repository": "library/nginx",
+        "digest": format!("sha256:{}", "a".repeat(64)) });
+    let imported = json!({ "id": common::IMAGE });
+    for (reason, image, advice) in [
+        (
+            "images_unresolved",
+            &public,
+            "that everyone may download it",
+        ),
+        (
+            "images_unresolved",
+            &imported,
+            "that the operator has added the image",
+        ),
+        (
+            "host_outdated",
+            &public,
+            "Ask the operator to update Canaveral on the nodes.",
+        ),
+    ] {
+        let fixture = Fixture::signed_in();
+        let steps = Some(vec![blocked(0, reason)]);
+        let mut service = running_service(SERVICE, "example-api", 1, Vec::new(), steps);
+        service["spec"]["workload"]["config"]["containers"][0]["image"] = image.clone();
+        let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+        expect(&spoken(cx, window), &[advice]);
+    }
+}
+
 /// A healthy service with one copy.
 fn healthy() -> Value {
     one_copy("ready", 0)
@@ -514,6 +604,76 @@ async fn the_number_of_copies_is_changed_on_the_version_read(cx: &mut TestAppCon
     let mut spec = healthy()["spec"].clone();
     spec["workload"]["config"]["replicas"] = json!(3);
     assert_eq!(edits[1].body, json!({ "spec": spec }));
+}
+
+#[gpui_kit::test]
+async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let running = healthy();
+    let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
+    click(cx, window, "stop");
+    let kept = "Kept: its settings, its number of copies, and its volumes with their data.";
+    expect(&spoken(cx, window), &[words::STOP_INTRO, kept]);
+    assert!(sent(&fixture, "editService").is_empty(), "it asks first");
+
+    let mut stopping = running.clone();
+    stopping["spec"]["workload"]["config"]["stopped"] = json!(true);
+    stopping.as_object_mut().unwrap().remove("replicaSteps");
+    stopping["conditions"] = common::stopping_service()["conditions"].clone();
+    let why = "1 copy still has to stop. Waiting for contact with its node to confirm it.";
+    fixture.api.reply("editService", ok(stopping.clone()));
+    fixture.api.reply("getService", ok(stopping.clone()));
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    let mut spec = running["spec"].clone();
+    spec["workload"]["config"]["stopped"] = json!(true);
+    let sent_spec = |edit: usize| sent(&fixture, "editService")[edit].body.clone();
+    assert_eq!(sent_spec(0), json!({ "spec": spec }));
+    let tree = spoken(cx, window);
+    expect(&tree, &[r#""Stopping""#, "Copy 1: stopping.", why]);
+    assert!(!tree.contains("healthy"), "{tree}");
+
+    // A node out of contact may still run it, so nobody knows that none runs.
+    let mut stopped = stopping.clone();
+    stopped["observed"] = json!([]);
+    read_again(cx, &fixture, &shell, stopped.clone());
+    let tree = spoken(cx, window);
+    expect(&tree, &[r#""Stopping""#, words::NO_COPY_REPORTED, why]);
+    assert!(!tree.contains(words::NO_COPY), "{tree}");
+
+    stopped["conditions"] = common::stopped_service()["conditions"].clone();
+    read_again(cx, &fixture, &shell, stopped.clone());
+    let tree = spoken(cx, window);
+    let since = "Stopped since 15 December 2025, 00:00 UTC";
+    let said = "Stopped on request. Its settings and volumes are kept.";
+    expect(&tree, &[since, words::NO_COPY, said]);
+    assert!(!tree.contains("healthy"), "{tree}");
+
+    // What is changed now waits for the start.
+    for (what, intro) in [
+        ("change-copies", words::COPIES_LATER_INTRO),
+        ("change-container-0", words::CONTAINER_LATER_INTRO),
+    ] {
+        change(cx, window, what);
+        expect(&spoken(cx, window), &[intro]);
+        press(cx, window, &["escape"]);
+    }
+
+    // A start that the project has no room for says so, and can be sent again.
+    click(cx, window, "start");
+    expect(&spoken(cx, window), &["example-api gets 1 copy again."]);
+    let full = FakeResponse::problem(409, "permanent_quota");
+    fixture.api.reply("editService", full);
+    click(cx, window, "submit");
+    assert!(dialog_open(cx, window));
+    fixture.api.reply("editService", ok(running.clone()));
+    fixture.api.reply("getService", ok(running));
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    spec["workload"]["config"]["stopped"] = json!(false);
+    assert_eq!(sent_spec(2), json!({ "spec": spec }));
+    expect(&spoken(cx, window), &["1 of 1 copy healthy"]);
 }
 
 #[gpui_kit::test]
