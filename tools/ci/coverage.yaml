@@ -8453,6 +8453,10 @@ coverage:
           - cluster_map::without_access_to_its_use_an_app_has_only_what_it_reserves
           - cluster_map::a_failed_read_of_what_apps_use_can_be_repeated
           - cluster_map::a_machine_that_was_out_of_sight_does_not_show_old_numbers
+          - cluster_map::the_last_hour_of_a_machine_ends_where_it_went_silent
+          - cluster_map::a_failed_read_of_the_last_hour_can_be_repeated
+          - cluster_map::a_machine_that_does_not_say_how_much_it_has_is_not_full
+          - canaveral_console::model::usage::tests::the_hour_of_a_machine_ends_where_it_went_silent
           - canaveral_console::model::fills::tests::each_app_is_a_part_of_the_machine_and_the_biggest_is_first
           - canaveral_console::model::fills::tests::what_is_not_measured_is_not_made_up
           - cluster_map::a_machine_that_the_map_lacks_has_no_state
