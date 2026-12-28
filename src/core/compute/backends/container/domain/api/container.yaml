@@ -9,7 +9,7 @@ paths:
       summary: List service resources
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -48,15 +48,15 @@ paths:
       summary: Read service resource
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
         - action: read_service_output
-          actors: [project_owner, project_key]
+          actors: [project_admin, project_key]
           scope: project
       parameters:
         - in: query
           name: output
-          description: Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output, which members and viewers do not have.
+          description: Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
           schema: {type: string, enum: [last_exit, running]}
       security:
         - sessionCookie: []
@@ -88,10 +88,10 @@ paths:
       operationId: createService
       x-domain-binding: "Mutation::CreatePermanent"
       summary: Create service resource
-      description: Writes normally come from the direct manager. A stack assertion requires a project owner.
+      description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -133,10 +133,10 @@ paths:
       operationId: editService
       x-domain-binding: "Mutation::EditPermanent"
       summary: Edit desired state for service resource
-      description: Writes normally come from the direct manager. A stack assertion requires a project owner.
+      description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -183,7 +183,7 @@ paths:
       summary: Mark for deletion service resource
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -230,7 +230,7 @@ paths:
       summary: Set management for service resource
       x-authorization:
         - action: manage_permanent
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -298,12 +298,34 @@ components:
           minLength: 2
           maxLength: 64
           pattern: "^/[a-z][a-z0-9-]{0,62}$"
+    RegistryImageRef:
+      description: An image on a public registry, pinned by its digest.
+      type: object
+      additionalProperties: false
+      required: [ registry, repository, digest ]
+      properties:
+        registry: { type: string, minLength: 3, maxLength: 253, description: "A DNS name with an optional port, such as docker.io or ghcr.io. Addresses and names without a dot are refused." }
+        repository: { type: string, minLength: 1, maxLength: 253, description: "The full path, such as library/nginx." }
+        digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$", description: "The digest of an image, or of an index that has one for the service's architecture." }
+        tag: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]*$", description: "The tag this digest came from. Shown only. It is never looked up again." }
+    ServiceImage:
+      description: The image a container runs. Name it by registry, repository and digest. An ID works only if the control node's operator bound it to a digest for this project.
+      oneOf:
+        - { $ref: "#/components/schemas/RegistryImageRef" }
+        - { $ref: "#/components/schemas/ImageRef" }
+    EnvironmentVariable:
+      type: object
+      additionalProperties: false
+      required: [ name, value ]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        value: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes without NUL." }
     PermanentContainer:
       type: object
       required: [ name, image, resources, ports, restartPolicy, volumes, secrets ]
       properties:
         name: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }
-        image: { $ref: "#/components/schemas/ImageRef" }
+        image: { $ref: "#/components/schemas/ServiceImage" }
         resources: { $ref: "#/components/schemas/PermanentResourceAmounts" }
         ports:
           type: array
@@ -325,6 +347,12 @@ components:
           items: { $ref: "#/components/schemas/SecretRef" }
           minItems: 0
           maxItems: 8
+        environment:
+          description: Plain settings for the process. They replace variables of the same name from the image. Each name is unique, and all names and values together are at most 16384 bytes. Everyone who may read the service sees the values, so never put a password or key here.
+          type: array
+          items: { $ref: "#/components/schemas/EnvironmentVariable" }
+          minItems: 0
+          maxItems: 64
         command:
           description: Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item is the absolute, normalized executable path of at most 256 bytes. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.
           type: array

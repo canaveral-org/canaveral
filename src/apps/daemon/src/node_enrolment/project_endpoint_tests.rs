@@ -31,7 +31,7 @@ async fn offer_service(
             replicas: 1,
             containers: vec![ServiceContainer {
                 name: "fixture".into(),
-                image,
+                image: image.into(),
                 resources: RESOURCES,
                 ports: Vec::new(),
                 health_check: None,
@@ -40,6 +40,7 @@ async fn offer_service(
                 secrets: Vec::new(),
                 command: None,
                 args: None,
+                environment: None,
             }],
         }),
     };
@@ -84,6 +85,7 @@ async fn offer_service(
     };
     assert!(matches!(
         submit(RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images)
@@ -200,6 +202,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     );
     let trusted = [authority.certificate.clone()];
     let inventory = NodeInventory {
+        features: Default::default(),
         platform: HostPlatform::Linux,
         architecture: "aarch64".into(),
         logical_cpus: 2,
