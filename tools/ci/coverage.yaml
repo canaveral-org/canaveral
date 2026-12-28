@@ -16284,12 +16284,15 @@ coverage:
       - feature:service-temporary-folders
       - feature:service-command-found-along-path
       - feature:service-folders-need-a-newer-host
+      - feature:service-folder-edits-replay-their-first-answer
       - feature:stopped-container-names-the-folder-it-could-not-write
     checks:
       - job: core/foundation-store
         tests:
           - canaveral_domain_container::tests::folders_are_apart_and_outside_what_the_system_provides
           - canaveral_domain_container::tests::only_the_new_inputs_need_a_newer_host
+          - canaveral_domain::apply::cluster_tests::permanent_tests::a_create_replays_the_folder_rule_of_its_entry
+          - canaveral_domain::apply::cluster_tests::permanent_tests::an_edit_replays_the_exact_refusal_of_its_entry
           - canaveral_domain::apply::cluster_tests::permanent_tests::service_volume_destinations_are_scoped_to_each_member_on_create_and_edit
           - canaveral_domain::container::tests::declared_process_bounds_are_enforced_at_the_api
       - job: core/foundation
