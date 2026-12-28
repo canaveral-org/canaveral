@@ -51,6 +51,9 @@ pub struct Diagnostics<S> {
     pub control_set: Option<Probe<S, ControlSetReport>>,
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
+    pub clients: Option<Arc<crate::client_stream::Relay>>,
+    /// Seals the values of project secrets. Without it they are refused.
+    pub secrets: Option<Arc<dyn crate::SecretCustody>>,
     pub metrics: Arc<crate::metrics::Hub>,
     /// Without it, an image lookup is unavailable.
     pub images: Option<Arc<dyn crate::ImageRegistry>>,
@@ -78,6 +81,8 @@ impl Diagnostics<SqliteStore> {
             control_set: None,
             membership: None,
             output: None,
+            clients: None,
+            secrets: None,
             metrics: Arc::default(),
             images: None,
             models: None,

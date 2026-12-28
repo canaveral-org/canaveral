@@ -20,6 +20,9 @@ pub struct Stack {
 pub struct Service {
     pub architecture: Architecture,
     pub replicas: u16,
+    /// Somebody stopped it. A file cannot say this: it describes an app that
+    /// runs.
+    pub stopped: bool,
     /// Whether the service may reach the internet.
     pub internet: bool,
     pub containers: BTreeMap<String, Container>,
@@ -206,12 +209,14 @@ impl Settings for Service {
         let Self {
             architecture,
             replicas,
+            stopped,
             internet,
             containers,
         } = self;
         let mut rows = Rows::default();
         rows.add("architecture", architecture.word(), false);
         rows.add("replicas", replicas, *replicas == 1);
+        rows.add("stopped", yes_no(*stopped), !stopped);
         rows.add("internet", yes_no(*internet), !internet);
         for (name, container) in containers {
             container.add_to(&format!("containers.{name}"), &mut rows);
