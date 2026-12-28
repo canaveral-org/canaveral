@@ -51,7 +51,7 @@ impl Pauses {
     }
 
     /// Forget the ended services that have no volume here any more.
-    pub(super) fn keep(&mut self, here: impl Fn(&PermanentWork) -> bool) {
+    pub(crate) fn keep(&mut self, here: impl Fn(&PermanentWork) -> bool) {
         self.ending.retain(here);
     }
 }
