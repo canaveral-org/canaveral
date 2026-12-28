@@ -38,6 +38,7 @@ fn main() {
             session,
             size: (800, 600),
             scale,
+            machines: None,
             steps: Vec::new(),
         })
         .unwrap();
