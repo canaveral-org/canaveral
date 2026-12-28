@@ -588,6 +588,139 @@
     "name": "files_write"
   },
   {
+    "description": "Copy a file from this computer to the target. Reserves this mutation and the ones before nextMutation in the answer.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "file": {
+          "description": "Absolute path of the file on this computer.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mode": {
+          "maximum": 511,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "replace": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "file",
+        "path",
+        "replace",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "name": "files_upload"
+  },
+  {
+    "description": "Copy a target file to this computer. Reserves this mutation and the ones before nextMutation in the answer.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "file": {
+          "description": "Absolute path on this computer, in a directory that exists.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "replace": {
+          "description": "Whether to replace a file with that name on this computer.",
+          "type": "boolean"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "path",
+        "file",
+        "replace"
+      ],
+      "type": "object"
+    },
+    "name": "files_download"
+  },
+  {
     "description": "Delete a target file.",
     "inputSchema": {
       "additionalProperties": false,
