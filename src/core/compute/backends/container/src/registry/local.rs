@@ -7,6 +7,7 @@
 //! and the files are read again once per run of this program: a layer that a
 //! power cut, a bad disk or a person changed is fetched again.
 
+use super::unused::UNUSED;
 use super::{document, valid_digest, Archive, PulledImage, RegistryProject, ResolvedImage, MARK};
 use super::{Document, ImageConfiguration, Platform, PullError};
 use crate::{Error, ImageDigest};
@@ -17,7 +18,8 @@ use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use tokio::sync::MutexGuard;
 
 /// What this machine has of a pinned image.
 pub enum LocalImage {
@@ -35,10 +37,10 @@ pub(crate) struct Layer {
     pub(crate) files: Option<String>,
 }
 
-/// An image the engine has, with its top layer if that is known.
+/// An image the engine has.
 pub(crate) struct Registered {
     pub(crate) name: String,
-    pub(crate) top: Option<String>,
+    pub(crate) labels: BTreeMap<String, String>,
     /// A container on this machine names it.
     pub(crate) used: bool,
 }
@@ -55,6 +57,7 @@ pub(crate) trait Store {
     /// A stored document, `None` when it is gone or cannot be read.
     async fn blob(&self, digest: &str) -> Result<Option<Vec<u8>>, Error>;
     async fn unpack(&self, archive: &Archive) -> Result<(), Error>;
+    /// Sets a label, or takes it away when `value` is empty.
     async fn label_image(&self, image: &str, key: &str, value: &str) -> Result<(), Error>;
     async fn label_layer(&self, layer: &str, files: &str) -> Result<(), Error>;
     /// Ends what an import that was cut off still holds on to.
@@ -74,6 +77,19 @@ pub(crate) struct Checks {
     /// Serializes imports. A preparer unpacking outside the runtime lock and
     /// a create importing under it never unpack at once.
     imports: tokio::sync::Mutex<()>,
+    holds: tokio::sync::Mutex<Holds>,
+}
+
+/// The images a copy is starting from, by namespace and name. Until its
+/// container is there, nothing in the engine says that the image is in use.
+#[derive(Default)]
+pub(crate) struct Holds(BTreeMap<(String, String), Arc<()>>);
+
+impl Holds {
+    pub(crate) fn has<S: Store>(&self, store: &S, image: &str) -> bool {
+        let hold = self.0.get(&(store.namespace().into(), image.into()));
+        hold.is_some_and(|hold| Arc::strong_count(hold) > 1)
+    }
 }
 
 #[derive(Default)]
@@ -81,6 +97,8 @@ struct Condition {
     registered: bool,
     /// The project of the image already has its label.
     marked: bool,
+    /// Nothing used the image until now.
+    unused: bool,
     /// The manifest and configuration are there and unchanged.
     documents: bool,
     missing: bool,
@@ -110,6 +128,7 @@ pub(crate) async fn find<S: Store>(
     let Ok(name) = pin.image_digest() else {
         return Ok(LocalImage::Absent);
     };
+    let hold = checks.hold(store, name.as_str()).await;
     let labels = store.labels(name.as_str()).await?.unwrap_or_default();
     let Some(top) = labels.get(&pin.mark(project)) else {
         return Ok(LocalImage::Absent);
@@ -121,6 +140,7 @@ pub(crate) async fn find<S: Store>(
         return Ok(LocalImage::Damaged);
     };
     if image.layers.last() == Some(top) && checks.condition(store, &image).await?.intact() {
+        image.hold.get_or_init(|| hold);
         Ok(LocalImage::Ready(Box::new(image)))
     } else {
         Ok(LocalImage::Damaged)
@@ -134,7 +154,15 @@ pub(crate) async fn import<S: Store>(
     checks: &Checks,
     image: &PulledImage,
 ) -> Result<(), Error> {
+    let name = image.image.as_str();
+    if image.hold.get().is_none() {
+        let hold = checks.hold(store, name).await;
+        image.hold.get_or_init(|| hold);
+    }
     let mut found = checks.condition(store, image).await?;
+    if found.unused {
+        store.label_image(name, UNUSED, "").await?;
+    }
     let Some(archive) = &image.archive else {
         // It was intact when it was found. Without an archive there is
         // nothing to repair it with, so the next start fetches it.
@@ -165,7 +193,6 @@ pub(crate) async fn import<S: Store>(
         return Ok(());
     }
     let top = image.layers.last().ok_or(Error::NoEffect)?;
-    let name = image.image.as_str();
     store.label_image(name, &image.mark, top).await
 }
 
@@ -187,7 +214,9 @@ async fn clear<S: Store>(store: &S, image: &PulledImage, found: &Condition) -> R
         // Containers keep their layers without the image, so replacing the
         // documents of an image that is in use disturbs none of them.
         if other.name == image.image.as_str() && stale
-            || !other.used && !wrong.is_empty() && other.top.as_ref().is_none_or(shares)
+            || !other.used
+                && !wrong.is_empty()
+                && top_layer(&other.labels).as_ref().is_none_or(shares)
         {
             store.remove(&other.name).await?;
         }
@@ -248,20 +277,58 @@ impl PulledImage {
             mark: pin.mark(project),
             layers: config.chains(),
             archive: None,
+            hold: OnceLock::new(),
         })
     }
 }
 
 impl Checks {
+    /// Keeps an image here until what this returns is gone.
+    async fn hold<S: Store>(&self, store: &S, image: &str) -> Arc<()> {
+        let mut holds = self.holds.lock().await;
+        holds.0.retain(|_, hold| Arc::strong_count(hold) > 1);
+        let image = (store.namespace().to_owned(), image.to_owned());
+        holds.0.entry(image).or_default().clone()
+    }
+
+    pub(crate) async fn holds(&self) -> MutexGuard<'_, Holds> {
+        self.holds.lock().await
+    }
+
+    /// Lets nothing unpack until what this returns is gone.
+    pub(crate) async fn importing(&self) -> MutexGuard<'_, ()> {
+        self.imports.lock().await
+    }
+
+    /// An image that nothing uses now. No copy can start from it until the
+    /// second value is gone.
+    pub(crate) async fn unused<S: Store>(
+        &self,
+        store: &S,
+        name: &str,
+    ) -> Result<Option<(Registered, MutexGuard<'_, Holds>)>, Error> {
+        let holds = self.holds.lock().await;
+        // In this order: a hold ends only once the container is there.
+        if holds.has(store, name) {
+            return Ok(None);
+        }
+        let mut images = store.images().await?.into_iter();
+        let image = images.find(|image| image.name == name && !image.used);
+        Ok(image.map(|image| (image, holds)))
+    }
+
     async fn condition<S: Store>(
         &self,
         store: &S,
         image: &PulledImage,
     ) -> Result<Condition, Error> {
         let labels = store.labels(image.image.as_str()).await?;
+        let registered = labels.is_some();
+        let labels = labels.unwrap_or_default();
         let mut found = Condition {
-            registered: labels.is_some(),
-            marked: labels.is_some_and(|labels| labels.get(&image.mark) == image.layers.last()),
+            registered,
+            marked: labels.get(&image.mark) == image.layers.last(),
+            unused: labels.contains_key(UNUSED),
             documents: documents(store, &image.image).await?.is_some(),
             ..Condition::default()
         };

@@ -508,7 +508,10 @@ fn uncertain(condition: &PermanentCondition) -> String {
     );
     match services::subject(condition) {
         Some((replica, _)) if refused => {
-            format!("A node refused to start copy {}.", number(replica))
+            format!(
+                "A node refused to start copy {}. The log of canaverald on that node says why.",
+                number(replica)
+            )
         }
         // Its message has the number that the API gives the copy.
         Some((replica, _)) => format!(

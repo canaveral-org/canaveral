@@ -322,6 +322,12 @@ pub enum QueryKind {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
     },
+    /// Which of these images a service may still start from, for a host that
+    /// has to remove some. See [`View::PinnedImages`].
+    PinnedImages {
+        node: crate::NodeActor,
+        images: std::collections::BTreeSet<crate::ProjectImage>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -469,6 +475,9 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    /// Those of the asked images that a service is pinned to, whether it runs
+    /// or is stopped.
+    PinnedImages(std::collections::BTreeSet<crate::ProjectImage>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

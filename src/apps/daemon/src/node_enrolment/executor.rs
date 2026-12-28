@@ -1021,7 +1021,7 @@ pub(super) fn clear_refusal_condition(refusal: &canaveral_container::ClearRefusa
         LiveJournal => "host_executor_namespace_is_live",
         Absent => "host_executor_namespace_absent",
         OtherLabel(_) => "host_executor_namespace_label_mismatch",
-        Present(_) | ReplicasRemain => "host_executor_namespace_not_empty",
+        Present(_) | ReplicasRemain | ImagesKept(_) => "host_executor_namespace_not_empty",
     }
 }
 
@@ -1031,11 +1031,15 @@ pub(super) const NAMESPACE_RETAINED: &str = "host_executor_namespace_retained";
 /// A retained namespace is tried again no sooner than this.
 #[cfg(any(target_os = "linux", test))]
 pub(super) const NAMESPACE_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
-/// An idle host keeps its emptied namespace, and the images in it, this long
-/// before removing it. A replacement dispatched after a restart or redeploy
-/// arrives well inside it and finds its images in place.
+/// An idle host keeps its emptied namespace this long before removing it, so
+/// a replacement dispatched after a restart or redeploy finds it in place.
+/// Images that a stopped service may start from again keep it for longer.
 #[cfg(any(target_os = "linux", test))]
 pub(super) const NAMESPACE_SETTLE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How soon to look again whether the last image is gone from the namespace.
+#[cfg(any(target_os = "linux", test))]
+pub(super) const IMAGES_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Paces the removal of this journal's own namespace once the host has held
 /// no execution for the settle period, and names each changed outcome once. A failure never touches
@@ -1083,6 +1087,11 @@ impl NamespaceRetirement {
                 *self = Self::default();
                 return;
             }
+            Ok(Some(Err(canaveral_container::ClearRefusal::ImagesKept(_)))) => {
+                self.reported = None;
+                self.retry_at = Some(now + IMAGES_RETRY);
+                return;
+            }
             Ok(Some(Err(refusal))) => (clear_refusal_condition(&refusal), Some(refusal)),
             Err(()) => ("host_executor_engine_unavailable", None),
         };
@@ -1104,6 +1113,34 @@ impl NamespaceRetirement {
 /// left behind. Every create stays refused until an operator clears it.
 #[cfg(any(target_os = "linux", test))]
 pub(super) const NAMESPACE_FOREIGN: &str = "host_executor_namespace_foreign";
+/// The whole command that removes what the journal `previous` left behind on
+/// a machine whose executor has this queue and configuration.
+#[cfg(any(target_os = "linux", test))]
+fn clear_command(queue: &std::path::Path, config: &std::path::Path, previous: Uuid) -> String {
+    format!(
+        "canaverald host-executor-clear-namespace --queue '{}' --config '{}' \
+         --previous-journal {previous}",
+        queue.display(),
+        config.display()
+    )
+}
+
+/// Says that nothing starts until an operator runs [`clear_command`].
+#[cfg(target_os = "linux")]
+pub(super) fn report_foreign_namespace(
+    queue: &std::path::Path,
+    config: &std::path::Path,
+    previous: Uuid,
+) {
+    let command = clear_command(queue, config, previous);
+    tracing::error!(
+        condition = NAMESPACE_FOREIGN,
+        %previous,
+        "no container can start on this machine, because an earlier installation left its \
+         images behind. Stop the host executor, run `{command}` and start it again"
+    );
+}
+
 /// Any other ownership refusal on create.
 #[cfg(any(target_os = "linux", test))]
 pub(super) const OWNERSHIP_REFUSED: &str = "host_executor_ownership_refused";
@@ -1115,6 +1152,7 @@ pub(super) const OWNERSHIP_REFUSED: &str = "host_executor_ownership_refused";
 pub(super) fn prepare_refusal(
     result: &canaveral_container::Outcome,
     claim: impl FnOnce() -> Result<canaveral_container::NamespaceClaim, Failure>,
+    report_foreign: impl FnOnce(Uuid),
 ) -> &'static str {
     use canaveral_container::{NamespaceClaim, Outcome, Refusal};
     if *result != Outcome::Refused(Refusal::Ownership) {
@@ -1122,13 +1160,7 @@ pub(super) fn prepare_refusal(
     }
     match claim() {
         Ok(NamespaceClaim::OtherJournal(previous)) => {
-            tracing::warn!(
-                condition = NAMESPACE_FOREIGN,
-                %previous,
-                "the organisation's container namespace belongs to another executor journal; \
-                 stop the executor and run `canaverald host-executor-clear-namespace \
-                 --previous-journal <previous>` to remove it"
-            );
+            report_foreign(previous);
             NAMESPACE_FOREIGN
         }
         claim => {
@@ -1198,9 +1230,37 @@ pub(super) mod tests {
                 "host_executor_namespace_not_empty",
             ),
             (ReplicasRemain, "host_executor_namespace_not_empty"),
+            (ImagesKept(1), "host_executor_namespace_not_empty"),
         ] {
             assert_eq!(clear_refusal_condition(&refusal), condition);
         }
+    }
+
+    #[test]
+    fn the_command_that_clears_a_namespace_is_complete() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Clear {
+            #[command(flatten)]
+            clear: ClearNamespace,
+        }
+        let queue = std::path::Path::new("/var/lib/a machine/queue");
+        let config = std::path::Path::new("/etc/canaveral/executor.json");
+        let previous = Uuid::from_u128(7);
+        let command = clear_command(queue, config, previous);
+        // As a shell splits it: a quote starts or ends one word.
+        let words = command.split('\'').enumerate().flat_map(|(index, part)| {
+            if index % 2 == 1 {
+                vec![part]
+            } else {
+                part.split_whitespace().collect()
+            }
+        });
+        let words: Vec<_> = words.collect();
+        assert_eq!(words[..2], ["canaverald", "host-executor-clear-namespace"]);
+        let parsed = Clear::try_parse_from(&words[1..]).ok().unwrap().clear;
+        assert_eq!((&*parsed.queue, &*parsed.config), (queue, config));
+        assert_eq!(parsed.previous_journal, previous);
     }
 
     #[test]
@@ -1237,7 +1297,13 @@ pub(super) mod tests {
         );
         // A reset waits out a fresh settle period before the next attempt.
         assert!(!retirement.due(start));
-        assert!(retirement.due(start + NAMESPACE_SETTLE));
+        let start = start + NAMESPACE_SETTLE;
+        assert!(retirement.due(start));
+        // Images waiting for a stopped service are no fault to report.
+        let (_, logged) = conditions(|| retirement.record(start, Ok(Some(Err(ImagesKept(2))))));
+        assert!(logged.is_empty());
+        assert!(!retirement.due(start + NAMESPACE_RETRY));
+        assert!(retirement.due(start + IMAGES_RETRY));
     }
 
     #[test]
@@ -1270,17 +1336,18 @@ pub(super) mod tests {
         use canaveral_container::{Effect, NamespaceClaim, Outcome, Refusal};
         let refused = Outcome::Refused(Refusal::Ownership);
         let previous = Uuid::from_u128(7);
-        let (named, logged) =
-            conditions(|| prepare_refusal(&refused, || Ok(NamespaceClaim::OtherJournal(previous))));
-        assert_eq!(named, NAMESPACE_FOREIGN);
-        assert_eq!(logged, [("WARN".to_owned(), NAMESPACE_FOREIGN.to_owned())]);
+        let claim = || Ok(NamespaceClaim::OtherJournal(previous));
+        let mut reported = None;
+        let named = prepare_refusal(&refused, claim, |previous| reported = Some(previous));
+        assert_eq!((named, reported), (NAMESPACE_FOREIGN, Some(previous)));
+        let unreported = |previous| panic!("{previous} did not leave this namespace");
         for claim in [
             Ok(NamespaceClaim::ThisJournal),
             Ok(NamespaceClaim::Absent),
             Ok(NamespaceClaim::Unlabelled),
             Err(local("host_executor_engine_unavailable")),
         ] {
-            let (named, logged) = conditions(|| prepare_refusal(&refused, || claim));
+            let (named, logged) = conditions(|| prepare_refusal(&refused, || claim, unreported));
             assert_eq!(named, OWNERSHIP_REFUSED);
             assert_eq!(logged, [("WARN".to_owned(), OWNERSHIP_REFUSED.to_owned())]);
         }
@@ -1291,7 +1358,8 @@ pub(super) mod tests {
             Outcome::Failed(Effect::Create),
         ] {
             let (named, logged) = conditions(|| {
-                prepare_refusal(&outcome, || panic!("read the namespace for {outcome:?}"))
+                let claim = || panic!("read the namespace for {outcome:?}");
+                prepare_refusal(&outcome, claim, unreported)
             });
             assert_eq!(named, "host_executor_prepare_unconfirmed");
             assert!(logged.is_empty());

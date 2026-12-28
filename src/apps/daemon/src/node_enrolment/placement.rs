@@ -2,6 +2,7 @@ use super::*;
 use canaveral_domain::network::{
     HostProjectNetwork, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
+use canaveral_domain::ProjectImage;
 use canaverald::control_renewal::AuthorityEpoch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -96,6 +97,12 @@ pub(super) enum Request {
     FenceFloor {
         nonce: Uuid,
         executions: Vec<Uuid>,
+    },
+    /// Which of these images a service still has. A control node that does not
+    /// know the request closes the connection, and the host keeps them all.
+    PinnedImages {
+        nonce: Uuid,
+        images: BTreeSet<ProjectImage>,
     },
     Volume {
         nonce: Uuid,
@@ -221,6 +228,13 @@ pub(super) enum Reply {
         controller: NodeActor,
         recipient: SubjectId,
         fenced: Vec<Uuid>,
+    },
+    /// See [`canaveral_domain::View::PinnedImages`].
+    PinnedImages {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        pinned: BTreeSet<ProjectImage>,
     },
     Volume {
         nonce: Uuid,
@@ -1078,6 +1092,22 @@ mod tests {
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
+    #[test]
+    fn a_question_about_images_fits_one_request() {
+        let image = |project| ProjectImage {
+            project_id: Uuid::from_u128(u128::MAX - project),
+            digest: format!("sha256:{}", "f".repeat(64)),
+        };
+        let most = canaveral_domain::MAX_PROJECT_IMAGES as u128;
+        let request = super::super::Request::PlacementV1 {
+            request: Request::PinnedImages {
+                nonce: Uuid::max(),
+                images: (0..most).map(image).collect(),
+            },
+        };
+        assert!(serde_json::to_vec(&request).unwrap().len() < REQUEST_LIMIT);
+    }
+
     struct FakeExecutor {
         starts: AtomicUsize,
         observes: AtomicUsize,
@@ -1342,6 +1372,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1543,6 +1574,7 @@ mod tests {
                     | Request::AbandonVmStart { .. }
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
+                    | Request::PinnedImages { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ProjectEndpoints { .. }
                     | Request::ProjectEndpointsV2 { .. }
@@ -1706,6 +1738,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1929,6 +1962,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }

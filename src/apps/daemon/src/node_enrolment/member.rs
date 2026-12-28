@@ -2309,6 +2309,10 @@ async fn exchange_placement(
             }
             _ => None,
         };
+        let pinned_images = match &request {
+            placement::Request::PinnedImages { nonce, images } => Some((*nonce, images.clone())),
+            _ => None,
+        };
         let endpoints = match &request {
             placement::Request::ServiceEndpoints { nonce, object, .. } => Some((*nonce, *object)),
             _ => None,
@@ -2543,6 +2547,28 @@ async fn exchange_placement(
                     controller,
                     recipient,
                     fenced,
+                })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    placement::Reply::PinnedImages {
+                        nonce,
+                        controller,
+                        recipient,
+                        pinned,
+                    },
+            } if pinned_images.as_ref().is_some_and(|(request, images)| {
+                *request == nonce
+                    && controller == serving
+                    && recipient == certificate.subject
+                    && pinned.is_subset(images)
+            }) =>
+            {
+                Ok(placement::Reply::PinnedImages {
+                    nonce,
+                    controller,
+                    recipient,
+                    pinned,
                 })
             }
             Reply::PlacementV1 {
