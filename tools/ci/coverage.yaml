@@ -8107,6 +8107,10 @@ coverage:
           - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
+          - announcements::a_failed_read_is_said_with_what_to_do
+          - announcements::a_change_is_said_each_time_it_is_made
+          - announcements::a_lost_connection_is_said
+          - boundaries::only_the_kit_module_words_a_problem_on_a_screen
           - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
       - feature:console-theme
@@ -14483,6 +14487,21 @@ coverage:
           - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - feature:internet-link-rechecks-at-once-after-a-routing-or-firewall-change
+    checks:
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - feature:host-executor-keeps-the-internet-link-only-beside-a-mesh-that-admits-it
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::the_link_waits_for_a_mesh_that_admits_it_and_goes_with_it
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_link_an_older_worker_refuses_goes_at_once
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_check_repeats_and_a_failed_one_does_not_trigger_itself
+          - canaverald-bin::node_enrolment::mesh::tests::internet_link_needs_a_worker_that_admits_it
+          - canaverald-bin::node_enrolment::mesh::worker::tests::legacy_worker_keeps_forwarding_without_replicated_provenance
   - capabilities:
       - feature:mesh-gate-admits-only-the-owned-internet-link
     checks:
