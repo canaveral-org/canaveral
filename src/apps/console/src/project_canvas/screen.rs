@@ -94,7 +94,7 @@ pub struct ProjectCanvas {
     /// Where blocks were put. Before the first move there are none, and the
     /// layout decides.
     places: Places,
-    /// A secret was moved, of which the project keeps no place.
+    /// Someone moved only secrets, of which the project keeps no place.
     strayed: bool,
     saving: Option<MutationId>,
     /// Runs until the moves stop for a moment. Nothing is saved before.
@@ -642,7 +642,8 @@ impl ProjectCanvas {
                 let moved = blocks.iter().filter_map(|block| drawn.blocks.thing(*block));
                 let moved: Vec<_> = moved.collect();
                 let secret = |thing: &Thing| matches!(thing, Thing::Secret(_));
-                self.strayed |= moved.iter().any(secret);
+                // Beside a service that moved along, it stands well next time too.
+                self.strayed |= !moved.is_empty() && moved.iter().all(secret);
                 let moved = moved.into_iter().filter(|thing| places::is_kept(*thing));
                 let moved: Vec<_> = moved.collect();
                 if !moved.is_empty() {
