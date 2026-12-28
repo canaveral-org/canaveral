@@ -1,7 +1,8 @@
 //! `service logs`: the output lines that the nodes of a service hold. The
 //! API returns them with a cursor, so following asks only for new lines.
 use super::{
-    ingress_client::Scope, output, permanent::Kind, reference::Reference, Api, Failure, Output,
+    completion, ingress_client::Scope, output, permanent::Kind, reference::Reference, Api, Failure,
+    Output,
 };
 use canaveral_sdk::{
     types::{ServiceLogLine, ServiceLogRunState, ServiceLogs, ServiceReplicaLogsState},
@@ -24,7 +25,7 @@ const MAX_READS: usize = 300;
 #[derive(Args)]
 pub(super) struct Logs {
     /// Name in this project, or ID.
-    #[arg(value_name = "NAME_OR_ID")]
+    #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
     id: Reference,
     /// Keep printing new lines until interrupted.
     #[arg(long, short)]

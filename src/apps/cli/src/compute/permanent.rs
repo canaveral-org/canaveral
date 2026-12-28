@@ -1,4 +1,5 @@
 use super::{
+    completion,
     reference::{self, Reference},
     render::{self, Cell, Listing, Tone},
     resources::Page,
@@ -90,7 +91,7 @@ pub(super) enum Command {
     /// Show everything about one.
     Show {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
     },
     /// The last output as the node holds it, without lines or times. Only
@@ -101,7 +102,7 @@ pub(super) enum Command {
     #[command(after_help = "Example:\n  canaveral service edit web --spec change.json --wait")]
     Edit {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if it changed since this version.
         #[arg(long)]
@@ -115,7 +116,7 @@ pub(super) enum Command {
     #[command(after_help = "Example:\n  canaveral service delete web --wait")]
     Delete {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if it changed since this version.
         #[arg(long)]
@@ -125,7 +126,7 @@ pub(super) enum Command {
     },
     Adopt {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -134,7 +135,7 @@ pub(super) enum Command {
     },
     Release {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -142,7 +143,7 @@ pub(super) enum Command {
     /// Stop every copy of a service. Its settings and volumes stay.
     Stop {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
@@ -153,7 +154,7 @@ pub(super) enum Command {
     /// Start a stopped service again with the settings it has.
     Start {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
@@ -192,7 +193,7 @@ pub(super) enum Stored {
     /// Read the current container tails for a service.
     Logs {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
     },
 }

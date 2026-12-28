@@ -48,6 +48,17 @@ coverage:
           - profiles::a_remembered_project_never_changes_what_member_and_work_are_about
           - canaveral-bin::cli::outcome_tests::shared_options_never_replace_the_help_of_a_command
   - capabilities:
+      - cli:completion
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::completion::tests::only_plain_names_are_suggested_and_the_rest_by_id
+          - canaveral-bin::cli::completion::tests::words_are_read_as_the_command_reads_them
+          - canaveral-bin::cli::completion::tests::the_word_at_the_cursor_is_the_one_that_the_shell_replaces
+          - canaveral-bin::cli::completion::tests::names_come_from_the_place_and_kind_that_were_typed
+          - profiles::a_shell_completes_commands_and_the_names_of_the_cluster
+          - profiles::each_shell_gets_a_script_for_both_names
+  - capabilities:
       - feature:cli-wait
       - cli:service create
       - cli:service list
@@ -18575,6 +18586,14 @@ coverage:
       - job: core/linux-https-wire
         tests:
           - https_linux_wire::a_verified_hostname_serves_https_from_claim_to_withdrawal
+  # An app from a stack file on three machines, while two of them lose power
+  # one after the other and come back.
+  - capabilities:
+      - feature:ingress-https-host-loss
+    checks:
+      - job: core/linux-https-wire
+        tests:
+          - https_linux_wire::a_public_app_keeps_answering_when_a_host_loses_power
   - capabilities:
       - feature:ingress-hostname-status-in-words
     checks:
