@@ -59,6 +59,7 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit',
       'host_keeper::native::the_keeper_ends_a_replica_that_nobody_renews',
       'host_keeper::native::a_lost_keeper_ends_every_replica_and_its_successor_knows_none',
       'host_keeper::native::the_installed_service_ends_every_replica_when_its_keeper_stops',

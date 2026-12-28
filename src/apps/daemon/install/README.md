@@ -212,6 +212,8 @@ Three more services start with the machine, all as root:
   time. If it stops, it ends every container. An upgrade leaves it running, so a
   new version of it starts with the machine's next restart. To start it earlier,
   drain the node and restart this service, which also restarts the executor.
+  Drain it before you restart the machine too: the containers get no time to end
+  by themselves then.
 - `canaveral-containerd.service` runs the containers.
 - `canaveral-executor.service` starts and stops them for the daemon.
 

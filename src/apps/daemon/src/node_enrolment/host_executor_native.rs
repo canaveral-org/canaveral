@@ -574,6 +574,12 @@ async fn enrolled_container_ends_at_its_deadline_without_an_executor() {
     run(Case::VolumeAfterLoss).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_that_its_keeper_ended_reports_no_exit() {
+    run(Case::VolumeAfterKeeperLoss).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
@@ -582,6 +588,8 @@ enum Case {
     VolumeAfterStop,
     /// The executor is killed and none is started until the lease is over.
     VolumeAfterLoss,
+    /// The keeper is killed and its stop step ends the service.
+    VolumeAfterKeeperLoss,
 }
 
 /// Stops or starts a service, as an edit of that one setting.
@@ -926,9 +934,9 @@ async fn run(case: Case) {
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| {
                                 vec![match case {
-                                    Case::VolumeAfterRestart | Case::VolumeAfterLoss => {
-                                        "persist-hold"
-                                    }
+                                    Case::VolumeAfterRestart
+                                    | Case::VolumeAfterLoss
+                                    | Case::VolumeAfterKeeperLoss => "persist-hold",
                                     Case::VolumeAfterStop => "persist-term",
                                     _ => "persist",
                                 }
@@ -1049,10 +1057,11 @@ async fn run(case: Case) {
         use canaverald::container_output::{Read, Slot, Tail};
         let config = configure_worker(&root, local.path(), project, true);
         let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
-        let keeper = crate::host_keeper::native::keeper(
-            Path::new(parent.trim()),
-            &keeper_socket(local.path()),
-        );
+        let parent = Path::new(parent.trim());
+        let start_keeper =
+            || crate::host_keeper::native::keeper(parent, &keeper_socket(local.path()));
+        let mut keeper = Some(start_keeper());
+        let mut keeper_lost = false;
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.
@@ -1076,8 +1085,8 @@ async fn run(case: Case) {
         } else {
             (Some(start()), None)
         };
-        // A restart kills the first run, and a stopped service asks it to end,
-        // so no exit of its own is reported.
+        // A restart or a lost keeper kills the first run, and a stopped service
+        // asks it to end, so no exit of its own is reported.
         let exits: &[u32] = if case == Case::VolumeAfterExit {
             &[42, 0]
         } else {
@@ -1189,11 +1198,18 @@ async fn run(case: Case) {
                     );
                     refused_in_use = true;
                 }
+                if case == Case::VolumeAfterKeeperLoss && !keeper_lost && marked() {
+                    drop(keeper.take());
+                    crate::host_keeper::native::end(parent);
+                    keeper = Some(start_keeper());
+                    keeper_lost = true;
+                    println!("the keeper was lost and its stop step ended the service");
+                }
                 // The service runs on through a short silence of the keeper.
                 let mut ready = || {
                     case != Case::VolumeAfterLoss
                         || renewed_deadline(&queue_path)
-                            .is_some_and(|due| silence.over(&keeper, due))
+                            .is_some_and(|due| silence.over(keeper.as_ref().unwrap(), due))
                 };
                 if crashing.is_some() && marked() && ready() {
                     if case == Case::VolumeAfterRestart {

@@ -158,7 +158,14 @@ impl ContainerDriver {
             .map_err(|_| UNKNOWN)?
             .observe_current(self.execution, &container_floors())
             .map_err(|_| UNKNOWN)?;
-        let authorized = self.within_deadline();
+        // Sampled after the tasks: the keeper can end the group at any time.
+        let unfenced = self
+            .watchdog
+            .lock()
+            .map_err(|_| UNKNOWN)?
+            .as_ref()
+            .is_some_and(|guard| guard.unfenced());
+        let authorized = unfenced && self.within_deadline();
         if authorized && !self.forced.load(Ordering::Acquire) && observed.foreign.is_empty() {
             self.record_exits(observed.members.iter().enumerate().filter_map(
                 |(ordinal, member)| match member.lifecycle {

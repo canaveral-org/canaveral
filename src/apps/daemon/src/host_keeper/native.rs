@@ -69,6 +69,17 @@ fn keeper_process() {
     .unwrap();
 }
 
+/// What the service does once its process has ended.
+pub(crate) fn end(parent: &Path) {
+    HostKeeper {
+        action: Action::End,
+        cgroup_parent: parent.into(),
+        socket: PathBuf::new(),
+    }
+    .run()
+    .unwrap();
+}
+
 fn systemctl(arguments: &[&str]) {
     let status = Command::new("systemctl").args(arguments).status().unwrap();
     assert!(status.success(), "systemctl {arguments:?}: {status}");
@@ -131,13 +142,7 @@ impl Parent {
     }
 
     fn end(&self) {
-        HostKeeper {
-            action: Action::End,
-            cgroup_parent: self.0.clone(),
-            socket: PathBuf::new(),
-        }
-        .run()
-        .unwrap();
+        end(&self.0);
     }
 }
 
