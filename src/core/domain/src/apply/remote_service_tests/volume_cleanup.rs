@@ -10,7 +10,7 @@ fn volume_page(after: Option<Uuid>, enrolment_key: &str, time: PlacementTime) ->
 }
 
 impl ServiceWithVolume {
-    fn volume_work(&self) -> Option<RemoteVolumeWork> {
+    pub(super) fn volume_work(&self) -> Option<RemoteVolumeWork> {
         let View::RemoteVolumeWork { step, .. } = read_as(
             &self.tx,
             Actor::Node(SECOND),
@@ -29,7 +29,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn copy(&self) -> VolumeCopy {
+    pub(super) fn copy(&self) -> VolumeCopy {
         let View::VolumeCopy {
             copy: Some(copy), ..
         } = read_as(
@@ -102,7 +102,7 @@ impl ServiceWithVolume {
         }
     }
 
-    fn attach(&mut self) -> PermanentWork {
+    pub(super) fn attach(&mut self) -> PermanentWork {
         let work = self.offer();
         assert_eq!(
             self.on_host(7, Mutation::GrantVolumeAttachments { work }),
@@ -164,6 +164,17 @@ impl ServiceWithVolume {
         ));
         assert_eq!(self.copy().attachment.unwrap().work, work);
         assert!(dispatch(&self.tx, SECOND, None).0.is_none());
+        self.detach(work);
+        attest(&mut self.tx, SECOND);
+        assert!(self.volume_work().is_none());
+        assert!(!matches!(self.cleanup(), Applied::Rejected(_)));
+        assert!(permanent::report_permit(&self.tx, self.service, 0)
+            .unwrap()
+            .is_none());
+    }
+
+    /// The host detaches the volume of its ended `work` and proves it.
+    pub(super) fn detach(&mut self, work: PermanentWork) {
         attest(&mut self.tx, SECOND);
         assert!(
             matches!(self.volume_work(), Some(RemoteVolumeWork::Release {
@@ -196,12 +207,6 @@ impl ServiceWithVolume {
             Applied::Resource(Resource::Volume(_))
         ));
         assert!(self.copy().attachment.is_none());
-        attest(&mut self.tx, SECOND);
-        assert!(self.volume_work().is_none());
-        assert!(!matches!(self.cleanup(), Applied::Rejected(_)));
-        assert!(permanent::report_permit(&self.tx, self.service, 0)
-            .unwrap()
-            .is_none());
     }
 }
 
