@@ -361,7 +361,15 @@ async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext
     let mut shown: Vec<_> = web.map(|at| at.to_string()).collect();
     let api = &fixture.api;
     api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    // They are read again after a save, here from just before it.
+    let before = FakeResponse::new(200, json!({ "places": [] }));
+    api.reply("getProjectCanvas", before);
     stop_moving(cx);
+    let after = positions(cx, &screen);
+    let after = after
+        .iter()
+        .map(|at| json!([at.x.round() as i64, at.y.round() as i64]).to_string());
+    assert_eq!(after.collect::<Vec<_>>(), shown, "nothing jumps back");
     let [saved] = &saves(&fixture)[..] else {
         panic!("three quick moves are one save");
     };

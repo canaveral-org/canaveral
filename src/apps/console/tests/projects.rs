@@ -601,6 +601,8 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
             .api
             .reply(operation, FakeResponse::new(200, empty.clone()));
     }
+    let places = FakeResponse::new(200, json!({ "places": [] }));
+    fixture.api.reply("getProjectCanvas", places);
     click(cx, window, format!("open-{DOCS}"));
     for (route, operation) in [
         (Route::VirtualMachines, "listVms"),
