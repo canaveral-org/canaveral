@@ -8025,6 +8025,7 @@ coverage:
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
           - cluster_map::a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated
           - cluster_map::the_map_rests_while_another_screen_is_open
+          - cluster_map::coming_back_to_the_map_does_not_hurry_a_read_that_failed
           - cluster_map::the_empty_place_adds_a_machine
           - canaveral_console::model::map::tests::a_machine_is_away_once_the_others_report_without_it
           - canaveral_console::model::map::tests::the_only_machine_that_runs_the_cluster_is_never_away

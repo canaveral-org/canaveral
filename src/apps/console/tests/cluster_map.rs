@@ -179,11 +179,47 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
         wait(cx);
         assert_eq!(reads(), (3, 3));
     }
-    // It catches up at once, and goes on from there.
-    visit(cx, window, &shell, Route::Nodes);
+    // It catches up at once. What it said before may be hours old, so that is
+    // gone before the new answer is there.
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(Route::Nodes, window, cx));
+    })
+    .unwrap();
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Every machine is healthy", words::WORK_LOADING]);
+    for old in ["Everything is healthy", "% reserved", "orders"] {
+        assert!(!tree.contains(old), "{old}: {tree}");
+    }
+    settle(cx);
+    assert_spoken(
+        &spoken(cx, window),
+        &["Everything is healthy", "% reserved", "orders"],
+    );
     assert_eq!(reads(), (4, 4));
     wait(cx);
     assert_eq!(reads(), (5, 5));
+}
+
+#[gpui_kit::test]
+async fn coming_back_to_the_map_does_not_hurry_a_read_that_failed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getNodeUsage", FakeResponse::problem(503, "unavailable"));
+    fixture.answer_cluster(1);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let reads = || {
+        let all = operations(&fixture);
+        all.iter().filter(|name| *name == "getNodeUsage").count()
+    };
+    visit(cx, window, &shell, Route::Connection);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    visit(cx, window, &shell, Route::Nodes);
+    assert_eq!(reads(), 1);
+    fixture.answer_cluster(1);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    assert_eq!(reads(), 2);
 }
 
 #[gpui_kit::test]

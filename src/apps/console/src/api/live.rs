@@ -183,11 +183,12 @@ impl<T: Send + 'static> Live<T> {
     }
 
     /// Says that the data is on screen now, and does a read that was held back.
+    /// The answer from before is gone then: it may be hours old.
     pub fn seen(&mut self, cx: &mut Context<Self>) {
         if let Some(sight) = &mut self.sight {
             sight.seen = true;
             if std::mem::take(&mut sight.held) {
-                self.read(false, cx);
+                self.read(true, cx);
             }
         }
     }
