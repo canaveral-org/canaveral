@@ -76,7 +76,8 @@ pub(crate) async fn run(
         let failure = loop {
             match scheduler.step(&control).await {
                 Ok(step) => {
-                    let admitted = step.admission == Admission::Admitted;
+                    let admitted =
+                        matches!(step.admission, Admission::Admitted | Admission::Resumed);
                     if admitted || step.expired > 0 {
                         if let Some(signal) = signal {
                             signal.notify();

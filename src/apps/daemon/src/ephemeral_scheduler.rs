@@ -142,9 +142,12 @@ async fn expire(
         .await?
         {
             Applied::Resource(Resource::Ephemeral(request))
+                // A resumed environment that never started is paused again.
                 if matches!(
                     request.state,
-                    EphemeralState::DeadlinePassed | EphemeralState::Expired
+                    EphemeralState::DeadlinePassed
+                        | EphemeralState::Expired
+                        | EphemeralState::Pausing
                 ) =>
             {
                 expired += 1;
