@@ -169,7 +169,7 @@ pub(super) enum Command {
     /// node loses that connection.
     InternetAccess {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         access: Switch,
         /// Refuse if the service changed since this version.
