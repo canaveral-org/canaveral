@@ -16,6 +16,8 @@ struct FakeProvider {
     agent: Arc<AtomicBool>,
     /// How long preparing the disk takes.
     staging: Duration,
+    /// How long the next look at the engine takes.
+    late: Arc<Mutex<Duration>>,
     preparation: Arc<Mutex<Option<(VmSpec, u64, SupervisorToken)>>>,
     /// How often a guest was asked to end its programs.
     rested: Arc<Mutex<usize>>,
@@ -47,6 +49,8 @@ impl Provider for FakeProvider {
     }
 
     fn scoped(&self, owner: &SupervisorToken) -> Box<dyn Driver + '_> {
+        self.engine
+            .advance(std::mem::take(&mut *self.late.lock().unwrap()));
         if self.lost.lock().unwrap().directory {
             // A driver knows nothing of a microVM without its directory.
             return Box::new(MemoryDriver::new(Uuid::new_v4()).scoped(owner));
@@ -177,6 +181,7 @@ impl Fixture {
                 kvm: true,
                 agent: Arc::new(AtomicBool::new(true)),
                 staging: Duration::ZERO,
+                late: Default::default(),
                 preparation: Default::default(),
                 rested: Default::default(),
                 lost: Default::default(),
@@ -989,14 +994,14 @@ fn a_microvm_that_pauses_at_its_end_waits_for_control_with_its_disk() {
         fx.provider.engine.advance(Duration::from_secs(60));
         for _ in 0..2 {
             let waits = apply(&fx.runtime(), &fx.request, 70);
-            assert!(matches!(waits, Ok(LeaseProgress::Pending)), "{waits:?}");
+            assert!(matches!(waits, Ok(LeaseProgress::Kept)), "{waits:?}");
         }
         assert_eq!(fx.instance(), instance);
         assert_eq!(fx.observe().state, VmState::Stopped);
         if renewed {
             // Control had renewed it before that, and says so only now.
             fx.change(EphemeralState::Ready, |lease| lease.deadline = 80);
-            assert_eq!(fx.now(71), LeaseProgress::Pending);
+            assert_eq!(fx.now(71), LeaseProgress::Kept);
             assert_eq!(fx.instance(), instance);
         }
         if ended {
@@ -1010,5 +1015,28 @@ fn a_microvm_that_pauses_at_its_end_waits_for_control_with_its_disk() {
             assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
             assert_eq!(fx.instance(), instance);
         }
+    }
+}
+
+#[test]
+fn a_deadline_during_a_step_does_not_cost_the_disk() {
+    for pause_at_end in [true, false] {
+        let mut fx = Fixture::new();
+        fx.request.spec.pause_at_end = pause_at_end;
+        let first = apply(&fx.runtime(), &fx.request, 10);
+        assert!(matches!(first, Ok(LeaseProgress::Ready { .. })));
+        fx.change(EphemeralState::Ready, |_| ());
+        fx.provider.engine.advance(Duration::from_secs(9));
+        *fx.provider.late.lock().unwrap() = Duration::from_secs(1);
+        let ended = if pause_at_end {
+            LeaseProgress::Kept
+        } else {
+            LeaseProgress::Failed
+        };
+        assert_eq!(fx.now(19), ended);
+        assert_eq!(
+            fx.provider.engine.list().unwrap().len(),
+            usize::from(pause_at_end)
+        );
     }
 }

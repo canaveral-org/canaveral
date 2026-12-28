@@ -608,10 +608,16 @@ pub(in crate::apply) fn prepare(
         } => {
             let mut value = live(reader, *project, *request_id, *generation)?;
             let mut lease = value.lease.ok_or(StoreError::Corrupt)?;
-            // A resumed environment that cannot start is paused again.
-            if value.state != EphemeralState::Pausing
-                && !(value.state == EphemeralState::Admitted && lease.resumed_until.is_some())
-            {
+            let expected = match value.state {
+                EphemeralState::Pausing => true,
+                // A resumed environment that cannot start is paused again.
+                EphemeralState::Admitted => lease.resumed_until.is_some(),
+                // Its node did not hear from control in time, stopped it and
+                // kept its disk.
+                EphemeralState::Ready => value.spec.pause_at_end && pause_fits(reader, &value)?,
+                _ => false,
+            };
+            if !expected {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
             let until = issuer_deadline(

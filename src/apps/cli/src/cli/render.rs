@@ -188,6 +188,10 @@ const WIPE_WARNING_SECONDS: u64 = 3 * 86_400;
 
 /// When the files of a paused environment are wiped, and whether that is soon.
 pub fn wipe(request: &Value) -> Option<(String, bool)> {
+    // The date stays on the lease when a paused environment has ended.
+    if !matches!(request["state"].as_str(), Some("paused" | "resuming")) {
+        return None;
+    }
     let until = request["lease"]["keptUntil"].as_u64()?;
     let now = now();
     let soon = until < now.saturating_add(WIPE_WARNING_SECONDS);
@@ -529,10 +533,19 @@ mod tests {
 
     #[test]
     fn the_files_of_a_paused_environment_come_with_a_warning_near_their_end() {
-        let paused = |days: u64| json!({"lease": {"keptUntil": now() + days * 86_400 + 60}});
-        assert_eq!(wipe(&paused(10)), Some(("wiped in 10 d".into(), false)));
-        assert_eq!(wipe(&paused(2)), Some(("wiped in 2 d".into(), true)));
-        assert_eq!(wipe(&json!({"lease": {"deadline": now()}})), None);
+        let kept = |state: &str, days: u64| json!({"state": state, "lease": {"keptUntil": now() + days * 86_400 + 60}});
+        let far = Some(("wiped in 10 d".into(), false));
+        assert_eq!(wipe(&kept("paused", 10)), far);
+        assert_eq!(wipe(&kept("resuming", 10)), far);
+        assert_eq!(
+            wipe(&kept("paused", 2)),
+            Some(("wiped in 2 d".into(), true))
+        );
+        assert_eq!(wipe(&kept("released", 2)), None);
+        assert_eq!(
+            wipe(&json!({"state": "ready", "lease": {"deadline": now()}})),
+            None
+        );
         assert_eq!(wipe(&json!({"state": "waiting"})), None);
     }
 

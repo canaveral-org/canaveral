@@ -565,10 +565,7 @@ impl LinuxMicroVm {
             if request.state == EphemeralState::Ready && request.spec.pause_at_end {
                 // Control pauses it before its deadline, but was away. It says
                 // next whether the disk stays.
-                return Ok(match self.keep(&path, &mut record)? {
-                    LeaseProgress::Kept => LeaseProgress::Pending,
-                    progress => progress,
-                });
+                return self.keep(&path, &mut record);
             }
             return self.give_up(&path, &mut record);
         }
@@ -644,11 +641,14 @@ impl LinuxMicroVm {
                     self.arm(&*driver, &path, &mut record, &run)?;
                     return Ok(LeaseProgress::Ready { startup });
                 }
+                if request.spec.pause_at_end && self.clock_sample()? >= record.cutoff.local {
+                    // Its time ran out during this step.
+                    return self.keep(&path, &mut record);
+                }
                 self.finish_inactive(&path, &mut record, observed.state)
             }
-            // Its time was over here before a renewal arrived. Its files stay
-            // until control pauses it.
-            Phase::Kept(_) if request.spec.pause_at_end => Ok(LeaseProgress::Pending),
+            // Its time was over here before a renewal arrived.
+            Phase::Kept(_) if request.spec.pause_at_end => self.keep(&path, &mut record),
             // It stopped before this host knew that control had seen it ready,
             // so it ends like any other that stops while it runs.
             Phase::Kept(_) => self.give_up(&path, &mut record),

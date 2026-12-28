@@ -795,4 +795,18 @@ mod tests {
         assert!(!valid(buttons, &json!(0x80)));
         assert!(!valid(buttons, &json!(255)));
     }
+
+    #[test]
+    fn mcp_warns_before_the_files_of_a_paused_environment_are_wiped() {
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        let warning = |state: &str, days: u64| {
+            let until = now + days * 86_400 + 60;
+            let shown = warned(json!({"state": state, "lease": {"keptUntil": until}}));
+            shown.get("warning").cloned()
+        };
+        let text = "Its files are wiped in 2 d. Resume it to keep them.";
+        assert_eq!(warning("paused", 2), Some(text.into()));
+        assert_eq!(warning("paused", 10), None);
+        assert_eq!(warning("destroyed", 2), None);
+    }
 }

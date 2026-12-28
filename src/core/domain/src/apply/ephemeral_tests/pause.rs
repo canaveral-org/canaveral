@@ -517,6 +517,36 @@ fn an_environment_that_asked_for_it_is_paused_shortly_before_its_deadline() {
 }
 
 #[test]
+fn a_node_that_stopped_it_at_its_end_pauses_it_even_after_a_renewal() {
+    let mut world = World::new();
+    world.ready_as(1, size(100, 100), true);
+    world.ready(2, size(100, 100));
+    // The renewal did not reach the node, which stopped it and kept its disk.
+    let deadline = world.lease(1).deadline;
+    let renew = Mutation::RenewEphemeral {
+        project: PROJECT,
+        request_id: id(1),
+        generation: LIVE,
+        deadline: deadline + 40,
+    };
+    state(world.send(world.owner, renew), EphemeralState::Ready);
+    tick_until(&mut world.tx, deadline);
+    state(world.stopped(1), EphemeralState::Paused);
+    assert_eq!(world.held(1).0, size(0, 100));
+    assert_eq!(world.lease(1).pause_problem, None);
+    // Any other that runs is not paused by its node.
+    let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
+    assert_eq!(world.stopped(2), refused);
+
+    // The share for paused disks is full.
+    let mut world = World::new();
+    world.ready(1, size(100, 300));
+    world.ready_as(2, size(100, 100), true);
+    world.paused(1);
+    assert_eq!(world.stopped(2), refused);
+}
+
+#[test]
 fn an_environment_without_room_for_its_disk_runs_on_and_is_wiped_at_its_deadline() {
     let mut world = World::new();
     world.ready(1, size(100, 300));
