@@ -1996,12 +1996,15 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::RemoveOwnImage { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
+        | Mutation::EditVolume { .. }
+        | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. }
         | Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeUsage { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::DiscardVolumeCopy { .. }
         | Mutation::CreatePermanent { .. }

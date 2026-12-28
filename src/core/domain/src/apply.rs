@@ -138,6 +138,7 @@ pub enum RecordKey {
     PermanentDrain(NodeActor),
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
+    VolumeName(ProjectScope, String),
     DatabaseService(Object),
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
@@ -371,6 +372,7 @@ fn is_zero(value: &u64) -> bool {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
     DatabaseName(Uuid),
+    VolumeName(Uuid),
     DatabaseServiceCount(u64),
     /// The revision it was sealed for, beside it: whoever delivers a value
     /// reads both in one snapshot.

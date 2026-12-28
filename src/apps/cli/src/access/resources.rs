@@ -1,4 +1,5 @@
 use super::{
+    completion,
     context::{self, Reference},
     render::{self, Cell, Listing, Tone},
     token, Api, Failure,
@@ -124,10 +125,12 @@ pub(super) enum Org {
     List(Page),
     Show {
         /// Organisation, by name or ID.
+        #[arg(add = completion::organisations())]
         id: Reference,
     },
     Update {
         /// Organisation, by name or ID.
+        #[arg(add = completion::organisations())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -439,10 +442,12 @@ pub(super) enum Project {
     List(Page),
     Show {
         /// Project, by name or ID.
+        #[arg(add = completion::projects())]
         id: Reference,
     },
     Update {
         /// Project, by name or ID.
+        #[arg(add = completion::projects())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -450,6 +455,7 @@ pub(super) enum Project {
     },
     Delete {
         /// Project, by name or ID.
+        #[arg(add = completion::projects())]
         id: Reference,
         #[arg(long)]
         version: u64,

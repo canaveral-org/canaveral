@@ -1497,9 +1497,10 @@ fn migrate(
             // Format 67 gates service ports open to clients.
             // Format 68 gates project secrets.
             // Format 69 gates stopped VMs and their SSH keys.
-            // Format 70 gates the system images of a project.
+            // Format 70 gates volume names, managers and usage.
+            // Format 71 gates the system images of a project.
             // None of them changes the SQLite tables.
-            56..=70 => {
+            56..=71 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

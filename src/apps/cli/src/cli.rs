@@ -25,6 +25,7 @@ mod backup;
 mod client_connect;
 #[path = "cluster/cluster.rs"]
 mod cluster;
+pub mod completion;
 #[path = "access/context.rs"]
 mod context;
 #[path = "storage/database.rs"]
@@ -215,10 +216,10 @@ enum Operation {
     /// Without a project this shows the whole cluster, for operators.
     Work {
         /// Organisation of the project, by name or ID [default: the one set with `use`]
-        #[arg(long, short, requires = "project")]
+        #[arg(long, short, requires = "project", add = completion::organisations())]
         organisation: Option<Reference>,
         /// Show only this project, by name or ID
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::projects())]
         project: Option<Reference>,
     },
     /// Request, follow and give back ephemeral environments in a project.
@@ -259,23 +260,34 @@ enum Operation {
     },
     #[command(about = "Print the API contract that the daemon serves, as JSON")]
     Openapi,
+    /// Print the script that completes commands and names in your shell.
+    ///
+    /// Names come from the cluster and the project that the command would use.
+    #[command(after_help = "Add the line for your shell to its settings file:\n  \
+        bash  eval \"$(canaveral completion bash)\"\n  \
+        zsh   eval \"$(canaveral completion zsh)\"   (after compinit)\n  \
+        fish  canaveral completion fish | source")]
+    Completion {
+        #[arg(value_enum)]
+        shell: completion::Shell,
+    },
     Org {
         #[command(subcommand)]
         command: resources::Org,
     },
     Member {
         /// Organisation, by name or ID [default: the one set with `use`]
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::organisations())]
         organisation: Option<Reference>,
         /// Project, by name or ID, for its members instead of the organisation's
-        #[arg(long, short, global = true)]
+        #[arg(long, short, global = true, add = completion::projects())]
         project: Option<Reference>,
         #[command(subcommand)]
         command: resources::Member,
     },
     Project {
         /// Organisation, by name or ID [default: the one set with `use`]
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::organisations())]
         organisation: Option<Reference>,
         #[command(subcommand)]
         command: resources::Project,
@@ -1144,6 +1156,38 @@ fn token(kind: CredentialKind) -> Result<Secret, Failure> {
     generate_credential(kind).map_err(|_| local("could not generate credentials"))
 }
 
+/// The API as a command reaches it, with the stored sign-in, and the profile
+/// that holds it. A single session file has none.
+fn open(
+    url: Option<Url>,
+    session_file: Option<PathBuf>,
+    profile: Option<&str>,
+    ca_cert: Option<&Path>,
+    operation_id: Option<Uuid>,
+) -> Result<(Api, Option<Signing>), Failure> {
+    let (store, url, signing) = match session_file {
+        Some(file) => (SessionStore::new(file), url, None),
+        None => {
+            let profiles = ProfileStore::shared()?;
+            let name = match profile {
+                Some(name) => ProfileName::new(name)?,
+                None => ProfileName::default_profile(),
+            };
+            let (url, signing) = Signing::open(profiles, name, profile.is_some(), url)?;
+            (signing.profiles.session(&signing.name), url, Some(signing))
+        }
+    };
+    let saved = signing
+        .as_ref()
+        .and_then(|signing| signing.ca_certificate.clone());
+    let url = url.unwrap_or_else(local_api);
+    let mut api = Api::open(url, store, operation_id, ca_cert, saved)?;
+    api.context = signing
+        .as_ref()
+        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
+    Ok((api, signing))
+}
+
 pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     if let Operation::Mcp(options) = args.command {
         let url = args.api.unwrap_or_else(local_api);
@@ -1156,6 +1200,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             return result.map(Some);
         }
     }
+    if let Operation::Completion { shell } = args.command {
+        return shell.print().map(|()| None);
+    }
     if let Operation::Backup { command } = &args.command {
         return command.run().map(Some);
     }
@@ -1165,37 +1212,20 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
-    let (store, url, signing) = match (args.session_file, args.profile) {
-        (Some(file), _) => (SessionStore::new(file), args.api, None),
-        (None, named) => {
-            let profiles = ProfileStore::shared()?;
-            let name = match &named {
-                Some(name) => ProfileName::new(name)?,
-                None => ProfileName::default_profile(),
-            };
-            let (url, signing) = Signing::open(profiles, name, named.is_some(), args.api)?;
-            (signing.profiles.session(&signing.name), url, Some(signing))
-        }
-    };
-    let saved = signing
-        .as_ref()
-        .and_then(|signing| signing.ca_certificate.clone());
-    let url = url.unwrap_or_else(local_api);
-    let mut api = Api::open(
-        url,
-        store,
-        args.operation_id,
+    let (mut api, signing) = open(
+        args.api,
+        args.session_file,
+        args.profile.as_deref(),
         args.ca_cert.as_deref(),
-        saved,
+        args.operation_id,
     )?;
-    api.context = signing
-        .as_ref()
-        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
     api.person = matches!(Format::detect(args.output), Format::Person(_));
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
-        Operation::Mcp(_) | Operation::Backup { .. } => unreachable!(),
+        Operation::Mcp(_) | Operation::Backup { .. } | Operation::Completion { .. } => {
+            unreachable!()
+        }
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
@@ -1745,23 +1775,23 @@ mod run_tests {
 #[cfg(test)]
 mod input_tests {
     use super::decode_known;
-    use canaveral_sdk::types::{IngressLimits, VolumeSpec};
+    use canaveral_sdk::types::{IngressLimits, VolumeCreate};
     use serde_json::json;
 
     #[test]
     fn inputs_decode_into_generated_types_and_refuse_unknown_fields() {
         let node = "00000000-0000-0000-0000-000000000001";
         let spec = json!({"sizeBytes": 1024, "placement": {"kind": "local", "nodeId": node}});
-        let decoded: VolumeSpec = decode_known(&spec).unwrap();
+        let decoded: VolumeCreate = decode_known(&spec).unwrap();
         assert_eq!(json!(decoded), spec);
         // A field the type does not declare is refused, also inside a union.
         let mut unknown = spec.clone();
         unknown["placement"]["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
         unknown = spec.clone();
         unknown["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
-        assert!(decode_known::<VolumeSpec>(&json!({"sizeBytes": 1024})).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&json!({"sizeBytes": 1024})).is_none());
         // An optional field may be left out or be null.
         let limits = json!({"projectRoutes": 1, "projectConnections": 1, "nodeListeners": 1,
             "nodeConnections": 1, "nodeRefreshesPerFiveSeconds": 1});
