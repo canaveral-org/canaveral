@@ -10,8 +10,8 @@ use gpui_kit::{
     canvas as drawing, div, point, prelude::FluentBuilder as _, px, rgb, size, App, Bounds,
     BoxShadow, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    WindowAppearance,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window, WindowAppearance,
 };
 
 use super::{
@@ -952,6 +952,7 @@ impl Render for CanvasView {
 
         div()
             .id("canvas")
+            .test_support()
             .role(Role::Group)
             .aria_label("Canvas")
             .track_focus(&self.focus)
