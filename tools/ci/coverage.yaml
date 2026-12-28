@@ -7485,6 +7485,19 @@ coverage:
           - canaveral_sdk::stored::profiles::tests::a_second_cluster_with_a_known_name_needs_another_one
           - canaveral_sdk::stored::profiles::tests::a_profile_from_before_links_learns_its_cluster_and_stays_signed_in
           - transport::https_trusts_the_given_authority_and_no_other
+      - job: core/console
+        tests:
+          - links::a_new_computer_connects_with_a_link
+          - links::a_false_cluster_is_noticed_before_the_sign_in
+          - links::a_link_that_moves_a_cluster_asks_first_and_signs_out
+          - links::a_link_offers_the_address_that_still_answers
+          - links::an_operator_makes_a_link_for_someone_else
+          - links::the_cluster_on_this_computer_stays_one_step_away
+          - links::an_address_with_a_public_certificate_needs_no_file
+          - links::a_saved_cluster_comes_before_the_ways_to_another
+          - links::an_earlier_refusal_does_not_hide_a_false_cluster
+          - links::a_link_names_every_saved_cluster_that_it_moves
+          - links::a_set_address_does_not_get_the_name_of_a_saved_cluster
   - capabilities:
       - cli:cluster
       - cli:cluster connect
@@ -7915,6 +7928,7 @@ coverage:
           - accessibility::every_signed_out_screen_works_with_only_a_keyboard
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
           - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
+          - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
@@ -7945,7 +7959,7 @@ coverage:
           - session::the_session_of_the_command_line_tool_signs_the_console_in
           - session::nobody_signed_in_means_signed_out
           - session::a_session_for_another_installation_is_not_used
-          - session::an_expired_session_can_be_tried_again
+          - session::an_expired_session_ends_with_a_new_sign_in
           - session::a_list_refused_for_an_expired_session_ends_it
           - nodes::revocation::a_real_session_revocation_clears_the_nodes_screen
           - session::an_unreachable_installation_loses_the_connection
@@ -8019,6 +8033,7 @@ coverage:
           - profiles::choosing_a_profile_switches_to_it_and_its_session
           - profiles::installed::switches_real_installations_and_signs_out
           - profiles::adding_a_profile_checks_it_saves_it_and_switches_to_it
+          - profiles::another_cluster_gets_an_empty_sign_in
           - profiles::removing_a_signed_in_profile_signs_it_out_first
           - profiles::a_refused_sign_out_keeps_the_profile
           - profiles::removing_the_profile_in_use_switches_to_default
@@ -17544,6 +17559,12 @@ coverage:
       - job: core/console
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
+          - canaveral_console::canvas::tests::find::the_map_shows_what_is_out_of_sight_and_goes_there
+          - canaveral_console::canvas::tests::find::a_block_that_is_shown_is_not_below_the_map
+          - canaveral_console::canvas::tests::find::the_map_makes_way_for_the_one_selected_block
+          - canaveral_console::canvas::tests::find::a_block_is_found_with_the_keys
+          - canaveral_console::canvas::tests::find::a_block_is_found_in_a_collapsed_group
+          - canaveral_console::canvas::tests::find::the_search_follows_the_blocks_and_the_pointer
           - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
           - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
           - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden
@@ -17581,6 +17602,7 @@ coverage:
           - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
           - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
+          - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
