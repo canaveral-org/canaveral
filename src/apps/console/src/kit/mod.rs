@@ -40,7 +40,7 @@ use gpui_kit::{
     px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
     FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
     RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window,
+    Subscription, TestSupportExt as _, Toggled, Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
@@ -212,6 +212,23 @@ pub fn action(
     )
 }
 
+/// The button for what a form is for. A form has one, and its other buttons are
+/// an [`action`].
+pub fn main_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .primary()
+            .label(label)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
 /// A one-line text field with a visible label, which is also its name for a
 /// screen reader. A secret field hides what is typed and does not expose it.
 /// A clone is the same field.
@@ -336,6 +353,7 @@ pub fn pressable(
         name: name.into(),
         surface,
         expanded: None,
+        chosen: None,
         on_press: Box::new(on_press),
     }
 }
@@ -348,6 +366,7 @@ pub struct Pressable {
     name: SharedString,
     surface: Div,
     expanded: Option<bool>,
+    chosen: Option<bool>,
     on_press: OnPress,
 }
 
@@ -355,6 +374,12 @@ impl Pressable {
     /// Says whether what the button shows and hides is there now.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
+        self
+    }
+
+    /// Makes it one of a few to choose from, and says whether it is the one.
+    pub fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = Some(chosen);
         self
     }
 }
@@ -367,9 +392,18 @@ impl RenderOnce for Pressable {
         self.surface
             .id(self.id)
             .test_support()
-            .role(Role::Button)
+            .role(match self.chosen {
+                Some(_) => Role::RadioButton,
+                None => Role::Button,
+            })
             .aria_label(self.name)
             .when_some(self.expanded, |this, open| this.aria_expanded(open))
+            .when_some(self.chosen, |this, chosen| {
+                this.aria_toggled(match chosen {
+                    true => Toggled::True,
+                    false => Toggled::False,
+                })
+            })
             .track_focus(&focus)
             .cursor_pointer()
             .focus_visible(move |style| style.border_color(ring))
