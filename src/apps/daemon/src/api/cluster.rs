@@ -54,6 +54,9 @@ pub(super) const BINDINGS: &[Binding] = &[
     ),
     (OperationId::ReadNodeLog, Endpoint::NodeLog),
     (OperationId::GetNodeHardware, Endpoint::NodeHardware),
+    (OperationId::GetNodeNetwork, Endpoint::NodeNetwork),
+    (OperationId::SetNodeNetwork, Endpoint::SetNodeNetwork),
+    (OperationId::KeepNodeNetwork, Endpoint::KeepNodeNetwork),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
     (OperationId::GetNode, Endpoint::Node),
     (OperationId::EditNode, Endpoint::Node),
@@ -87,6 +90,9 @@ pub(super) const HIDES_UNAUTHENTICATED: &[Endpoint] = &[
     Endpoint::RestartNodeService,
     Endpoint::NodeLog,
     Endpoint::NodeHardware,
+    Endpoint::NodeNetwork,
+    Endpoint::SetNodeNetwork,
+    Endpoint::KeepNodeNetwork,
     Endpoint::JoinMaterial,
     Endpoint::NodeDefaults,
     Endpoint::JoinTokens,
@@ -114,6 +120,8 @@ pub(super) const SPECIAL: &[Endpoint] = &[
     Endpoint::GoBackNodeSystem,
     Endpoint::ShutDownNode,
     Endpoint::RestartNodeService,
+    Endpoint::SetNodeNetwork,
+    Endpoint::KeepNodeNetwork,
 ];
 
 /// Cluster's PUT endpoints that replace part of an existing resource and
@@ -143,7 +151,10 @@ pub(super) async fn query<S: Store>(
         Endpoint::NodesMetrics => Read::Response(metrics::all(state, actor, query).await?),
         Endpoint::NodeMetrics => Read::Response(metrics::one(state, actor, ids, query).await?),
         Endpoint::NodeSystem => Read::Response(system::read(state, actor, ids).await?),
-        Endpoint::NodeServices | Endpoint::NodeLog | Endpoint::NodeHardware => {
+        Endpoint::NodeServices
+        | Endpoint::NodeLog
+        | Endpoint::NodeHardware
+        | Endpoint::NodeNetwork => {
             Read::Response(system::look(state, endpoint, actor, ids, query).await?)
         }
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),

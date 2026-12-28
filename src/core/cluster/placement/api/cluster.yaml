@@ -815,6 +815,104 @@ paths:
         "408": {$ref: '#/components/responses/Problem408'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/network:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: getNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the network settings of one machine
+      description: The settings that somebody chose for a machine that runs Canaveral OS, and what happened to the last change, asked from the machine now. getNodeHardware shows the ports with their present addresses.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeNetwork'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    put:
+      operationId: setNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Try new network settings on one machine
+      description: Tries settings for one network port of a machine that runs Canaveral OS, in place of the ones that somebody chose earlier. Every other port asks its network for an address. The machine goes back to the earlier settings by itself when the new ones do not work, when it restarts, or when nobody sends keepNodeNetwork within two minutes after they start to work. Read getNodeNetwork to see how far it is. A Wi-Fi port stays with its Wi-Fi network.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeNetworkRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/network/keep:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: keepNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Keep the new network settings of one machine
+      description: Keeps the settings that setNodeNetwork started to try. Send it only after getNodeNetwork showed the state waiting, because this request then shows that the machine can still be reached.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeNetworkKeepRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /nodes/{nodeId}/usage:
     parameters:
       - {$ref: '#/components/parameters/nodeId'}
@@ -1519,13 +1617,72 @@ components:
         addresses: {type: array, maxItems: 256, items: {type: string, maxLength: 256}, description: With the length of the prefix.}
         gateways: {type: array, maxItems: 256, items: {type: string, maxLength: 256}}
         nameServers: {type: array, maxItems: 256, items: {type: string, maxLength: 256}}
+    NodeNetwork:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        network: {$ref: '#/components/schemas/NodeNetworkReport'}
+    NodeNetworkReport:
+      type: object
+      additionalProperties: false
+      properties:
+        settings:
+          description: The settings in use. Absent when every port asks its network for an address.
+          $ref: '#/components/schemas/NodeNetworkSettings'
+        change:
+          description: The last change since the machine started.
+          $ref: '#/components/schemas/NodeNetworkChange'
+    NodeNetworkSettings:
+      type: object
+      additionalProperties: false
+      required: [port]
+      properties:
+        port: {type: string, pattern: '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$', description: "The hardwareAddress that getNodeHardware returned."}
+        address: {type: string, maxLength: 64, description: "With the length of the prefix, for example 192.0.2.5/24. Without it, the network gives one."}
+        router: {type: string, maxLength: 64, description: The way out of the network. Only with an address.}
+        nameServers: {type: array, maxItems: 3, items: {type: string, maxLength: 64}, description: "The DNS servers. Without any, those of the network count. With an address of its own, a machine without any finds no names."}
+    NodeNetworkChange:
+      type: object
+      additionalProperties: false
+      required: [id, state]
+      properties:
+        id:
+          description: The Operation-Id of the setNodeNetwork that started it.
+          $ref: '#/components/schemas/Id'
+        state:
+          description: trying means that the machine finds out whether the settings work. waiting means that they seem to work and that it goes back in at most two minutes, unless somebody sends keepNodeNetwork. kept means that they stay, also after a restart. undone means that the machine went back.
+          enum: [trying, waiting, kept, undone]
+        message: {type: string, maxLength: 512, description: Why the machine went back.}
+    NodeNetworkRequest:
+      type: object
+      additionalProperties: false
+      required: [bootId]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+        settings:
+          description: Without it, every port asks its network for an address again. That also drops a Wi-Fi network that somebody chose on the machine.
+          $ref: '#/components/schemas/NodeNetworkSettings'
+    NodeNetworkKeepRequest:
+      type: object
+      additionalProperties: false
+      required: [changeId]
+      properties:
+        changeId:
+          description: The id of the change that getNodeNetwork returned. When the machine tries another one by now, or went back, it does nothing.
+          $ref: '#/components/schemas/Id'
     NodeSystemReceipt:
       type: object
       additionalProperties: false
       required: [outcome, message]
       properties:
         outcome:
-          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
           enum: [accepted, changed, unsupported, busy, refused, undelivered, unknown]
         message: {type: string, description: The outcome in plain words.}
     NodeUsage:

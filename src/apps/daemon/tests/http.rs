@@ -1816,6 +1816,10 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
         })),
         "goBackNodeSystem" => Some(json!({"bootId": id(1), "version": "6"})),
+        "setNodeNetwork" => Some(json!({
+            "bootId": id(1), "settings": {"port": "52:54:00:12:34:56"},
+        })),
+        "keepNodeNetwork" => Some(json!({"changeId": id(1)})),
         "addModel" => {
             ids.insert("modelId", model_actor_id(actor));
             Some(model_body(f.node))
@@ -2898,6 +2902,9 @@ async fn tenant_matrix() {
                         | "restartNodeService"
                         | "readNodeLog"
                         | "getNodeHardware"
+                        | "getNodeNetwork"
+                        | "setNodeNetwork"
+                        | "keepNodeNetwork"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2954,6 +2961,9 @@ async fn tenant_matrix() {
                             | "restartNodeService"
                             | "readNodeLog"
                             | "getNodeHardware"
+                            | "getNodeNetwork"
+                            | "setNodeNetwork"
+                            | "keepNodeNetwork"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
@@ -2983,6 +2993,10 @@ async fn tenant_matrix() {
                         }
                         "readNodeLog" => format!("/nodes/{}/system/log", id(9999)),
                         "getNodeHardware" => format!("/nodes/{}/system/hardware", id(9999)),
+                        "getNodeNetwork" | "setNodeNetwork" => {
+                            format!("/nodes/{}/system/network", id(9999))
+                        }
+                        "keepNodeNetwork" => format!("/nodes/{}/system/network/keep", id(9999)),
                         "rotateNodeIdentity" | "setNodeDefaults" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
@@ -8741,6 +8755,7 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         "services",
         "log",
         "hardware",
+        "network",
         "restart-service",
         "shut-down",
     ]
@@ -8768,6 +8783,12 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
             "gateways": [], "nameServers": [],
         }],
     });
+    let network = json!({
+        "settings": {
+            "port": "52:54:00:12:34:56", "address": "192.0.2.7/24", "nameServers": ["192.0.2.1"],
+        },
+        "change": {"id": id(5), "state": "undone", "message": "It did not work."},
+    });
     for (what, asked, answer, field, value) in [
         (
             "services",
@@ -8790,6 +8811,13 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
             "hardware",
             hardware,
         ),
+        (
+            "network",
+            json!({"request": "network"}),
+            json!({"answer": "network", "with": network}),
+            "network",
+            network,
+        ),
     ] {
         let (reply, ()) = tokio::join!(look(what), async {
             let job = hub.collect(node).await.unwrap();
@@ -8803,15 +8831,37 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         assert_eq!(reply.json()["outcome"], "answered");
         assert_eq!(reply.json()[field], value);
     }
-    for (what, body, asked) in [
+    for (method, what, body, asked) in [
         (
+            Method::PUT,
+            "network",
+            json!({"bootId": id(77), "settings": {
+                "port": "52:54:00:12:34:56", "address": "192.0.2.8/24", "router": "192.0.2.1",
+                "nameServers": ["192.0.2.1"],
+            }}),
+            "try_network",
+        ),
+        (
+            Method::PUT,
+            "network",
+            json!({"bootId": id(77)}),
+            "try_network",
+        ),
+        (
+            Method::POST,
+            "network/keep",
+            json!({"changeId": id(5)}),
+            "keep_network",
+        ),
+        (
+            Method::POST,
             "restart-service",
             json!({"service": "canaveral-core.service", "startId": "aa"}),
             "restart_service",
         ),
-        ("shut-down", boot.clone(), "shut_down"),
+        (Method::POST, "shut-down", boot.clone(), "shut_down"),
     ] {
-        let (reply, ()) = tokio::join!(send(Method::POST, what, body.clone()), async {
+        let (reply, ()) = tokio::join!(send(method, what, body.clone()), async {
             let job = hub.collect(node).await.unwrap();
             let mut heard = serde_json::to_value(&job.request).unwrap();
             assert_eq!(heard["request"], asked);
@@ -8823,6 +8873,15 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
             job.answer.send(Answer::Accepted).unwrap();
         });
         assert_eq!(reply.json()["outcome"], "accepted");
+    }
+    for settings in [
+        json!({"port": "end0"}),
+        json!({"port": "52:54:00:12:34:56", "router": "192.0.2.1"}),
+        json!({"port": "52:54:00:12:34:56", "password": "example"}),
+    ] {
+        let wrong = json!({"bootId": id(77), "settings": settings});
+        let reply = send(Method::PUT, "network", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
     }
     let wrong = json!({"service": "canaveral-core.service; reboot"});
     send(Method::POST, "restart-service", wrong)

@@ -12559,6 +12559,9 @@ coverage:
       - api:restartNodeService
       - api:readNodeLog
       - api:getNodeHardware
+      - api:getNodeNetwork
+      - api:setNodeNetwork
+      - api:keepNodeNetwork
       - feature:node-system-boundary
       - cli:node system
       - cli:node restart
@@ -12570,6 +12573,9 @@ coverage:
       - cli:node restart-service
       - cli:node log
       - cli:node hardware
+      - cli:node network
+      - cli:node network-settings
+      - cli:node network-keep
       - cli:node report
     checks:
       - job: core/foundation
@@ -12597,6 +12603,9 @@ coverage:
           - canaverald::node_system::boundary::tests::the_list_has_a_stopped_service_that_can_be_started
           - canaverald::node_system::boundary::tests::a_log_and_the_hardware_come_from_fixed_programs
           - canaverald::node_system::boundary::tests::a_machine_that_shuts_down_takes_no_restart
+          - canaverald::node_system::boundary::tests::network_settings_go_to_the_part_that_tries_them
+          - canaverald::node_system::network::tests::network_settings_have_one_form
+          - canaverald::node_system::network::tests::a_newer_machine_can_say_more_about_its_network
           - canaverald::node_system::details::tests::only_one_service_can_be_named
           - canaverald::node_system::look::tests::services_are_read_from_systemctl
           - canaverald::node_system::look::tests::a_log_keeps_the_newest_lines_as_plain_text
@@ -12614,6 +12623,8 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_service_restart_names_the_start_that_was_seen
           - canaveral-bin::cli::cluster::tests::an_unsure_service_restart_says_how_to_repeat_it
           - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
+          - canaveral-bin::cli::cluster::tests::new_network_settings_stay_only_after_an_answer_over_them
+          - canaveral-bin::cli::cluster::tests::network_settings_that_cannot_be_meant_are_not_sent
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage

@@ -1,12 +1,13 @@
 //! getNodeSystem and what an operator can ask of the operating system of one
 //! machine: restartNode, shutDownNode, updateNodeSystem, setNodeUpdateSettings,
-//! goBackNodeSystem and restartNodeService. listNodeServices, readNodeLog and
-//! getNodeHardware ask it to look.
+//! goBackNodeSystem, restartNodeService, setNodeNetwork and keepNodeNetwork.
+//! listNodeServices, readNodeLog, getNodeHardware and getNodeNetwork ask it to
+//! look.
 
 use super::*;
 use crate::node_system::{
-    details::LogRequest, Answer, GoBack, Hours, Hub, Install, Order, Outcome, ServiceOrder, System,
-    Track, UpdateSettings, CURRENT,
+    details::LogRequest, network, Answer, GoBack, Hours, Hub, Install, Order, Outcome,
+    ServiceOrder, System, Track, UpdateSettings, CURRENT,
 };
 use axum::{response::IntoResponse, Json};
 use serde::Serialize;
@@ -37,6 +38,11 @@ input!(Named {
     service: String,
     start_id: Option<String>,
 });
+input!(NewNetwork {
+    boot_id: Uuid,
+    settings: Option<network::Settings>,
+});
+input!(KeptNetwork { change_id: Uuid });
 input!(Previous {
     boot_id: Uuid,
     version: String,
@@ -89,6 +95,7 @@ pub(super) async fn look<S: Store>(
         Endpoint::NodeServices => Ask::Services {},
         Endpoint::NodeLog => Ask::Log(log_request(query)?),
         Endpoint::NodeHardware => Ask::Hardware {},
+        Endpoint::NodeNetwork => Ask::Network {},
         _ => return Err(ErrorCode::Internal.into()),
     };
     let outcome = match hub(state) {
@@ -103,6 +110,9 @@ pub(super) async fn look<S: Store>(
         Outcome::Answered(Answer::Log(log)) => reply["lines"] = serde_json::json!(log.lines),
         Outcome::Answered(Answer::Hardware(hardware)) => {
             reply["hardware"] = serde_json::json!(hardware);
+        }
+        Outcome::Answered(Answer::Network(network)) => {
+            reply["network"] = serde_json::json!(network);
         }
         outcome => {
             let (outcome, message) = match outcome {
@@ -237,6 +247,24 @@ async fn asked(
             }
             Ask::RestartService(order)
         }
+        Endpoint::SetNodeNetwork => {
+            let NewNetwork { boot_id, settings } = body(request).await?;
+            if settings.as_ref().is_some_and(|new| !new.valid()) {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Ask::TryNetwork(network::Try {
+                boot_id,
+                operation_id,
+                settings,
+            })
+        }
+        Endpoint::KeepNodeNetwork => {
+            let KeptNetwork { change_id } = body(request).await?;
+            Ask::KeepNetwork(network::Keep {
+                operation_id,
+                change_id,
+            })
+        }
         _ => return Err(ErrorCode::Internal.into()),
     })
 }
@@ -258,7 +286,7 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
         ),
         Outcome::Answered(Answer::Busy) => (
             "busy",
-            "The machine is about to restart or shut down already. Nothing was added.",
+            "The machine is about to restart or shut down, or still tries other network settings. Nothing was added.",
         ),
         Outcome::Answered(Answer::Refused) => {
             ("refused", "The machine could not start it. Nothing was done.")
@@ -270,7 +298,11 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
         // A machine never answers such a request with what it looks like.
         Outcome::Unanswered
         | Outcome::Answered(
-            Answer::Status(_) | Answer::Services(_) | Answer::Log(_) | Answer::Hardware(_),
+            Answer::Status(_)
+            | Answer::Services(_)
+            | Answer::Log(_)
+            | Answer::Hardware(_)
+            | Answer::Network(_),
         ) => (
             "unknown",
             "The machine collected the request and did not answer. It may do it.",

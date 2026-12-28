@@ -1546,6 +1546,29 @@ pub fn register_get_node_metrics<R: Registrar + ?Sized>(registrar: &mut R, handl
     registrar.add(operation(OperationId::GetNodeMetrics), call);
 }
 
+/// `getNodeNetwork`: GET /nodes/{nodeId}/system/network.
+pub trait GetNodeNetwork: Send + Sync {
+    fn get_node_network(&self, cx: &Context, params: GetNodeNetworkParams) -> impl Future<Output = Result<GetNodeNetworkResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getNodeNetwork`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_node_network<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetNodeNetwork + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_node_network(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetNodeNetwork), call);
+}
+
 /// `getNodeSystem`: GET /nodes/{nodeId}/system.
 pub trait GetNodeSystem: Send + Sync {
     fn get_node_system(&self, cx: &Context, params: GetNodeSystemParams) -> impl Future<Output = Result<GetNodeSystemResponse, Problem>> + Send;
@@ -2331,6 +2354,33 @@ pub fn register_issue_setup_credential<R: Registrar + ?Sized>(registrar: &mut R,
         })
     });
     registrar.add(operation(OperationId::IssueSetupCredential), call);
+}
+
+/// `keepNodeNetwork`: POST /nodes/{nodeId}/system/network/keep.
+pub trait KeepNodeNetwork: Send + Sync {
+    fn keep_node_network(&self, cx: &Context, params: KeepNodeNetworkParams, body: KeepNodeNetworkRequest) -> impl Future<Output = Result<KeepNodeNetworkResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `keepNodeNetwork`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_keep_node_network<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl KeepNodeNetwork + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.keep_node_network(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::KeepNodeNetwork), call);
 }
 
 /// `listDatabases`: GET /organisations/{organisationId}/projects/{projectId}/databases.
@@ -3617,6 +3667,33 @@ pub fn register_set_node_defaults<R: Registrar + ?Sized>(registrar: &mut R, hand
     registrar.add(operation(OperationId::SetNodeDefaults), call);
 }
 
+/// `setNodeNetwork`: PUT /nodes/{nodeId}/system/network.
+pub trait SetNodeNetwork: Send + Sync {
+    fn set_node_network(&self, cx: &Context, params: SetNodeNetworkParams, body: SetNodeNetworkRequest) -> impl Future<Output = Result<SetNodeNetworkResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setNodeNetwork`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_node_network<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetNodeNetwork + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_node_network(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetNodeNetwork), call);
+}
+
 /// `setNodePlacement`: PUT /nodes/{nodeId}/placement.
 pub trait SetNodePlacement: Send + Sync {
     fn set_node_placement(&self, cx: &Context, params: SetNodePlacementParams, body: SetNodePlacementRequest) -> impl Future<Output = Result<SetNodePlacementResponse, Problem>> + Send;
@@ -4012,9 +4089,9 @@ pub fn register_access<R: Registrar + ?Sized, H: AccessApi + 'static>(registrar:
 
 /// Every `cluster` operation the API registers: implement each trait and
 /// pass the handler to [`register_cluster`].
-pub trait ClusterApi: CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMetrics + GetNodeSystem + GetNodeUsage + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodePlacement + SetNodeUpdateSettings + ShutDownNode + UpdateNodeSystem {}
+pub trait ClusterApi: CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + ShutDownNode + UpdateNodeSystem {}
 
-impl<T: ?Sized + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMetrics + GetNodeSystem + GetNodeUsage + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodePlacement + SetNodeUpdateSettings + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
+impl<T: ?Sized + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
 
 /// Registers every `cluster` operation of `handler`.
 pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4030,12 +4107,14 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
     register_get_node_defaults(registrar, Arc::clone(&handler));
     register_get_node_hardware(registrar, Arc::clone(&handler));
     register_get_node_metrics(registrar, Arc::clone(&handler));
+    register_get_node_network(registrar, Arc::clone(&handler));
     register_get_node_system(registrar, Arc::clone(&handler));
     register_get_node_usage(registrar, Arc::clone(&handler));
     register_get_project_work_queue(registrar, Arc::clone(&handler));
     register_get_recovery_key(registrar, Arc::clone(&handler));
     register_get_work_queue(registrar, Arc::clone(&handler));
     register_go_back_node_system(registrar, Arc::clone(&handler));
+    register_keep_node_network(registrar, Arc::clone(&handler));
     register_list_join_tokens(registrar, Arc::clone(&handler));
     register_list_node_metrics(registrar, Arc::clone(&handler));
     register_list_node_services(registrar, Arc::clone(&handler));
@@ -4050,6 +4129,7 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
     register_rotate_node_identity(registrar, Arc::clone(&handler));
     register_rotate_recovery_key(registrar, Arc::clone(&handler));
     register_set_node_defaults(registrar, Arc::clone(&handler));
+    register_set_node_network(registrar, Arc::clone(&handler));
     register_set_node_placement(registrar, Arc::clone(&handler));
     register_set_node_update_settings(registrar, Arc::clone(&handler));
     register_shut_down_node(registrar, Arc::clone(&handler));
