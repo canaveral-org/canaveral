@@ -13577,12 +13577,14 @@ impl Validate for VolumeSnapshotPreview {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSnapshotProblem {
     pub at: Timestamp,
+    pub made_room: bool,
     pub reason: VolumeSnapshotFailure,
 }
 
 impl Validate for VolumeSnapshotProblem {
     fn validate(&self) -> Result<(), Invalid> {
         self.at.validate().map_err(|e| e.within("at"))?;
+        self.made_room.validate().map_err(|e| e.within("madeRoom"))?;
         self.reason.validate().map_err(|e| e.within("reason"))?;
         Ok(())
     }

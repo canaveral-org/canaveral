@@ -78,6 +78,13 @@ impl Volumes {
         snapshot
     }
 
+    fn fails(&mut self, number: u128, failure: VolumeSnapshotFailure) -> Object {
+        let snapshot = self.snapshot_object(number);
+        let failed = VolumeSnapshotReport::Failed { failure };
+        assert_eq!(self.tell(snapshot, HOST, failed), Applied::Empty);
+        snapshot
+    }
+
     fn leaving(&self, snapshot: Object) -> bool {
         self.snapshot(snapshot).state == VolumeSnapshotState::Deleting
     }
@@ -183,28 +190,41 @@ fn the_oldest_go_only_after_a_new_one_is_ready() {
     // Two are there and the third is on its way. It fails.
     f.start(502, volume, HOST);
     assert!(!f.leaving(first));
-    let failure = VolumeSnapshotFailure::PauseTooLong;
-    let failed = f.snapshot_object(502);
-    f.tell(failed, HOST, VolumeSnapshotReport::Failed { failure });
+    let failure = VolumeSnapshotFailure::VolumeChanged;
+    let failed = f.fails(502, failure);
     let gone = QueryKind::Get(Subject::Object(failed));
     assert_eq!(read_as(&f.tx, f.owner, gone), Err(ErrorCode::NotFound));
     assert_eq!(f.charged(failed), None);
     assert_eq!(f.reason(volume), Some(failure));
     assert!(!f.leaving(first) && !f.leaving(second));
 
-    // The next try works, after an hour. One in use goes another time.
+    // The next try works, after an hour. One in use goes another time, and no
+    // newer one goes in its place.
     assert_eq!(f.due(HOST), None);
     f.wait(HOUR);
     let restored = f.restore(301, first, 4096).0;
     let third = f.made(503, volume);
     assert_eq!(f.reason(volume), None);
-    assert!(!f.leaving(first) && f.leaving(second));
-    f.removed(second);
+    assert!(!f.leaving(first) && !f.leaving(second));
     assert_eq!(f.delete(restored), Applied::Empty);
     f.wait(DAY);
     let fourth = f.made(504, volume);
-    assert!(f.leaving(first) && !f.leaving(third) && !f.leaving(fourth));
-    assert!(!f.leaving(own));
+    assert!(f.leaving(first) && f.leaving(second));
+    assert!(!f.leaving(third) && !f.leaving(fourth) && !f.leaving(own));
+}
+
+#[test]
+fn a_pause_that_was_too_long_is_not_tried_again_each_hour() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    f.schedule(volume, Some((24, 7)));
+    let first = f.plan(volume).next_at;
+    f.start(500, volume, HOST);
+    f.fails(500, VolumeSnapshotFailure::PauseTooLong);
+    assert_eq!(f.plan(volume).due_at(), first + DAY);
+    f.wait(DAY - HOUR);
+    assert_eq!(f.due(HOST), None);
+    f.wait(HOUR);
+    f.made(501, volume);
 }
 
 #[test]
@@ -242,9 +262,50 @@ fn a_full_disk_costs_one_old_snapshot_and_never_the_last() {
     f.drop_snapshot(all[2]);
     f.wait(DAY);
     f.start(521, volume, HOST);
-    let failure = VolumeSnapshotFailure::NoRoom;
-    let failed = f.snapshot_object(521);
-    f.tell(failed, HOST, VolumeSnapshotReport::Failed { failure });
+    f.fails(521, VolumeSnapshotFailure::NoRoom);
     assert_eq!(f.reason(volume), no_room);
     assert!(!f.leaving(new));
+}
+
+#[test]
+fn a_full_disk_costs_one_until_a_new_one_is_ready_and_never_the_newest() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    f.schedule(volume, Some((24, 7)));
+    let mut all = Vec::new();
+    for number in 500..504 {
+        all.push(f.made(number, volume));
+        f.wait(DAY);
+    }
+    let leaving = |f: &Volumes| all.iter().filter(|one| f.leaving(**one)).count();
+
+    // The oldest is in use, so it stays, and no newer one goes in its place.
+    let restored = f.restore(301, all[0], 4096).0;
+    f.start(510, volume, HOST);
+    f.fails(510, VolumeSnapshotFailure::NoRoom);
+    assert_eq!(leaving(&f), 0);
+    assert_eq!(f.delete(restored), Applied::Empty);
+
+    // Another failure in between does not allow a second one.
+    use VolumeSnapshotFailure::{NoRoom, NodeFailed, VolumeChanged};
+    for (number, failure) in (511..).zip([VolumeChanged, NoRoom, NodeFailed, NoRoom, NoRoom]) {
+        f.wait(HOUR);
+        assert_eq!(f.start(number, volume, HOST), Applied::Empty);
+        f.fails(number, failure);
+    }
+    assert!(f.leaving(all[0]));
+    assert_eq!(leaving(&f), 1);
+}
+
+#[test]
+fn a_full_disk_never_costs_the_newest_when_the_other_is_in_use() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    f.schedule(volume, Some((24, 7)));
+    let old = f.made(500, volume);
+    f.wait(DAY);
+    let new = f.made(501, volume);
+    f.restore(301, old, 4096);
+    f.wait(DAY);
+    f.start(502, volume, HOST);
+    f.fails(502, VolumeSnapshotFailure::NoRoom);
+    assert!(!f.leaving(old) && !f.leaving(new));
 }

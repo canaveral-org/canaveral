@@ -136,8 +136,7 @@ fn run(
         obstacle(reader, object, &value, stored)?,
         Err(VolumeSnapshotBlock::VolumeUnused)
     ) {
-        let reason = VolumeSnapshotFailure::VolumeUnused;
-        schedule.problem = Some(VolumeSnapshotProblem { at, reason });
+        failed(&mut schedule, VolumeSnapshotFailure::VolumeUnused, at);
     } else {
         let snapshot = volume_snapshot_object(project, snapshot_id);
         match create(reader, None, snapshot, object.id, at) {
@@ -145,7 +144,16 @@ fn run(
             Err(Failure::Rejected(code))
                 if !matches!(code, ErrorCode::AlreadyExists | ErrorCode::InvalidRequest) =>
             {
-                no_room(&mut plan, reader, object, &mut schedule, at)?
+                failed(&mut schedule, VolumeSnapshotFailure::NoRoom, at);
+                // An old one gives back nothing else that can be short.
+                if matches!(
+                    code,
+                    ErrorCode::VolumeContribution
+                        | ErrorCode::VolumeQuota
+                        | ErrorCode::BudgetDiskExceeded
+                ) {
+                    make_room(&mut plan, reader, object, &mut schedule)?;
+                }
             }
             Err(error) => return Err(error),
         }
@@ -156,26 +164,29 @@ fn run(
     Ok(plan)
 }
 
-/// Only the first failure in a row gives up an old snapshot. A disk that
-/// something else fills would otherwise cost every one of them but the last.
-fn no_room(
+fn failed(schedule: &mut VolumeSnapshotSchedule, reason: VolumeSnapshotFailure, at: Timestamp) {
+    let made_room = schedule.problem.is_some_and(|before| before.made_room);
+    schedule.problem = Some(VolumeSnapshotProblem {
+        at,
+        reason,
+        made_room,
+    });
+}
+
+/// Give up one old snapshot, and no other until a new one is ready. A disk
+/// that something else fills would otherwise cost them all. The newest stays.
+fn make_room(
     plan: &mut Plan,
     reader: &impl Reader,
     volume: Object,
     schedule: &mut VolumeSnapshotSchedule,
-    at: Timestamp,
 ) -> Decision<()> {
-    let reason = VolumeSnapshotFailure::NoRoom;
-    let again = schedule
-        .problem
-        .replace(VolumeSnapshotProblem { at, reason })
-        .is_some_and(|before| before.reason == reason);
-    if !again {
-        let ready = scheduled(reader, volume)?;
-        if ready.len() > 1 {
-            thin(plan, reader, ready, 1)?;
-        }
-    }
+    let Some(problem) = schedule.problem.as_mut().filter(|now| !now.made_room) else {
+        return Ok(());
+    };
+    let mut ready = scheduled(reader, volume)?;
+    ready.pop();
+    problem.made_room = thin(plan, reader, ready, 1)?;
     Ok(())
 }
 
@@ -201,26 +212,24 @@ fn scheduled(reader: &impl Reader, volume: Object) -> Decision<Vec<VolumeSnapsho
     Ok(ready)
 }
 
-/// Remove up to `count` of these. One that fills a volume goes another time.
+/// Remove the first `count` of these, and say whether any went. One that fills
+/// a volume goes another time, and no newer one goes in its place.
 fn thin(
     plan: &mut Plan,
     reader: &impl Reader,
     ready: Vec<VolumeSnapshot>,
     count: usize,
-) -> Decision<()> {
-    let mut left = count;
-    for value in ready {
-        if left == 0 {
-            break;
-        }
+) -> Decision<bool> {
+    let mut any = false;
+    for value in ready.into_iter().take(count) {
         let object = volume_snapshot_object(value.project, value.id);
         let kept = data(reader, object)?.ok_or(StoreError::Corrupt)?;
         if kept.restores.is_empty() {
             remove(plan, object, value, &kept)?;
-            left -= 1;
+            any = true;
         }
     }
-    Ok(())
+    Ok(any)
 }
 
 /// The node answered for a snapshot that the schedule asked for. Its volume
@@ -250,10 +259,12 @@ pub(super) fn finished(
             let excess = (ready.len() + 1).saturating_sub(schedule.keep.into());
             thin(plan, reader, ready, excess)?;
         }
-        Some(VolumeSnapshotFailure::NoRoom) => {
-            no_room(plan, reader, volume, &mut schedule, at)?;
+        Some(reason) => {
+            failed(&mut schedule, reason, at);
+            if reason == VolumeSnapshotFailure::NoRoom {
+                make_room(plan, reader, volume, &mut schedule)?;
+            }
         }
-        Some(reason) => schedule.problem = Some(VolumeSnapshotProblem { at, reason }),
     }
     value.snapshot_schedule = Some(schedule);
     let copy = copy(reader, volume)?;

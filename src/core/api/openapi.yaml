@@ -8013,11 +8013,15 @@ components:
       properties:
         at:
           $ref: '#/components/schemas/Timestamp'
+        madeRoom:
+          description: The schedule removed its oldest snapshot to make room. It does that at most once until a new one is ready.
+          type: boolean
         reason:
           $ref: '#/components/schemas/VolumeSnapshotFailure'
       required:
       - at
       - reason
+      - madeRoom
       type: object
     VolumeSnapshotResource:
       additionalProperties: false
@@ -8117,7 +8121,7 @@ components:
           anyOf:
           - $ref: '#/components/schemas/VolumeSnapshotProblem'
           - type: 'null'
-          description: Why the last snapshot did not work. It is tried again after an hour.
+          description: Why the last snapshot did not work. It is tried again after an hour. When the service would have waited too long, the next try is at the next time.
       required:
       - everyHours
       - keep

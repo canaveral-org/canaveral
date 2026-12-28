@@ -95,6 +95,9 @@ impl VolumeSnapshotTimes {
 pub struct VolumeSnapshotProblem {
     pub at: Timestamp,
     pub reason: VolumeSnapshotFailure,
+    /// The schedule removed an old one since the last good one, to make room.
+    /// It does that once.
+    pub made_room: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -112,11 +115,15 @@ pub struct VolumeSnapshotSchedule {
 }
 
 impl VolumeSnapshotSchedule {
-    /// One that failed is tried again after an hour.
+    /// One that failed is tried again after an hour. A pause that was too long
+    /// would be so again, and each try holds up the service.
     pub fn due_at(&self) -> Timestamp {
-        self.problem.map_or(self.next_at, |problem| {
-            self.next_at.min(problem.at.saturating_add(60 * 60))
-        })
+        match self.problem {
+            Some(problem) if problem.reason != VolumeSnapshotFailure::PauseTooLong => {
+                self.next_at.min(problem.at.saturating_add(60 * 60))
+            }
+            _ => self.next_at,
+        }
     }
 }
 

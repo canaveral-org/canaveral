@@ -9162,6 +9162,8 @@ impl Fits for VolumeSnapshotPreview {
 pub struct VolumeSnapshotProblem {
     #[serde(rename = "at")]
     pub at: Timestamp,
+    #[serde(rename = "madeRoom")]
+    pub made_room: bool,
     #[serde(rename = "reason")]
     pub reason: VolumeSnapshotFailure,
 }
@@ -9170,6 +9172,7 @@ impl Fits for VolumeSnapshotProblem {
     fn fits(&self) -> bool {
         true
             && self.at.fits()
+            && self.made_room.fits()
             && self.reason.fits()
     }
 }

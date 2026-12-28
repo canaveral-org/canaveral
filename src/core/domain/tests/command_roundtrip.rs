@@ -1903,6 +1903,7 @@ fn samples() -> Golden {
                 problem: Some(VolumeSnapshotProblem {
                     at: 100,
                     reason: VolumeSnapshotFailure::NoRoom,
+                    made_room: true,
                 }),
             }),
             managed_by: PermanentManager::Stack { id },
