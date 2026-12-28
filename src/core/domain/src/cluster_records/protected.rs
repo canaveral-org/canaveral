@@ -373,6 +373,16 @@ pub fn retired_container_execution(
         .map(|ledger| ledger.admission().execution.execution_generation))
 }
 
+/// The execution of this exact container work whose lease is still on record.
+pub(crate) fn live_container_execution(
+    view: &OwnerView<'_>,
+    work: PermanentWork,
+) -> StorageResult<Option<Uuid>> {
+    Ok(container_admission(view, work)?
+        .filter(|ledger| !ledger.retired())
+        .map(|ledger| ledger.admission().execution.execution_generation))
+}
+
 pub(crate) fn container_fence_floor(
     reader: &dyn Reader,
     node: NodeActor,

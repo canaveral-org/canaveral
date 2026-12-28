@@ -9,7 +9,7 @@
 //! public path and are not served here.
 
 use super::{body, input::timed, input::Decoded, required, Binding, Endpoint, Ids, Read};
-use crate::ApiResult;
+use crate::{ephemeral_scheduler::Offers, ApiResult};
 use axum::{extract::Request, http::Method, response::IntoResponse, response::Response, Json};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
@@ -22,6 +22,10 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::RenewEphemeral, Endpoint::RenewEphemeral),
     (OperationId::ReleaseEphemeral, Endpoint::ReleaseEphemeral),
     (OperationId::ExplainEphemeral, Endpoint::ExplainEphemeral),
+    (
+        OperationId::ListEphemeralChoices,
+        Endpoint::EphemeralChoices,
+    ),
     (
         OperationId::GetOrganisationEphemeralPolicy,
         Endpoint::OrganisationEphemeralPolicy,
@@ -97,7 +101,12 @@ pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
 }
 
 /// Environment's reads. `None` for an endpoint Environment does not read.
-pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
+/// The nodes' offers are not committed, so the caller passes them.
+pub(super) fn query(
+    endpoint: Endpoint,
+    ids: &Ids,
+    offers: Option<&Offers>,
+) -> ApiResult<Option<Read>> {
     Ok(Some(match endpoint {
         Endpoint::EphemeralRequests => Read::List,
         Endpoint::EphemeralRequest => {
@@ -107,6 +116,10 @@ pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
             organisation_id: ids.organisation()?,
         }),
         Endpoint::EphemeralQueue => Read::Query(QueryKind::EphemeralQueue),
+        Endpoint::EphemeralChoices => Read::Query(QueryKind::EphemeralChoices {
+            project: ids.project()?,
+            offers: offers.map(Offers::current).unwrap_or_default(),
+        }),
         Endpoint::ExplainEphemeral => Read::Query(QueryKind::ExplainEphemeral {
             project: ids.project()?,
             request_id: required(ids.request_id)?,

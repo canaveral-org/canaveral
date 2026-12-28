@@ -120,8 +120,9 @@ pub(super) struct Evidence {
     clock_seen: Option<Instant>,
     until: Option<Instant>,
     page: Option<Page>,
-    /// Every read since `page` failed in transit, so control has not
-    /// answered since it committed that page.
+    /// Control has said nothing usable since it committed `page`: every read
+    /// since failed in transit, or control is back and has not yet proved that
+    /// its clock runs.
     cut_off: bool,
     /// Why no current evidence answers, once the last page has lapsed.
     lapse: Lapse,
@@ -194,7 +195,7 @@ impl Evidence {
             return;
         }
         // Control answered: whatever it says now governs at once.
-        self.cut_off = false;
+        let returning = std::mem::take(&mut self.cut_off);
         self.sent = Some(sent);
         let version = (page.revision, page.clock);
         if self
@@ -222,7 +223,11 @@ impl Evidence {
                 .saturating_mul(1_000_000_000);
             if elapsed > clock_bound {
                 self.until = None;
-                self.page = None;
+                // The clock stands still while control is away, so its first
+                // page after that cannot say how old its rows are. That ends
+                // every remote answer. This host sees its own replicas itself.
+                self.page = returning.then_some(answered);
+                self.cut_off = returning;
                 self.lapse = Lapse::ClockStalled;
                 return;
             }
@@ -235,6 +240,10 @@ impl Evidence {
                 .saturating_add(WITHDRAW_NS)
                 .min(progress.0.saturating_add(WINDOW_NS)),
         );
+        // A clock that has not moved since the cut proves nothing about the rows
+        // either, whatever else was committed since. This host then keeps
+        // answering for its own replicas alone.
+        self.cut_off = returning && page.clock == clock;
         self.until = if version == (revision, clock) {
             self.until.map(|previous| previous.min(until))
         } else {
@@ -251,8 +260,11 @@ impl Evidence {
             return;
         }
         // A refusal, rate limit or other reply is control answering. Only a
-        // failure in transit keeps the cut-off page.
-        self.cut_off = in_transit(error);
+        // failure in transit keeps the cut-off page. A control that starts
+        // again and has no clock yet says nothing about any replica, so its
+        // reply does not end that.
+        let starting = matches!(error, Failure::Api(ErrorCode::ServiceClockUnavailable));
+        self.cut_off = in_transit(error) || (starting && self.cut_off);
         self.lapse = Lapse::ReadFailed;
         if !consumer_refused(error)
             && !matches!(
@@ -267,7 +279,9 @@ impl Evidence {
         {
             self.sent = Some(sent);
             self.until = None;
-            self.page = None;
+            if !self.cut_off {
+                self.page = None;
+            }
         }
     }
 
@@ -297,7 +311,7 @@ impl Evidence {
                     .valid_until
                     .saturating_sub(page.clock)
                     .saturating_sub(SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS);
-                now.0 < sent.saturating_add(seconds.saturating_mul(1_000_000_000))
+                now.0 < sent.saturating_add(committed_seconds(seconds).as_nanos() as u64)
             })
         })
     }
@@ -540,25 +554,58 @@ pub(super) fn valid(snapshot: &ProjectEndpointSnapshot) -> bool {
 /// host asks with readable names and learns from the reply. All executions
 /// of a host share one.
 #[derive(Default)]
-pub(super) struct Exchange(std::sync::Mutex<Option<std::time::Instant>>);
+pub(super) struct Exchange(std::sync::Mutex<Known>);
+
+#[derive(Default)]
+struct Known {
+    /// Control's last answer had readable names.
+    names: bool,
+    /// Such a control has since left a read for them unanswered, noticed then.
+    unanswered: Option<std::time::Instant>,
+    /// Control answers only without them. Do not ask for them before then.
+    without: Option<std::time::Instant>,
+}
 
 impl Exchange {
     fn asks_for_names(&self, now: std::time::Instant) -> bool {
         self.0
             .lock()
-            .is_ok_and(|without| without.is_none_or(|until| now >= until))
+            .is_ok_and(|known| known.without.is_none_or(|until| now >= until))
+    }
+
+    /// Control closed the connection on a read for readable names, asked at
+    /// `asked`. Returns whether to conclude that it does not know them. One
+    /// that published names before may just have stopped, so that takes a
+    /// second read in a row, asked after the first one failed.
+    fn unanswered(&self, asked: std::time::Instant, now: std::time::Instant) -> bool {
+        let Ok(mut known) = self.0.lock() else {
+            return false;
+        };
+        !known.names || asked >= *known.unanswered.get_or_insert(now)
+    }
+
+    /// A read for readable names failed in another way, which says nothing
+    /// about them and ends a row of unanswered ones.
+    fn failed(&self) {
+        if let Ok(mut known) = self.0.lock() {
+            known.unanswered = None;
+        }
     }
 
     /// Record a control that answered with readable names, or one that
     /// answered only without them. Neither is concluded from a failed read.
     fn answered(&self, names: bool, now: std::time::Instant) {
-        let Ok(mut without) = self.0.lock() else {
+        let Ok(mut known) = self.0.lock() else {
             return;
         };
-        if !names && without.is_none() {
+        if !names && known.without.is_none() {
             tracing::info!("control does not publish readable service names yet");
         }
-        *without = (!names).then(|| now + NAMES_RETRY);
+        *known = Known {
+            names,
+            unanswered: None,
+            without: (!names).then(|| now + NAMES_RETRY),
+        };
     }
 }
 
@@ -568,7 +615,9 @@ impl Exchange {
 ///
 /// A control that predates readable names closes the connection on a request
 /// for them. The same read then asks again without them, so technical names
-/// never wait for the outcome.
+/// never wait for the outcome. So does a control that stops while it
+/// answers: once it has published names, the first such read only fails, and
+/// the last page keeps answering until the next one.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) async fn request(
     member: &member::MemberState,
@@ -585,11 +634,19 @@ pub(super) async fn request(
         member::contact_placement(member, &key, request, probe).await
     };
     let (nonce, consumer) = (Uuid::new_v4(), work);
-    let names = exchange.asks_for_names(std::time::Instant::now());
+    let asked = std::time::Instant::now();
+    let names = exchange.asks_for_names(asked);
     if names {
         match contact(placement::Request::ProjectEndpointsV2 { nonce, consumer }).await {
-            Err(Failure::Local(placement::NAMES_UNANSWERED)) => {}
-            Err(error) => return Err(error),
+            Err(Failure::Local(placement::NAMES_UNANSWERED)) => {
+                if !exchange.unanswered(asked, std::time::Instant::now()) {
+                    return Err(Failure::Network);
+                }
+            }
+            Err(error) => {
+                exchange.failed();
+                return Err(error);
+            }
             Ok(placement::Reply::ProjectEndpointsV2 {
                 snapshot,
                 aliases,
@@ -643,16 +700,21 @@ impl ReadingHost {
     ) -> Result<(), Failure> {
         let sent = Instant(self.reads * Self::PERIOD);
         self.reads += 1;
-        let page = request(member, expected, work, &self.exchange).await?;
-        self.evidence.set(page, sent, sent);
+        match request(member, expected, work, &self.exchange).await {
+            Ok(page) => self.evidence.set(page, sent, sent),
+            Err(error) => {
+                self.evidence.failed(sent, &error);
+                return Err(error);
+            }
+        }
         Ok(())
     }
 
     /// Ask for readable names again now, as after [`NAMES_RETRY`].
     pub(in crate::node_enrolment) fn retry_names(&self) {
-        let mut without = self.exchange.0.lock().unwrap();
-        assert!(without.is_some(), "the host already asks for names");
-        *without = Some(std::time::Instant::now());
+        let mut known = self.exchange.0.lock().unwrap();
+        assert!(known.without.is_some(), "the host already asks for names");
+        known.without = Some(std::time::Instant::now());
     }
 
     pub(in crate::node_enrolment) fn answer(&self, name: &str) -> ProjectAnswer {
@@ -723,11 +785,12 @@ mod tests {
         let name = Uuid::from_u128(3);
         evidence.set(page(10, 1, 25), time(0), time(0));
         assert_eq!(evidence.live(time(0), name, None).count(), 0);
-        // Only a second of authority remains after the consumer margin.
+        // Only a second of authority remains after the consumer margin. The
+        // host counts 998 ms for it, because its clock may run slow.
         evidence.set(page(11, 2, 23), time(700), time(701));
-        assert_eq!(evidence.live(time(1699), name, None).count(), 1);
+        assert_eq!(evidence.live(time(1697), name, None).count(), 1);
         evidence.set(page(11, 2, 23), time(1400), time(1401));
-        assert_eq!(evidence.live(time(1700), name, None).count(), 0);
+        assert_eq!(evidence.live(time(1698), name, None).count(), 0);
         evidence.set(page(12, 3, 37), time(2100), time(2101));
         evidence.failed(time(1400), &Failure::Api(ErrorCode::NotFound));
         evidence.failed(time(2800), &Failure::Api(ErrorCode::NotFound));
@@ -905,7 +968,6 @@ mod tests {
         for reply in [
             Failure::Api(ErrorCode::RateLimited),
             Failure::Api(ErrorCode::NotFound),
-            Failure::Api(ErrorCode::ServiceClockUnavailable),
         ] {
             let mut answered = cut_off_at_one_second();
             answered.failed(time(60_200), &reply);
@@ -916,6 +978,76 @@ mod tests {
                 Err(Lapse::ReadFailed)
             );
         }
+    }
+
+    /// Control was away for ten seconds and starts again. Its first replies
+    /// carry no clock, and its first page a clock that stood still meanwhile.
+    #[test]
+    fn a_host_keeps_its_own_replica_while_control_starts_again() {
+        let running = |at: u64| Some(time(at + SUPERVISION_MS));
+        let ask = |evidence: &Evidence, at: u64| {
+            let own = local_name(Some(evidence), time(at), work(), running(at));
+            (answer(evidence, time(at), running(at)), own)
+        };
+        let own_only = (Some((vec![3], vec![])), Ok(()));
+        let returned = || {
+            let mut evidence = Evidence::default();
+            evidence.set(shared(10, 1, true), time(0), time(1));
+            evidence.set(shared(11, 2, true), time(700), time(701));
+            for sent in (1_400..10_000).step_by(700) {
+                evidence.failed(time(sent), &Failure::Network);
+            }
+            let starting = Failure::Api(ErrorCode::ServiceClockUnavailable);
+            evidence.failed(time(10_100), &starting);
+            evidence
+        };
+        let mut evidence = returned();
+        assert_eq!(ask(&evidence, 10_200), own_only);
+        evidence.set(shared(12, 3, true), time(10_800), time(10_801));
+        assert_eq!(ask(&evidence, 10_900), own_only);
+        // The next one is read before the clock moves again.
+        evidence.set(shared(12, 3, true), time(11_500), time(11_501));
+        assert_eq!(ask(&evidence, 11_600), own_only);
+        // The clock is seen to run: the other replica is back as well.
+        evidence.set(shared(13, 4, true), time(12_200), time(12_201));
+        let remote = Ipv4Addr::new(10, 128, 0, 66);
+        assert_eq!(
+            ask(&evidence, 12_300),
+            (Some((vec![3], vec![remote])), Ok(()))
+        );
+
+        // The clock may not have moved at all since the cut, also when another
+        // change was committed before it did.
+        let mut still = returned();
+        let pages = [(11, 2), (11, 3), (11, 3), (12, 4), (12, 4)];
+        for (sent, (clock, revision)) in (10_800..).step_by(700).zip(pages) {
+            still.set(shared(clock, revision, true), time(sent), time(sent + 1));
+            assert_eq!(ask(&still, sent + 100), own_only);
+        }
+        still.set(shared(13, 5, true), time(14_300), time(14_301));
+        assert_eq!(ask(&still, 14_400), (Some((vec![3], vec![remote])), Ok(())));
+
+        // Without a cut before it, the same reply withdraws the name.
+        let mut answering = Evidence::default();
+        answering.set(shared(10, 1, true), time(0), time(1));
+        answering.set(shared(11, 2, true), time(700), time(701));
+        answering.failed(
+            time(1_400),
+            &Failure::Api(ErrorCode::ServiceClockUnavailable),
+        );
+        assert_eq!(ask(&answering, 1_500), (None, Err(Lapse::ReadFailed)));
+
+        // What the first page says still governs at once.
+        let mut withdrawn = returned();
+        withdrawn.set(shared(12, 3, false), time(10_800), time(10_801));
+        assert_eq!(ask(&withdrawn, 10_900).0, Some((vec![], vec![])));
+
+        // A clock that falls behind while control answers withdraws the name.
+        let mut slow = Evidence::default();
+        slow.set(shared(10, 1, true), time(0), time(1));
+        slow.set(shared(11, 2, true), time(700), time(701));
+        slow.set(shared(12, 3, true), time(10_800), time(10_801));
+        assert_eq!(ask(&slow, 10_900), (None, Err(Lapse::ClockStalled)));
     }
 
     /// Exactly the technical names control issues are recognised: both
@@ -1179,6 +1311,35 @@ mod tests {
             ask(&evidence, now, &technical),
             (ProjectAnswer::Records(Vec::new(), vec![REMOTE]), vec![3])
         );
+    }
+
+    /// Only a control that never published names is taken at its first
+    /// silence. After that it takes two reads in a row: reads in flight
+    /// together, or with another outcome between them, are not.
+    #[test]
+    fn a_control_that_published_names_must_leave_two_reads_in_a_row_unanswered() {
+        let start = std::time::Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        let exchange = Exchange::default();
+        assert!(exchange.unanswered(at(0), at(1)));
+
+        exchange.answered(true, at(10));
+        assert!(!exchange.unanswered(at(20), at(30)));
+        assert!(!exchange.unanswered(at(25), at(31)));
+        assert!(exchange.unanswered(at(40), at(41)));
+
+        for between in [Exchange::failed, |exchange: &Exchange| {
+            exchange.answered(true, std::time::Instant::now())
+        }] {
+            between(&exchange);
+            assert!(!exchange.unanswered(at(50), at(51)));
+            assert!(exchange.unanswered(at(60), at(61)));
+        }
+
+        exchange.answered(false, at(70));
+        assert!(!exchange.asks_for_names(at(71)));
+        assert!(exchange.asks_for_names(at(70) + NAMES_RETRY));
+        assert!(exchange.unanswered(at(80), at(81)));
     }
 
     /// A control without readable names proves nothing about them: they are

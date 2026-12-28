@@ -162,7 +162,7 @@ fn separate_supervisors_move_only_after_a_committed_halt() {
                 .unwrap();
             assert!(requests > 0 && replies > 0);
         };
-        timeout(SETUP + DEADLINE * 4, async {
+        timeout(SETUP + SETTLE_LIMIT * 4, async {
             tokio::join!(
                 coordinate(sockets, run, None, directory.path()),
                 relay(Slot::Source),
@@ -172,7 +172,7 @@ fn separate_supervisors_move_only_after_a_committed_halt() {
         .await
         .expect("portable VM move timed out");
         for child in &mut children {
-            let status = timeout(DEADLINE, child.wait()).await.unwrap().unwrap();
+            let status = timeout(SETTLE_LIMIT, child.wait()).await.unwrap().unwrap();
             assert!(status.success(), "VM supervisor failed: {status}");
         }
         let read = |dir: &std::path::Path, role: &str| -> serde_json::Value {
@@ -266,7 +266,7 @@ fn owner<G: Guest>(rt: &Runtime) {
         media: G::move_media(),
     };
     let (mut stream, setup) = rt.block_on(async {
-        let mut stream = timeout(DEADLINE, Endpoints::connect(&directory(), slot))
+        let mut stream = timeout(SETTLE_LIMIT, Endpoints::connect(&directory(), slot))
             .await
             .unwrap()
             .unwrap();
@@ -334,7 +334,7 @@ async fn move_rejects_crossed_roles_and_stale_runs_before_placement() {
         send(&mut peer, &wrong).await;
         assert!(accept(&sockets, expected).await.is_err());
         assert_eq!(
-            timeout(DEADLINE, peer.read(&mut [0]))
+            timeout(SETTLE_LIMIT, peer.read(&mut [0]))
                 .await
                 .unwrap()
                 .unwrap(),
@@ -416,25 +416,25 @@ async fn coordinate(
         Applied::Rejected(ErrorCode::AssignmentAlreadyReserved)
     );
     assert!(matches!(
-        destination.report(&halt).await,
+        destination.judged_report(store, &halt).await,
         Err(Failure::Api(ErrorCode::PermanentReportAuthority))
     ));
     let mut wrong_host = halt.clone();
     wrong_host.work.permit.node = destination.subject.actor();
     wrong_host.execution.node = destination.subject.actor();
     assert!(matches!(
-        destination.report(&wrong_host).await,
+        destination.judged_report(store, &wrong_host).await,
         Err(Failure::Api(ErrorCode::PermanentReportAuthority))
     ));
     let mut wrong = halt.clone();
     wrong.execution.execution_generation = Uuid::new_v4();
     assert!(matches!(
-        source.report(&wrong).await,
+        source.judged_report(store, &wrong).await,
         Err(Failure::Api(ErrorCode::PermanentReportAuthority))
     ));
     assert!(admission_for_run(store, &halt).await.is_some());
-    source.report(&halt).await.unwrap();
-    let retired = store.leader_barrier().await.unwrap().through;
+    source.judged_report(store, &halt).await.unwrap();
+    let retired = fixture_barrier(store).await.through;
     assert!(retired.index > source_grant.index);
     assert!(store
         .renewal_commit_evidence(source_grant)
@@ -445,7 +445,7 @@ async fn coordinate(
         assert_eq!(admission_for_run(replica, &halt).await, None);
     }
     let replacement = move_stopped(store, source, &destination, lab.work, lab.revision).await;
-    let permitted = store.leader_barrier().await.unwrap().through;
+    let permitted = fixture_barrier(store).await.through;
     assert!(permitted.index > retired.index);
     // This is the first point at which the destination learns the work.
     let (finished, grant) = timeout(
@@ -468,24 +468,21 @@ async fn coordinate(
     );
     let destination_grant = link.confirmation(&finished, grant).await;
     assert!(destination_grant.index > permitted.index);
-    source.report(&halt).await.unwrap();
+    source.judged_report(store, &halt).await.unwrap();
     for replica in &lab.stores {
         assert_eq!(admission_for_run(replica, &halt).await, None);
         let current = admission_for_run(replica, &finished).await.unwrap();
         assert_eq!(current.execution, finished.execution);
         assert_eq!(current.permit_id, replacement.permit.id);
-        assert_eq!(
-            control_proof::current(replica).await.unwrap(),
-            lab.checkpoint
-        );
+        assert_eq!(settled_checkpoint(replica).await, lab.checkpoint);
     }
-    destination.report(&finished).await.unwrap();
+    destination.judged_report(store, &finished).await.unwrap();
     for replica in &lab.stores {
         assert_eq!(admission_for_run(replica, &finished).await, None);
     }
     let released = unassign(store, link.controller, destination.subject, replacement).await;
     assert!(matches!(released, Applied::Recorded { .. }));
-    let closed = store.leader_barrier().await.unwrap().through;
+    let closed = fixture_barrier(store).await.through;
     assert!(closed.index > destination_grant.index);
     stop_four_voter_lab(lab.listeners, lab.stores).await;
     let value = serde_json::json!({
@@ -513,7 +510,7 @@ impl ControlLink<'_> {
         let admission = admission_for_run(self.store, report).await.unwrap();
         assert_eq!(admission.execution, report.execution);
         assert_eq!(admission.permit_id, report.work.permit.id);
-        let authority = self.store.leader_command_authority().await.unwrap();
+        let authority = settled_authority(self.store).await;
         let roster = roster_from_verified_checkpoint(
             self.checkpoint,
             canaverald::control_renewal::AuthorityEpoch::BOOTSTRAP,

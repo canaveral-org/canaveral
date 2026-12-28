@@ -511,7 +511,7 @@ impl Case<'_> {
         // The server answers one request and then rests for 15 seconds.
         let fetch = format!(
             "curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --max-time 60 \
-             http://hello.{}:8080/",
+             http://hello.{}/",
             canaveral_network::PROJECT_ZONE
         );
         assert_eq!(guest.say(&fetch), "hello-canaveral");

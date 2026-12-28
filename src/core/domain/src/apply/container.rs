@@ -11,6 +11,7 @@
 //! [`progress`] and [`health`]. The keys and encodings are the stored ones,
 //! so rows and snapshots are unchanged.
 
+pub(in crate::apply) mod images;
 pub(in crate::apply) mod placement;
 pub(in crate::apply) mod readiness;
 pub(in crate::apply) mod restart;

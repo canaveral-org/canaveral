@@ -1,5 +1,7 @@
 use super::*;
-use canaveral_container::{ContainerRuntime, Effect, Lifecycle, Outcome as ContainerOutcome};
+use canaveral_container::{
+    keeper, ContainerRuntime, Effect, Lifecycle, Outcome as ContainerOutcome,
+};
 use canaveral_vm::{
     ContinuousInstant, Driver, DriverError, ErrorCode as DriverCode, InstanceHandle, Observation,
     Prepared, Probe, RunRef, StopOutcome, SupervisorToken, VmSpec, VmState,
@@ -20,9 +22,17 @@ pub(super) enum Engine {
     Containers {
         runtime: Arc<Mutex<containers::Runtime>>,
         watchdog: Mutex<Option<Arc<containers::StopWatchdog>>>,
+        kept: Option<Kept>,
     },
-    /// The hypervisor has a watchdog of its own.
+    /// The hypervisor has a watchdog of its own, which outlives this process.
     Machine(Machine),
+}
+
+/// How this replica ends when this process no longer can end it.
+pub(super) struct Kept {
+    pub(super) keeper: Arc<keeper::Client>,
+    pub(super) service: Uuid,
+    pub(super) launch: [u8; 32],
 }
 
 pub(super) struct ExecutionDriver {
@@ -72,17 +82,24 @@ impl ExecutionDriver {
         }
     }
 
+    /// Stops taking exits as natural ones, before the task is asked to end.
+    pub(super) fn ending(&self) {
+        self.forced.store(true, Ordering::Release);
+    }
+
     pub(super) fn fence(&self) {
         self.forced.store(true, Ordering::Release);
-        self.armed_until.store(0, Ordering::Release);
+        let armed = self.armed_until.swap(0, Ordering::AcqRel) != 0;
         // Cleanup halts a machine before it does anything else.
-        let Engine::Containers { watchdog, .. } = &self.engine else {
+        let Engine::Containers { watchdog, kept, .. } = &self.engine else {
             return;
         };
-        if let Ok(guard) = watchdog.lock() {
-            if let Some(guard) = guard.as_ref() {
-                guard.fence();
-            }
+        let Some(guard) = watchdog.lock().ok().and_then(|guard| guard.clone()) else {
+            return;
+        };
+        guard.fence();
+        if let (true, Some(kept), Ok((group, _))) = (armed, kept, guard.group()) {
+            kept.keeper.end(&group);
         }
     }
 
@@ -115,12 +132,56 @@ impl ExecutionDriver {
         }
     }
 
-    /// An exit only counts while this execution had the right to run.
-    fn authorized(&self) -> bool {
+    /// Have the keeper confirm a deadline before this process counts on it.
+    /// Returns whether it did. A silent keeper still holds the deadline before
+    /// this one, so a short silence ends nothing.
+    fn confirm(
+        &self,
+        kept: Option<&Kept>,
+        guard: &containers::StopWatchdog,
+        deadline: u64,
+        first: bool,
+    ) -> canaveral_vm::Result<bool> {
+        let Some(kept) = kept else {
+            return Ok(true);
+        };
+        let (group, inode) = guard.group().map_err(|_| UNKNOWN)?;
+        let confirmed = if first {
+            kept.keeper.register(&keeper::Registration {
+                group,
+                inode,
+                deadline,
+                execution: self.execution,
+                generation: self.generation,
+                service: kept.service,
+                launch: kept.launch,
+            })
+        } else {
+            kept.keeper.renew(&group, deadline)
+        };
+        let Err(failure) = confirmed else {
+            return Ok(true);
+        };
+        let waits = !first && failure == keeper::Failure::Unreachable && self.within_deadline();
+        tracing::warn!(
+            condition = "host_executor_keeper_deadline_unconfirmed",
+            permit = %Uuid::from(self.execution.permit),
+            first,
+            waits,
+            ?failure,
+            "the keeper did not confirm this container's new deadline"
+        );
+        if waits {
+            Ok(false)
+        } else {
+            Err(UNKNOWN)
+        }
+    }
+
+    fn within_deadline(&self) -> bool {
         self.clock
             .sample_non_decreasing()
             .is_some_and(|(_, now)| now.0 < self.armed_until.load(Ordering::Acquire))
-            && !self.forced.load(Ordering::Acquire)
     }
 
     fn observe_owned(&self, instance: &InstanceHandle) -> canaveral_vm::Result<Observation> {
@@ -137,11 +198,16 @@ impl ExecutionDriver {
             }
             Phase::Released => {}
         }
-        let runtime = match &self.engine {
-            Engine::Containers { runtime, .. } => runtime,
+        let (runtime, watchdog) = match &self.engine {
+            Engine::Containers {
+                runtime, watchdog, ..
+            } => (runtime, watchdog),
             Engine::Machine(machine) => {
                 let state = machine.state()?;
-                if state == VmState::ExitedUnverified && self.authorized() {
+                if state == VmState::ExitedUnverified
+                    && self.within_deadline()
+                    && !self.forced.load(Ordering::Acquire)
+                {
                     self.record_exits([(0, 0)])?;
                 }
                 return Ok(Observation::new(state, Some(self.generation)));
@@ -152,7 +218,14 @@ impl ExecutionDriver {
             .map_err(|_| UNKNOWN)?
             .observe_current(self.execution, &container_floors())
             .map_err(|_| UNKNOWN)?;
-        if self.authorized() && observed.foreign.is_empty() {
+        // Sampled after the tasks: the keeper can end the group at any time.
+        let unfenced = watchdog
+            .lock()
+            .map_err(|_| UNKNOWN)?
+            .as_ref()
+            .is_some_and(|guard| guard.unfenced());
+        let authorized = unfenced && self.within_deadline();
+        if authorized && !self.forced.load(Ordering::Acquire) && observed.foreign.is_empty() {
             self.record_exits(observed.members.iter().enumerate().filter_map(
                 |(ordinal, member)| match member.lifecycle {
                     Lifecycle::Exited { status, .. } => {
@@ -189,57 +262,11 @@ impl ExecutionDriver {
         Ok(())
     }
 
-    /// Lets a running server end by itself, for at most a minute and never
-    /// up to its deadline. What follows stops it in any case, so a refusal
-    /// or a timeout costs the clean end and nothing else.
-    pub(super) fn stop_cleanly(&self, signal: u32, permit: u64) {
-        const LIMIT: u64 = 60_000_000_000;
-        const MARGIN: u64 = 2_000_000_000;
-        let Engine::Containers { runtime, .. } = &self.engine else {
-            return;
-        };
-        let now = || self.clock.sample_non_decreasing().map(|(_, now)| now.0);
-        let Some(began) = now() else { return };
-        let until = self
-            .armed_until
-            .load(Ordering::Acquire)
-            .saturating_sub(MARGIN)
-            .min(began.saturating_add(LIMIT));
-        if began >= until
-            || self.forced.load(Ordering::Acquire)
-            || !self.exit.lock().is_ok_and(|exit| exit.is_none())
-        {
-            return;
-        }
-        let requested = runtime
-            .lock()
-            .is_ok_and(|mut runtime| runtime.request_stop(self.execution, signal).is_ok());
-        let mut ended = false;
-        while requested && !ended && now().is_some_and(|now| now < until) {
-            std::thread::sleep(Duration::from_millis(100));
-            ended = runtime.lock().is_ok_and(|mut runtime| {
-                runtime
-                    .observe_current(self.execution, &container_floors())
-                    .is_ok_and(|seen| {
-                        matches!(
-                            seen.replica,
-                            Lifecycle::Exited { .. } | Lifecycle::Absent { .. }
-                        )
-                    })
-            });
-        }
-        tracing::info!(
-            condition = "host_executor_clean_stop",
-            permit,
-            requested,
-            ended,
-            millis = now().map(|now| now.saturating_sub(began) / 1_000_000),
-            "asked a database server to stop"
-        );
-    }
-
     pub(super) fn fence_natural_end(&self) -> canaveral_vm::Result<()> {
-        let Engine::Containers { runtime, watchdog } = &self.engine else {
+        let Engine::Containers {
+            runtime, watchdog, ..
+        } = &self.engine
+        else {
             // The look that saw the exit of a machine also recorded it.
             self.fence();
             return Ok(());
@@ -439,18 +466,25 @@ impl Driver for Binding<'_> {
             return Err(UNSUPPORTED);
         }
         let deadline = u64::try_from(instant.elapsed().as_nanos()).map_err(|_| UNSUPPORTED)?;
-        let (runtime, watchdog) = match &self.0.engine {
-            Engine::Containers { runtime, watchdog } => (runtime, watchdog),
+        let (runtime, watchdog, kept) = match &self.0.engine {
+            Engine::Containers {
+                runtime,
+                watchdog,
+                kept,
+            } => (runtime, watchdog, kept.as_ref()),
             Engine::Machine(machine) => {
                 machine.arm(instant, epoch)?;
                 self.0.armed_until.store(deadline, Ordering::Release);
                 return Ok(());
             }
         };
-        let mut watchdog = watchdog.lock().map_err(|_| UNKNOWN)?;
-        if let Some(guard) = watchdog.as_ref() {
-            guard.renew(deadline).map_err(|_| UNKNOWN)?;
-            self.0.armed_until.store(deadline, Ordering::Release);
+        // Not locked while the keeper answers: a fence must not wait for it.
+        let armed = watchdog.lock().map_err(|_| UNKNOWN)?.clone();
+        if let Some(guard) = armed {
+            if self.0.confirm(kept, &guard, deadline, false)? {
+                guard.renew(deadline).map_err(|_| UNKNOWN)?;
+                self.0.armed_until.store(deadline, Ordering::Release);
+            }
             return Ok(());
         }
         let guard = runtime
@@ -458,7 +492,8 @@ impl Driver for Binding<'_> {
             .map_err(|_| UNKNOWN)?
             .arm_stop_watchdog(self.0.execution, deadline, &container_floors())
             .map_err(|_| UNKNOWN)?;
-        *watchdog = Some(Arc::new(guard));
+        self.0.confirm(kept, &guard, deadline, true)?;
+        *watchdog.lock().map_err(|_| UNKNOWN)? = Some(Arc::new(guard));
         self.0.armed_until.store(deadline, Ordering::Release);
         Ok(())
     }
@@ -468,7 +503,9 @@ impl Driver for Binding<'_> {
     fn resume(&self, run: &RunRef) -> canaveral_vm::Result<()> {
         self.exact(run)?;
         let (runtime, watchdog) = match &self.0.engine {
-            Engine::Containers { runtime, watchdog } => (runtime, watchdog),
+            Engine::Containers {
+                runtime, watchdog, ..
+            } => (runtime, watchdog),
             Engine::Machine(machine) => {
                 let mut phase = self.0.phase.lock().map_err(|_| UNKNOWN)?;
                 if *phase != Phase::Paused {
