@@ -23,7 +23,7 @@ pub(super) struct ComposedEndpoints<'r, R: Reader> {
     pub(super) reader: &'r R,
 }
 
-fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
+pub(super) fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
     obj(
         Collection::Permanent {
             project,
@@ -272,7 +272,8 @@ pub(crate) fn project_endpoint_aliases(
         resource_kind: PermanentKind::Service,
     };
     let mut names = BTreeMap::new();
-    let complete = every_row(reader, collection, |object, record| {
+    let mut budget = MAX_PROJECT_ENDPOINTS;
+    let complete = every_row(reader, collection, &mut budget, |object, record| {
         let Record::Resource(Resource::Permanent(value)) = record else {
             return Err(StoreError::Corrupt);
         };
@@ -320,7 +321,8 @@ pub(crate) fn project_label(
         return Ok(None);
     };
     let mut unique = true;
-    let complete = every_row(reader, collection, |object, record| {
+    let mut budget = MAX_PROJECT_ENDPOINTS;
+    let complete = every_row(reader, collection, &mut budget, |object, record| {
         match record {
             Record::Resource(Resource::Project(value)) => {
                 unique &=
@@ -340,27 +342,27 @@ fn label_of(name: &str) -> Option<String> {
         .then_some(label)
 }
 
-/// Visit the rows of `collection` within the endpoint budget, and return
-/// whether that was all of them.
-fn every_row(
+/// Visit the rows of `collection` within the `remaining` budget, which each
+/// row takes one of, and return whether that was all of them.
+pub(super) fn every_row(
     reader: &impl Reader,
     collection: Collection,
+    remaining: &mut usize,
     mut visit: impl FnMut(Object, Record) -> StorageResult<()>,
 ) -> StorageResult<bool> {
     let mut after = None;
-    let mut remaining = MAX_PROJECT_ENDPOINTS;
-    while remaining > 0 {
-        let limit = remaining.min(MAX_PAGE_SIZE.into());
+    while *remaining > 0 {
+        let limit = (*remaining).min(MAX_PAGE_SIZE.into());
         let rows = reader.objects(collection, after, limit)?;
         let count = rows.len();
         for (object, record) in rows {
             after = Some(object.id);
             visit(object, record)?;
         }
+        *remaining -= count;
         if count < limit {
             return Ok(true);
         }
-        remaining -= count;
     }
     Ok(reader.next_object_id(collection, after)?.is_none())
 }

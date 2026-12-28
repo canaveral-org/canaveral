@@ -74,13 +74,16 @@ an SSH port forward.
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
+| `connect` | Reach a private service from this computer (preview) |
 | `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
+| `secret` | Passwords and keys (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 
 Run `canaveral <command> --help` for arguments. A terminal shows tables. In a
 pipe or a file the same command writes JSON, and `--json` writes it on one line
-everywhere. `--output table` keeps the tables in a pipe. Set `NO_COLOR` to turn
+everywhere. Only `connect` writes sentences in a pipe too, until it gets
+`--json`. `--output table` keeps the tables in a pipe. Set `NO_COLOR` to turn
 colors off. Changes to an existing resource take its `--version` or
 `--generation` from the latest `show`. Page lists with `--limit` and
 `--cursor`. `permanent` and `service` take the name of an existing VM, service
@@ -89,7 +92,8 @@ or route in place of its ID.
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
-while it holds a database, and databases cannot be deleted yet.
+while it holds a database, and databases cannot be deleted yet. Services cannot use secrets yet, so a
+secret is only stored.
 
 ## Preview an upgrade
 

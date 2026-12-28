@@ -1065,6 +1065,19 @@ fn samples() -> Golden {
         ),
         (
             Actor::Node(node),
+            Mutation::AdmitOfferedEphemeral {
+                expected: EphemeralAdmission {
+                    project,
+                    request_id: id,
+                    generation: 7,
+                    node,
+                    expected_revision: 3,
+                },
+                lease_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
             Mutation::ReadyEphemeral {
                 project,
                 request_id: id,
@@ -1538,7 +1551,41 @@ fn samples() -> Golden {
         node_id: id,
         incarnation: 1,
     };
+    let secret = secret_object(project, id);
+    let sealed = SealedSecret::new({
+        let padded = SECRET_PADDING_BYTES;
+        let mut bytes = vec![7; SealedSecret::HEADER_BYTES + padded + SealedSecret::TAG_BYTES];
+        bytes[0] = SealedSecret::FORMAT;
+        bytes
+    })
+    .unwrap();
     let storage_mutations = [
+        (
+            Actor::Internal,
+            Mutation::RegisterSecretsKey {
+                key_id: SecretsKeyId([7; 32]),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateSecret {
+                object: secret,
+                name: "fixture-secret".into(),
+                sealed: sealed.clone(),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReplaceSecret {
+                object: secret,
+                revision: 2,
+                sealed,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteSecret { object: secret },
+        ),
         (
             Actor::Session(verifier),
             Mutation::AddModel {
@@ -1772,6 +1819,12 @@ fn samples() -> Golden {
                 progress: ModelProgress::Downloading { received_bytes: 7 },
                 ..ModelCopy::waiting(id)
             }],
+        })),
+        Resource::Secret(Box::new(Secret {
+            id,
+            project,
+            name: "fixture-secret".into(),
+            version,
         })),
         Resource::Database(Box::new(Database {
             id,

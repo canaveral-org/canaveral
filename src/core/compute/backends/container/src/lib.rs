@@ -15,6 +15,10 @@ mod attached_network;
 mod attached_volumes;
 #[cfg(any(target_os = "linux", test))]
 mod journal;
+#[cfg(target_os = "linux")]
+pub mod keeper;
+#[cfg(all(test, not(target_os = "linux")))]
+mod keeper;
 pub mod launch;
 #[cfg(target_os = "linux")]
 mod native;
@@ -45,7 +49,7 @@ pub use native::{
 };
 pub use output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
 #[cfg(any(target_os = "linux", test))]
-pub use runtime::{ImagePreparer, Runtime};
+pub use runtime::{ImagePreparer, Runtime, UnusedImages};
 pub use spec::*;
 pub use stop_proof::{StopChallenge, SupervisorStopProof};
 pub use usage::{interface_totals, NetworkTotals};
@@ -142,6 +146,8 @@ pub enum ClearRefusal {
     /// This journal still accounts for a replica that is not destroyed, or
     /// for an operation that is still pending.
     ReplicasRemain,
+    /// This many images are still kept for services that may start again.
+    ImagesKept(usize),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -173,6 +179,8 @@ pub enum Error {
     EngineUnavailable,
     EngineRejected,
     ImageUnpackBudget,
+    /// The image does not fit until this many bytes are free.
+    ImageRoom(u64),
     NoEffect,
     ReceiptCapacity,
     AuthorityFloor,

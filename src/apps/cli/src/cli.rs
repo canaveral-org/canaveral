@@ -18,6 +18,8 @@ use uuid::Uuid;
 
 #[path = "access/apps.rs"]
 mod apps;
+#[path = "networking/client_connect.rs"]
+mod client_connect;
 #[path = "cluster/cluster.rs"]
 mod cluster;
 #[path = "storage/database.rs"]
@@ -46,6 +48,8 @@ mod reference;
 pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "storage/secret.rs"]
+mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
 #[path = "compute/stack.rs"]
@@ -267,6 +271,16 @@ enum Operation {
         #[command(subcommand)]
         command: volume::Command,
     },
+    /// Manage the passwords and keys a project keeps for its services.
+    /// Services cannot use them yet.
+    Secret {
+        #[arg(long)]
+        organisation: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[command(subcommand)]
+        command: secret::Command,
+    },
     Ingress {
         #[command(subcommand)]
         command: ingress_client::Command,
@@ -277,6 +291,12 @@ enum Operation {
         #[command(subcommand)]
         command: ingress_client::Service,
     },
+    /// Reach one port of a private service from this computer.
+    ///
+    /// The port has to be open to clients: set "clients": true on it in the
+    /// service's spec. It stays reachable until you stop the command, and
+    /// only for programs on this computer.
+    Connect(client_connect::Connect),
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
         args_conflicts_with_subcommands = true
@@ -1179,8 +1199,17 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             project,
             command,
         } => command.run(&api, organisation, project).await?,
+        Operation::Secret {
+            organisation,
+            project,
+            command,
+        } => command.run(&api, organisation, project).await?,
         Operation::Ingress { command } => command.run(&api).await?,
         Operation::Service { scope, command } => command.run(&api, scope).await?,
+        Operation::Connect(connect) => {
+            connect.run(&api, args.output).await?;
+            return Ok(None);
+        }
         Operation::Usage(usage) => usage.run(&api).await?,
         Operation::Permanent {
             organisation,

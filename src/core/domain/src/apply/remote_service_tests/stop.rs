@@ -4,7 +4,11 @@
 use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement};
 
-fn execution(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentExecution {
+pub(super) fn execution(
+    tx: &MemoryTransaction,
+    object: Object,
+    replica: u16,
+) -> PermanentExecution {
     let View::PermanentExecution(view) = read_as(
         tx,
         Actor::Node(CONTROL),
@@ -34,7 +38,7 @@ fn walked(tx: &MemoryTransaction, object: Object) -> Vec<u16> {
 }
 
 /// Runs control's own planner over the service until it has nothing to do.
-fn drive(tx: &mut MemoryTransaction, object: Object) {
+pub(super) fn drive(tx: &mut MemoryTransaction, object: Object) {
     for _ in 0..40 {
         let before = tx.change_bounds().unwrap().1;
         if permanent::row(tx, object).is_err() {
@@ -88,6 +92,10 @@ fn drive(tx: &mut MemoryTransaction, object: Object) {
                     node,
                 },
                 VisitAction::ResolveImages { .. } => panic!("the registry was asked again"),
+                VisitAction::AwaitReport => {
+                    lost_node::settle(tx, object, replica);
+                    continue;
+                }
                 VisitAction::Done | VisitAction::ReadPlacement => continue,
             };
             let applied = remote(tx, CONTROL, request);
@@ -103,7 +111,7 @@ fn drive(tx: &mut MemoryTransaction, object: Object) {
     panic!("control never settled");
 }
 
-fn edit(
+pub(super) fn edit(
     tx: &mut MemoryTransaction,
     owner: Actor,
     object: Object,
@@ -118,7 +126,12 @@ fn edit(
     )
 }
 
-fn stop(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> PermanentResource {
+pub(super) fn stop(
+    tx: &mut MemoryTransaction,
+    owner: Actor,
+    object: Object,
+    seq: u64,
+) -> PermanentResource {
     resource_reply(edit(
         tx,
         owner,
@@ -128,7 +141,12 @@ fn stop(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> P
     ))
 }
 
-fn start(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> PermanentResource {
+pub(super) fn start(
+    tx: &mut MemoryTransaction,
+    owner: Actor,
+    object: Object,
+    seq: u64,
+) -> PermanentResource {
     resource_reply(edit(
         tx,
         owner,
@@ -138,7 +156,7 @@ fn start(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> 
     ))
 }
 
-fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
+pub(super) fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
     PermanentWork {
         object,
         replica,
@@ -164,7 +182,7 @@ fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     view.permit == Some(work.permit) && view.runnable
 }
 
-fn report(
+pub(super) fn report(
     tx: &mut MemoryTransaction,
     work: PermanentWork,
     sequence: Version,
@@ -186,7 +204,7 @@ fn report(
 }
 
 /// Three running replicas: 0 and 2 on HOST, 1 on SECOND.
-fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
+pub(super) fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
     let (mut tx, object, owner) = status_fixture(&[HOST, SECOND], 3);
     drive(&mut tx, object);
     let works = [0, 1, 2].map(|replica| work(&tx, object, replica));
@@ -199,14 +217,14 @@ fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
     (tx, object, owner, works)
 }
 
-fn held(tx: &MemoryTransaction, object: Object) -> u32 {
+pub(super) fn held(tx: &MemoryTransaction, object: Object) -> u32 {
     let project = object.collection.project().unwrap();
     permanent::usage(tx, EphemeralScope::Project { project })
         .unwrap()
         .count
 }
 
-fn only(value: &PermanentResource) -> &PermanentCondition {
+pub(super) fn only(value: &PermanentResource) -> &PermanentCondition {
     let [condition] = value.conditions.as_slice() else {
         panic!("one condition: {:?}", value.conditions);
     };
@@ -217,6 +235,95 @@ fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
     let later = maintenance::clock(tx).unwrap().at + seconds;
     maintenance::advance(tx, later).unwrap();
     later
+}
+
+/// What control answers a host that asks which images it should keep.
+fn kept(
+    tx: &MemoryTransaction,
+    node: NodeActor,
+    images: &[ProjectImage],
+) -> Result<Vec<ProjectImage>, ErrorCode> {
+    let images = images.iter().cloned().collect();
+    let asked = QueryKind::PinnedImages { node, images };
+    match read_as(tx, Actor::Internal, asked)? {
+        View::PinnedImages(pinned) => Ok(pinned.into_iter().collect()),
+        view => panic!("no image view: {view:?}"),
+    }
+}
+
+#[test]
+fn a_host_keeps_the_images_of_services_that_run_or_are_stopped() {
+    let (mut tx, object, owner, works) = running();
+    let project = object.collection.project().unwrap();
+    let (_, descriptor) = images().pop_first().unwrap();
+    let image = ProjectImage {
+        project_id: project.project_id,
+        digest: descriptor.root.digest,
+    };
+    let replaced = ProjectImage {
+        digest: format!("sha256:{}", "b2".repeat(32)),
+        ..image.clone()
+    };
+    // The same digest in a project whose services do not have it.
+    let elsewhere = ProjectImage {
+        project_id: id(4_321),
+        ..image.clone()
+    };
+    let asked = [image.clone(), replaced, elsewhere];
+    assert_eq!(kept(&tx, HOST, &asked), Ok(vec![image.clone()]));
+    assert_eq!(kept(&tx, SECOND, &asked), Ok(vec![image.clone()]));
+    assert_eq!(kept(&tx, HOST, &asked[1..]), Ok(Vec::new()));
+
+    stop(&mut tx, owner, object, 50);
+    for work in works {
+        report(&mut tx, work, 3, RemoteResult::Absent);
+    }
+    drive(&mut tx, object);
+    assert_eq!(held(&tx, object), 0);
+    assert_eq!(kept(&tx, HOST, &asked), Ok(vec![image.clone()]));
+
+    // Only the host itself, for the organisation it works for.
+    let before = NodeActor {
+        incarnation: HOST.incarnation + 1,
+        ..HOST
+    };
+    assert_eq!(kept(&tx, before, &asked), Err(ErrorCode::StaleIncarnation));
+    let refused = QueryKind::PinnedImages {
+        node: HOST,
+        images: asked.iter().cloned().collect(),
+    };
+    assert_eq!(
+        read_as(&tx, Actor::Node(SECOND), refused).unwrap_err(),
+        ErrorCode::Unauthenticated
+    );
+    let mut other = fixture_node(&tx, SECOND);
+    other.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: id(8_765),
+    };
+    put_node(&mut tx, other);
+    assert_eq!(kept(&tx, SECOND, &asked), Ok(Vec::new()));
+    let many: Vec<_> = (0..=MAX_PROJECT_IMAGES as u128)
+        .map(|project| ProjectImage {
+            project_id: id(project),
+            ..image.clone()
+        })
+        .collect();
+    assert_eq!(kept(&tx, HOST, &many), Err(ErrorCode::InvalidRequest));
+    assert_eq!(kept(&tx, HOST, &many[1..]), Ok(Vec::new()));
+
+    // A deleted service needs no image.
+    let version = permanent::row(&tx, object).ok().unwrap().version;
+    at_committed_clock(
+        &mut tx,
+        command(
+            owner,
+            51,
+            Some(version),
+            Mutation::DeletePermanent { object },
+        ),
+    );
+    drive(&mut tx, object);
+    assert_eq!(kept(&tx, HOST, &asked), Ok(Vec::new()));
 }
 
 #[test]
@@ -292,7 +399,7 @@ fn a_stop_ends_every_replica_and_a_start_brings_the_same_service_back() {
     assert_eq!(
         only(&value).message,
         Some(format!(
-            "1 copy still has to stop. Nothing can confirm it for node {}, which left the cluster.",
+            "1 copy still has to stop. Control confirms it for node {}, which left the cluster, once nothing can run there any more.",
             SECOND.node_id
         ))
     );

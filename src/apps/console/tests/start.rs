@@ -309,7 +309,12 @@ async fn a_last_project_that_is_gone_is_a_start_at_all_projects(cx: &mut TestApp
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     left_at(&fixture, ADA, "Project", GONE);
-    for operation in ["getProject", "listProjectMembers", "listRoutes"] {
+    for operation in [
+        "getProject",
+        "listProjectMembers",
+        "listRoutes",
+        "getProjectCanvas",
+    ] {
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply(operation, gone);
     }

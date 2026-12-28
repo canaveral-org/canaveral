@@ -23,6 +23,11 @@ pub(super) fn fingerprint(
         Mutation::RedeemSetup { display_name, .. } => {
             serde_json::to_vec(&(version, actor, display_name))
         }
+        // A plain hash of a value would confirm a guess, and one of its sealed
+        // form would differ on every retry.
+        Mutation::CreateSecret { .. } | Mutation::ReplaceSecret { .. } => {
+            return Err(ErrorCode::Internal.into())
+        }
         Mutation::VerifyHostname { route, .. } => serde_json::to_vec(&(version, route)),
         _ => serde_json::to_vec(&(version, mutation)),
     }

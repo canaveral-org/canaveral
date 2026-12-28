@@ -3,7 +3,7 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_hostname_backends, before_service_inputs, before_service_stop,
+    before_client_ports, before_hostname_backends, before_service_inputs, before_service_stop,
     before_shown_apps as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
     SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
@@ -144,15 +144,19 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
 #[tokio::test]
 async fn client_port_edits_replay_the_rule_of_the_original_entry() {
     for clients in [true, false] {
-        service_edits_replay("route_redirects", before_gate::SCHEMA_VERSION, |service| {
-            service.containers[0]
-                .ports
-                .push(canaveral_domain::ServicePort {
-                    name: "http".into(),
-                    port: 8080,
-                    clients: Some(clients),
-                });
-        })
+        service_edits_replay(
+            "route_redirects",
+            before_client_ports::SCHEMA_VERSION,
+            |service| {
+                service.containers[0]
+                    .ports
+                    .push(canaveral_domain::ServicePort {
+                        name: "http".into(),
+                        port: 8080,
+                        clients: Some(clients),
+                    });
+            },
+        )
         .await;
     }
 }
@@ -187,7 +191,7 @@ async fn service_edits_replay(
     assert_eq!(service, wanted);
 }
 
-/// The same for the redirect choice that schema 64 added.
+/// The same for the redirect choice that schema 66 added.
 #[tokio::test]
 async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
     use canaveral_domain::{
