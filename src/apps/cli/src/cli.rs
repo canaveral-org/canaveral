@@ -217,7 +217,7 @@ enum Operation {
         #[command(subcommand)]
         command: resources::Project,
     },
-    /// Look up AI models for this installation.
+    /// Manage the AI models of this installation.
     Model {
         #[command(subcommand)]
         command: model::Command,
