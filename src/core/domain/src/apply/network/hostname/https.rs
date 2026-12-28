@@ -5,9 +5,12 @@ pub(super) fn current_certificate(
     claim: &HostnameClaim,
     clock: Timestamp,
 ) -> StorageResult<Option<HostnameCertificate>> {
-    Ok(order::certificate(reader, claim)?.filter(|certificate| {
-        certificate.lifetime.not_before <= clock && clock < certificate.lifetime.expires_at
-    }))
+    match order::certificate(reader, claim)? {
+        Some(certificate) if dates::serves(reader, &certificate.lifetime, clock)? => {
+            Ok(Some(certificate))
+        }
+        _ => Ok(None),
+    }
 }
 
 pub(in crate::apply::network) fn participants(

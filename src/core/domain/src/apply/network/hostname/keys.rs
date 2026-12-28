@@ -108,8 +108,7 @@ pub(super) fn ingress_certificate(
     else {
         return Err(ErrorCode::NotFound.into());
     };
-    let lifetime = material.certificate.lifetime;
-    if now < lifetime.not_before || now >= lifetime.expires_at {
+    if !dates::serves(reader, &material.certificate.lifetime, now)? {
         return Err(ErrorCode::NotFound.into());
     }
     Ok(View::HostnameIngressCertificate {

@@ -243,6 +243,7 @@ impl Fixture {
             node,
             revision: 1,
             clock: 10,
+            certificate_clock: None,
             grant_deadline: 35,
             limits: canaveral_domain::IngressLimits {
                 node_connections: node_limit,
@@ -381,6 +382,36 @@ async fn echo(stream: &mut TcpStream) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn shared_https_ends_a_certificate_by_its_date() {
+    let mut fixture = Fixture::new(true, &[(APP, 5)], 8);
+    // Dates are compared with the time of day, not with the service clock.
+    fixture.projection.hostname_https[0].certificate.lifetime = HostnameCertificateLifetime {
+        not_before: 900_000,
+        expires_at: 1_000_000,
+    };
+    let refused = async |fixture: &Fixture| {
+        fixture
+            .engine
+            .reconcile(fixture.horizon(), fixture.projection.clone(), Vec::new())
+            .await
+            .is_err()
+    };
+    assert!(refused(&fixture).await);
+    fixture.projection.certificate_clock = Some(1_000_000);
+    assert!(refused(&fixture).await);
+
+    let left = canaveral_domain::INGRESS_ACTIVATION_MARGIN_SECONDS + 4;
+    fixture.projection.certificate_clock = Some(1_000_000 - left);
+    fixture.apply().await;
+    let mut open = fixture.admitted(APP).await;
+    let last = nanos(Duration::from_secs(4));
+    fixture.clock.now.store(last - 1, Ordering::Relaxed);
+    echo(&mut open).await;
+    fixture.clock.now.store(last, Ordering::Relaxed);
+    closed_stream(&mut open).await;
 }
 
 #[tokio::test]

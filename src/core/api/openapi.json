@@ -4104,7 +4104,8 @@
               "port_unreachable",
               "wrong_answer",
               "authority_limited",
-              "order_limit_reached"
+              "order_limit_reached",
+              "control_clock_wrong"
             ]
           },
           "lastAttemptAt": {

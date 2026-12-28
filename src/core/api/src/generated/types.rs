@@ -5175,10 +5175,12 @@ pub enum HostnameCertificateStatusFailureReason {
     AuthorityLimited,
     #[serde(rename = "order_limit_reached")]
     OrderLimitReached,
+    #[serde(rename = "control_clock_wrong")]
+    ControlClockWrong,
 }
 
 impl HostnameCertificateStatusFailureReason {
-    pub const ALL: &'static [Self] = &[Self::Cancelled, Self::ProofRecheckFailed, Self::CreationUncertain, Self::OrderRejected, Self::ChallengeTimedOut, Self::ValidationRejected, Self::FinalisationRejected, Self::CertificateRejected, Self::HostnameWrappingKeyUnavailable, Self::AddressNotFound, Self::PortUnreachable, Self::WrongAnswer, Self::AuthorityLimited, Self::OrderLimitReached];
+    pub const ALL: &'static [Self] = &[Self::Cancelled, Self::ProofRecheckFailed, Self::CreationUncertain, Self::OrderRejected, Self::ChallengeTimedOut, Self::ValidationRejected, Self::FinalisationRejected, Self::CertificateRejected, Self::HostnameWrappingKeyUnavailable, Self::AddressNotFound, Self::PortUnreachable, Self::WrongAnswer, Self::AuthorityLimited, Self::OrderLimitReached, Self::ControlClockWrong];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -5197,6 +5199,7 @@ impl HostnameCertificateStatusFailureReason {
             Self::WrongAnswer => "wrong_answer",
             Self::AuthorityLimited => "authority_limited",
             Self::OrderLimitReached => "order_limit_reached",
+            Self::ControlClockWrong => "control_clock_wrong",
         }
     }
 }

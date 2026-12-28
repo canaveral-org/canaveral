@@ -355,6 +355,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         node: recipient.actor(),
         revision,
         clock,
+        certificate_clock: None,
         grant_deadline: clock + 35,
         limits: IngressLimits::default(),
         preparations: Vec::new(),

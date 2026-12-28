@@ -280,6 +280,43 @@ fn a_verified_hostname_reaches_ready_replicas_and_becomes_active() {
     assert_eq!(named.status().state, HostnameState::Active);
 }
 
+/// The service clock stands still while control is off, so the node learns the
+/// committed time of day and expiry follows it.
+#[test]
+fn a_certificate_is_served_until_the_committed_date() {
+    let mut named = named(None);
+    named.refresh(None);
+    named.certify();
+    let now = named.published.now();
+    let set = |named: &mut Named, time_of_day| {
+        let date = Mutation::SetCertificateClock { time_of_day };
+        assert_eq!(
+            propose(&mut named.published, Actor::Internal, None, date),
+            Applied::Empty
+        );
+    };
+    for (time_of_day, served) in [
+        (now + 9_999, true),
+        (now + 10_000, false),
+        // A date before the start does not stop a name that serves.
+        (now.saturating_sub(9_000), true),
+    ] {
+        set(&mut named, time_of_day);
+        let projection = named.refresh(None);
+        assert_eq!(projection.certificate_clock, Some(time_of_day));
+        assert_eq!(projection.clock, now);
+        assert_eq!(projection.hostname_https.len(), usize::from(served));
+        let earlier = serde_json::to_string(&named.published.projection()).unwrap();
+        assert!(!earlier.contains("certificateClock"), "{earlier}");
+    }
+    let date = Mutation::SetCertificateClock { time_of_day: now };
+    let owner = named.published.owner;
+    assert_eq!(
+        propose(&mut named.published, owner, None, date),
+        Applied::Rejected(ErrorCode::Forbidden)
+    );
+}
+
 #[test]
 fn a_node_that_returns_to_an_earlier_version_no_longer_counts_as_serving() {
     let mut named = named(None);

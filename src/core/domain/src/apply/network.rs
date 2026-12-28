@@ -53,6 +53,7 @@ fn hostname_mutation(mutation: &Mutation) -> bool {
             | Mutation::AuthorizeHostnameServing { .. }
             | Mutation::ObserveHostnameNode { .. }
             | Mutation::CheckHostnameWrappingKey { .. }
+            | Mutation::SetCertificateClock { .. }
             | Mutation::UpdateHostnameAcmeAccount { .. }
             | Mutation::BeginHostnameOrder { .. }
             | Mutation::UpdateHostnameOrder { .. }

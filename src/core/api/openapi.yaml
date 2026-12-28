@@ -2796,6 +2796,7 @@ components:
           - wrong_answer
           - authority_limited
           - order_limit_reached
+          - control_clock_wrong
         lastAttemptAt:
           description: Committed start time of the last certificate attempt in Unix seconds.
           minimum: 0

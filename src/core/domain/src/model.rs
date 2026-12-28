@@ -152,6 +152,11 @@ pub enum Mutation {
         identity_revision: Option<Version>,
         withdrawn: bool,
     },
+    /// The leader's time of day. Certificate dates are compared with it: the
+    /// service clock stands still while control is off.
+    SetCertificateClock {
+        time_of_day: Timestamp,
+    },
     CheckHostnameWrappingKey {
         check: crate::HostnameWrappingKeyCheck,
     },

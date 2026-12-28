@@ -227,6 +227,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::HostnameCertificateMaterial(..)
         | K::HostnameAcmeAccount(_)
         | K::HostnameWrappingKey
+        | K::CertificateClock
         | K::HostnameOwner(_)
         | K::HostnameEpoch(_)
         | K::HostnameEpochMaintenance
@@ -415,6 +416,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::AuthorizeHostnameServing { .. }
         | M::ObserveHostnameNode { .. }
         | M::CheckHostnameWrappingKey { .. }
+        | M::SetCertificateClock { .. }
         | M::UpdateHostnameAcmeAccount { .. }
         | M::BeginHostnameOrder { .. }
         | M::UpdateHostnameOrder { .. }
