@@ -78,7 +78,8 @@ impl LaunchClock {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Settings {
-    organisation: Uuid,
+    // Absent where the host asks control which organisation it serves.
+    organisation: Option<Uuid>,
     // Absent on workers without a separately provisioned private root.
     volume_root: Option<PathBuf>,
     volume_mount: Option<volumes::Mount>,
@@ -150,8 +151,10 @@ impl Settings {
     }
 
     fn container_config(&self) -> Result<containers::ContainerdConfig, Failure> {
-        let organisation =
-            containers::Id::try_from(self.organisation).map_err(engine_unavailable)?;
+        let organisation = self
+            .organisation
+            .ok_or_else(|| local("host_executor_organisation_unknown"))?;
+        let organisation = containers::Id::try_from(organisation).map_err(engine_unavailable)?;
         Ok(containers::ContainerdConfig {
             organisation,
             supervisor_key: None,
@@ -181,9 +184,10 @@ impl Settings {
 
 impl ClearNamespace {
     pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let _owner = own_queue(&self.queue)?;
+        settings.organisation = organisation::known(&self.queue, settings.organisation)?;
         let mut runtime = settings.container_runtime()?;
         let previous = self.previous_journal;
         match runtime
@@ -610,6 +614,9 @@ impl Worker {
         let _door = served
             .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
+        if let Some(routed) = &host.settings.routed_network {
+            routed.keep_bridges_unfiltered()?;
+        }
         host.run_loop(|| false)
     }
 
@@ -663,7 +670,7 @@ impl Worker {
 
     /// `daemon` is set when the daemon has an account of its own.
     fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let owner = own_queue(&self.queue)?;
         // A service that waits to write to a paused volume cannot be killed.
@@ -684,6 +691,7 @@ impl Worker {
             None => Identity::Shared { state },
         };
         let (subject, _) = identity.member()?.local_identity()?;
+        settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
         let queue = Queue::open(self.queue, subject)?;
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
@@ -814,6 +822,39 @@ impl Worker {
             fixture_control: None,
         };
         Ok((host, owner))
+    }
+}
+
+/// The organisation this host serves. Waits until control names one, because
+/// an operator usually dedicates a node only after it has joined.
+fn serving(
+    queue: &std::path::Path,
+    configured: Option<Uuid>,
+    identity: &Identity,
+) -> Result<Uuid, Failure> {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(engine_unavailable)?;
+    let mut said = None;
+    loop {
+        if let Some(organisation) = organisation::known(queue, configured)? {
+            return Ok(organisation);
+        }
+        let member = identity.member()?;
+        let (_, key) = member.local_identity()?;
+        let condition = match io.block_on(organisation::ask(queue, &member, &key)) {
+            Ok(Some(_)) => continue,
+            Ok(None) => "host_executor_node_not_dedicated",
+            Err(_) => "host_executor_organisation_unanswered",
+        };
+        if said.replace(condition) != Some(condition) {
+            tracing::warn!(
+                condition,
+                "containers wait until control dedicates this node to an organisation"
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
     }
 }
 
@@ -1479,7 +1520,7 @@ impl Host {
             // otherwise for one of a service.
             return Err(local("host_executor_workload_unsupported"));
         };
-        if project.organisation_id != self.settings.organisation {
+        if Some(project.organisation_id) != self.settings.organisation {
             return Err(local("host_executor_organisation_mismatch"));
         }
         let scope = registry::RegistryProject {

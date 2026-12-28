@@ -6887,6 +6887,29 @@ coverage:
         tests:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
   - capabilities:
+      - installer-cli:install --runtime
+      - feature:installer-container-runtime
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::a_container_host_starts_its_runtime_and_takes_everything_back
+      - job: core/foundation
+        tests:
+          - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
+          - canaverald-bin::install_cli::tests::an_upgrade_without_flags_prepares_the_runtime_of_the_node
+  - capabilities:
+      - feature:host-executor-keeps-project-bridges-unfiltered
+    checks:
+      - job: core/linux-mesh-wire
+        tests:
+          - canaveral_mesh::linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again
+  - capabilities:
+      - feature:daemon-host-executor-asks-its-organisation
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::tests::a_cleanup_offer_and_its_start_offer_land_in_one_pass
+  - capabilities:
       - daemon:host-runtime
       - feature:daemon-host-container-runtime
     checks:
@@ -12266,6 +12289,42 @@ coverage:
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
+  - capabilities:
+      - api:getNodeSystem
+      - api:restartNode
+      - api:updateNodeSystem
+      - feature:node-system-boundary
+      - cli:node system
+      - cli:node restart
+      - cli:node update-system
+    checks:
+      - job: core/foundation
+        tests:
+          - http::openapi_conformance
+          - http::tenant_matrix
+          - http::an_operator_sees_restarts_and_updates_the_system_of_a_machine
+          - canaverald::node_system::tests::a_request_has_only_the_listed_words_and_fields
+          - canaverald::node_system::tests::a_report_that_does_not_fit_the_contract_is_not_valid
+          - canaverald::node_system::tests::asking_tells_no_socket_from_no_answer
+          - canaverald::node_system::hub::tests::only_the_machine_itself_collects_its_request
+          - canaverald::node_system::hub::tests::a_request_that_nobody_collected_can_no_longer_be_collected
+          - canaverald::node_system::hub::tests::a_collected_request_without_an_answer_may_have_happened
+          - canaverald::node_system::hub::tests::a_machine_without_a_current_report_is_not_asked
+          - canaverald::node_system::hub::tests::a_new_report_keeps_the_waiting_requests
+          - canaverald::node_system::boundary::tests::only_one_whole_line_from_the_list_is_a_request
+          - canaverald::node_system::boundary::tests::a_status_holds_what_the_system_wrote_about_itself
+          - canaverald::node_system::boundary::tests::a_restart_happens_once_and_only_for_this_start
+          - canaverald::node_system::boundary::tests::a_unit_that_does_not_start_is_refused_and_can_be_asked_again
+          - canaverald::node_system::boundary::tests::a_system_without_an_updater_refuses_an_update
+          - canaverald-bin::node_enrolment::system::tests::a_request_reaches_the_machine_and_its_answer_the_caller
+          - canaverald-bin::node_enrolment::system::tests::control_refuses_a_report_that_does_not_fit_the_contract
+          - canaverald-bin::node_enrolment::system::tests::a_control_node_serves_its_own_machine
+          - canaverald-bin::node_enrolment::system::tests::a_control_node_that_is_down_does_not_delay_the_others
+          - canaverald-bin::node_enrolment::system::tests::a_machine_that_cannot_wait_still_gets_its_request
+          - canaverald-bin::node_enrolment::system::tests::one_status_serves_until_a_request_changes_the_machine
+          - canaveral-bin::cli::cluster::tests::a_restart_names_the_start_that_was_seen_and_fails_unless_accepted
+          - canaveral-bin::cli::cluster::tests::a_machine_without_a_current_report_is_not_restarted_by_guess
+          - canaveral-bin::cli::cluster::tests::a_repeated_restart_names_the_start_of_the_first_one
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage
