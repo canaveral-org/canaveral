@@ -82,6 +82,8 @@ pub enum Collection {
         project: ProjectScope,
         priority: u8,
     },
+    /// The accounts that run the installation, one row per invitation.
+    Operators,
     Organisations,
     OrganisationMembers {
         organisation_id: Uuid,
@@ -123,6 +125,7 @@ impl Collection {
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
             | Self::Organisations
+            | Self::Operators
             | Self::JoinTokens
             | Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
@@ -213,6 +216,7 @@ errors! {
     ParentNotEmpty => ("parent_not_empty", 409, "Parent has remaining children"),
     MembershipFanoutExceeded => ("membership_fanout_exceeded", 409, "Too many member rows to rename in one operation"),
     LastAdmin => ("last_admin", 409, "At least one project admin is required"),
+    LastOperator => ("last_operator", 409, "At least one operator is required"),
     LastOwner => ("last_owner", 409, "At least one owner is required"),
     CursorExpired => ("cursor_expired", 410, "Cursor expired"),
     VersionConflict => ("version_conflict", 412, "Resource version changed"),

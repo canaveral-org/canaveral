@@ -22,8 +22,9 @@ export const ARCHITECTURES = { amd64: 'linux-x86_64', arm64: 'linux-arm64' };
 /**
  * What GPUI opens at run time, which no tool can read from the executable. Mesa
  * brings a software driver, so a machine without a graphics card works too.
+ * `fontconfig-config` says where fonts are and brings one: GPUI has none.
  */
-const OPENED = ['libegl1', 'libvulkan1', 'libwayland-client0', 'mesa-vulkan-drivers | vulkan-icd'];
+const OPENED = ['fontconfig-config', 'libegl1', 'libvulkan1', 'libwayland-client0', 'libwayland-egl1', 'mesa-vulkan-drivers | vulkan-icd'];
 const DOCS = `usr/share/doc/${PACKAGE}`;
 const ENTRY = `usr/share/applications/${BUNDLE_ID}.desktop`;
 const ICON = `usr/share/icons/hicolor/scalable/apps/${BUNDLE_ID}.svg`;
@@ -155,10 +156,16 @@ const commands = {
     const commit = cleanCommit(), build = { version: consoleVersion(), build: buildNumber(commit), commit };
     const directory = resolve(output), arch = architecture();
     mkdirSync(directory);
-    const time = run('git', ['show', '--no-patch', '--format=%ct', commit], { cwd: ROOT }).trim();
-    const path = assemble({ directory, binary: compile(build), build, resources: notices(ARCHITECTURES[arch]), time, arch });
-    checkDeb(path);
-    return `Built ${path}`;
+    try {
+      const time = run('git', ['show', '--no-patch', '--format=%ct', commit], { cwd: ROOT }).trim();
+      const path = assemble({ directory, binary: compile(build), build, resources: notices(ARCHITECTURES[arch]), time, arch });
+      checkDeb(path);
+      return `Built ${path}`;
+    } catch (error) {
+      // The same command can then run again, and no package that failed its check is left.
+      rmSync(directory, { recursive: true });
+      throw error;
+    }
   },
   check(path) {
     const { version, build } = checkDeb(resolve(path));
