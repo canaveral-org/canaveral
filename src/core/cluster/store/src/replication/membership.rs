@@ -96,6 +96,9 @@ pub struct PeerProgress {
     pub matched: Option<LogPosition>,
     pub applied: Option<LogPosition>,
     pub last_contact_age: Option<std::time::Duration>,
+    /// How long the peer usually takes to store a write and answer, as its
+    /// leader sees it. Nine of ten recent writes took no longer.
+    pub write_time: Option<std::time::Duration>,
     pub promotion_blocker: Option<PromotionBlocker>,
 }
 
@@ -105,6 +108,8 @@ pub enum PromotionBlocker {
     UnknownProgress,
     EnrollmentNotApplied,
     BehindLeader,
+    /// It stores writes too slowly to vote: see [`WRITE_TIME_LIMIT`].
+    SlowWrites,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

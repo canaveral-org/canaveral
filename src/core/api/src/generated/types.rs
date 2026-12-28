@@ -2893,6 +2893,10 @@ pub struct ControlSetReportProgressItem {
     pub node_id: Id,
     #[serde(deserialize_with = "validate::present")]
     pub promotion_blocker: Option<ControlSetReportProgressItemPromotionBlocker>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
+    pub write_millis: Option<Option<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
+    pub write_speed: Option<Option<ControlSetReportProgressItemWriteSpeed>>,
 }
 
 impl Validate for ControlSetReportProgressItem {
@@ -2903,6 +2907,9 @@ impl Validate for ControlSetReportProgressItem {
         self.matched.validate().map_err(|e| e.within("matched"))?;
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         self.promotion_blocker.validate().map_err(|e| e.within("promotionBlocker"))?;
+        validate::field(&self.write_millis, "writeMillis", &[Check::Minimum(Num::Int(0))])?;
+        self.write_millis.validate().map_err(|e| e.within("writeMillis"))?;
+        self.write_speed.validate().map_err(|e| e.within("writeSpeed"))?;
         Ok(())
     }
 }
@@ -2917,10 +2924,12 @@ pub enum ControlSetReportProgressItemPromotionBlocker {
     EnrolmentNotApplied,
     #[serde(rename = "behind_leader")]
     BehindLeader,
+    #[serde(rename = "slow_writes")]
+    SlowWrites,
 }
 
 impl ControlSetReportProgressItemPromotionBlocker {
-    pub const ALL: &'static [Self] = &[Self::ConfigurationChanging, Self::UnknownProgress, Self::EnrolmentNotApplied, Self::BehindLeader];
+    pub const ALL: &'static [Self] = &[Self::ConfigurationChanging, Self::UnknownProgress, Self::EnrolmentNotApplied, Self::BehindLeader, Self::SlowWrites];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -2929,11 +2938,41 @@ impl ControlSetReportProgressItemPromotionBlocker {
             Self::UnknownProgress => "unknown_progress",
             Self::EnrolmentNotApplied => "enrolment_not_applied",
             Self::BehindLeader => "behind_leader",
+            Self::SlowWrites => "slow_writes",
         }
     }
 }
 
 impl Validate for ControlSetReportProgressItemPromotionBlocker {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ControlSetReportProgressItemWriteSpeed {
+    #[serde(rename = "good")]
+    Good,
+    #[serde(rename = "slow")]
+    Slow,
+    #[serde(rename = "too_slow")]
+    TooSlow,
+}
+
+impl ControlSetReportProgressItemWriteSpeed {
+    pub const ALL: &'static [Self] = &[Self::Good, Self::Slow, Self::TooSlow];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Good => "good",
+            Self::Slow => "slow",
+            Self::TooSlow => "too_slow",
+        }
+    }
+}
+
+impl Validate for ControlSetReportProgressItemWriteSpeed {
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }

@@ -1696,6 +1696,20 @@ components:
                 - unknown_progress
                 - enrolment_not_applied
                 - behind_leader
+                - slow_writes
+                - null
+              writeMillis:
+                description: How long the node usually takes to store a change and answer the leader. Nine of ten recent changes took no longer. Null when the answering node does not lead, for that node itself, and until it has seen enough changes.
+                minimum: 0
+                type:
+                - integer
+                - 'null'
+              writeSpeed:
+                description: What writeMillis means. From slow on, changes take clearly longer once this node votes. A node that is too_slow cannot be made a voter.
+                enum:
+                - good
+                - slow
+                - too_slow
                 - null
             required:
             - nodeId

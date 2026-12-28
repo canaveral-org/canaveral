@@ -10,11 +10,20 @@ use canaveral_domain::{
     QueryKind, StorageResult, Store, View,
 };
 use canaveral_store::{
-    replication::{LogPosition, MembershipChange, PromotionBlocker, Revision},
+    replication::{
+        LogPosition, MembershipChange, PromotionBlocker, Revision, WRITE_TIME_LIMIT,
+        WRITE_TIME_SLOW,
+    },
     SqliteStore, StoreHealth,
 };
 use serde::Serialize;
-use std::{future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Instant};
+use std::{
+    future::Future,
+    net::SocketAddr,
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 type Probe<S, T> = for<'a> fn(&'a S) -> Pin<Box<dyn Future<Output = StorageResult<T>> + Send + 'a>>;
@@ -99,7 +108,23 @@ pub struct ControlPeerProgress {
     matched: Option<LogPosition>,
     applied: Option<LogPosition>,
     last_contact_age_millis: Option<u64>,
+    write_millis: Option<u64>,
+    write_speed: Option<&'static str>,
     promotion_blocker: Option<&'static str>,
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn write_speed(time: Duration) -> &'static str {
+    if time >= WRITE_TIME_LIMIT {
+        "too_slow"
+    } else if time >= WRITE_TIME_SLOW {
+        "slow"
+    } else {
+        "good"
+    }
 }
 
 #[derive(Serialize)]
@@ -208,14 +233,15 @@ async fn replicated_control_set(store: &SqliteStore) -> StorageResult<ControlSet
                 node_id,
                 matched: progress.matched,
                 applied: progress.applied,
-                last_contact_age_millis: progress
-                    .last_contact_age
-                    .map(|age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX)),
+                last_contact_age_millis: progress.last_contact_age.map(millis),
+                write_millis: progress.write_time.map(millis),
+                write_speed: progress.write_time.map(write_speed),
                 promotion_blocker: progress.promotion_blocker.map(|blocker| match blocker {
                     PromotionBlocker::ConfigurationChanging => "configuration_changing",
                     PromotionBlocker::UnknownProgress => "unknown_progress",
                     PromotionBlocker::EnrollmentNotApplied => "enrolment_not_applied",
                     PromotionBlocker::BehindLeader => "behind_leader",
+                    PromotionBlocker::SlowWrites => "slow_writes",
                 }),
             })
             .collect(),
@@ -306,6 +332,13 @@ pub(crate) async fn membership<S: Store>(
                 }
                 *state.archive_failure.lock().expect("archive failure lock") = Some(failure);
                 ApiError(refusal.code).with_detail(detail)
+            } else if let Some(slow) = refusal.slow {
+                ApiError(refusal.code).with_detail(format!(
+                    "{} takes {} ms to store a change, and with {} ms or more it cannot vote. Give it a faster disk or connection, or choose another machine.",
+                    slow.machine,
+                    millis(slow.write_time),
+                    millis(WRITE_TIME_LIMIT)
+                ))
             } else if refusal.code == ErrorCode::ParentNotEmpty {
                 // Only container services hold a membership change back.
                 ApiError(refusal.code).with_detail(
