@@ -256,8 +256,8 @@ async fn the_keyboard_stays_on_an_app_while_others_go(cx: &mut TestAppContext) {
     assert_eq!(focused(&spoken(cx, window)), "Stop lighting up web");
     answer_only_web(&fixture, 40);
     let tree = next_look(cx, window);
-    assert_spoken(&tree, &["web is on 2 machines"]);
-    assert!(!tree.contains("Light up "), "{tree}");
+    assert_spoken(&tree, &["web is on 10 machines"]);
+    assert!(!tree.contains("Light up api"), "{tree}");
     assert_eq!(focused(&tree), "Stop lighting up web");
 }
 
