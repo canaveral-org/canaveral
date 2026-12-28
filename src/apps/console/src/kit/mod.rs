@@ -5,7 +5,6 @@
 mod bars;
 pub mod card;
 mod cards;
-pub mod chart;
 mod charts;
 mod colors;
 pub mod hue;
@@ -18,6 +17,7 @@ mod paint;
 pub mod ring;
 pub mod theme;
 pub mod tile;
+pub mod timeline;
 
 use std::rc::Rc;
 

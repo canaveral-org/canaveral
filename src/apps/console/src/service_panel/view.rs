@@ -17,7 +17,7 @@ use super::{
     ServicePanel,
 };
 use crate::{
-    kit::{self, chart::Line, Icon},
+    kit::{self, timeline::Line, Icon},
     model::{
         format,
         live::LiveState,
@@ -184,7 +184,7 @@ impl ServicePanel {
                             .flex()
                             .items_center()
                             .gap(px(4.))
-                            .child(kit::chart::limit_mark(cx))
+                            .child(kit::timeline::limit_mark(cx))
                             .child(words::LIMIT),
                     )
                     .child(axis(words::NOW)),
@@ -264,7 +264,7 @@ impl ServicePanel {
                             .when(!current, |this| this.text_color(colors.quiet)),
                     ),
             )
-            .child(kit::chart::chart(
+            .child(kit::timeline::timeline(
                 "chart",
                 name,
                 lines.collect(),

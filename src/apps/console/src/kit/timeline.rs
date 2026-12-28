@@ -20,7 +20,7 @@ const LIMIT: [f32; 2] = [4., 3.];
 
 /// Lines over time. `limit` is the height of the most that may be used, drawn
 /// as a dashed line. `name` says in words what the chart shows.
-pub fn chart(
+pub fn timeline(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
     mut lines: Vec<Line>,
