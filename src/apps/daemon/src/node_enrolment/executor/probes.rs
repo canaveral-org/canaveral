@@ -213,11 +213,14 @@ mod linux {
             namespace: File,
             address: Ipv4Addr,
         ) -> Result<Self, Failure> {
-            let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
-                return Err(local("host_executor_workload_unsupported"));
+            let members = match &intent.dispatch.spec.workload {
+                PermanentConfig::Service(service) => service.containers.as_slice(),
+                // A machine has no checks. It answers while it runs.
+                PermanentConfig::Vm(_) => &[],
+                _ => return Err(local("host_executor_workload_unsupported")),
             };
             let mut checks = Vec::new();
-            for (index, member) in service.containers.iter().enumerate() {
+            for (index, member) in members.iter().enumerate() {
                 let Some(check) = &member.health_check else {
                     continue;
                 };

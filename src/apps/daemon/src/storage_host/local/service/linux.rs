@@ -319,7 +319,7 @@ impl ServiceVolume {
         Ok(())
     }
 
-    fn mounted_path(&self) -> io::Result<&Path> {
+    pub(crate) fn mounted_path(&self) -> io::Result<&Path> {
         let mount = self
             .mount
             .as_ref()

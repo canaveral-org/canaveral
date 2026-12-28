@@ -49,6 +49,8 @@ pub(super) struct Served {
     pub(super) socket: PathBuf,
     pub(super) account: u32,
     pub(super) group: u32,
+    /// Whether this executor also runs virtual machines.
+    pub(super) machines: bool,
 }
 
 impl Served {
@@ -59,6 +61,7 @@ impl Served {
             socket,
             account: user.uid.as_raw(),
             group: user.gid.as_raw(),
+            machines: false,
         })
     }
 
@@ -104,7 +107,7 @@ impl Served {
     /// executor leaves the file, but opens a socket with another time.
     fn publish_features(&self, directory: &Path) -> std::io::Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(&mut file, &SERVICE_FEATURES)?;
+        serde_json::to_writer(&mut file, &features(self.machines))?;
         let opened = std::fs::symlink_metadata(&self.socket)?.modified()?;
         file.as_file().set_modified(opened)?;
         std::os::unix::fs::fchown(file.as_file(), None, Some(self.group))?;

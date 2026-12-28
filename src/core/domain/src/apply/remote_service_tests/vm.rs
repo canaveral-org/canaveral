@@ -140,6 +140,29 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
 }
 
 #[test]
+fn a_linux_vm_looks_up_the_names_of_its_project() {
+    let (mut f, work) = running_vm();
+    let names = |tx: &_, work| {
+        read_as(
+            tx,
+            Actor::Node(SECOND),
+            QueryKind::ProjectEndpoints { consumer: work },
+        )
+        .map(|view| matches!(view, View::ProjectEndpoints(_)))
+    };
+    // It does so from a host that runs VMs only, and only while it runs.
+    let mut node = fixture_node(&f.tx, SECOND);
+    node.cluster.roles.host.remove(&HostRole::Container);
+    put_node(&mut f.tx, node);
+    assert_eq!(names(&f.tx, work), Ok(true));
+    let mut other = work;
+    other.permit.id += 1;
+    assert_eq!(names(&f.tx, other), Err(ErrorCode::NotFound));
+    stop(&mut f.tx, f.owner, f.service, 50);
+    assert_eq!(names(&f.tx, work), Err(ErrorCode::NotFound));
+}
+
+#[test]
 fn a_linux_vm_that_ended_by_itself_starts_again_beside_its_disk() {
     let (mut f, first) = running_vm();
     let vm = f.service;

@@ -86,8 +86,8 @@ impl<R: Reader> EndpointGrants for ComposedEndpoints<'_, R> {
 /// The project whose endpoints the execution `consumer` may read, with the
 /// refusals in their order: a caller that is not a node is
 /// `Unauthenticated`; a node reading through another host's execution is
-/// `PermanentReportAuthority`; a consumer that is not a service, a host that
-/// may no longer run the project's containers and an execution that is not
+/// `PermanentReportAuthority`; a consumer that is neither a service nor a
+/// virtual machine, a host that may no longer run the project's work and an execution that is not
 /// runnable under exactly the consumer's permit are `NotFound`.
 pub(super) fn consumer_project(
     reader: &impl Reader,
@@ -102,16 +102,21 @@ pub(super) fn consumer_project(
     if actor != consumer.node() {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
-    let Collection::Permanent {
-        resource_kind: PermanentKind::Service,
-        project,
-    } = consumer.object.collection
-    else {
-        return Err(ErrorCode::NotFound.into());
+    let (project, role) = match consumer.object.collection {
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            project,
+        } => (project, HostRole::Container),
+        Collection::Permanent {
+            resource_kind: PermanentKind::Vm,
+            project,
+        } => (project, HostRole::Vm),
+        _ => return Err(ErrorCode::NotFound.into()),
     };
-    if !canaveral_domain_container::eligible(
+    if !canaveral_domain_container::eligible_as(
         &mutation::cluster_view::node_at(reader, actor)?,
         project,
+        role,
     ) {
         return Err(ErrorCode::NotFound.into());
     }
@@ -574,14 +579,21 @@ mod tests {
             refusal(&tx, Identity::Node(HOST), consumer(vm, foreign)),
             ErrorCode::PermanentReportAuthority
         );
-        // A consumer that is not a service, before the host is read: a stale
+        // A consumer that runs nothing, before the host is read: a stale
         // incarnation would otherwise refuse with its own code.
+        let route = Object {
+            collection: Collection::Permanent {
+                project: project(),
+                resource_kind: PermanentKind::Route,
+            },
+            ..service()
+        };
         let stale = NodeActor {
             incarnation: HOST.incarnation + 1,
             ..HOST
         };
         assert_eq!(
-            refusal(&tx, Identity::Node(stale), consumer(vm, stale)),
+            refusal(&tx, Identity::Node(stale), consumer(route, stale)),
             ErrorCode::NotFound
         );
         // An ineligible host, before its execution is read.

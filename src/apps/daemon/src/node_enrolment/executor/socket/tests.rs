@@ -46,6 +46,7 @@ impl Host {
             socket: self.socket.clone(),
             account: own(),
             group: rustix::process::getegid().as_raw(),
+            machines: false,
         }
         .bind()
     }
@@ -394,6 +395,7 @@ async fn only_the_daemons_account_gets_through() {
         socket: host.socket.clone(),
         account: DAEMON,
         group: DAEMON,
+        machines: false,
     };
     let served = tokio::spawn(serve(served.bind().unwrap(), DAEMON, host.queue.clone()));
     let start = |account, group| {

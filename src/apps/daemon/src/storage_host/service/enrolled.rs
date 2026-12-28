@@ -145,6 +145,37 @@ impl ServiceWriters {
         Ok(())
     }
 
+    /// Where the machine of `work` keeps its disk in its volume. The host
+    /// makes the folder and lets nobody else in.
+    pub fn machine_folder(&self, work: PermanentWork, volume: Uuid) -> Result<PathBuf, ErrorCode> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let project = work.object.collection.project().ok_or(HELD)?;
+        let object = volume_object(project, volume);
+        let slots = self.slots.lock().map_err(|_| HELD)?;
+        let folder = slots
+            .get(&volume_engine_id(object))
+            .filter(|slot| self.host == work.node() && slot.work == work && slot.object == object)
+            .and_then(|slot| slot.writer.as_ref())
+            .filter(|writer| writer.state == WriterState::Mounted)
+            .and_then(|writer| writer.holder.mounted_path().ok())
+            .ok_or(HELD)?
+            .join("machine");
+        match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(HELD),
+            _ => {}
+        }
+        // A service may have used the volume before and left this name.
+        std::fs::symlink_metadata(&folder)
+            .ok()
+            .filter(|found| {
+                found.is_dir()
+                    && found.uid() == rustix::process::geteuid().as_raw()
+                    && found.mode() & 0o077 == 0
+            })
+            .map(|_| folder)
+            .ok_or(HELD)
+    }
+
     /// Run only for an authorized launch intent. Validate the entire set
     /// before pinning any member. The runtime checks the pins again on create.
     pub fn bind(

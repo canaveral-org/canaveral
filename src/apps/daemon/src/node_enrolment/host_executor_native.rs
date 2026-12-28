@@ -5,6 +5,9 @@ use crate::{
 };
 use std::{collections::BTreeMap, os::unix::fs::MetadataExt, path::PathBuf};
 
+#[path = "host_executor_native/machine.rs"]
+mod machine;
+
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 const LAYER: &str = "application/vnd.oci.image.layer.v1.tar";
@@ -222,10 +225,15 @@ fn tool(path: PathBuf) -> serde_json::Value {
 }
 
 fn setup_worker(root: &Path, private: &Path, project: ProjectScope) -> PathBuf {
-    configure_worker(root, private, project, false)
+    configure_worker(root, private, project, None)
 }
 
-fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed: bool) -> PathBuf {
+fn configure_worker(
+    root: &Path,
+    private: &Path,
+    project: ProjectScope,
+    managed: Option<Case>,
+) -> PathBuf {
     let path = private.join("host-worker.json");
     let bin = |name| tool(root.join("bin").join(name));
     let system = |name: &str| {
@@ -253,13 +261,19 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
         "ip": system("ip"), "nsenter": system("nsenter"), "nft": system("nft"),
         "conntrack": system("conntrack"),
     });
-    if managed {
+    if managed.is_some() {
         let disks = private.join("disks");
         private_file::private_state_dir(&disks).unwrap();
         config["volumeRoot"] = serde_json::json!(disks);
         config["volumeMount"] = serde_json::json!({
             "root": root.join("service-mounts"), "mkfs": system("mke2fs"),
         });
+    }
+    if managed == Some(Case::Machine) {
+        config["virtualMachines"] = machine::settings(private);
+        config["cpuMillis"] = machine::BUDGET.cpu_millicores.into();
+        config["memoryBytes"] = machine::BUDGET.memory_bytes.into();
+        config["processLimit"] = 512.into();
     }
     save(&path, &config, false).unwrap();
     path
@@ -475,11 +489,18 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the prepared Linux host executor fixture, KVM and a system image"]
+async fn enrolled_vm_keeps_its_disk_and_reaches_its_project() {
+    run(Case::Machine).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
     VolumeAfterExit,
     VolumeAfterRestart,
+    Machine,
 }
 
 /// The one volume the fixture's executor has mounted.
@@ -496,6 +517,8 @@ fn mounted_volume(root: &Path) -> Option<PathBuf> {
 
 async fn run(case: Case) {
     let managed = case != Case::Renewal;
+    // The service with the volume. Next to a VM it is a plain server.
+    let keeps = managed && case != Case::Machine;
     use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, util::SubscriberInitExt};
     let targets = tracing_subscriber::filter::Targets::new()
         .with_default(LevelFilter::WARN)
@@ -673,7 +696,18 @@ async fn run(case: Case) {
     let image_id = Uuid::new_v4();
     let client_image = Uuid::new_v4();
     const VOLUME_BYTES: u64 = 16 << 20;
-    let volume = managed.then(|| volume_object(project, Uuid::new_v4()));
+    let (volume_bytes, budget) = if case == Case::Machine {
+        (machine::DISK_BYTES, machine::BUDGET)
+    } else {
+        let budget = Resources {
+            cpu_millicores: resources.cpu_millicores * 4,
+            memory_bytes: resources.memory_bytes * 4,
+            disk_bytes: resources.disk_bytes * 4,
+            gpu_memory_bytes: 0,
+        };
+        (VOLUME_BYTES, budget)
+    };
+    let volume = keeps.then(|| volume_object(project, Uuid::new_v4()));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -690,20 +724,17 @@ async fn run(case: Case) {
                 name: None,
                 roles: Some(NodeRoles {
                     control: !managed,
-                    host: if managed {
-                        [HostRole::Container, HostRole::Volume].into()
-                    } else {
-                        [HostRole::Container].into()
+                    host: match case {
+                        Case::Renewal => [HostRole::Container].into(),
+                        Case::Machine => {
+                            [HostRole::Container, HostRole::Volume, HostRole::Vm].into()
+                        }
+                        _ => [HostRole::Container, HostRole::Volume].into(),
                     },
                 }),
                 budgets: Some(NodeBudgets {
-                    volume_bytes: if managed { VOLUME_BYTES } else { 0 },
-                    permanent: Resources {
-                        cpu_millicores: resources.cpu_millicores * 4,
-                        memory_bytes: resources.memory_bytes * 4,
-                        disk_bytes: resources.disk_bytes * 4,
-                        gpu_memory_bytes: 0,
-                    },
+                    volume_bytes: if managed { volume_bytes } else { 0 },
+                    permanent: budget,
                     ..NodeBudgets::default()
                 }),
                 tenancy: Some(NodeTenancy::Dedicated {
@@ -752,7 +783,7 @@ async fn run(case: Case) {
                                 name: "http".into(),
                                 port: 8080,
                             }],
-                            health_check: (!managed).then_some(HealthCheck {
+                            health_check: (!keeps).then_some(HealthCheck {
                                 port: "http".into(),
                                 interval_seconds: 5,
                                 timeout_seconds: 1,
@@ -772,8 +803,8 @@ async fn run(case: Case) {
                                 })
                                 .collect(),
                             secrets: vec![],
-                            command: managed.then(|| vec!["/hello".into()]),
-                            args: managed.then(|| {
+                            command: keeps.then(|| vec!["/hello".into()]),
+                            args: keeps.then(|| {
                                 vec![if case == Case::VolumeAfterRestart {
                                     "persist-hold"
                                 } else {
@@ -892,9 +923,38 @@ async fn run(case: Case) {
         after: None,
     };
     let mut planner = crate::remote_placement::PlacementReconciler::new(controller);
+    if case == Case::Machine {
+        configure_worker(&root, local.path(), project, Some(case));
+        machine::Case {
+            store: fixture.store.clone(),
+            operator: fixture.operator,
+            controller,
+            root: &root,
+            local: local.path(),
+            daemon: &daemon,
+            socket: &socket,
+            project,
+            server: object,
+            subject,
+            state: &state,
+            key: &key,
+            probe,
+            planner: &mut planner,
+            imports: &imports,
+            ca,
+            member: placement::Member::open(&daemon, subject).unwrap(),
+            reported: false,
+        }
+        .run()
+        .await;
+        drop(stop);
+        server.await.unwrap();
+        clock_worker.abort();
+        return;
+    }
     if let Some(pin) = volume {
         use canaverald::container_output::{Read, Slot, Tail};
-        let config = configure_worker(&root, local.path(), project, true);
+        let config = configure_worker(&root, local.path(), project, Some(case));
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.

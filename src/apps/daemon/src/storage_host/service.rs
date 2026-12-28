@@ -76,7 +76,7 @@ impl<H> ServiceVolumeSlot<H> {
     pub fn new(work: PermanentWork, volume_id: Uuid) -> Option<Self> {
         let Collection::Permanent {
             project,
-            resource_kind: PermanentKind::Service,
+            resource_kind: PermanentKind::Service | PermanentKind::Vm,
         } = work.object.collection
         else {
             return None;

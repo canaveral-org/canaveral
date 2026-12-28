@@ -58,12 +58,22 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
+/// The spec features an executor carries out. Only one that can run virtual
+/// machines names them, and control sends them nowhere else.
+#[cfg(any(target_os = "linux", test))]
+fn features(machines: bool) -> BTreeSet<&'static str> {
+    SERVICE_FEATURES
+        .into_iter()
+        .chain(machines.then_some(LINUX_VM_FEATURE))
+        .collect()
+}
+
 /// Tells the daemon beside this executor which spec features it carries out.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
+pub(super) fn publish_features(queue: &std::path::Path, machines: bool) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &SERVICE_FEATURES,
+        &features(machines),
         true,
     )
 }
@@ -273,7 +283,10 @@ impl Queue {
             || dispatch.work.permit.reservation_revision.is_none()
             || dispatch.assignment_id
                 != permanent_assignment(dispatch.work.object, dispatch.work.replica)
-            || !matches!(dispatch.spec.workload, PermanentConfig::Service(_))
+            || !matches!(
+                dispatch.spec.workload,
+                PermanentConfig::Service(_) | PermanentConfig::Vm(_)
+            )
         {
             return Err(local("host_executor_wrong_work"));
         }
@@ -299,15 +312,16 @@ impl Queue {
         if self.intent(dispatch)?.is_some() {
             return Ok(());
         }
-        let PermanentConfig::Service(service) = &dispatch.spec.workload else {
-            return Err(local("host_executor_wrong_work"));
-        };
         let intent = Intent {
-            requires: service
-                .required_features()
-                .into_iter()
-                .map(Into::into)
-                .collect(),
+            requires: match &dispatch.spec.workload {
+                PermanentConfig::Service(service) => service
+                    .required_features()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                PermanentConfig::Vm(_) => [LINUX_VM_FEATURE.to_owned()].into(),
+                _ => return Err(local("host_executor_wrong_work")),
+            },
             installation: self.subject.installation_id,
             generation: Uuid::new_v4(),
             dispatch: RemoteDispatch {
@@ -392,7 +406,7 @@ impl Queue {
                         && intent
                             .requires
                             .iter()
-                            .all(|feature| SERVICE_FEATURES.contains(&feature.as_str()))
+                            .all(|feature| features(true).contains(feature.as_str()))
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>
@@ -1983,7 +1997,7 @@ pub(super) mod tests {
         save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
-        publish_features(&queue.root).unwrap();
+        publish_features(&queue.root, false).unwrap();
         let published: BTreeSet<String> = serde_json::from_slice(
             &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
         )
