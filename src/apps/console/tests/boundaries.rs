@@ -66,6 +66,7 @@ fn only_the_kit_module_names_the_component_library() {
 /// the generated wire types, which are plain data, never what sends.
 const OUTSIDE_THE_API: &[&str] = &[
     "ApiError",
+    "CertificateProblem",
     "ConfigError",
     "Error",
     "ErrorCode",
