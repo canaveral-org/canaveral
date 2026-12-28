@@ -4341,6 +4341,7 @@ components:
           maxLength: 512
           type: string
         networks:
+          description: Empty when the network service of the machine does not answer.
           items:
             $ref: '#/components/schemas/NodeNetworkPort'
           maxItems: 256
