@@ -414,33 +414,45 @@ async fn a_service_that_was_refused_after_the_form_closed_leaves_no_block(cx: &m
     assert_eq!(positions(cx, &screen).len(), 4);
 }
 
-/// The answer is there, and the form was not drawn since.
+/// Creates a service, and `leaves` once the answer is there and the form was
+/// not drawn since. Its block has to stay where it was.
+async fn leaves_just_after(
+    cx: &mut TestAppContext,
+    leaves: impl FnOnce(&mut TestAppContext, AnyWindowHandle, &Entity<ProjectCanvas>),
+) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+    let answer = fixture.api.reply_later("createService");
+    tap(cx, window, "create");
+    shop.create(&fixture, answer);
+    settle(cx);
+    leaves(cx, window, &screen);
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is open: {tree}");
+    assert_eq!(positions(cx, &screen), shown);
+}
+
 #[gpui_kit::test]
 async fn a_service_made_in_the_moment_someone_leaves_gets_its_spot(cx: &mut TestAppContext) {
-    for closes in [false, true] {
-        let fixture = Fixture::signed_in();
-        let mut shop = Shop::new(3);
-        let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-        click(cx, window, "add-service");
-        let form = form(cx, &screen);
-        name_image(cx, &fixture, window, &form);
-        let shown = positions(cx, &screen);
-        let answer = fixture.api.reply_later("createService");
-        tap(cx, window, "create");
-        shop.create(&fixture, answer);
-        settle(cx);
-        // The answer is here, and the form was not drawn since.
-        if closes {
-            cx.update_window(window, |_, window, cx| window.press("escape", cx))
-                .unwrap();
-        } else {
-            cx.update(|cx| screen.update(cx, |screen, cx| screen.leave(cx)));
-        }
-        settle(cx);
-        let tree = spoken(cx, window);
-        assert!(!tree.contains("Look up"), "the form is open: {tree}");
-        assert_eq!(positions(cx, &screen), shown);
-    }
+    leaves_just_after(cx, |cx, _, screen| {
+        cx.update(|cx| screen.update(cx, |screen, cx| screen.leave(cx)));
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn a_service_made_in_the_moment_the_form_closes_gets_its_spot(cx: &mut TestAppContext) {
+    leaves_just_after(cx, |cx, window, _| {
+        cx.update_window(window, |_, window, cx| window.press("escape", cx))
+            .unwrap();
+    })
+    .await;
 }
 
 #[gpui_kit::test]

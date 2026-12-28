@@ -75,7 +75,7 @@ impl ProjectCanvas {
             let _ = canvas.update(cx, |canvas, cx| match folder {
                 Some(folder) => {
                     canvas.waiting.changes.add(ends, Change::Attach(folder));
-                    kit::announce(&words::waiting(canvas.waiting.changes.len()), cx);
+
                     cx.notify();
                 }
                 None => canvas.withdraw(ends, cx),
@@ -126,11 +126,13 @@ impl ProjectCanvas {
     /// is as it was wanted is no change any more, and the rest is drawn.
     pub(super) fn draw_changes(&mut self, map: &Map, cx: &mut Context<Self>) {
         let mut over: Vec<_> = Vec::new();
+        let mut applied = false;
         for (service, landed) in self.waiting.landed.clone() {
             let version = self.service_of(service).map(|service| service.version);
             if version.is_none_or(|version| version >= landed) {
                 self.waiting.landed.remove(&service);
                 over.extend(self.waiting.changes.applied(service));
+                applied = true;
             }
         }
         let mut changes = std::mem::take(&mut self.waiting.changes);
@@ -174,6 +176,9 @@ impl ProjectCanvas {
             refused
         });
         self.waiting.changes = changes;
+        if applied && self.waiting.changes.is_empty() {
+            kit::announce(words::APPLIED, cx);
+        }
         for (line, why) in impossible.into_iter().chain(refused.into_iter().flatten()) {
             self.waiting.changes.remove(line);
             let name = self.service_name(line.0);
@@ -310,6 +315,8 @@ impl ProjectCanvas {
             .gap_4()
             .px_6()
             .py_4()
+            // Said by itself, so it goes when it is not true any more.
+            .child(kit::announcement("changes-said", texts.join(" ")))
             .child(kit::note("changes", texts, cx))
             .children((count > 0).then(|| {
                 let review = move |_: &_, window: &mut Window, cx: &mut App| review(window, cx);

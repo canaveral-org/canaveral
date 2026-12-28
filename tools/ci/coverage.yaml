@@ -18611,6 +18611,7 @@ coverage:
           - project_canvas::adding::a_service_on_its_way_keeps_its_spot_after_the_form_closed
           - project_canvas::adding::a_service_that_was_refused_after_the_form_closed_leaves_no_block
           - project_canvas::adding::a_service_made_in_the_moment_someone_leaves_gets_its_spot
+          - project_canvas::adding::a_service_made_in_the_moment_the_form_closes_gets_its_spot
           - project_canvas::adding::a_service_made_while_nobody_looks_gets_its_spot
           - project_canvas::adding::the_coming_block_is_brought_into_sight_beside_the_form
           - project_canvas::adding::a_service_that_is_gone_right_after_it_was_made_leaves_no_block

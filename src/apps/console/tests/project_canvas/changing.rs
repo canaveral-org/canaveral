@@ -136,6 +136,7 @@ async fn a_drawn_line_becomes_real_once_it_is_applied(cx: &mut TestAppContext) {
     settle(cx);
     let tree = drawing.says(cx);
     assert!(!tree.contains("applied"), "{tree}");
+    assert!(tree.contains("Every change is made."), "{tree}");
     assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
     assert_eq!(drawing.edits().len(), 1);
 }
