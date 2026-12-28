@@ -302,7 +302,7 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
     let shop = Shop::new(3);
     for _ in 0..40 {
         shop.answer(&fixture);
-        shop.answer_lists(&fixture);
+        shop.answer_panel(&fixture, 0);
         fixture.answer_projects();
         fixture.answer_project();
     }

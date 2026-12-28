@@ -17,7 +17,7 @@ use super::{
     ServicePanel,
 };
 use crate::{
-    kit::{self, timeline::Line, Icon},
+    kit::{self, hue, timeline::Line, Icon},
     model::{
         format,
         live::LiveState,
@@ -159,8 +159,8 @@ impl ServicePanel {
         let old = failed.filter(|_| self.used.is_some());
         let needs = services::needs(&service.spec);
         let charts = [
-            (Measure::Processor, needs.cpu_millicores, colors.processor),
-            (Measure::Memory, needs.memory_bytes, colors.memory),
+            (Measure::Processor, needs.cpu_millicores, hue::processor(cx)),
+            (Measure::Memory, needs.memory_bytes, hue::memory(cx)),
         ]
         .map(|(measure, limit, color)| self.chart(used, measure, limit, color, old.is_none(), cx));
         let axis = |text: &'static str| div().child(text);
@@ -228,13 +228,14 @@ impl ServicePanel {
             &title,
             &value,
             peak.map(|peak| words::used(measure, peak, limit)),
+            last.map(|_| current),
         );
         let id = match measure {
             Measure::Processor => "processor",
             Measure::Memory => "memory",
         };
         let limit = (limit > 0).then_some(limit as f32 / top);
-        let color = if close { colors.warning } else { color };
+        let color = if close { hue::full(cx) } else { color };
         div()
             .id(id)
             .flex_grow(1.)

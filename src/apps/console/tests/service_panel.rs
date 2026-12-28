@@ -327,8 +327,8 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
         &tree,
         &[
             // The copy that uses the most, against what it may use.
-            "Processor, busiest copy: 38% of 0.5 CPUs. The most in the last hour was",
-            "Memory, busiest copy: 236 MiB of 512 MiB. The most in the last hour was",
+            "Processor, busiest copy: 38% of 0.5 CPUs now. The most in the last hour was",
+            "Memory, busiest copy: 236 MiB of 512 MiB now. The most in the last hour was",
         ],
     );
     assert!(!tree.contains(words::CLOSE_TO_LIMIT), "{tree}");
@@ -353,7 +353,7 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
     expect(
         &said(cx, window),
         &[
-            "Memory, busiest copy: 500 MiB of 512 MiB. The most in the last hour was 500 MiB of 512 MiB.",
+            "Memory, busiest copy: 500 MiB of 512 MiB now. The most in the last hour was 500 MiB of 512 MiB.",
             words::CLOSE_TO_LIMIT,
         ],
     );

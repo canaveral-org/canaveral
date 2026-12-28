@@ -1,9 +1,11 @@
-//! What the copies of a service used during the last hour, kept from one read
-//! to the next. What was not measured stays unknown, and is never a zero.
+//! What copies and machines used during the last hour, kept from one read to
+//! the next. What was not measured stays unknown, and is never a zero.
 
 use std::collections::BTreeMap;
 
-use canaveral_sdk::types::{MetricsReason, MetricsSample, MetricsState, ServiceMetrics};
+use canaveral_sdk::types::{
+    MetricsPoints, MetricsReason, MetricsSample, MetricsState, ServiceMetrics,
+};
 
 /// How far back a chart goes, in seconds.
 pub const WINDOW: u64 = 3600;
@@ -12,7 +14,7 @@ pub const STEP: u16 = 10;
 /// From this share of its limit, something is close to it.
 pub const CLOSE: f64 = 0.8;
 
-/// What is measured of a copy, against a limit of its own.
+/// What is measured, against a limit of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Measure {
     Processor,
@@ -34,19 +36,103 @@ impl Point {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct CopyUsage {
-    replica: u64,
-    state: MetricsState,
-    reason: Option<MetricsReason>,
-    message: Option<String>,
+/// A line without a gap: when, as a share of the hour, and how much.
+pub type Run = Vec<(f32, u64)>;
+
+/// What one thing used: a copy of a service, or a machine.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct History {
+    now: u64,
     latest: Option<MetricsSample>,
+    /// Whether the latest numbers are of now.
+    current: bool,
     /// By the moment each point starts.
     points: BTreeMap<u64, Point>,
 }
 
-/// A line without a gap: when, as a share of the hour, and how much.
-pub type Run = Vec<(f32, u64)>;
+impl History {
+    /// Takes in a newer answer. Its points replace those of the same moment.
+    pub fn add(
+        &mut self,
+        now: u64,
+        state: MetricsState,
+        latest: Option<MetricsSample>,
+        points: Option<MetricsPoints>,
+    ) {
+        self.now = now;
+        self.latest = latest;
+        self.current = state == MetricsState::Current;
+        if let Some(new) = points {
+            let step = new.step_seconds.max(1);
+            let measured = new.cpu_millicores.iter().zip(&new.memory_bytes);
+            let points = (0..).zip(measured).map(|(index, (processor, memory))| {
+                let at = new.start.saturating_add(step.saturating_mul(index));
+                let (processor, memory) = (*processor, *memory);
+                (at, Point { processor, memory })
+            });
+            self.points.extend(points);
+        }
+        let oldest = now.saturating_sub(WINDOW);
+        self.points.retain(|at, _| *at >= oldest);
+    }
+
+    /// The moment of the last point, which may have changed since.
+    pub fn since(&self) -> Option<u64> {
+        self.points.keys().next_back().copied()
+    }
+
+    pub fn is_known(&self) -> bool {
+        self.latest.is_some() || !self.points.is_empty()
+    }
+
+    /// The last value, and whether it is of now.
+    pub fn last(&self, measure: Measure) -> Option<(u64, bool)> {
+        let latest = self.latest.as_ref()?;
+        let value = match measure {
+            Measure::Processor => latest.cpu_millicores,
+            Measure::Memory => latest.memory_bytes,
+        };
+        Some((value?, self.current))
+    }
+
+    /// The most that was used in the hour.
+    pub fn peak(&self, measure: Measure) -> Option<u64> {
+        let values = self.points.values();
+        values.filter_map(|point| point.get(measure)).max()
+    }
+
+    /// The lines of a chart. A moment without a number ends a line, and so
+    /// does one that is missing.
+    pub fn runs(&self, measure: Measure) -> Vec<Run> {
+        let start = self.now.saturating_sub(WINDOW);
+        let mut runs: Vec<Run> = Vec::new();
+        let mut before = None;
+        for (at, point) in &self.points {
+            let Some(value) = point.get(measure) else {
+                before = None;
+                continue;
+            };
+            let place = at.saturating_sub(start) as f32 / WINDOW as f32;
+            let place = (place.min(1.), value);
+            match runs.last_mut() {
+                Some(run) if before.is_some_and(|last| at - last <= u64::from(STEP)) => {
+                    run.push(place);
+                }
+                _ => runs.push(vec![place]),
+            }
+            before = Some(*at);
+        }
+        runs
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct CopyUsage {
+    replica: u64,
+    reason: Option<MetricsReason>,
+    message: Option<String>,
+    history: History,
+}
 
 /// The last value to show, and whether it is of now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,47 +142,32 @@ pub struct Last {
     pub current: bool,
 }
 
+/// What each copy of a service used.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Usage {
-    now: u64,
     copies: Vec<CopyUsage>,
 }
 
 impl Usage {
-    /// From when to read again. The last point of a copy may have changed
-    /// since, and some copies may be behind the others.
+    /// From when to read again, as some copies may be behind the others.
     pub fn since(&self) -> Option<u64> {
-        let last = |copy: &CopyUsage| copy.points.keys().next_back().copied();
-        self.copies.iter().filter_map(last).min()
+        let copies = self.copies.iter();
+        copies.filter_map(|copy| copy.history.since()).min()
     }
 
-    /// Takes in a newer answer. Its points replace those of the same moment.
     pub fn add(&mut self, answer: ServiceMetrics) {
         let mut known: BTreeMap<u64, _> = std::mem::take(&mut self.copies)
             .into_iter()
-            .map(|copy| (copy.replica, copy.points))
+            .map(|copy| (copy.replica, copy.history))
             .collect();
-        self.now = answer.now;
-        let oldest = self.now.saturating_sub(WINDOW);
         let copies = answer.copies.into_iter().map(|copy| {
-            let mut points = known.remove(&copy.replica).unwrap_or_default();
-            if let Some(new) = copy.points {
-                let step = new.step_seconds.max(1);
-                let measured = new.cpu_millicores.iter().zip(&new.memory_bytes);
-                points.extend((0..).zip(measured).map(|(index, (processor, memory))| {
-                    let at = new.start.saturating_add(step.saturating_mul(index));
-                    let (processor, memory) = (*processor, *memory);
-                    (at, Point { processor, memory })
-                }));
-            }
-            points.retain(|at, _| *at >= oldest);
+            let mut history = known.remove(&copy.replica).unwrap_or_default();
+            history.add(answer.now, copy.state, copy.latest, copy.points);
             CopyUsage {
                 replica: copy.replica,
-                state: copy.state,
                 reason: copy.reason,
                 message: copy.message,
-                latest: copy.latest,
-                points,
+                history,
             }
         });
         self.copies = copies.collect();
@@ -104,23 +175,18 @@ impl Usage {
 
     /// Whether anything was measured of any copy.
     pub fn is_known(&self) -> bool {
-        let known = |copy: &CopyUsage| copy.latest.is_some() || !copy.points.is_empty();
-        self.copies.iter().any(known)
+        self.copies.iter().any(|copy| copy.history.is_known())
     }
 
     /// The copy that uses the most, of those whose numbers are of now, or of
     /// all when no number is.
     pub fn busiest(&self, measure: Measure) -> Option<Last> {
         let last = self.copies.iter().filter_map(|copy| {
-            let latest = copy.latest.as_ref()?;
-            let value = match measure {
-                Measure::Processor => latest.cpu_millicores,
-                Measure::Memory => latest.memory_bytes,
-            };
+            let (value, current) = copy.history.last(measure)?;
             Some(Last {
                 replica: copy.replica,
-                value: value?,
-                current: copy.state == MetricsState::Current,
+                value,
+                current,
             })
         });
         last.max_by_key(|last| (last.current, last.value))
@@ -128,35 +194,16 @@ impl Usage {
 
     /// The most that any copy used in the hour.
     pub fn peak(&self, measure: Measure) -> Option<u64> {
-        let points = self.copies.iter().flat_map(|copy| copy.points.values());
-        points.filter_map(|point| point.get(measure)).max()
+        let copies = self.copies.iter();
+        copies.filter_map(|copy| copy.history.peak(measure)).max()
     }
 
-    /// The lines of each copy. A moment without a number ends a line, and so
-    /// does one that is missing.
+    /// The lines of each copy.
     pub fn lines(&self, measure: Measure) -> Vec<(u64, Vec<Run>)> {
-        let start = self.now.saturating_sub(WINDOW);
-        let lines = self.copies.iter().map(|copy| {
-            let mut runs: Vec<Run> = Vec::new();
-            let mut before = None;
-            for (at, point) in &copy.points {
-                let Some(value) = point.get(measure) else {
-                    before = None;
-                    continue;
-                };
-                let place = at.saturating_sub(start) as f32 / WINDOW as f32;
-                let place = (place.min(1.), value);
-                match runs.last_mut() {
-                    Some(run) if before.is_some_and(|last| at - last <= u64::from(STEP)) => {
-                        run.push(place);
-                    }
-                    _ => runs.push(vec![place]),
-                }
-                before = Some(*at);
-            }
-            (copy.replica, runs)
-        });
-        lines.collect()
+        let copies = self.copies.iter();
+        copies
+            .map(|copy| (copy.replica, copy.history.runs(measure)))
+            .collect()
     }
 
     /// Why there are no numbers of now, in the words of the installation, with

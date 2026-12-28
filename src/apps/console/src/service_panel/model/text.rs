@@ -81,8 +81,14 @@ pub fn limit(measure: Measure, limit: u64) -> String {
     }
 }
 
-/// What a chart shows, for who does not see it.
-pub fn chart(title: &str, value: &str, most: Option<String>) -> String {
+/// What a chart shows, for who does not see it: how much now, the most and
+/// over what time. `now` says whether the value is of now, when it is one.
+pub fn chart(title: &str, value: &str, most: Option<String>, now: Option<bool>) -> String {
+    let value = match now {
+        Some(true) => format!("{value} now"),
+        Some(false) => format!("{value} when it was last measured"),
+        None => value.into(),
+    };
     match most {
         Some(most) => format!("{title}: {value}. The most in the last hour was {most}."),
         None => format!("{title}: {value}. Nothing was measured in the last hour."),
