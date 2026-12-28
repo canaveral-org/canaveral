@@ -367,6 +367,60 @@
     "name": "environment_list"
   },
   {
+    "description": "List the iPhone and iPad simulators that Macs lend to this project.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "simulator_list"
+  },
+  {
+    "description": "Request a new iPhone or iPad simulator on a Mac. Wait for it with environment_wait and give it back with environment_release; its apps and data go away then or when its time is up.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "description": "iPhone, iPad or a device from simulator_list. Default: iPhone.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ios": {
+          "description": "iOS version, such as 27 or 27.3. Default: the newest there is.",
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "minutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "operationId",
+        "minutes"
+      ],
+      "type": "object"
+    },
+    "name": "simulator_borrow"
+  },
+  {
     "description": "Discover the lease channel, advertised operations and limits.",
     "inputSchema": {
       "additionalProperties": false,

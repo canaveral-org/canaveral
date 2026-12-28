@@ -3548,6 +3548,73 @@ impl Validate for EphemeralCapacity {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EphemeralChoice {
+    pub access: EphemeralNetworkAccess,
+    pub architecture: String,
+    pub image: String,
+    pub kind: EphemeralKind,
+    pub minimum: ResourceAmounts,
+    pub workload_kind: EphemeralChoiceWorkloadKind,
+}
+
+impl Validate for EphemeralChoice {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.access.validate().map_err(|e| e.within("access"))?;
+        validate::field(&self.architecture, "architecture", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.architecture.validate().map_err(|e| e.within("architecture"))?;
+        validate::field(&self.image, "image", &[Check::MinLength(1), Check::MaxLength(512)])?;
+        self.image.validate().map_err(|e| e.within("image"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.minimum.validate().map_err(|e| e.within("minimum"))?;
+        self.workload_kind.validate().map_err(|e| e.within("workloadKind"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EphemeralChoiceWorkloadKind {
+    #[serde(rename = "general")]
+    General,
+    #[serde(rename = "macos_guest")]
+    MacosGuest,
+    #[serde(rename = "ios_simulator")]
+    IosSimulator,
+}
+
+impl EphemeralChoiceWorkloadKind {
+    pub const ALL: &'static [Self] = &[Self::General, Self::MacosGuest, Self::IosSimulator];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::MacosGuest => "macos_guest",
+            Self::IosSimulator => "ios_simulator",
+        }
+    }
+}
+
+impl Validate for EphemeralChoiceWorkloadKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EphemeralChoices {
+    pub items: Vec<EphemeralChoice>,
+}
+
+impl Validate for EphemeralChoices {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.items.validate().map_err(|e| e.within("items"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EphemeralGeneration {
     pub generation: EphemeralGenerationNumber,
 }
@@ -3674,6 +3741,8 @@ pub struct EphemeralLease {
     #[serde(deserialize_with = "validate::present")]
     pub notice_deadline: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_problem: Option<EphemeralLeasePauseProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
 }
 
@@ -3688,6 +3757,7 @@ impl Validate for EphemeralLease {
         self.kept_until.validate().map_err(|e| e.within("keptUntil"))?;
         self.max_deadline.validate().map_err(|e| e.within("maxDeadline"))?;
         self.notice_deadline.validate().map_err(|e| e.within("noticeDeadline"))?;
+        self.pause_problem.validate().map_err(|e| e.within("pauseProblem"))?;
         validate::field(&self.resumed_until, "resumedUntil", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.resumed_until.validate().map_err(|e| e.within("resumedUntil"))?;
         Ok(())
@@ -3721,6 +3791,32 @@ impl EphemeralLeaseEndedAs {
 }
 
 impl Validate for EphemeralLeaseEndedAs {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EphemeralLeasePauseProblem {
+    #[serde(rename = "files_missing")]
+    FilesMissing,
+    #[serde(rename = "start_failed")]
+    StartFailed,
+}
+
+impl EphemeralLeasePauseProblem {
+    pub const ALL: &'static [Self] = &[Self::FilesMissing, Self::StartFailed];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FilesMissing => "files_missing",
+            Self::StartFailed => "start_failed",
+        }
+    }
+}
+
+impl Validate for EphemeralLeasePauseProblem {
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -10901,6 +10997,118 @@ impl Validate for ServiceImage {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceLogLine {
+    pub at_millis: u64,
+    pub container: String,
+    pub partial: bool,
+    pub stream: ServiceLogLineStream,
+    pub text: String,
+}
+
+impl Validate for ServiceLogLine {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.at_millis, "atMillis", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.at_millis.validate().map_err(|e| e.within("atMillis"))?;
+        validate::field(&self.container, "container", &[Check::MinLength(1), Check::MaxLength(63)])?;
+        self.container.validate().map_err(|e| e.within("container"))?;
+        self.partial.validate().map_err(|e| e.within("partial"))?;
+        self.stream.validate().map_err(|e| e.within("stream"))?;
+        validate::field(&self.text, "text", &[Check::MaxLength(24576)])?;
+        self.text.validate().map_err(|e| e.within("text"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ServiceLogLineStream {
+    #[serde(rename = "stdout")]
+    Stdout,
+    #[serde(rename = "stderr")]
+    Stderr,
+}
+
+impl ServiceLogLineStream {
+    pub const ALL: &'static [Self] = &[Self::Stdout, Self::Stderr];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stdout => "stdout",
+            Self::Stderr => "stderr",
+        }
+    }
+}
+
+impl Validate for ServiceLogLineStream {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceLogRun {
+    pub id: Id,
+    pub lines: Vec<ServiceLogLine>,
+    pub state: ServiceLogRunState,
+}
+
+impl Validate for ServiceLogRun {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.lines.validate().map_err(|e| e.within("lines"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ServiceLogRunState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "exited")]
+    Exited,
+}
+
+impl ServiceLogRunState {
+    pub const ALL: &'static [Self] = &[Self::Running, Self::Exited];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Exited => "exited",
+        }
+    }
+}
+
+impl Validate for ServiceLogRunState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceLogs {
+    pub cursor: String,
+    pub more: bool,
+    pub replicas: Vec<ServiceReplicaLogs>,
+}
+
+impl Validate for ServiceLogs {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cursor, "cursor", &[Check::MaxLength(1200)])?;
+        self.cursor.validate().map_err(|e| e.within("cursor"))?;
+        self.more.validate().map_err(|e| e.within("more"))?;
+        validate::field(&self.replicas, "replicas", &[Check::MaxItems(32)])?;
+        self.replicas.validate().map_err(|e| e.within("replicas"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServiceMemberOutput {
     pub member: String,
     pub stderr: ServiceStreamTail,
@@ -10948,6 +11156,65 @@ impl Validate for ServicePage {
         self.items.validate().map_err(|e| e.within("items"))?;
         self.next_cursor.validate().map_err(|e| e.within("nextCursor"))?;
         self.watch_cursor.validate().map_err(|e| e.within("watchCursor"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceReplicaLogs {
+    pub dropped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    pub replica: u64,
+    pub runs: Vec<ServiceLogRun>,
+    pub state: ServiceReplicaLogsState,
+}
+
+impl Validate for ServiceReplicaLogs {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.dropped.validate().map_err(|e| e.within("dropped"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        validate::field(&self.replica, "replica", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(31))])?;
+        self.replica.validate().map_err(|e| e.within("replica"))?;
+        validate::field(&self.runs, "runs", &[Check::MaxItems(3)])?;
+        self.runs.validate().map_err(|e| e.within("runs"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ServiceReplicaLogsState {
+    #[serde(rename = "available")]
+    Available,
+    #[serde(rename = "no_output")]
+    NoOutput,
+    #[serde(rename = "host_unreachable")]
+    HostUnreachable,
+    #[serde(rename = "output_busy")]
+    OutputBusy,
+    #[serde(rename = "host_outdated")]
+    HostOutdated,
+}
+
+impl ServiceReplicaLogsState {
+    pub const ALL: &'static [Self] = &[Self::Available, Self::NoOutput, Self::HostUnreachable, Self::OutputBusy, Self::HostOutdated];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::NoOutput => "no_output",
+            Self::HostUnreachable => "host_unreachable",
+            Self::OutputBusy => "output_busy",
+            Self::HostOutdated => "host_outdated",
+        }
+    }
+}
+
+impl Validate for ServiceReplicaLogsState {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

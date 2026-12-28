@@ -128,7 +128,7 @@ pub struct EphemeralExpiryTarget {
 pub struct EphemeralExpiryPage {
     pub examined: usize,
     pub due: Vec<EphemeralExpiryTarget>,
-    /// Environments on this page that can start again now, with their node.
+    /// Paused environments that can start again now, at most one for each node.
     pub resuming: Vec<(EphemeralExpiryTarget, crate::NodeActor)>,
     pub next: EphemeralExpiryCursor,
 }
@@ -285,6 +285,11 @@ pub enum QueryKind {
     PlanEphemeralAdmission,
     /// The next request to admit among the nodes that made these offers.
     PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// What this project can ask for among the nodes that made these offers.
+    EphemeralChoices {
+        project: crate::ProjectScope,
+        offers: Vec<crate::EphemeralOffer>,
+    },
     /// Every request that still holds capacity on this node.
     NodeEphemerals {
         node: crate::NodeActor,
@@ -501,6 +506,7 @@ pub enum View {
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
+    EphemeralChoices(Vec<crate::EphemeralChoice>),
     NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),

@@ -2476,6 +2476,55 @@ impl Fits for EphemeralCapacity {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EphemeralChoice {
+    #[serde(rename = "access")]
+    pub access: EphemeralNetworkAccess,
+    #[serde(rename = "architecture")]
+    pub architecture: String,
+    #[serde(rename = "image")]
+    pub image: String,
+    #[serde(rename = "kind")]
+    pub kind: EphemeralKind,
+    #[serde(rename = "minimum")]
+    pub minimum: ResourceAmounts,
+    #[serde(rename = "workloadKind")]
+    pub workload_kind: EphemeralChoiceWorkloadKind,
+}
+
+impl Fits for EphemeralChoice {
+    fn fits(&self) -> bool {
+        true
+            && self.access.fits()
+            && self.architecture.fits()
+            && self.image.fits()
+            && self.kind.fits()
+            && self.minimum.fits()
+            && self.workload_kind.fits()
+    }
+}
+
+string_enum! {
+    EphemeralChoiceWorkloadKind {
+        General => "general",
+        MacosGuest => "macos_guest",
+        IosSimulator => "ios_simulator",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EphemeralChoices {
+    #[serde(rename = "items")]
+    pub items: Vec<EphemeralChoice>,
+}
+
+impl Fits for EphemeralChoices {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EphemeralGeneration {
     #[serde(rename = "generation")]
     pub generation: EphemeralGenerationNumber,
@@ -2524,6 +2573,8 @@ pub struct EphemeralLease {
     pub max_deadline: Timestamp,
     #[serde(rename = "noticeDeadline")]
     pub notice_deadline: Option<Timestamp>,
+    #[serde(rename = "pauseProblem", default, skip_serializing_if = "Option::is_none")]
+    pub pause_problem: Option<EphemeralLeasePauseProblem>,
     #[serde(rename = "resumedUntil", default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
 }
@@ -2539,6 +2590,7 @@ impl Fits for EphemeralLease {
             && self.kept_until.fits()
             && self.max_deadline.fits()
             && self.notice_deadline.fits()
+            && self.pause_problem.fits()
             && self.resumed_until.fits()
     }
 }
@@ -2549,6 +2601,13 @@ string_enum! {
         Expired => "expired",
         Preempted => "preempted",
         Failed => "failed",
+    }
+}
+
+string_enum! {
+    EphemeralLeasePauseProblem {
+        FilesMissing => "files_missing",
+        StartFailed => "start_failed",
     }
 }
 
@@ -7203,6 +7262,83 @@ union! {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceLogLine {
+    #[serde(rename = "atMillis")]
+    pub at_millis: u64,
+    #[serde(rename = "container")]
+    pub container: String,
+    #[serde(rename = "partial")]
+    pub partial: bool,
+    #[serde(rename = "stream")]
+    pub stream: ServiceLogLineStream,
+    #[serde(rename = "text")]
+    pub text: String,
+}
+
+impl Fits for ServiceLogLine {
+    fn fits(&self) -> bool {
+        true
+            && self.at_millis.fits()
+            && self.container.fits()
+            && self.partial.fits()
+            && self.stream.fits()
+            && self.text.fits()
+    }
+}
+
+string_enum! {
+    ServiceLogLineStream {
+        Stdout => "stdout",
+        Stderr => "stderr",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceLogRun {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "lines")]
+    pub lines: Vec<ServiceLogLine>,
+    #[serde(rename = "state")]
+    pub state: ServiceLogRunState,
+}
+
+impl Fits for ServiceLogRun {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.lines.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    ServiceLogRunState {
+        Running => "running",
+        Exited => "exited",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceLogs {
+    #[serde(rename = "cursor")]
+    pub cursor: String,
+    #[serde(rename = "more")]
+    pub more: bool,
+    #[serde(rename = "replicas")]
+    pub replicas: Vec<ServiceReplicaLogs>,
+}
+
+impl Fits for ServiceLogs {
+    fn fits(&self) -> bool {
+        true
+            && self.cursor.fits()
+            && self.more.fits()
+            && self.replicas.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceMemberOutput {
     #[serde(rename = "member")]
     pub member: String,
@@ -7253,6 +7389,41 @@ impl Fits for ServicePage {
             && self.items.fits()
             && self.next_cursor.fits()
             && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceReplicaLogs {
+    #[serde(rename = "dropped")]
+    pub dropped: bool,
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "replica")]
+    pub replica: u64,
+    #[serde(rename = "runs")]
+    pub runs: Vec<ServiceLogRun>,
+    #[serde(rename = "state")]
+    pub state: ServiceReplicaLogsState,
+}
+
+impl Fits for ServiceReplicaLogs {
+    fn fits(&self) -> bool {
+        true
+            && self.dropped.fits()
+            && self.node_id.fits()
+            && self.replica.fits()
+            && self.runs.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    ServiceReplicaLogsState {
+        Available => "available",
+        NoOutput => "no_output",
+        HostUnreachable => "host_unreachable",
+        OutputBusy => "output_busy",
+        HostOutdated => "host_outdated",
     }
 }
 
@@ -8940,12 +9111,16 @@ pub fn round_trip(
         "EnrolmentProblem" => again::<EnrolmentProblem>(value),
         "EnvironmentVariable" => again::<EnvironmentVariable>(value),
         "EphemeralCapacity" => again::<EphemeralCapacity>(value),
+        "EphemeralChoice" => again::<EphemeralChoice>(value),
+        "EphemeralChoiceWorkloadKind" => again::<EphemeralChoiceWorkloadKind>(value),
+        "EphemeralChoices" => again::<EphemeralChoices>(value),
         "EphemeralGeneration" => again::<EphemeralGeneration>(value),
         "EphemeralGenerationNumber" => again::<EphemeralGenerationNumber>(value),
         "EphemeralImageSource" => again::<EphemeralImageSource>(value),
         "EphemeralKind" => again::<EphemeralKind>(value),
         "EphemeralLease" => again::<EphemeralLease>(value),
         "EphemeralLeaseEndedAs" => again::<EphemeralLeaseEndedAs>(value),
+        "EphemeralLeasePauseProblem" => again::<EphemeralLeasePauseProblem>(value),
         "EphemeralNetworkAccess" => again::<EphemeralNetworkAccess>(value),
         "EphemeralNetworkAccessItem" => again::<EphemeralNetworkAccessItem>(value),
         "EphemeralPage" => again::<EphemeralPage>(value),
@@ -9216,9 +9391,16 @@ pub fn round_trip(
         "SecretValue" => again::<SecretValue>(value),
         "ServiceCopyMetrics" => again::<ServiceCopyMetrics>(value),
         "ServiceImage" => again::<ServiceImage>(value),
+        "ServiceLogLine" => again::<ServiceLogLine>(value),
+        "ServiceLogLineStream" => again::<ServiceLogLineStream>(value),
+        "ServiceLogRun" => again::<ServiceLogRun>(value),
+        "ServiceLogRunState" => again::<ServiceLogRunState>(value),
+        "ServiceLogs" => again::<ServiceLogs>(value),
         "ServiceMemberOutput" => again::<ServiceMemberOutput>(value),
         "ServiceMetrics" => again::<ServiceMetrics>(value),
         "ServicePage" => again::<ServicePage>(value),
+        "ServiceReplicaLogs" => again::<ServiceReplicaLogs>(value),
+        "ServiceReplicaLogsState" => again::<ServiceReplicaLogsState>(value),
         "ServiceReplicaOutput" => again::<ServiceReplicaOutput>(value),
         "ServiceReplicaOutputVariant1" => again::<ServiceReplicaOutputVariant1>(value),
         "ServiceReplicaOutputVariant1State" => again::<ServiceReplicaOutputVariant1State>(value),

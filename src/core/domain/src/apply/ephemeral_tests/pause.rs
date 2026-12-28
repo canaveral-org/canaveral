@@ -117,6 +117,10 @@ impl World {
 
     /// The node reports that only the disk is left.
     fn stopped(&mut self, request: u128) -> Applied {
+        self.halted(request, false)
+    }
+
+    fn halted(&mut self, request: u128, files_missing: bool) -> Applied {
         let lease_id = self.lease(request).id;
         self.send(
             HOST_ACTOR,
@@ -125,6 +129,7 @@ impl World {
                 request_id: id(request),
                 generation: LIVE,
                 lease_id,
+                files_missing,
             },
         )
     }
@@ -302,9 +307,21 @@ fn a_resumed_environment_that_cannot_start_keeps_its_files() {
     state(world.resume(world.owner, 1), EphemeralState::Resuming);
     state(world.admit(1), EphemeralState::Admitted);
     // Its node could not start it.
+    assert_eq!(world.lease(1).pause_problem, None);
     state(world.stopped(1), EphemeralState::Paused);
     assert_eq!(world.lease(1).kept_until, until);
     assert_eq!(world.held(1).0, size(0, 100));
+    let problem = |world: &World| world.lease(1).pause_problem;
+    assert_eq!(problem(&world), Some(PauseProblem::StartFailed));
+
+    // Its node did not find its files.
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    assert_eq!(problem(&world), None);
+    state(world.halted(1, true), EphemeralState::Paused);
+    assert_eq!(world.lease(1).kept_until, until);
+    assert_eq!(world.held(1).0, size(0, 100));
+    assert_eq!(problem(&world), Some(PauseProblem::FilesMissing));
 
     // Its node did not answer before the deadline of the new start.
     state(world.resume(world.owner, 1), EphemeralState::Resuming);
@@ -314,6 +331,58 @@ fn a_resumed_environment_that_cannot_start_keeps_its_files() {
     state(world.expire(1), EphemeralState::Pausing);
     state(world.stopped(1), EphemeralState::Paused);
     assert_eq!(world.lease(1).kept_until, until);
+    assert_eq!(problem(&world), Some(PauseProblem::StartFailed));
+}
+
+/// The scan for lapsed leases reads a few at a time. A paused environment does
+/// not wait for its page, or a new request would take its room meanwhile.
+#[test]
+fn a_paused_environment_is_found_at_once_among_many_others() {
+    let mut world = World::new();
+    let mut node = fixture_node(&world.tx, HOST);
+    node.cluster.budgets.ephemeral = size(720, 1_000);
+    put_node(&mut world.tx, node);
+    for request in 1..=12 {
+        world.ready(request, size(60, 0));
+    }
+    let last = |world: &World| (1..=12).max_by_key(|&other| world.lease(other).id).unwrap();
+    let paused = last(&world);
+    world.paused(paused);
+    world.ready(13, size(60, 0));
+    state(world.resume(world.owner, paused), EphemeralState::Resuming);
+    assert!(world.resuming().is_empty());
+    state(world.release(13), EphemeralState::Released);
+    world.removed(13);
+    assert_eq!(world.resuming(), [id(paused)]);
+
+    // One that is too large now does not stop the ones behind it.
+    let mut value = world.request(paused);
+    value.spec.resources = size(900, 0);
+    put_resource(
+        &mut world.tx,
+        Subject::Object(obj(Collection::Ephemeral { project: PROJECT }, id(paused))),
+        Resource::Ephemeral(Box::new(value)),
+    );
+    let other = if paused == 1 { 2 } else { 1 };
+    world.paused(other);
+    state(world.resume(world.owner, other), EphemeralState::Resuming);
+    assert_eq!(world.resuming(), [id(other)]);
+}
+
+#[test]
+fn only_a_linux_sandbox_can_be_paused() {
+    let mut world = World::new();
+    world.ready(1, size(100, 100));
+    let mut value = world.request(1);
+    value.spec.kind = EphemeralKind::Desktop;
+    put_resource(
+        &mut world.tx,
+        Subject::Object(obj(Collection::Ephemeral { project: PROJECT }, id(1))),
+        Resource::Ephemeral(Box::new(value)),
+    );
+    let refused = Applied::Rejected(ErrorCode::EphemeralPauseUnsupported);
+    assert_eq!(world.pause(world.owner, 1), refused);
+    assert_eq!(world.request(1).state, EphemeralState::Ready);
 }
 
 #[test]
@@ -364,6 +433,24 @@ fn paused_environments_share_a_part_of_the_disk_of_their_node() {
     assert_eq!(world.pause(world.owner, 3), full);
     assert_eq!(world.request(3).state, EphemeralState::Ready);
     state(world.release(1), EphemeralState::Released);
+    state(world.pause(world.owner, 3), EphemeralState::Pausing);
+}
+
+/// It is paused again if it cannot start, so its part of the disk stays taken
+/// until its guest answers.
+#[test]
+fn a_starting_environment_keeps_its_part_of_the_disk_for_paused_ones() {
+    let mut world = World::new();
+    for request in 1..=3 {
+        world.ready(request, size(100, 150));
+    }
+    world.paused(1);
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    world.paused(2);
+    let full = Applied::Rejected(ErrorCode::EphemeralPausedDiskFull);
+    assert_eq!(world.pause(world.owner, 3), full);
+    world.answer(1);
     state(world.pause(world.owner, 3), EphemeralState::Pausing);
 }
 

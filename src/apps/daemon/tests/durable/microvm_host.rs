@@ -668,9 +668,28 @@ async fn an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart() {
     let boot = second.strip_prefix("kept\nsaved\n");
     assert!(boot.is_some_and(|boot| boot != first), "{second}");
 
-    // A second round ends in a release instead of a start.
+    // Its disk is lost in the second round. It says so and waits for a release.
     cluster.environment(&["pause", &id]).await;
     let paused = cluster.until(&id, "paused").await;
+    assert!(paused["lease"].get("pauseProblem").is_none(), "{paused}");
+    let lease = paused["lease"]["id"].as_str().unwrap();
+    let files = cluster.root.join("machines").join(lease);
+    std::fs::remove_file(files.join("sandbox-disk")).unwrap();
+    let change = json!({"requestId": id, "operationId": Uuid::new_v4(),
+        "generation": ready["generation"]});
+    agent.call("environment_resume", change).await.unwrap();
+    let paused = timeout(Duration::from_secs(30), async {
+        loop {
+            let shown = cluster.until(&id, "paused").await;
+            if shown["lease"].get("pauseProblem").is_some() {
+                break shown;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(paused["lease"]["pauseProblem"], "files_missing");
     cluster.release(&paused).await;
     cluster.until(&id, "destroyed").await;
     cluster.assert_nothing_left().await;

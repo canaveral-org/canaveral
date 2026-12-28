@@ -19,7 +19,6 @@ pub(in crate::apply) fn scan_expiry(
     )?;
     let assigned = reader.ephemeral_assignment_ids(cursor.assigned, EXPIRY_INDEX_BATCH)?;
     let mut due = Vec::new();
-    let mut resuming = Vec::new();
     for (_, row) in &waiting {
         let value = waiting_request(reader, row)?;
         if at >= value.spec.queue_deadline {
@@ -32,13 +31,12 @@ pub(in crate::apply) fn scan_expiry(
             (value.state.running() || value.state.paused()) && lifecycle::lease_lapsed(&value, at)?;
         if lapsed || lifecycle::pauses_now(reader, &value, at)? {
             due.push(expiry_target(&value));
-        } else if value.state == EphemeralState::Resuming
-            && lifecycle::resumption(reader, at, &value)?.is_ok()
-        {
-            let node = value.lease.ok_or(StoreError::Corrupt)?.node;
-            resuming.push((expiry_target(&value), node));
         }
     }
+    let resuming = lifecycle::resuming(reader, at)?
+        .iter()
+        .map(|(value, node)| (expiry_target(value), *node))
+        .collect();
     // Continue by the last inspected key, even when none was due. A short
     // page wraps so renewals and assignments behind the cursor are revisited.
     let next = EphemeralExpiryCursor {

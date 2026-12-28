@@ -673,6 +673,50 @@ fn may_have_kvm(node: &Node) -> bool {
         && reported.is_none_or(|found| found.kvm != Some(false))
 }
 
+/// What a request of this project may name. The offers live outside committed
+/// state, so the caller passes them. The answer names no node.
+pub(in crate::apply) fn choices(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    offers: &[EphemeralOffer],
+) -> Decision<View> {
+    let _grant: identity::Grant<'_> = identity::authorize(
+        reader,
+        identity,
+        Action::ReadEphemeral,
+        Target::Project(project),
+    )?;
+    let nodes = nodes(reader)?;
+    let mut found = Vec::new();
+    for offer in offers {
+        // A node without room now still counts: a request for it waits.
+        let usable = nodes.iter().any(|(node, _)| {
+            node.id == offer.node.node_id
+                && node.cluster.incarnation == offer.node.incarnation
+                && node.cluster.state == NodeState::Active
+                && node.cluster.roles.host.contains(&offer.kind.role())
+                && node
+                    .cluster
+                    .tenancy
+                    .permits(Some(project.organisation_id), offer.workload_kind)
+        });
+        if usable {
+            found.extend(offer.images_for(project).map(|image| EphemeralChoice {
+                kind: offer.kind,
+                workload_kind: offer.workload_kind,
+                image: image.name.clone(),
+                architecture: image.architecture.clone(),
+                access: offer.access.clone(),
+                minimum: offer.minimum(),
+            }));
+        }
+    }
+    found.sort_by(|a, b| a.key().cmp(&b.key()));
+    found.dedup();
+    Ok(View::EphemeralChoices(found))
+}
+
 pub(in crate::apply) fn explain(
     reader: &impl Reader,
     identity: Identity,

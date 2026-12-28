@@ -111,6 +111,17 @@ pub const fn engine_pin(architecture: Architecture) -> EnginePin {
     }
 }
 
+/// What a host still has of a sandbox.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SandboxRemains {
+    /// Its instance directory, with the record of who owns it.
+    pub record: bool,
+    /// Its private disk.
+    pub disk: bool,
+    /// Processes of one of its runs. They can outlive the files.
+    pub processes: bool,
+}
+
 pub(crate) const TAP: &str = "sandbox0";
 
 #[cfg(any(test, target_os = "linux"))]

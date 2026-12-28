@@ -1154,6 +1154,7 @@ fn samples() -> Golden {
                 request_id: id,
                 generation: 7,
                 lease_id: id,
+                files_missing: true,
             },
         ),
         (
@@ -1952,6 +1953,7 @@ fn samples() -> Golden {
                     notice_hold: (state == EphemeralState::PreemptionNotice).then_some(id),
                     kept_until: (state == EphemeralState::Paused).then_some(at),
                     resumed_until: None,
+                    pause_problem: (state == EphemeralState::Paused).then_some(PauseProblem::FilesMissing),
                     fenced: false })
             };
             let value = serde_json::from_value(serde_json::json!({ "id": id, "generation": 7, "project": project, "spec": spec, "createdAt": at, "version": version, "state": state, "refusal": (state == EphemeralState::Refused).then_some(ErrorCode::EphemeralQuota), "lease": lease, "sequence": 0, "submittedTurn": 0 })).unwrap();

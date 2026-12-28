@@ -3,7 +3,7 @@
 use canaveral_domain::{
     Actor, Applied, Command, CommandV2, EphemeralExpiryCursor, EphemeralExpiryTarget,
     EphemeralOffer, EphemeralState, ErrorCode, Fingerprint, Mutation, NodeActor, Operation,
-    Outcome, Query, QueryKind, ReadResult, Resource, StorageResult, StoreError, View,
+    Outcome, Query, QueryKind, ReadResult, Resource, StorageResult, StoreError, View, WorkloadKind,
 };
 use std::{
     collections::BTreeMap,
@@ -30,6 +30,17 @@ impl Offers {
 
     pub fn withdraw(&self, node_id: Uuid) {
         self.lock().remove(&node_id);
+    }
+
+    /// Count a new lease against the node's offer. The memory that simulators
+    /// may take is known again only after the new one runs, so their node starts
+    /// nothing else until it says so.
+    pub fn spend(&self, node_id: Uuid) {
+        if let Some((_, offer)) = self.lock().get_mut(&node_id) {
+            if offer.workload_kind == WorkloadKind::IosSimulator {
+                offer.largest.memory_bytes = 0;
+            }
+        }
     }
 
     pub fn current(&self) -> Vec<EphemeralOffer> {
@@ -62,6 +73,8 @@ pub trait Control: Sync {
     fn read(&self, query: Query) -> impl Future<Output = ReadResult<View>> + Send;
     /// What nodes offer to start now. A host role alone is insufficient.
     fn offers(&self) -> Vec<EphemeralOffer>;
+    /// The node of this admission has a new lease.
+    fn admitted(&self, node_id: Uuid);
     /// Commit locally under the same scheduler authority and clock
     /// qualification.
     fn commit(&self, command: Command) -> impl Future<Output = StorageResult<Outcome>> + Send;
@@ -221,6 +234,7 @@ async fn admit(control: &impl Control, actor: Actor) -> Result<Admission, Failur
         Applied::Resource(Resource::Ephemeral(request))
             if request.state == EphemeralState::Admitted =>
         {
+            control.admitted(expected.node.node_id);
             Ok(Admission::Admitted)
         }
         Applied::Rejected(ErrorCode::EphemeralAdmissionChanged) => Ok(Admission::CandidateChanged),

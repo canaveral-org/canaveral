@@ -86,6 +86,7 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
+| `simulator` | Borrow an iPhone or iPad simulator, and give it back |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `connect` | Reach a private service from this computer (preview) |
 | `stack` | A whole app from one file (preview) |
@@ -120,6 +121,9 @@ its files for 14 days and holds no processor or memory. Its programs stop:
 canaveral environment --organisation ID --project ID pause REQUEST
 canaveral environment --organisation ID --project ID resume REQUEST
 ```
+
+Only its own node can start it again, when that node has room. If that fails, it
+stays paused and `show` names the problem.
 
 With `"pauseAtEnd": true` in the request, it pauses by itself when its time runs
 out, instead of being wiped. The list shows when paused files are wiped.

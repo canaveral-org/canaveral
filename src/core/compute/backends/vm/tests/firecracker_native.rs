@@ -4,7 +4,7 @@ fn main() {}
 #[cfg(target_os = "linux")]
 mod native {
     use canaveral_vm::{
-        firecracker::{Config, FirecrackerDriver},
+        firecracker::{engine_directory, Config, FirecrackerDriver, SandboxRemains},
         qemu,
         testing::{supervised_driver_conformance, LaunchCut},
         Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle, Limits,
@@ -406,6 +406,97 @@ mod native {
             scoped.destroy(&replacement.instance).unwrap();
             assert_removed(root, &replacement_run);
         });
+    }
+
+    fn a_kept_sandbox_outlives_its_engine(
+        root: &Path,
+        installation: Uuid,
+        owner: &SupervisorToken,
+    ) {
+        let store = |name| {
+            let store = tempfile::Builder::new()
+                .prefix(name)
+                .permissions(fs::Permissions::from_mode(0o755))
+                .tempdir_in("/var/lib")
+                .unwrap();
+            let engine = engine_directory(store.path()).unwrap();
+            fs::create_dir_all(&engine).unwrap();
+            for program in ["firecracker", "jailer"] {
+                let source = engine_directory(&path("CNV_FC_STORE")).unwrap();
+                fs::copy(source.join(program), engine.join(program)).unwrap();
+            }
+            store
+        };
+        let driver = |store: &tempfile::TempDir, first: u32| {
+            FirecrackerDriver::new(Config {
+                engine_store: store.path().into(),
+                jail_ids: first..=first + 7,
+                ..config(root, installation)
+            })
+            .unwrap()
+        };
+        let old = store("cf-old-");
+        let before = driver(&old, FIRST_ID);
+        let [kept, unused, lost] = [(); 3].map(|()| {
+            let id = Uuid::new_v4();
+            let prepared = before
+                .prepare_sandbox(id, owner, &spec(), 32 << 20)
+                .unwrap();
+            prepared.instance
+        });
+        let due = before.continuous_now().unwrap().checked_add(LIMIT).unwrap();
+        let start = |driver: &FirecrackerDriver, instance: &InstanceHandle| {
+            let run = driver.start_sandbox_paused(instance, owner, due).unwrap();
+            resume(&*driver.for_supervisor(owner), &run);
+            run
+        };
+        let stop = |driver: &FirecrackerDriver, run: &RunRef| {
+            let stopped = driver.for_supervisor(owner).force_stop(run).unwrap();
+            assert_eq!(stopped, StopOutcome::Stopped);
+        };
+        let run = start(&before, &kept);
+        let whole = SandboxRemains {
+            record: true,
+            disk: true,
+            processes: false,
+        };
+        let running = SandboxRemains {
+            processes: true,
+            ..whole
+        };
+        assert_eq!(before.sandbox_remains(kept.id), Ok(running));
+        stop(&before, &run);
+        before.keep_sandbox(&kept, owner).unwrap();
+        assert_eq!(before.sandbox_remains(kept.id), Ok(whole));
+        drop(before);
+        fs::remove_dir_all(old.path()).unwrap();
+
+        let new = store("cf-new-");
+        let after = driver(&new, FIRST_ID + 100);
+        let run = start(&after, &kept);
+        assert_jailer(root, &run);
+        stop(&after, &run);
+        for instance in [&kept, &unused] {
+            after.for_supervisor(owner).destroy(instance).unwrap();
+        }
+        assert_removed(root, &run);
+
+        // Its files are lost while it runs.
+        let run = start(&after, &lost);
+        let directory = root.join(lost.id.to_string());
+        fs::remove_file(directory.join("sandbox-disk")).unwrap();
+        let without_disk = SandboxRemains {
+            disk: false,
+            ..running
+        };
+        assert_eq!(after.sandbox_remains(lost.id), Ok(without_disk));
+        stop(&after, &run);
+        fs::remove_dir_all(&directory).unwrap();
+        let nothing = SandboxRemains::default();
+        assert_eq!(after.sandbox_remains(lost.id), Ok(nothing));
+        let left = after.recover_sandbox_for_cleanup(lost.id, owner);
+        assert_eq!(left, Ok(None));
+        assert!(!root.join(format!(".fc-identity-{}", lost.id)).exists());
     }
 
     fn identities_are_isolated(root: &Path, installation: Uuid, owner: &SupervisorToken) {
@@ -1270,6 +1361,9 @@ mod native {
         }),
         ("identities_are_isolated", |f| {
             identities_are_isolated(f.root, f.installation, f.owner)
+        }),
+        ("a_kept_sandbox_outlives_its_engine", |f| {
+            a_kept_sandbox_outlives_its_engine(f.root, f.installation, f.owner)
         }),
         ("jailed_lifecycle_and_network", |f| {
             lifecycle(f.root, f.driver, f.owner)

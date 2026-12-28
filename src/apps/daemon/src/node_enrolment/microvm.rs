@@ -56,6 +56,8 @@ pub(super) enum LeaseOutcome {
     Removed,
     /// The microVM is stopped, and its disk is kept.
     Paused,
+    /// The microVM is stopped, and the node does not find its disk now.
+    PausedWithoutFiles,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -97,11 +99,12 @@ impl Report {
                 generation,
                 lease_id,
             },
-            LeaseOutcome::Paused => Mutation::PausedEphemeral {
+            LeaseOutcome::Paused | LeaseOutcome::PausedWithoutFiles => Mutation::PausedEphemeral {
                 project,
                 request_id,
                 generation,
                 lease_id,
+                files_missing: outcome == LeaseOutcome::PausedWithoutFiles,
             },
         }
     }
@@ -116,18 +119,52 @@ pub(super) async fn answer(
     node: NodeActor,
     poll: Poll,
 ) -> Result<Leases, Failure> {
-    let valid = poll.reports.len() <= MAX_REPORTS
-        && poll.capacity.as_ref().is_none_or(|capacity| {
-            capacity.images.len() <= MAX_IMAGES
-                && capacity
-                    .images
-                    .iter()
-                    .all(|image| image.name.len() <= MAX_IMAGE_NAME)
-        });
+    let valid = poll.capacity.as_ref().is_none_or(|capacity| {
+        capacity.images.len() <= MAX_IMAGES
+            && capacity
+                .images
+                .iter()
+                .all(|image| image.project.is_some() && image.name.len() <= MAX_IMAGE_NAME)
+    });
     if !valid {
         return Err(Failure::Api(ErrorCode::InvalidRequest));
     }
-    for report in poll.reports {
+    commit(store, signal, node, poll.reports).await?;
+    match poll.capacity {
+        Some(capacity) => microvms.offers.record(EphemeralOffer {
+            node,
+            kind: EphemeralKind::LinuxSandbox,
+            workload_kind: WorkloadKind::General,
+            access: BTreeSet::new(),
+            largest: Resources {
+                cpu_millicores: u64::from(capacity.vcpus) * 1000,
+                memory_bytes: capacity.memory_mib.saturating_mul(1 << 20),
+                // The node's disk budget bounds this.
+                disk_bytes: u64::MAX,
+                gpu_memory_bytes: 0,
+            },
+            images: capacity.images,
+        }),
+        None => microvms.offers.withdraw(node.node_id),
+    }
+    let leases = held(store, controller, node).await?;
+    Ok(Leases {
+        agents: microvms.polled(node),
+        ..leases
+    })
+}
+
+/// Commit what a node reports about its own leases.
+pub(super) async fn commit(
+    store: &canaveral_store::SqliteStore,
+    signal: Option<&canaverald::ChangeSignal>,
+    node: NodeActor,
+    reports: Vec<Report>,
+) -> Result<(), Failure> {
+    if reports.len() > MAX_REPORTS {
+        return Err(Failure::Api(ErrorCode::InvalidRequest));
+    }
+    for report in reports {
         let id = Uuid::new_v4();
         let operation = Operation {
             id,
@@ -140,22 +177,15 @@ pub(super) async fn answer(
             Err(error) => return Err(error),
         }
     }
-    match poll.capacity {
-        Some(capacity) => microvms.offers.record(EphemeralOffer {
-            node,
-            kind: EphemeralKind::LinuxSandbox,
-            workload_kind: WorkloadKind::General,
-            largest: Resources {
-                cpu_millicores: u64::from(capacity.vcpus) * 1000,
-                memory_bytes: capacity.memory_mib.saturating_mul(1 << 20),
-                // The node's disk budget bounds this.
-                disk_bytes: u64::MAX,
-                gpu_memory_bytes: 0,
-            },
-            images: capacity.images,
-        }),
-        None => microvms.offers.withdraw(node.node_id),
-    }
+    Ok(())
+}
+
+/// Every lease that the node still holds.
+pub(super) async fn held(
+    store: &canaveral_store::SqliteStore,
+    controller: NodeActor,
+    node: NodeActor,
+) -> Result<Leases, Failure> {
     let reply = store
         .read(Query {
             actor: Actor::Node(controller),
@@ -171,8 +201,25 @@ pub(super) async fn answer(
     Ok(Leases {
         at: placement::committed_clock(store).await?,
         leases,
-        agents: microvms.polled(node),
+        agents: vec![],
     })
+}
+
+/// Ask control for the leases of the node that `member` is, over that node's
+/// own certificate.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+pub(super) async fn exchange(
+    member: Result<(MemberState, SubjectId), Failure>,
+    request: Request,
+) -> Result<Leases, Failure> {
+    let (state, subject) = member?;
+    let mut stream = member::connect_as(&state, subject).await?;
+    write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
+    match read_frame(&mut stream, REPLY_BYTES).await? {
+        Reply::MicroVmV1 { leases } | Reply::SimulatorsV1 { leases } => Ok(leases),
+        Reply::Rejected { code } => Err(Failure::Api(code)),
+        _ => Err(crypto_error()),
+    }
 }
 
 /// Runs microVMs on this enrolled Linux worker.

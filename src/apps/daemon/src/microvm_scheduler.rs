@@ -48,6 +48,10 @@ impl Control for Local<'_> {
         self.offers.current()
     }
 
+    fn admitted(&self, node_id: uuid::Uuid) {
+        self.offers.spend(node_id);
+    }
+
     async fn commit(&self, command: Command) -> StorageResult<Outcome> {
         self.store.propose(command).await
     }

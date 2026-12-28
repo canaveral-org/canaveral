@@ -7,8 +7,8 @@ use canaveral_domain::{
     NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
 };
 use canaveral_vm::{
-    Architecture, Boot, Driver, DriverError, ErrorCode, InstanceHandle, Network, Probe, RunRef,
-    StopOutcome, SupervisorToken, VmSpec, VmState,
+    firecracker::SandboxRemains, Architecture, Boot, Driver, DriverError, ErrorCode,
+    InstanceHandle, Network, Probe, RunRef, StopOutcome, SupervisorToken, VmSpec, VmState,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -63,6 +63,9 @@ pub enum LeaseProgress {
     Failed,
     /// The microVM is stopped, and its disk is kept for a later start.
     Kept,
+    /// Nothing of the microVM runs, and this host does not find its disk now.
+    /// The disk can come back, for example when it was not mounted.
+    Lost,
 }
 
 #[derive(Debug)]
@@ -117,6 +120,8 @@ trait Provider: Send + Sync {
     fn rest(&self, instance: &InstanceHandle, timeout: Duration) -> io::Result<()>;
     /// Keep the disk of a stopped instance, so that it can start again.
     fn keep(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> canaveral_vm::Result<()>;
+    /// What this host still has of a microVM.
+    fn remains(&self, id: Uuid) -> canaveral_vm::Result<SandboxRemains>;
     /// Open the private channel to the guest's agent.
     fn connect_agent(&self, instance: &InstanceHandle, timeout: Duration)
         -> io::Result<UnixStream>;
@@ -170,6 +175,10 @@ impl Provider for canaveral_vm::firecracker::FirecrackerDriver {
 
     fn keep(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> canaveral_vm::Result<()> {
         self.keep_sandbox(instance, owner)
+    }
+
+    fn remains(&self, id: Uuid) -> canaveral_vm::Result<SandboxRemains> {
+        self.sandbox_remains(id)
     }
 
     fn connect_agent(
@@ -343,7 +352,7 @@ impl LinuxMicroVm {
         self.images
             .iter()
             .map(|image| EphemeralImage {
-                project: image.project,
+                project: Some(image.project),
                 name: image.name.clone(),
                 architecture: match image.architecture {
                     Architecture::X86_64 => "x86_64",
@@ -454,8 +463,14 @@ impl LinuxMicroVm {
             record
         } else {
             if pausing || (!ending && lease.resumed_until.is_some()) {
-                // Its disk is gone. A start from the image would hide that.
-                return Ok(LeaseProgress::Failed);
+                // The directory with the journals can be missing for a while,
+                // and its files come back with it. So this neither ends the
+                // lease nor starts anew from the image, which would hide it.
+                return if request.state.paused() || self.provider.remains(lease.id)?.processes {
+                    Ok(LeaseProgress::Pending)
+                } else {
+                    Ok(LeaseProgress::Lost)
+                };
             }
             if !ending && request.state != EphemeralState::Admitted {
                 return Err(LeaseError::MissingJournal);
@@ -488,7 +503,10 @@ impl LinuxMicroVm {
         if pausing {
             let changed = request.version != record.version;
             record.version = request.version;
-            if changed || !matches!(record.phase, Phase::Kept(_)) {
+            if changed
+                || request.state == EphemeralState::Pausing
+                || !matches!(record.phase, Phase::Kept(_))
+            {
                 return self.keep(&path, &mut record);
             }
             return Ok(LeaseProgress::Kept);
@@ -496,6 +514,14 @@ impl LinuxMicroVm {
         if let (Phase::Kept(instance), EphemeralState::Admitted) =
             (record.phase.clone(), request.state)
         {
+            let remains = self.provider.remains(instance.id)?;
+            if !(remains.record && remains.disk) {
+                record.version = request.version;
+                return self.keep(&path, &mut record);
+            }
+            // Files that were away and came back can still name an old run.
+            Self::stop(&*self.provider.scoped(&record.owner), &instance, None)?;
+            self.provider.keep(&instance, &record.owner)?;
             record.phase = Phase::Starting(instance);
             record.restarted = true;
             record.started_at = sampled_at;
@@ -793,6 +819,7 @@ impl LinuxMicroVm {
     ) -> Result<LeaseProgress, LeaseError> {
         match state {
             VmState::Stopped | VmState::ExitedUnverified => self.give_up(path, record),
+            VmState::NotOwned if record.restarted => self.keep(path, record),
             VmState::NotOwned => Err(LeaseError::OwnershipUnconfirmed),
             _ => Ok(LeaseProgress::Pending),
         }
@@ -808,7 +835,7 @@ impl LinuxMicroVm {
         Ok(LeaseProgress::Failed)
     }
 
-    /// Stop the microVM and keep its disk.
+    /// Stop the microVM and keep its disk, if this host still has it.
     fn keep(&self, path: &Path, record: &mut Record) -> Result<LeaseProgress, LeaseError> {
         let instance = match &record.phase {
             Phase::Preparing | Phase::Removing { .. } | Phase::Removed => None,
@@ -818,7 +845,15 @@ impl LinuxMicroVm {
             self.remove(path, record)?;
             return Ok(LeaseProgress::Failed);
         };
-        if !matches!(record.phase, Phase::Kept(_)) {
+        let remains = self.provider.remains(instance.id)?;
+        if !remains.record {
+            // Without its files only its watchdog can end what still runs, at
+            // the latest at the deadline.
+            if remains.processes {
+                return Ok(LeaseProgress::Pending);
+            }
+            record.phase = Phase::Kept(instance);
+        } else if !matches!(record.phase, Phase::Kept(_)) {
             let driver = self.provider.scoped(&record.owner);
             if driver.observe(&instance)?.state == VmState::Running {
                 if let Err(error) = self.provider.rest(&instance, REST_LIMIT) {
@@ -826,12 +861,18 @@ impl LinuxMicroVm {
                 }
             }
             Self::stop(&*driver, &instance, record.phase.generation())?;
-            self.provider.keep(&instance, &record.owner)?;
+            if remains.disk {
+                self.provider.keep(&instance, &record.owner)?;
+            }
             record.phase = Phase::Kept(instance);
         }
         record.restarted = false;
         journal::save(path, record)?;
-        Ok(LeaseProgress::Kept)
+        Ok(if remains.record && remains.disk {
+            LeaseProgress::Kept
+        } else {
+            LeaseProgress::Lost
+        })
     }
 
     /// Stop whatever runs of an instance, and prove it. `generation` is the
@@ -888,6 +929,11 @@ impl LinuxMicroVm {
             generation,
         };
         journal::save(path, record)?;
+        let remains = self.provider.remains(record.lease_id)?;
+        if remains.processes && !remains.record {
+            // Its files are lost. Its watchdog ends it at its deadline.
+            return Err(LeaseError::OwnershipUnconfirmed);
+        }
         if let Some(instance) = self
             .provider
             .recover_for_cleanup(record.lease_id, &record.owner)?

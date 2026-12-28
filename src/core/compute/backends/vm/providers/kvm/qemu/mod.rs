@@ -1324,8 +1324,21 @@ impl QemuDriver {
                     continue;
                 }
                 base_stamp_check(stamp, &base)?;
-                if !sandbox && current.base_stamp != Some(stamp) {
-                    current.base_stamp = Some(stamp);
+                // The pinned engine can be newer than the one that ran the
+                // sandbox before its pause.
+                let updated = match (&self.firecracker, &mut current.firecracker) {
+                    (Some(pool), Some(runtime))
+                        if sandbox && runtime.engine_directory != pool.engine_directory =>
+                    {
+                        runtime.engine_directory = pool.engine_directory.clone();
+                        true
+                    }
+                    _ => false,
+                };
+                if updated || (!sandbox && current.base_stamp != Some(stamp)) {
+                    if !sandbox {
+                        current.base_stamp = Some(stamp);
+                    }
                     write_owner(&dir.join(RECORD), &current).map_err(|_| {
                         DriverError::OutcomeUnknown(
                             ErrorCode::CannotConfirmDurableInstanceDirectory,
@@ -1773,6 +1786,21 @@ impl QemuDriver {
             watchdog::remove_watch_group(instance.id, &run)?;
         }
         clear_run(&dir, &run)
+    }
+
+    pub(crate) fn sandbox_remains(&self, id: Uuid) -> Result<crate::firecracker::SandboxRemains> {
+        let dir = self.instance_directory(id);
+        let processes = match &self.config.cgroup_subtree {
+            Some(subtree) => watchdog::sandbox_runs(subtree, id).map_err(|_| {
+                DriverError::OutcomeUnknown(ErrorCode::CannotVerifyEmptyInstanceCgroup)
+            })?,
+            None => false,
+        };
+        Ok(crate::firecracker::SandboxRemains {
+            record: path_present(&dir.join(RECORD))?,
+            disk: path_present(&dir.join(firecracker_adapter::DISK))?,
+            processes,
+        })
     }
 
     pub(crate) fn recover_sandbox_for_cleanup(

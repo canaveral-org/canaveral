@@ -80,6 +80,9 @@ pub struct SupervisorRecord {
     pub machine_id: Uuid,
     pub lease_id: Uuid,
     pub boot_id: Uuid,
+    /// The host's boot in which it ran.
+    #[serde(default, rename = "bootSessionID")]
+    pub boot_session_id: Option<String>,
     pub supervisor_pid: i32,
     pub child_pid: i32,
     #[serde(default)]
