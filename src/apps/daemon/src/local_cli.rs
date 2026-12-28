@@ -210,7 +210,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 crate::takeover::vacant()?;
             }
             #[cfg(not(target_os = "linux"))]
-            let takeover = None;
+            let takeover = match command.adopts() {
+                Some(_) => return Err(Failure::Local("taking over a setup requires Linux")),
+                None => None,
+            };
             // Say what this machine lacks before anything changes.
             // The installer itself refuses anybody but root.
             if command.manages_mesh() && rustix::process::geteuid().is_root() {

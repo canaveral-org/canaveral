@@ -160,6 +160,12 @@ crate::operations::operations! {
     restart_service: RESTART_SERVICE
         (organisation_id, project_id, resource_id)
         -> crate::types::PermanentWriteReceipt;
+    /// List the systems a VM can start from.
+    ///
+    /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
+    list_system_images: LIST_SYSTEM_IMAGES
+        (organisation_id, project_id)
+        -> crate::types::SystemImageList;
     /// List VM resources.
     ///
     /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`

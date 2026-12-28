@@ -7228,6 +7228,111 @@ async fn model_publisher() -> canaveral_image_cache::models::hub::Hub {
 }
 
 #[tokio::test]
+async fn system_images_show_which_vms_of_the_project_use_them() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let list = [
+        "image",
+        "--organisation",
+        &org,
+        "--project",
+        &project,
+        "list",
+    ];
+    let before = cli(&server, &session, &list).await;
+    let images = before["images"].as_array().unwrap();
+    for system in ["ubuntu", "debian", "fedora"] {
+        for architecture in ["aarch64", "x86_64"] {
+            assert!(images.iter().any(|image| {
+                image["system"] == system
+                    && image["architecture"] == architecture
+                    && image["superseded"] == false
+            }));
+        }
+    }
+    assert!(images.iter().all(|image| image["usedBy"] == json!([])));
+
+    // More Linux machines than one page of the store, then the other platforms.
+    let image = |index: usize| ImageRef {
+        id: images[index]["id"].as_str().unwrap().parse().unwrap(),
+    };
+    let linux = 0..u128::from(canaveral_domain::MAX_PAGE_SIZE) + 1;
+    let mut machines: Vec<_> = linux
+        .map(|index| (10_000 + index, VmBoot::Linux { image: image(0) }))
+        .collect();
+    machines.push((20_001, VmBoot::Macos { image: image(1) }));
+    machines.push((
+        20_002,
+        VmBoot::Windows {
+            install_media: image(2),
+            uefi: true,
+            vtpm: true,
+        },
+    ));
+    let unlisted = ImageRef { id: id(990) };
+    machines.push((20_003, VmBoot::Linux { image: unlisted }));
+    let mut expected = vec![BTreeSet::new(); images.len()];
+    for (index, boot) in machines {
+        let used = match &boot {
+            VmBoot::Linux { image } if *image == unlisted => None,
+            VmBoot::Linux { .. } => Some(0),
+            VmBoot::Macos { .. } => Some(1),
+            VmBoot::Windows { .. } => Some(2),
+        };
+        if let Some(used) = used {
+            expected[used].insert(id(index));
+        }
+        let mut spec = permanent_spec(PermanentKind::Vm);
+        let PermanentConfig::Vm(vm) = &mut spec.workload else {
+            unreachable!()
+        };
+        if matches!(boot, VmBoot::Windows { .. }) {
+            vm.architecture = "x86_64".into();
+        }
+        vm.boot = boot;
+        proposal(
+            &f.s,
+            session_actor(f.auth("project_admin")),
+            Mutation::CreatePermanent {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project: f.project,
+                        resource_kind: PermanentKind::Vm,
+                    },
+                    id: id(index),
+                },
+                spec: Box::new(spec),
+                manager: PermanentManager::Direct,
+            },
+            None,
+            time(),
+        )
+        .await;
+    }
+    let after = cli(&server, &session, &list).await;
+    // The answer is also what the contract's own types accept.
+    let typed: canaveral_api::SystemImageList = serde_json::from_value(after.clone()).unwrap();
+    canaveral_api::Validate::validate(&typed).unwrap();
+    let used: Vec<BTreeSet<Uuid>> = after["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|image| serde_json::from_value(image["usedBy"].clone()).unwrap())
+        .collect();
+    assert_eq!(used, expected);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_model_is_looked_up_before_anything_is_downloaded() {
     let f = Fixture::build().await;
     let server = f.serve().await;
