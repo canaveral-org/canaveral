@@ -219,6 +219,10 @@ impl MemberState {
         Ok(state)
     }
 
+    pub(super) fn endpoints(&self) -> &[SocketAddr] {
+        &self.endpoints
+    }
+
     /// The node enrolled in `directory`, as the files of `account` say it.
     #[cfg(target_os = "linux")]
     pub(super) fn subject_of(directory: &Path, account: u32) -> Result<SubjectId, Failure> {
@@ -2028,11 +2032,12 @@ pub(super) async fn send_metrics(
         .min()
 }
 
-/// Reports the operating system of this machine to every control node, and
-/// carries out what an operator asked there. Answers whether one took it.
+/// Reports the operating system of this machine to one control node, and
+/// carries out what an operator asked there. Answers whether it took the report.
 pub(super) async fn report_system(
     state: &MemberState,
-    socket: &Path,
+    endpoint: SocketAddr,
+    machine: &super::system::Machine<'_>,
     system: &canaverald::node_system::System,
 ) -> bool {
     let Ok((_, key)) = state.local_identity() else {
@@ -2041,28 +2046,18 @@ pub(super) async fn report_system(
     let Phase::Active { certificate } = &state.phase else {
         return false;
     };
-    let calls = state.endpoints.iter().map(|endpoint| {
-        let key = &key;
-        tokio::time::timeout(DEADLINE, async move {
-            let mut stream = connect(
-                std::slice::from_ref(endpoint),
-                &state.authorities,
-                Some((key, certificate)),
-            )
-            .await?;
-            pinned_voter(
-                &stream,
-                state.installation_id,
-                &state.authorities,
-                state.checkpoint.as_ref(),
-            )?;
-            super::system::exchange(&mut stream, socket, system).await
-        })
-    });
-    futures_util::future::join_all(calls)
-        .await
-        .into_iter()
-        .any(|call| matches!(call, Ok(Ok(()))))
+    let call = async {
+        let mut stream =
+            connect(&[endpoint], &state.authorities, Some((&key, certificate))).await?;
+        pinned_voter(
+            &stream,
+            state.installation_id,
+            &state.authorities,
+            state.checkpoint.as_ref(),
+        )?;
+        super::system::exchange(&mut stream, machine, system).await
+    };
+    matches!(tokio::time::timeout(DEADLINE, call).await, Ok(Ok(())))
 }
 
 #[cfg(target_os = "linux")]

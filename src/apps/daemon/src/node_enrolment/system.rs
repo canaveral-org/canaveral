@@ -8,14 +8,18 @@
 
 use super::*;
 use canaverald::node_system::{ask, Answer, AskFailure, Hub, System, ANSWER_BYTES};
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use std::collections::BTreeSet;
 
 type Asked = canaverald::node_system::Request;
 
-/// Between two calls to a control node that took the last one.
+/// Between two calls to a control node that took the last one, at most.
 const AGAIN: Duration = Duration::from_secs(2);
 /// Between two attempts when nobody answered, or when this machine has no
 /// system that Canaveral manages.
 const IDLE: Duration = Duration::from_secs(30);
+/// Stays well below the age at which a report is no longer current.
+const STATUS_KEPT: Duration = Duration::from_secs(20);
 
 pub(super) async fn serve(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
@@ -44,6 +48,51 @@ pub(super) async fn serve(
     Ok(())
 }
 
+/// The operating system of this machine. Every question starts a process there
+/// so one status serves for a while.
+pub(super) struct Machine<'a> {
+    socket: &'a Path,
+    status: tokio::sync::Mutex<Option<(tokio::time::Instant, Option<System>)>>,
+}
+
+impl<'a> Machine<'a> {
+    fn new(socket: &'a Path) -> Self {
+        Self {
+            socket,
+            status: Default::default(),
+        }
+    }
+
+    async fn status(&self) -> Option<System> {
+        let mut kept = self.status.lock().await;
+        if let Some((at, system)) = &*kept {
+            if at.elapsed() < STATUS_KEPT {
+                return system.clone();
+            }
+        }
+        let system = match ask(self.socket, Asked::Status {}).await {
+            Ok(Answer::Status(system)) => Some(*system),
+            _ => None,
+        };
+        *kept = Some((tokio::time::Instant::now(), system.clone()));
+        system
+    }
+
+    /// What the machine said, or nothing when it may have done the request
+    /// without saying so.
+    async fn carry_out(&self, request: Asked) -> Option<Answer> {
+        tracing::info!(?request, "passing a request to the operating system");
+        let answer = ask(self.socket, request).await;
+        // The next report shows what the request changed.
+        *self.status.lock().await = None;
+        match answer {
+            Ok(Answer::Status(_)) | Err(AskFailure::Unanswered) => None,
+            Ok(answer) => Some(answer),
+            Err(AskFailure::Absent) => Some(Answer::Refused),
+        }
+    }
+}
+
 /// Reports to every control node for as long as the process runs. A control
 /// node keeps its own system without a message, and calls the others when
 /// there are any.
@@ -53,65 +102,77 @@ pub(crate) async fn run(
     own: Option<(&Hub, NodeActor)>,
     others: bool,
 ) {
+    let machine = Machine::new(socket);
     let own = async {
         match own {
-            Some((hub, node)) => serve_own(socket, hub, node).await,
+            Some((hub, node)) => serve_own(&machine, hub, node).await,
             None => std::future::pending().await,
         }
     };
     let others = async {
-        if !others {
-            std::future::pending::<()>().await;
+        if others {
+            report(state_dir, &machine).await;
         }
-        loop {
-            let taken = match (status(socket).await, member::MemberState::read(state_dir)) {
-                (Some(system), Ok(Some(state))) => {
-                    member::report_system(&state, socket, &system).await
-                }
-                _ => false,
-            };
-            tokio::time::sleep(if taken { AGAIN } else { IDLE }).await;
-        }
+        std::future::pending::<()>().await;
     };
     tokio::join!(own, others);
 }
 
-async fn status(socket: &Path) -> Option<System> {
-    match ask(socket, Asked::Status {}).await {
-        Ok(Answer::Status(system)) => Some(*system),
-        _ => None,
+/// Calls each control node on its own, so that one that is down does not keep
+/// this machine from the others.
+async fn report(state_dir: &Path, machine: &Machine<'_>) {
+    let mut called = BTreeSet::new();
+    let mut calls = FuturesUnordered::new();
+    let mut again = tokio::time::interval(AGAIN);
+    again.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            Some(endpoint) = calls.next() => {
+                called.remove(&endpoint);
+            }
+            _ = again.tick() => {
+                let Some(system) = machine.status().await else {
+                    continue;
+                };
+                let Ok(Some(state)) = member::MemberState::read(state_dir) else {
+                    continue;
+                };
+                let state = Arc::new(state);
+                for endpoint in state.endpoints() {
+                    if !called.insert(*endpoint) {
+                        continue;
+                    }
+                    let (state, system, endpoint) = (state.clone(), system.clone(), *endpoint);
+                    calls.push(async move {
+                        if !member::report_system(&state, endpoint, machine, &system).await {
+                            tokio::time::sleep(IDLE).await;
+                        }
+                        endpoint
+                    });
+                }
+            }
+        }
     }
 }
 
-async fn serve_own(socket: &Path, hub: &Hub, node: NodeActor) {
+async fn serve_own(machine: &Machine<'_>, hub: &Hub, node: NodeActor) {
     loop {
-        let Some(system) = status(socket).await else {
+        let Some(system) = machine.status().await else {
             tokio::time::sleep(IDLE).await;
             continue;
         };
         hub.record(node, system, now());
         if let Some(job) = hub.collect(node).await {
-            if let Some(answer) = carry_out(socket, job.request).await {
+            if let Some(answer) = machine.carry_out(job.request).await {
                 let _ = job.answer.send(answer);
             }
         }
     }
 }
 
-/// What the machine said, or nothing when it may have done the request
-/// without saying so.
-async fn carry_out(socket: &Path, request: Asked) -> Option<Answer> {
-    tracing::info!(?request, "passing a request to the operating system");
-    match ask(socket, request).await {
-        Ok(Answer::Status(_)) | Err(AskFailure::Unanswered) => None,
-        Ok(answer) => Some(answer),
-        Err(AskFailure::Absent) => Some(Answer::Refused),
-    }
-}
-
 pub(super) async fn exchange(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    socket: &Path,
+    machine: &Machine<'_>,
     system: &System,
 ) -> Result<(), Failure> {
     let report = Request::SystemV1 {
@@ -127,7 +188,7 @@ pub(super) async fn exchange(
     if matches!(request, Asked::Status {}) {
         return Err(crypto_error());
     }
-    let answer = carry_out(socket, request).await.ok_or_else(crypto_error)?;
+    let answer = machine.carry_out(request).await.ok_or_else(crypto_error)?;
     write_frame(stream, &answer, ANSWER_BYTES).await
 }
 
@@ -202,7 +263,7 @@ mod tests {
             };
             let report = system();
             let calling = async {
-                let _ = exchange(&mut client, &socket, &report).await;
+                let _ = exchange(&mut client, &Machine::new(&socket), &report).await;
                 drop(client);
             };
             let (heard, asked, (), ()) = tokio::join!(
@@ -226,27 +287,56 @@ mod tests {
         assert!(hub.read(NODE).is_none());
     }
 
+    /// A machine that answers everything, and counts how often its status was
+    /// asked.
+    async fn answers(listener: tokio::net::UnixListener, asked: &std::cell::Cell<u32>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let answer = match serde_json::from_str(&line).unwrap() {
+                Asked::Status {} => {
+                    asked.set(asked.get() + 1);
+                    Answer::Status(Box::new(system()))
+                }
+                _ => Answer::Accepted,
+            };
+            let answer = serde_json::to_vec(&answer).unwrap();
+            stream.write_all(&answer).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn one_status_serves_until_a_request_changes_the_machine() {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("control.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let asked = Default::default();
+        let machine = Machine::new(&socket);
+        let calls = async {
+            for _ in 0..3 {
+                assert_eq!(machine.status().await, Some(system()));
+            }
+            assert_eq!(asked.get(), 1);
+            assert_eq!(machine.carry_out(restart()).await, Some(Answer::Accepted));
+            assert_eq!(machine.status().await, Some(system()));
+            assert_eq!(asked.get(), 2);
+        };
+        tokio::select! {
+            () = calls => {}
+            () = answers(listener, &asked) => unreachable!(),
+        }
+    }
+
     #[tokio::test]
     async fn a_control_node_serves_its_own_machine() {
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("control.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let hub = Hub::default();
-        let machine = async {
-            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-            loop {
-                let (stream, _) = listener.accept().await.unwrap();
-                let mut stream = BufReader::new(stream);
-                let mut line = String::new();
-                stream.read_line(&mut line).await.unwrap();
-                let answer = match serde_json::from_str(&line).unwrap() {
-                    Asked::Status {} => Answer::Status(Box::new(system())),
-                    _ => Answer::Accepted,
-                };
-                let answer = serde_json::to_vec(&answer).unwrap();
-                stream.write_all(&answer).await.unwrap();
-            }
-        };
+        let asked = Default::default();
         let caller = async {
             while hub.read(NODE).is_none() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -255,7 +345,7 @@ mod tests {
         };
         let outcome = tokio::select! {
             outcome = caller => outcome,
-            () = machine => unreachable!(),
+            () = answers(listener, &asked) => unreachable!(),
             () = run(directory.path(), &socket, Some((&hub, NODE)), false) => unreachable!(),
         };
         assert_eq!(outcome, Outcome::Answered(Answer::Accepted));
