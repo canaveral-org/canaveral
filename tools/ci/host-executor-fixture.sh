@@ -8,21 +8,19 @@ cc -std=c17 -O2 -Wall -Wextra -Werror -static -o "$downloads/host-http" \
   src/core/compute/backends/container/tests/fixtures/host_http.c
 sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
 
+# Through a file: Node can crash while it reads a pipe that Cargo still writes to.
+cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json-render-diagnostics > "$downloads/messages.json"
 test_bins=$(
-  cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json |
-    node -e '
-      const messages = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
-      for (const message of messages)
-        if (message.reason === "compiler-message" && message.message.rendered)
-          process.stderr.write(message.message.rendered);
-      for (const kind of ["bin", "lib"]) {
-        const target = messages.find(message => message.reason === "compiler-artifact" &&
-          message.target.name === "canaverald" && message.target.kind.includes(kind) &&
-          message.profile.test && message.executable);
-        if (!target) process.exit(1);
-        console.log(target.executable);
-      }
-    '
+  node -e '
+    const messages = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => JSON.parse(line));
+    for (const kind of ["bin", "lib"]) {
+      const target = messages.find(message => message.reason === "compiler-artifact" &&
+        message.target.name === "canaverald" && message.target.kind.includes(kind) &&
+        message.profile.test && message.executable);
+      if (!target) process.exit(1);
+      console.log(target.executable);
+    }
+  ' "$downloads/messages.json"
 )
 { read -r test_bin; read -r lib_test_bin; } <<<"$test_bins"
 # The private bind mount must also be visible to this fixture's containerd.
@@ -33,7 +31,8 @@ sudo mount --make-private "$fixture/service-mounts"
 for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -41,6 +40,8 @@ do
       namespace=org-00000000000000000000000000000002 ;;
     *::enrolled_container_reopens_its_managed_volume_after_an_executor_restart)
       namespace=org-00000000000000000000000000000003 ;;
+    *::enrolled_container_ends_by_itself_when_its_service_is_stopped)
+      namespace=org-00000000000000000000000000000004 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up

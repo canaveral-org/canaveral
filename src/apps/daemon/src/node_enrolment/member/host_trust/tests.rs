@@ -203,22 +203,40 @@ async fn signed_control_changes_move_the_trust_and_never_back() {
         state.checkpoint = Some(second.checkpoint.clone());
         state.renewal_handoff = Some(handoff(&[&second]));
     });
+    // The steps come along, now and on every later read: a running container
+    // follows them from its own pin.
+    let steps = |member: &MemberState| {
+        let path = member.renewal_handoff.as_ref()?;
+        let index = |checkpoint: &Checkpoint| checkpoint.position.index;
+        let ends = path.steps.iter().map(|step| index(&step.checkpoint));
+        Some((index(&path.anchor), ends.collect::<Vec<_>>()))
+    };
+    let index = first.position.index;
     let member = node.identity.member().unwrap();
     assert_eq!(member.endpoints, ["192.0.2.7:7443".parse().unwrap()]);
     assert_eq!(node.pinned_index(), second.checkpoint.position.index);
+    assert_eq!(steps(&member), Some((index, vec![index + 1])));
+    let member = node.identity.member().unwrap();
+    assert_eq!(steps(&member), Some((index, vec![index + 1])));
 
     // The pin now lies inside the chain instead of at its anchor.
     node.claims(|state| {
         state.checkpoint = Some(third.checkpoint.clone());
         state.renewal_handoff = Some(handoff(&[&second, &third]));
     });
-    node.identity.member().unwrap();
+    let member = node.identity.member().unwrap();
     assert_eq!(node.pinned_index(), third.checkpoint.position.index);
+    assert_eq!(steps(&member), Some((index, vec![index + 1, index + 2])));
 
-    // An older file, such as a restored one, keeps the newer trust.
-    node.claims(|_| {});
+    // An older file, such as a restored one, keeps the newer trust. Its steps
+    // do not lead there.
+    node.claims(|state| {
+        state.checkpoint = Some(second.checkpoint.clone());
+        state.renewal_handoff = Some(handoff(&[&second]));
+    });
     let member = node.identity.member().unwrap();
     assert_eq!(member.checkpoint, Some(third.checkpoint.clone()));
+    assert_eq!(steps(&member), None);
     assert_eq!(node.pinned_index(), third.checkpoint.position.index);
 }
 
