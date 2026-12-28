@@ -45,7 +45,11 @@ pub struct EphemeralSpec {
     pub resources: Resources,
     pub duration_seconds: u32,
     pub access: BTreeSet<NetworkAccess>,
+    /// A number from before there were levels. It counts when `level` is not set.
     pub priority: u8,
+    /// The chosen level, or 0 for the default level of its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u16>,
     pub preemptible: bool,
     pub queue_deadline: Timestamp,
 }
@@ -83,6 +87,7 @@ impl EphemeralSpec {
                 .all(|c| c.is_ascii_alphanumeric() || b"/:._@-+".contains(&c))
             || self.duration_seconds == 0
             || self.priority > 7
+            || (self.level.is_some() && self.priority != 0)
         {
             return Err(ErrorCode::InvalidRequest);
         }

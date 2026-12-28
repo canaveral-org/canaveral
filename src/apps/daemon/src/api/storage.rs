@@ -6,13 +6,15 @@
 //! protocols (allocation, reports, planning, copies and engine floors) are
 //! not part of the contract and are not served here.
 
-use super::{body, input::Decoded, Binding, Endpoint, Ids, Read, State};
-use crate::{diagnostics, ApiResult};
+use super::{body, bounded_body, input::Decoded, Binding, Endpoint, Ids, Read, State};
+use crate::{diagnostics, ApiResult, SecretIntent};
 use axum::{extract::Request, http::Method, response::IntoResponse, Json};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
 use canaveral_image_cache::models::hub::{Listing, LookupError, ModelName};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::LookUpModel, Endpoint::ModelLookup),
@@ -25,23 +27,40 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetDatabase, Endpoint::Database),
     (OperationId::CreateDatabase, Endpoint::Database),
     (OperationId::BindDatabase, Endpoint::Database),
+    (OperationId::DeleteDatabase, Endpoint::Database),
+    (OperationId::SetDatabaseRunning, Endpoint::DatabaseRunning),
     (OperationId::ListVolumes, Endpoint::Volumes),
     (OperationId::GetVolume, Endpoint::Volume),
     (OperationId::CreateVolume, Endpoint::Volume),
-    (OperationId::GrowVolume, Endpoint::Volume),
+    (OperationId::EditVolume, Endpoint::Volume),
+    (OperationId::ManageVolume, Endpoint::VolumeManagement),
     (OperationId::DeleteVolume, Endpoint::Volume),
     (OperationId::GetVolumeRecovery, Endpoint::VolumeRecovery),
     (OperationId::ClearVolumeHold, Endpoint::ClearVolumeHold),
     (OperationId::DiscardVolumeCopy, Endpoint::DiscardVolumeCopy),
+    (
+        OperationId::PreviewVolumeSnapshot,
+        Endpoint::VolumeSnapshotPreview,
+    ),
+    (OperationId::ListVolumeSnapshots, Endpoint::VolumeSnapshots),
+    (OperationId::GetVolumeSnapshot, Endpoint::VolumeSnapshot),
+    (OperationId::CreateVolumeSnapshot, Endpoint::VolumeSnapshot),
+    (OperationId::DeleteVolumeSnapshot, Endpoint::VolumeSnapshot),
+    (OperationId::ListSecrets, Endpoint::Secrets),
+    (OperationId::GetSecret, Endpoint::Secret),
+    (OperationId::CreateSecret, Endpoint::SealSecret),
+    (OperationId::ReplaceSecret, Endpoint::SealSecret),
+    (OperationId::DeleteSecret, Endpoint::Secret),
 ];
 
 /// Endpoints whose unreadable credentials are answered with 404, so only an
 /// operator learns that the control plane answers them.
 pub(super) const HIDES_AUTHENTICATION_FAILURE: &[Endpoint] = &[Endpoint::ModelLookup];
 
-/// Endpoints served outside `query` and `mutation`: none.
+/// Endpoints served outside `query` and `mutation`: `seal` serves the writes
+/// that carry a secret's value.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[];
+pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::SealSecret];
 
 // Omission must not be interpreted as a request to disconnect.
 #[derive(serde::Deserialize)]
@@ -51,6 +70,7 @@ struct DatabaseBinding {
     service_id: Option<Uuid>,
 }
 
+input!(DatabaseRunningInput { running: bool });
 // A missing licence must not read as "the publisher states none".
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,7 +84,22 @@ struct ModelPut {
 }
 
 input!(ModelNodes { nodes: Vec<Uuid> });
-input!(VolumeGrow { size_bytes: u64 });
+input!(VolumeCreate {
+    name: Option<String>,
+    size_bytes: u64,
+    placement: VolumePlacement,
+    manager: Option<PermanentManager>,
+    snapshot_id: Option<Uuid>
+});
+input!(VolumeSnapshotCreate { volume_id: Uuid });
+input!(VolumeEdit {
+    name: Option<String>,
+    size_bytes: Option<u64>,
+    manager: Option<PermanentManager>
+});
+input!(VolumeManagementPut {
+    manager: PermanentManager
+});
 input!(VolumeRecoveryInput {
     copy_id: Uuid,
     epoch: u64
@@ -82,10 +117,19 @@ pub(super) async fn query<S: Store>(
         Endpoint::ModelLookup => {
             Read::Response(Json(look_up_model(state, actor, query).await?).into_response())
         }
-        Endpoint::Databases | Endpoint::Volumes | Endpoint::Models => Read::List,
-        Endpoint::Database | Endpoint::Volume | Endpoint::Model => {
-            Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?)))
-        }
+        Endpoint::Databases
+        | Endpoint::Volumes
+        | Endpoint::VolumeSnapshots
+        | Endpoint::Models
+        | Endpoint::Secrets => Read::List,
+        Endpoint::Database
+        | Endpoint::Volume
+        | Endpoint::VolumeSnapshot
+        | Endpoint::Model
+        | Endpoint::Secret => Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?))),
+        Endpoint::VolumeSnapshotPreview => Read::Query(QueryKind::VolumeSnapshotPreview {
+            object: endpoint.object(ids)?,
+        }),
         Endpoint::VolumeRecovery => Read::Query(QueryKind::VolumeRecovery {
             object: endpoint.object(ids)?,
         }),
@@ -166,11 +210,12 @@ pub(super) async fn mutation(
 ) -> Decoded {
     use Endpoint::*;
     match (endpoint, method) {
-        (ClearVolumeHold | DiscardVolumeCopy, &Method::PUT)
-        | (Database, &Method::PUT | &Method::PATCH)
-        | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE) => {
-            Ok(decode(endpoint, method, ids, request).await)
-        }
+        (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
+        | (Database, &Method::PUT | &Method::PATCH | &Method::DELETE)
+        | (VolumeSnapshot, &Method::PUT | &Method::DELETE)
+        | (DatabaseRunning, &Method::PUT)
+        | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
+        | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
     }
 }
@@ -220,25 +265,182 @@ async fn decode(
         (Model, &Method::DELETE) => Mutation::RemoveModel {
             id: endpoint.object(ids)?.id,
         },
-        (Database, &Method::PUT) => Mutation::CreateDatabase {
+        (Database, &Method::PUT) => {
+            let mut spec: DatabaseSpec = body(request).await?;
+            let served = spec.engine == DatabaseEngine::Postgresql;
+            if served {
+                spec.server.get_or_insert_default();
+            }
+            Mutation::CreateDatabase {
+                object: endpoint.object(ids)?,
+                spec,
+                launch: served.then(|| Box::new(postgresql_launch())),
+            }
+        }
+        (Database, &Method::DELETE) => Mutation::DeleteDatabase {
             object: endpoint.object(ids)?,
-            spec: body::<DatabaseSpec>(request).await?,
+        },
+        (DatabaseRunning, &Method::PUT) => Mutation::SetDatabaseRunning {
+            object: endpoint.object(ids)?,
+            start: body::<DatabaseRunningInput>(request)
+                .await?
+                .running
+                .then(|| {
+                    Box::new(DatabaseStart {
+                        server: DatabaseServer::default(),
+                        launch: postgresql_launch(),
+                    })
+                }),
         },
         (Database, &Method::PATCH) => Mutation::BindDatabase {
             object: endpoint.object(ids)?,
             service_id: body::<DatabaseBinding>(request).await?.service_id,
         },
-        (Volume, &Method::PUT) => Mutation::CreateVolume {
+        (Volume, &Method::PUT) => {
+            let input: VolumeCreate = body(request).await?;
+            let object = endpoint.object(ids)?;
+            // Only log entries from before volumes had names have none.
+            if input.name.as_deref() == Some("") {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Mutation::CreateVolume {
+                object,
+                spec: VolumeSpec {
+                    name: input.name.unwrap_or_else(|| default_volume_name(object.id)),
+                    size_bytes: input.size_bytes,
+                    placement: input.placement,
+                },
+                manager: input.manager.unwrap_or_default(),
+                snapshot_id: input.snapshot_id,
+            }
+        }
+        (Volume, &Method::PATCH) => {
+            let input: VolumeEdit = body(request).await?;
+            Mutation::EditVolume {
+                object: endpoint.object(ids)?,
+                name: input.name,
+                size_bytes: input.size_bytes,
+                manager: input.manager.unwrap_or_default(),
+            }
+        }
+        (VolumeManagement, &Method::PUT) => Mutation::ManageVolume {
             object: endpoint.object(ids)?,
-            spec: body::<VolumeSpec>(request).await?,
+            manager: body::<VolumeManagementPut>(request).await?.manager,
         },
-        (Volume, &Method::PATCH) => Mutation::GrowVolume {
+        (VolumeSnapshot, &Method::PUT) => Mutation::CreateVolumeSnapshot {
             object: endpoint.object(ids)?,
-            size_bytes: body::<VolumeGrow>(request).await?.size_bytes,
+            volume_id: body::<VolumeSnapshotCreate>(request).await?.volume_id,
+        },
+        (VolumeSnapshot, &Method::DELETE) => Mutation::DeleteVolumeSnapshot {
+            object: endpoint.object(ids)?,
         },
         (Volume, &Method::DELETE) => Mutation::DeleteVolume {
             object: endpoint.object(ids)?,
         },
+        (Secret, &Method::DELETE) => Mutation::DeleteSecret {
+            object: endpoint.object(ids)?,
+        },
         _ => return Err(ErrorCode::Internal.into()),
     })
+}
+
+/// Room for the longest value in base64 and the JSON around it.
+const SECRET_BODY_BYTES: usize = 64 * 1024;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SecretPut {
+    name: String,
+    value_base64: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SecretPatch {
+    value_base64: String,
+}
+
+fn secret_value(encoded: &str) -> ApiResult<Zeroizing<Vec<u8>>> {
+    let value = STANDARD
+        .decode(encoded)
+        .map(Zeroizing::new)
+        .map_err(|_| ErrorCode::InvalidRequest)?;
+    if value.is_empty() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    if value.len() > MAX_SECRET_VALUE_BYTES {
+        return Err(ErrorCode::PayloadTooLarge.into());
+    }
+    Ok(value)
+}
+
+/// The command that stores a secret's value, with the value already sealed,
+/// and the fingerprint of what was asked. The value goes no further than this.
+pub(super) async fn seal<S: Store>(
+    state: &State<S>,
+    actor: Actor,
+    ids: &Ids,
+    if_match: Option<Version>,
+    operation_id: Uuid,
+    request: Request,
+) -> ApiResult<(Mutation, Fingerprint)> {
+    let object = Endpoint::SealSecret.object(ids)?;
+    let creates = request.method() == Method::PUT;
+    // Apply decides again. Asking first keeps a caller without the permission
+    // from reaching the key, which the first accepted value creates.
+    let allowed = state
+        .read(
+            actor,
+            QueryKind::List {
+                collection: object.collection,
+                after: None,
+                limit: 1,
+            },
+        )
+        .await;
+    match allowed {
+        Ok(_) => {}
+        Err(error) if !creates && error.0 == ErrorCode::Forbidden => {
+            return Err(ErrorCode::NotFound.into())
+        }
+        Err(error) => return Err(error),
+    }
+    let (name, encoded, revision) = if creates {
+        let input: SecretPut = bounded_body(request, SECRET_BODY_BYTES).await?;
+        (Some(input.name), Zeroizing::new(input.value_base64), 1)
+    } else {
+        let input: SecretPatch = bounded_body(request, SECRET_BODY_BYTES).await?;
+        let current = if_match.ok_or(ErrorCode::PreconditionRequired)?;
+        let next = current.checked_add(1).ok_or(ErrorCode::InvalidRequest)?;
+        (None, Zeroizing::new(input.value_base64), next)
+    };
+    let value = secret_value(&encoded)?;
+    let custody = state
+        .diagnostics
+        .as_ref()
+        .and_then(|context| context.secrets.as_ref())
+        .ok_or(ErrorCode::SecretsKeyUnavailable)?;
+    let (sealed, fingerprint) = custody
+        .seal(SecretIntent {
+            project: ids.project()?,
+            secret_id: object.id,
+            operation_id,
+            revision,
+            name: name.as_deref(),
+            value: &value,
+        })
+        .await?;
+    let mutation = match name {
+        Some(name) => Mutation::CreateSecret {
+            object,
+            name,
+            sealed,
+        },
+        None => Mutation::ReplaceSecret {
+            object,
+            revision,
+            sealed,
+        },
+    };
+    Ok((mutation, fingerprint))
 }

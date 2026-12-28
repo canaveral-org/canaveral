@@ -21,7 +21,7 @@ use crate::apply::scope::{OwnedKey, Owner};
 use crate::{
     Collection, EphemeralScope, Object, PinnedServiceImages, ProjectScope, Record, RecordKey,
     Resource, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
-    VolumeEngineFloor, VolumeRecoveryAction, VolumeRecoveryAudit,
+    VolumeEngineFloor, VolumeRecoveryAction, VolumeRecoveryAudit, VolumeSnapshotData,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -86,6 +86,10 @@ sealed!(
 sealed!(
     /// The key of a copy's identity: the copy ID.
     CopyIdentityKey(Uuid)
+);
+sealed!(
+    /// The key of what control keeps of a snapshot's data: the snapshot.
+    SnapshotDataKey(Object)
 );
 sealed!(
     /// The key of a node's floor revision: the node ID.
@@ -219,6 +223,21 @@ owned!(
     encode |resource| Record::Resource(resource),
 );
 
+/// The volume that has a name in its project. Volumes from before names were
+/// stored have no row until they are renamed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct NameKey {
+    pub(in crate::apply::storage) project: ProjectScope,
+    pub(in crate::apply::storage) name: String,
+}
+
+owned!(
+    NameKey, Option<Uuid>,
+    key |key| RecordKey::VolumeName(key.project, key.name.clone()),
+    decode Record::VolumeName(id) => Some(id);
+    encode |id| id.map_or(Record::Pruned, Record::VolumeName),
+);
+
 /// A model's row. Its ID is never used again after the model is gone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::apply) struct ModelKey(pub(in crate::apply::storage) Uuid);
@@ -289,6 +308,73 @@ owned!(
     ))),
     decode Record::VolumeEngineFloor(floor) => floor;
     encode |floor| Record::VolumeEngineFloor(floor),
+);
+
+/// A snapshot's row in its project.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct SnapshotKey(pub(in crate::apply::storage) Object);
+
+owned!(
+    SnapshotKey, Resource,
+    key |key| RecordKey::Subject(Subject::Object(key.0)),
+    decode Record::Resource(resource) => resource;
+    encode |resource| Record::Resource(resource),
+);
+
+owned!(
+    SnapshotDataKey, Option<VolumeSnapshotData>,
+    key |key| RecordKey::VolumeSnapshotData(*key),
+    decode Record::VolumeSnapshotData(data) => Some(*data);
+    encode |data| data.map_or(Record::Pruned, |data| Record::VolumeSnapshotData(Box::new(data))),
+);
+
+/// The snapshot being made of a volume: the volume.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct ActiveSnapshotKey(pub(in crate::apply::storage) Object);
+
+owned!(
+    ActiveSnapshotKey, Option<Object>,
+    key |key| RecordKey::VolumeSnapshotActive(key.0),
+    decode Record::Grant(snapshot) => Some(snapshot);
+    encode |snapshot| snapshot.map_or(Record::Pruned, Record::Grant),
+);
+
+/// A snapshot in its project's list of those that are not deleted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct LiveSnapshotKey {
+    pub(in crate::apply::storage) project: ProjectScope,
+    pub(in crate::apply::storage) snapshot_id: Uuid,
+}
+
+owned!(
+    LiveSnapshotKey, Option<Resource>,
+    key |key| RecordKey::Subject(Subject::Object(obj(
+        Collection::LiveVolumeSnapshots {
+            project: key.project,
+        },
+        key.snapshot_id,
+    ))),
+    decode Record::Resource(resource) => Some(resource);
+    encode |resource| resource.map_or(Record::Pruned, Record::Resource),
+);
+
+/// A snapshot in the list of what its node still has to do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct SnapshotWorkKey {
+    pub(in crate::apply::storage) node_id: Uuid,
+    pub(in crate::apply::storage) engine_id: Uuid,
+}
+
+owned!(
+    SnapshotWorkKey, Option<Object>,
+    key |key| RecordKey::Subject(Subject::Object(obj(
+        Collection::VolumeSnapshotWork {
+            node_id: key.node_id,
+        },
+        key.engine_id,
+    ))),
+    decode Record::Grant(snapshot) => Some(snapshot);
+    encode |snapshot| snapshot.map_or(Record::Pruned, Record::Grant),
 );
 
 /// Storage keys for tests outside Storage, which cannot build them.

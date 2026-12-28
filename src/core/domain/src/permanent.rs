@@ -11,32 +11,12 @@ pub use crate::cluster::{
     PermanentRunUpdate, ReportPermit,
 };
 use canaveral_domain_foundation::label;
-pub use canaveral_domain_foundation::{ImageRef, PermanentState, SecretRef, VolumeRef};
+pub use canaveral_domain_foundation::{
+    ImageRef, PermanentManager, PermanentState, SecretRef, VolumeRef,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PermanentManager {
-    #[default]
-    Direct,
-    Stack {
-        id: Uuid,
-    },
-    Gitops {
-        id: Uuid,
-    },
-    Terraform {
-        id: Uuid,
-    },
-}
-
-impl PermanentManager {
-    pub(crate) fn enabled(self) -> bool {
-        matches!(self, Self::Direct) || matches!(self, Self::Stack { id } if !id.is_nil())
-    }
-}
 
 pub use crate::network::route::{RouteAudience, RouteBackend, RouteListener, RouteSpec};
 
@@ -300,11 +280,16 @@ impl PlacementBlockReason {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PermanentReconcileItem {
     pub object: Object,
     pub replicas: u16,
     pub retiring: Option<u16>,
+    /// The slots of a service's extra copies.
+    pub standins: Vec<u16>,
+    /// A copy may have to move: the service has extra copies, or one of its
+    /// copies is on a draining host.
+    pub moving: bool,
 }
 
 /// The permanent replica slot a placement is for. A permanent `Assign` names
@@ -341,6 +326,10 @@ pub struct PermanentExecution {
     pub restart_reserved: bool,
     pub refresh_service_readiness: bool,
     pub retiring_replica: Option<u16>,
+    /// This slot is an extra copy, outside the desired slots.
+    pub standin: bool,
+    /// Control told this slot's copy to stop and give up its reservation.
+    pub withdrawn: bool,
     pub volumes: crate::VolumeRequirements,
     /// Outstanding grants for the service permit held by the querying node.
     /// These can outlive the desired spec that named them. In-process only.
@@ -358,6 +347,8 @@ impl PermanentSpec {
             if matches!(vm.boot, crate::VmBoot::Linux { .. })
                 && vm.volumes.is_empty()
                 && vm.secrets.is_empty()
+                && !vm.stopped
+                && vm.ssh_keys.is_empty()
                 && vm.resources.gpu_memory_bytes == 0)
     }
 
@@ -382,16 +373,21 @@ impl PermanentSpec {
         }
     }
 
-    /// The replicas that should run now, none for a stopped service.
+    /// The replicas that should run now, none for a stopped service or VM.
     pub fn replica_count(&self) -> u16 {
         match &self.workload {
             PermanentConfig::Service(service) => service.desired_replicas(),
-            _ => 1,
+            PermanentConfig::Vm(vm) => u16::from(!vm.stopped),
+            PermanentConfig::Route(_) => 1,
         }
     }
 
     pub fn stopped(&self) -> bool {
-        matches!(&self.workload, PermanentConfig::Service(service) if service.stopped)
+        match &self.workload {
+            PermanentConfig::Service(service) => service.stopped,
+            PermanentConfig::Vm(vm) => vm.stopped,
+            PermanentConfig::Route(_) => false,
+        }
     }
 
     /// The same settings with `replicas` running.
@@ -401,14 +397,26 @@ impl PermanentSpec {
             service.replicas = replicas;
             service.stopped = false;
         }
+        if let PermanentConfig::Vm(vm) = &mut spec.workload {
+            vm.stopped = replicas == 0;
+        }
         spec
     }
 
-    /// The charge of the service once it runs, also while it is stopped.
+    pub(crate) fn without_client_ports(&self) -> Self {
+        let mut spec = self.clone();
+        if let PermanentConfig::Service(service) = &mut spec.workload {
+            service.clear_client_ports();
+        }
+        spec
+    }
+
+    /// The charge of the workload once it runs, also while it is stopped.
     fn declared_charge(&self) -> EphemeralCapacity {
         match &self.workload {
             PermanentConfig::Service(service) => self.with_replica_count(service.replicas).charge(),
-            _ => self.charge(),
+            PermanentConfig::Vm(_) => self.with_replica_count(1).charge(),
+            PermanentConfig::Route(_) => self.charge(),
         }
     }
 
@@ -469,9 +477,10 @@ impl PermanentSpec {
                 _ => true,
             }
         }
-        // `false` is how a patch starts a service. A running service is stored
-        // without the field.
-        if value["workload"]["kind"] == "service" && value["workload"]["config"]["stopped"] == false
+        // `false` is how a patch starts a service or VM. One that runs is
+        // stored without the field.
+        if (value["workload"]["kind"] == "service" || value["workload"]["kind"] == "vm")
+            && value["workload"]["config"]["stopped"] == false
         {
             if let Some(config) = value["workload"]["config"].as_object_mut() {
                 config.remove("stopped");

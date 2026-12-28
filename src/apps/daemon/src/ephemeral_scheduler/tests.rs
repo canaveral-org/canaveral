@@ -197,6 +197,7 @@ impl<S: Store> Fixture<S> {
                         duration_seconds: 10,
                         access: Default::default(),
                         priority: 1,
+                        level: None,
                         preemptible: true,
                         queue_deadline: START + 100,
                     },

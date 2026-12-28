@@ -506,20 +506,23 @@ async fn earlier_role_words_grant_the_current_roles() {
 /// from the contract, so it would follow a contract that gives members more.
 #[test]
 fn project_actions_match_the_role_table() {
-    const MEMBER_AND_ADMIN: [&str; 6] = [
+    const MEMBER_AND_ADMIN: [&str; 7] = [
         "read_project",
         "read_permanent",
         "read_volume",
         "read_database",
         "read_ephemeral",
         "use_ephemeral",
+        "connect_client",
     ];
-    const ADMIN_ONLY: [&str; 12] = [
+    const ADMIN_ONLY: [&str; 14] = [
         "write_permanent",
         "manage_permanent",
         "write_volume",
         "write_database",
         "read_service_output",
+        "read_secret",
+        "write_secret",
         "publish_ingress",
         "read_project_members",
         "manage_project_members",
@@ -529,8 +532,9 @@ fn project_actions_match_the_role_table() {
         "manage_project_ephemeral",
     ];
     // An organisation owner, the operator or a lease key, without a role.
-    const NEITHER: [&str; 4] = [
+    const NEITHER: [&str; 5] = [
         "manage_projects",
+        "manage_cluster",
         "edit_node",
         "configure_ingress",
         "invoke_capability",

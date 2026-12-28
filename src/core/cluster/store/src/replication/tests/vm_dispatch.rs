@@ -42,36 +42,26 @@ pub(in crate::replication) fn clustered_create(leader: PeerIdentity) -> Command 
     Command::V2(body)
 }
 
-/// The operator drain for planned VM moves postdates rc.1: a legacy peer
-/// must never receive it, so it waits for the same committed VM dispatch
-/// support as the other new protected VM commands.
-pub(in crate::replication) fn operator_drain(leader: PeerIdentity) -> Command {
-    command(
+/// The operator drain also serves hosts without VMs, so it must not wait for
+/// VM dispatch support. Voters that do not know it are kept out by the store
+/// protocol instead.
+#[test]
+fn the_operator_drain_needs_no_vm_dispatch_support() {
+    let drain = command(
         operator(),
         60_004,
         Some(1),
         Mutation::SetNodeDraining {
             node: NodeActor {
-                node_id: leader.node_id,
-                incarnation: leader.incarnation,
+                node_id: Uuid::from_u128(2),
+                incarnation: 1,
             },
             draining: true,
         },
-    )
-}
-
-#[test]
-fn the_operator_drain_is_a_gated_vm_dispatch_entry() {
-    let peer = PeerIdentity {
-        installation_id: Uuid::from_u128(1),
-        node_id: Uuid::from_u128(2),
-        incarnation: 1,
-        epoch: 1,
-    };
-    let drain = operator_drain(peer);
-    assert!(super::super::vm_dispatch::new_command(&drain));
-    assert!(super::super::wire::Request::Propose(drain.clone()).requires_vm_dispatch());
-    assert!(super::super::vm_dispatch::dispatch_command(
+    );
+    assert!(!super::super::vm_dispatch::new_command(&drain));
+    assert!(!super::super::wire::Request::Propose(drain.clone()).requires_vm_dispatch());
+    assert!(!super::super::vm_dispatch::dispatch_command(
         &Prepared::local(drain)
     ));
 }
@@ -95,10 +85,6 @@ async fn all_voters_must_upgrade_before_a_new_entry_can_be_emitted() {
 
     let new = clustered_create(group.identities[0]);
     assert!(store.propose(new.clone()).await.is_err());
-    assert!(store
-        .propose(operator_drain(group.identities[0]))
-        .await
-        .is_err());
     let mut log = Backend(store.database.clone());
     assert!(!log
         .try_get_log_entries(..)
