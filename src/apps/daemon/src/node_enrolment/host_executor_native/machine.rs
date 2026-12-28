@@ -336,13 +336,13 @@ impl Case<'_> {
                 }
             }
             let (state, key) = (self.state, self.key);
-            let passed = self
+            let pass = self
                 .member
                 .pass(&self.probe, Some(client.as_ref()), &mut |request, probe| {
                     contact_placement(state, key, request, probe)
                 })
-                .await
-                .is_ok();
+                .await;
+            let passed = pass.is_ok();
             self.planner
                 .step(&self.store, true, Some(self.imports), None)
                 .await
@@ -353,28 +353,41 @@ impl Case<'_> {
             }
             if started.elapsed().as_secs() >= seconds {
                 Seen(self.local.to_owned()).explain();
-                self.explain_names().await;
+                println!("the last pass of the daemon: {pass:?}");
+                self.explain_control(client.as_ref()).await;
                 panic!("timed out: {what}");
             }
             tokio::time::sleep(self.member.next_pause(passed)).await;
         }
     }
 
-    /// What control publishes to each execution, and what it can look up.
-    async fn explain_names(&self) {
+    /// What the executor and control say of each execution, and what it can
+    /// look up.
+    async fn explain_control(&self, client: &dyn Executor) {
         for entry in std::fs::read_dir(self.local.join("queue")).unwrap() {
             let path = entry.unwrap().path();
             if path.to_string_lossy().ends_with("-intent.json") {
                 let intent: serde_json::Value =
                     serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-                let consumer = serde_json::from_value(intent["dispatch"]["work"].clone()).unwrap();
-                let query = Query {
-                    actor: Actor::Node(self.subject.actor()),
-                    at: now(),
-                    kind: QueryKind::ProjectEndpoints { consumer },
-                };
-                let answer = self.store.read(query).await.unwrap();
-                println!("{consumer:?}: {:?}", answer.map(|reply| reply.value));
+                let dispatch: RemoteDispatch =
+                    serde_json::from_value(intent["dispatch"].clone()).unwrap();
+                let work = dispatch.work;
+                println!("{work:?}: {:?}", client.observe(&dispatch).await);
+                let node = Actor::Node(self.subject.actor());
+                for (actor, kind) in [
+                    (node, QueryKind::ProjectEndpoints { consumer: work }),
+                    (
+                        Actor::Node(self.controller),
+                        QueryKind::PermanentExecution {
+                            object: work.object,
+                            replica: work.replica,
+                        },
+                    ),
+                ] {
+                    let at = now();
+                    let answer = self.store.read(Query { actor, at, kind }).await.unwrap();
+                    println!("{:?}", answer.map(|reply| reply.value));
+                }
             }
             for name in ["lasting", "hello"] {
                 let name = format!("{name}.{}", canaveral_network::PROJECT_ZONE);
@@ -460,7 +473,7 @@ impl Case<'_> {
         let mut first = executor_process(self.local, Some(self.socket));
         let seen = Seen(self.local.to_owned());
         let guest = self
-            .until("a new VM answers over SSH", 600, || seen.guest())
+            .until("a new VM answers over SSH", 300, || seen.guest())
             .await;
         assert_eq!(guest.say("hostname"), "lasting");
         // The server finds the VM by its name, once the host has reported it.
@@ -513,7 +526,7 @@ impl Case<'_> {
         };
         // Nobody asked for this start.
         let (guest, second_boot) = self
-            .until("the VM is back after a crash", 900, next_boot(first_boot))
+            .until("the VM is back after a crash", 300, next_boot(first_boot))
             .await;
         assert_eq!(guest.say("cat note"), "kept");
         assert_eq!(guest.say(identity), who);
@@ -538,7 +551,7 @@ impl Case<'_> {
         });
         self.edit(vm, more).await;
         let (guest, _) = self
-            .until("the VM is on again", 900, next_boot(second_boot))
+            .until("the VM is on again", 300, next_boot(second_boot))
             .await;
         assert_eq!(guest.say("cat note"), "kept");
         assert_eq!(guest.say(clean), "1", "the guest lost its power");
