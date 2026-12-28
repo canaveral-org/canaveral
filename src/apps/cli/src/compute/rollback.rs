@@ -43,7 +43,7 @@ pub(super) async fn run(
     named: Option<Uuid>,
     options: Options,
 ) -> Result<Value, Failure> {
-    let given = options.version;
+    let given = (options.version, options.to);
     let (generation, version) = match (options.to, options.version, options.data_stays) {
         // Nothing is left to look up, so a key that may only write can do it.
         (Some(to), Some(version), true) => (to, version),
@@ -78,7 +78,11 @@ pub(super) async fn run(
             .roll_back_service(org, project, id, version, body),
     )
     .await
-    .map_err(|failure| failure.of(named, given.is_none().then_some(version)))
+    .map_err(|failure| {
+        failure
+            .of(named, given.0.is_none().then_some(version))
+            .going_back_to(given.1.is_none().then_some(generation))
+    })
 }
 
 fn choose(versions: &ServiceVersions, to: Option<u64>) -> Result<&ServiceVersion, Failure> {
@@ -255,6 +259,41 @@ mod tests {
             options: options(None, true),
         };
         assert!(matches!(sent(gone).await, Err(Failure::Local(_))));
+    }
+
+    #[tokio::test]
+    async fn a_lost_answer_says_which_rollback_to_repeat() {
+        for (to, version, advice) in [
+            (None, None, "--version 7, --to 8, --operation-id "),
+            (None, Some(6), "with --to 8, --operation-id "),
+            (Some(6), None, "with --version 7, --operation-id "),
+        ] {
+            let fake = FakeApi::new();
+            let directory = tempfile::tempdir().unwrap();
+            let api = super::super::fake_api(&fake, directory.path());
+            let service = FakeResponse::new(200, service(7, json!([])));
+            fake.reply("getService", service);
+            let versions = json!([kept(8, true, json!([])), kept(6, true, json!([]))]);
+            let versions = json!({"generation": 9, "wasReady": false, "versions": versions});
+            fake.reply("listServiceVersions", FakeResponse::new(200, versions));
+            fake.disconnect("rollBackService");
+            let command = Command::Rollback {
+                id: Reference::Id(ID),
+                options: Options {
+                    to,
+                    version,
+                    data_stays: false,
+                },
+            };
+            let failure = command.run(&api, ID, ID, Kind::Service).await.unwrap_err();
+            assert_eq!(failure.exit_code(), 8);
+            assert!(failure.to_string().contains(advice), "{failure}");
+            let chosen = to.is_none().then_some(8);
+            assert_eq!(
+                failure.json().get("to"),
+                chosen.map(|it| json!(it)).as_ref()
+            );
+        }
     }
 
     #[tokio::test]

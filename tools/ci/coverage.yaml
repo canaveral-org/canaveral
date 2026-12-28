@@ -15403,6 +15403,7 @@ coverage:
           - canaveral-bin::cli::rollback::tests::rollback_takes_the_version_before_this_one_only_if_it_was_ready
           - canaveral-bin::cli::rollback::tests::rollback_says_first_what_does_not_come_back
           - canaveral-bin::cli::rollback::tests::a_complete_rollback_reads_nothing_first
+          - canaveral-bin::cli::rollback::tests::a_lost_answer_says_which_rollback_to_repeat
       - job: core/foundation-store
         tests:
           - contract_lint::contract_lint

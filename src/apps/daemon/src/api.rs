@@ -1758,8 +1758,8 @@ mod tests {
                     "listServices",
                     "lookupImage",
                     "manageService",
-                    "rollBackService",
                     "restartService",
+                    "rollBackService",
                 ],
             ),
             (
