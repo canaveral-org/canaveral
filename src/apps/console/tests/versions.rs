@@ -108,11 +108,11 @@ async fn an_installation_that_answers_as_expected_is_not_compared(cx: &mut TestA
     assert!(!operations(&fixture).contains(&"getOpenApi".to_owned()));
 }
 
-/// Everything that two minutes on the Cluster screen can read. Each read comes
-/// back every 15 seconds at most, so nine times, and what is left over is fine:
-/// how many fit in depends on how fast the answers arrive.
-fn answer_two_minutes(fixture: &Fixture) {
-    for _ in 0..12 {
+/// Everything that some minutes on the Cluster screen can read. Each read comes
+/// back every 15 seconds at most, and what is left over is fine: how many fit in
+/// depends on how fast the answers arrive.
+fn answer_minutes(fixture: &Fixture, minutes: usize) {
+    for _ in 0..4 * (minutes + 1) {
         fixture.answer_operator();
         fixture.answer_nodes();
     }
@@ -135,7 +135,7 @@ async fn a_screen_comes_back_once_the_installation_is_updated(cx: &mut TestAppCo
     fixture
         .api
         .reply("listNodes", FakeResponse::problem(404, "not_found"));
-    answer_two_minutes(&fixture);
+    answer_minutes(&fixture, 2);
     // The first read of the contract finds the installation restarting.
     fixture.api.disconnect("getOpenApi");
     offers(&fixture, "listNodes");
@@ -165,7 +165,7 @@ async fn another_profile_does_not_get_the_difference_of_the_last_one(cx: &mut Te
     fixture
         .api
         .reply("listNodes", FakeResponse::problem(404, "not_found"));
-    answer_two_minutes(&fixture);
+    answer_minutes(&fixture, 2);
     offers(&fixture, "listNodes");
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
@@ -180,4 +180,30 @@ async fn another_profile_does_not_get_the_difference_of_the_last_one(cx: &mut Te
     visit(cx, window, &shell, Route::Connection);
     let said = spoken(cx, window);
     assert!(!said.contains("older than the Console"), "{said}");
+}
+
+#[gpui_kit::test]
+async fn a_lasting_difference_is_looked_at_less_and_less(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::problem(404, "not_found"));
+    answer_minutes(&fixture, 5);
+    for _ in 0..4 {
+        offers(&fixture, "listNodes");
+    }
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, Route::Nodes);
+    // At once, after a minute, and then only after two more.
+    for reads in [1, 2, 2, 3] {
+        let looked = common::operations(&fixture)
+            .iter()
+            .filter(|operation| *operation == "getOpenApi")
+            .count();
+        assert_eq!(looked, reads);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(60));
+        settle(cx);
+    }
 }

@@ -8225,6 +8225,7 @@ coverage:
           - versions::a_screen_that_an_older_installation_lacks_says_so
           - versions::an_answer_of_a_newer_installation_says_to_update_the_console
           - versions::an_installation_that_answers_as_expected_is_not_compared
+          - versions::a_lasting_difference_is_looked_at_less_and_less
           - versions::a_screen_comes_back_once_the_installation_is_updated
           - versions::another_profile_does_not_get_the_difference_of_the_last_one
           - canaveral_console::model::compatibility::tests::the_same_operations_are_no_difference

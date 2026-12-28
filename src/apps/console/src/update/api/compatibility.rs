@@ -12,8 +12,11 @@ use serde_json::Value;
 use super::Session;
 use crate::{bridge, model::compatibility::Compatibility};
 
-/// How long a difference is believed before the contract is read again.
+/// How long a new difference is believed before the contract is read again. The
+/// contract is large, so the wait doubles while nothing changes, up to
+/// [`LONGEST`].
 const AGAIN: Duration = Duration::from_secs(60);
+const LONGEST: Duration = Duration::from_secs(15 * 60);
 
 /// Whether another version could be the reason. `listed` is a read that every
 /// installation of this version answers, so it cannot be about a missing thing.
@@ -84,34 +87,42 @@ impl Session {
         }
         if let Some(client) = self.client.clone().filter(|_| !self.compared) {
             self.compared = true;
-            self.comparing = Some(cx.spawn(async move |this, cx| loop {
-                let client = client.clone();
-                let contract = this.update(cx, |_, cx| {
-                    bridge::run(cx, async move {
-                        Ok::<_, Error>(client.get_open_api().await?.data)
-                    })
-                });
-                let Ok(contract) = contract else { return };
-                let again = match offered(contract.await) {
-                    Some(offered) => this.update(cx, |this, cx| this.compare(&offered, cx)),
-                    // It may be restarting, which says nothing about its version.
-                    None => Ok(true),
-                };
-                if !again.unwrap_or(false) {
-                    return;
+            self.comparing = Some(cx.spawn(async move |this, cx| {
+                let mut wait = AGAIN;
+                loop {
+                    let client = client.clone();
+                    let contract = this.update(cx, |_, cx| {
+                        bridge::run(cx, async move {
+                            Ok::<_, Error>(client.get_open_api().await?.data)
+                        })
+                    });
+                    let Ok(contract) = contract else { return };
+                    wait = match offered(contract.await) {
+                        Some(offered) => {
+                            match this.update(cx, |this, cx| this.compare(&offered, cx)) {
+                                Ok(Some(true)) => (wait * 2).min(LONGEST),
+                                Ok(Some(false)) => AGAIN,
+                                Ok(None) | Err(_) => return,
+                            }
+                        }
+                        // It may be restarting, perhaps for an update.
+                        None => AGAIN,
+                    };
+                    cx.background_executor().timer(wait).await;
                 }
-                cx.background_executor().timer(AGAIN).await;
             }));
         }
         Some(self.changes)
     }
 
-    /// Whether the installation differs, and so has to be looked at again.
-    fn compare(&mut self, offered: &BTreeSet<String>, cx: &mut Context<Self>) -> bool {
+    /// Whether the installation still differs in the same way, or `None` when it
+    /// does not differ and need not be looked at again.
+    fn compare(&mut self, offered: &BTreeSet<String>, cx: &mut Context<Self>) -> Option<bool> {
         let known = canaveral_sdk::routes().map(|route| route.operation_id);
         let found = Some(Compatibility::compare(known, offered)).filter(Compatibility::differs);
         let differs = found.is_some();
-        if self.compatibility != found {
+        let same = self.compatibility == found;
+        if !same {
             if self.compatibility.is_some() {
                 self.changes += 1;
                 self.compared = differs;
@@ -119,7 +130,7 @@ impl Session {
             self.compatibility = found;
             cx.notify();
         }
-        differs
+        differs.then_some(same)
     }
 }
 
