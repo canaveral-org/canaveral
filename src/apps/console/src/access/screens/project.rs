@@ -8,7 +8,7 @@ use canaveral_sdk::types::{
     ProjectRoleChange,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, App, Context, ElementId, Entity, IntoElement,
+    div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId, Entity, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
@@ -249,6 +249,7 @@ impl ProjectScreen {
                 },
                 role_choice(None),
             ],
+            choice_help: Some(role_help),
             ..Form::default()
         };
         let change = Change::new(
@@ -303,7 +304,9 @@ impl ProjectScreen {
             )
         };
         let form = Form {
+            note: vec![member.display_name.clone()],
             choices: vec![role_choice(current)],
+            choice_help: Some(role_help),
             ..Form::default()
         };
         self.open(change, form, None, window, cx);
@@ -333,7 +336,11 @@ impl ProjectScreen {
                 }),
             )
         };
-        self.open(change, Form::default(), None, window, cx);
+        let form = Form {
+            note: vec![member.display_name.clone()],
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
     }
 
     /// Opens the dialog that creates a key, which shows it once after the
@@ -726,6 +733,13 @@ fn role_choice(current: Option<usize>) -> ChoiceSpec {
             .collect(),
         selected: current,
     }
+}
+
+/// Says what the role chosen last, the form's last choice, lets someone do.
+fn role_help(choices: &[ChoiceSpec], cx: &App) -> Option<AnyElement> {
+    let role = words::ASSIGNABLE_ROLES.get(choices.last()?.selected?)?;
+    let allows = words::role_allows(role)?;
+    Some(kit::paragraphs("role-allows", vec![allows.into()], cx).into_any_element())
 }
 
 fn chosen_role(values: &Values, choice: usize) -> Result<ProjectRole, Wording> {

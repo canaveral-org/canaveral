@@ -962,7 +962,16 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             project,
             command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let explain =
+                project.is_some() && command.sets_role() && !matches!(args.output, Output::Json);
+            let member = command.run(&api, organisation, project).await?;
+            // On stderr, so the member stays the only thing on stdout.
+            if let Some(note) = explain.then(|| resources::role_note(&member)).flatten() {
+                eprintln!("{note}");
+            }
+            member
+        }
         Operation::Project {
             organisation,
             command,
