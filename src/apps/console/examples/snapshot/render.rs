@@ -151,6 +151,8 @@ pub struct Snapshot {
     pub blocks: usize,
     /// The virtual machines beside them.
     pub vms: usize,
+    /// Also a service without a volume, and a volume that nothing uses.
+    pub lone: bool,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -216,6 +218,10 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    if snapshot.lone {
+        shop.service("notes", 1);
+        shop.free_volume();
+    }
     for (name, state) in VMS.into_iter().cycle().take(snapshot.vms) {
         shop.vm(name, state, None);
     }

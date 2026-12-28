@@ -1177,7 +1177,8 @@ fn volume_with(id: &str, bytes: u64, conditions: Value, observed: Value) -> Valu
     json!({
         "id": id, "version": 2, "generation": 1, "state": "desired", "conditions": conditions,
         "observed": observed, "project": scope(),
-        "spec": { "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
+        "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+        "spec": { "name": if id == INDEX { "index" } else { "uploads" }, "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
     })
 }
 
@@ -1407,7 +1408,8 @@ pub fn volume(id: usize, node: usize, gib: u64) -> Value {
         "state": "desired", "project": scope(), "conditions": [],
         "observed": { "attached": true, "sizeBytes": gib << 30,
                       "copyId": "7b000000-0000-4000-8000-000000000001" },
-        "spec": { "sizeBytes": gib << 30,
+        "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+        "spec": { "name": format!("volume-{id}"), "sizeBytes": gib << 30,
                   "placement": { "kind": "local", "nodeId": machine_id(node) } },
     })
 }

@@ -103,6 +103,20 @@ mod tests {
         assert_eq!(refresh.next(&Err::<(), _>(invalid(401))), None);
         assert_eq!(refresh.next(&Err::<(), _>(invalid(403))), None);
     }
+
+    #[test]
+    fn a_service_is_stopped_once_no_copy_runs() {
+        let mut service = serde_json::json!({
+            "id": "2c000000-0000-4000-8000-000000000001",
+            "spec": { "name": "api", "workload": { "config": { "stopped": true } } },
+        });
+        let stopped = |service: &Value| ServiceName::decode(service.clone()).unwrap().stopped;
+        assert!(!stopped(&service));
+        service["conditions"] = serde_json::json!([{ "type": "stopped" }]);
+        assert!(stopped(&service));
+        service["spec"]["workload"]["config"]["stopped"] = false.into();
+        assert!(!stopped(&service));
+    }
 }
 
 /// Whether a screen drew the data since its last answer. See
@@ -578,6 +592,13 @@ fn decode<T: Decode>(value: Value) -> Option<T> {
     T::decode(value)
 }
 
+/// As the API sent it.
+impl Decode for Value {
+    fn decode(value: Value) -> Option<Self> {
+        Some(value)
+    }
+}
+
 /// A generated type that a [`Live`] reads.
 trait Decode: Sized {
     fn decode(value: Value) -> Option<Self>;
@@ -614,15 +635,19 @@ decode!(
     VolumeResource
 );
 
-/// A service of a project, by its ID, its name, its ports and its volumes. A service whose
-/// spec this version cannot read in full is still one that a database can be
-/// connected to, so the rest of it is not decoded.
+/// A service of a project, by its ID, its name, its ports and its volumes. A
+/// service whose spec this version cannot read in full is still one that a
+/// database can be connected to, so the rest of it is not decoded.
 impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
-        let stopped = value.pointer("/spec/workload/config/stopped");
-        let stopped = stopped.and_then(Value::as_bool);
+        let asked = value.pointer("/spec/workload/config/stopped");
+        let conditions = value.get("conditions").and_then(Value::as_array);
+        let mut conditions = conditions.into_iter().flatten();
+        // Until it has this condition, copies of it can still run.
+        let stopped = asked.and_then(Value::as_bool) == Some(true)
+            && conditions.any(|one| one.get("type").and_then(Value::as_str) == Some("stopped"));
         let containers = value.pointer("/spec/workload/config/containers");
         let containers = containers.and_then(Value::as_array);
         let ports = containers.and_then(|containers| {
@@ -653,7 +678,7 @@ impl Decode for ServiceName {
             id,
             name,
             leaving: false,
-            stopped: stopped == Some(true),
+            stopped,
             ports,
             volumes,
         })

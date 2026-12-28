@@ -112,7 +112,33 @@ impl Fixture {
         let api = Api::default();
         *api.services.lock().unwrap() = services;
         let base = "/api/v1/organisations/{o}/projects/{p}/services";
+        let named = |id: &'static str, name: &'static str| {
+            get(move |headers: HeaderMap| async move {
+                let authorization = headers[header::AUTHORIZATION].to_str().unwrap();
+                if authorization.starts_with("ProjectKey ") {
+                    return problem(403, "forbidden");
+                }
+                let items = json!([{"id": id, "name": name}]);
+                axum::Json(json!({"items": items, "nextCursor": null})).into_response()
+            })
+        };
+        let one = |id: &'static str, name: &'static str| {
+            get(move || async move { axum::Json(json!({"id": id, "name": name})) })
+        };
         let routes = Router::new()
+            .route("/api/v1/organisations", named(ORGANISATION, "acme"))
+            .route(
+                &format!("/api/v1/organisations/{ORGANISATION}/projects"),
+                named(PROJECT, "shop"),
+            )
+            .route(
+                &format!("/api/v1/organisations/{ORGANISATION}"),
+                one(ORGANISATION, "acme"),
+            )
+            .route(
+                &format!("/api/v1/organisations/{ORGANISATION}/projects/{PROJECT}"),
+                one(PROJECT, "shop"),
+            )
             .route(
                 base,
                 get(|State(api): State<Api>, headers: HeaderMap| async move {
@@ -158,16 +184,25 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> Child {
+        self.run_in([ORGANISATION, PROJECT], args)
+    }
+
+    fn run_in(&self, place: [&str; 2], args: &[&str]) -> Child {
+        self.run_as("json", place, args)
+    }
+
+    fn run_as(&self, output: &str, place: [&str; 2], args: &[&str]) -> Child {
+        let [organisation, project] = place;
         Command::new(env!("CARGO_BIN_EXE_canaveral"))
             .env_clear()
-            .args(["--output", "json", "--api", &self.origin, "--session-file"])
+            .args(["--output", output, "--api", &self.origin, "--session-file"])
             .arg(self.directory.path().join("session.json"))
             .args([
                 "connect",
                 "--organisation",
-                ORGANISATION,
+                organisation,
                 "--project",
-                PROJECT,
+                project,
             ])
             .args(args)
             .stdin(Stdio::null())
@@ -180,7 +215,11 @@ impl Fixture {
 
     /// The exit code and the problem of a command that has to fail.
     async fn failure(&self, args: &[&str]) -> (i32, Value) {
-        let output = timeout(LIMIT, self.run(args).wait_with_output()).await;
+        Self::problem(self.run(args)).await
+    }
+
+    async fn problem(child: Child) -> (i32, Value) {
+        let output = timeout(LIMIT, child.wait_with_output()).await;
         let output = output.expect("the command ends").unwrap();
         assert!(output.stdout.is_empty());
         let problem = serde_json::from_slice(&output.stderr).unwrap();
@@ -325,4 +364,44 @@ async fn connect_works_with_a_key_that_may_only_connect() {
     assert!(seen
         .iter()
         .all(|(used, port)| *used == authorization && port == "http"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_takes_the_names_of_the_organisation_and_the_project() {
+    let open = json!([{"name": "http", "port": 80, "clients": true}]);
+    let fixture = Fixture::start(vec![service("web", open)]).await;
+    let mut child = fixture.run_in(["acme", "shop"], &["web"]);
+    echoes(&address(&mut child).await).await;
+
+    // A person reads which project it is, unless they gave its ID.
+    for (place, said) in [
+        (
+            ["acme", "shop"],
+            "of web in project shop of organisation acme. ",
+        ),
+        ([ORGANISATION, PROJECT], "of web. "),
+    ] {
+        let mut child = fixture.run_as("text", place, &["web"]);
+        let mut line = String::new();
+        let mut stdout = BufReader::new(child.stdout.as_mut().unwrap());
+        let read = timeout(LIMIT, stdout.read_line(&mut line)).await;
+        read.expect("the command says it").unwrap();
+        assert!(line.contains(said), "{line}");
+    }
+
+    // A key may not look a name up, but the person who has it may.
+    let (file, authorization) = fixture.key_file();
+    let with_key = [SERVICE, "http", "--key-file", file.to_str().unwrap()];
+    let mut child = fixture.run_in(["acme", "shop"], &with_key);
+    echoes(&address(&mut child).await).await;
+    let last = fixture.api.seen.lock().unwrap().last().cloned();
+    assert_eq!(last.unwrap(), (authorization, "http".to_owned()));
+
+    // Without a sign-in only the IDs are left.
+    std::fs::remove_file(fixture.directory.path().join("session.json")).unwrap();
+    let (code, problem) = Fixture::problem(fixture.run_in(["acme", "shop"], &with_key)).await;
+    let title = problem["title"].as_str().unwrap();
+    assert_eq!(code, 2, "{title}");
+    assert!(title.contains("needs the IDs"), "{title}");
+    echoes(&address(&mut fixture.run(&with_key)).await).await;
 }
