@@ -16840,6 +16840,7 @@ coverage:
           - canaveral_domain::testing::tests::memory_store_hostnames_conform
           - canaveral_store::tests::hostname_records_survive_snapshot_install
   - capabilities:
+      - command:SetCertificateClock
       - feature:ingress-certificate-worker-and-status
     checks:
       - job: core/foundation
@@ -16848,6 +16849,7 @@ coverage:
           - canaverald::acme::worker::tests::worker_waits_for_the_same_renewal_certificate_to_become_valid
           - canaverald::acme::worker::tests::a_control_that_was_off_for_days_still_stores_and_renews_in_time
           - canaverald::acme::worker::tests::a_wrong_date_holds_the_certificate_and_says_so
+          - canaverald::acme::worker::tests::an_impossible_date_pauses_orders_but_not_withdrawals
           - canaverald::acme::worker::tests::worker_rechecks_dns_and_reconciles_an_unknown_order_after_restart
           - canaverald::acme::worker::tests::worker_releases_a_withdrawing_claim_during_unknown_creation_hold
           - canaverald::acme::worker::tests::worker_skips_orders_for_nodes_without_port_80

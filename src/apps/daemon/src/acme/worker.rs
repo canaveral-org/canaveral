@@ -150,14 +150,9 @@ pub async fn run_hostname_orders(
         };
         let mut after = None;
         let mut account_error = None;
-        match keep_certificate_clock(&scheduler.control, crate::now()).await {
-            Ok(true) => {}
-            // Withdrawals go on. The authority would only refuse this date.
-            Ok(false) => scheduler.wrapping = None,
-            Err(error) => {
-                tracing::debug!(%error, "could not record the time of day for certificates");
-                continue;
-            }
+        if let Err(error) = scheduler.keep_date(crate::now()).await {
+            tracing::debug!(%error, "could not record the time of day for certificates");
+            continue;
         }
         let Ok(at) = scheduler.control.clock().await else {
             continue;
@@ -335,6 +330,15 @@ impl<C: OrderControl> Scheduler<'_, C> {
         )
         .await?;
         Ok(false)
+    }
+
+    /// Pauses orders while the time of day cannot be right: the authority would
+    /// only refuse that date. Withdrawals go on.
+    async fn keep_date(&mut self, time_of_day: Timestamp) -> Result<(), AuthorityError> {
+        if !keep_certificate_clock(&self.control, time_of_day).await? {
+            self.wrapping = None;
+        }
+        Ok(())
     }
 
     async fn prepare_due(
