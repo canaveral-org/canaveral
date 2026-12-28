@@ -148,11 +148,15 @@ fn output(command: &mut Tool) -> Option<String> {
 }
 
 impl Guest {
+    /// A guest that ends during the call never closes the connection, so a
+    /// silent one is given up: the daemon of the test waits for this call.
     fn ssh(&self, command: &str) -> Option<String> {
         output(
             Tool::new("nsenter")
                 .arg(format!("--net={}", self.peer.display()))
                 .args([
+                    "timeout",
+                    "120",
                     "ssh",
                     "-q",
                     "-o",
@@ -160,6 +164,7 @@ impl Guest {
                     "-o",
                     "ConnectTimeout=10",
                 ])
+                .args(["-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=3"])
                 .args(["-o", "StrictHostKeyChecking=no"])
                 .args(["-o", "UserKnownHostsFile=/dev/null", "-i"])
                 .arg(&self.key)
