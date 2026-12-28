@@ -354,6 +354,7 @@
                       "enum": [
                         "model_in_use",
                         "model_removing",
+                        "model_unresolved",
                         "image_access_denied",
                         "image_unsupported",
                         "volume_shrink",
@@ -3700,6 +3701,7 @@
           "internal",
           "model_in_use",
           "model_removing",
+          "model_unresolved",
           "model_not_found",
           "model_publisher_unavailable",
           "unavailable",
@@ -7140,6 +7142,10 @@
           "image": {
             "$ref": "#/components/schemas/ServiceImage"
           },
+          "model": {
+            "$ref": "#/components/schemas/ServiceModelRef",
+            "description": "An AI model of this installation. The container finds its files read-only in `/run/model`, under the paths of the model's record. The service runs only on a machine that has all of them."
+          },
           "name": {
             "maxLength": 63,
             "minLength": 1,
@@ -7199,6 +7205,13 @@
             "maximum": 3600,
             "minimum": 1,
             "type": "integer"
+          },
+          "path": {
+            "description": "Ask this path with an HTTP GET. The container is healthy while it answers with a 2xx status. Omit it to only open a connection. Visible ASCII without a fragment, at most 256 bytes.",
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^/[!\"$-~]*$",
+            "type": "string"
           },
           "port": {
             "maxLength": 63,
@@ -7757,6 +7770,7 @@
           "host_project_network_limit",
           "project_network_cleanup_pending",
           "volume_host_mismatch",
+          "model_not_ready",
           "capacity_held",
           "architecture_mismatch",
           "insufficient_budget",
@@ -8945,6 +8959,18 @@
         "required": [
           "now",
           "copies"
+        ],
+        "type": "object"
+      },
+      "ServiceModelRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },

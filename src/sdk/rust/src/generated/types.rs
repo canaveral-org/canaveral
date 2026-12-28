@@ -5532,6 +5532,8 @@ pub struct PermanentContainer {
     pub health_check: Option<Option<PermanentHealthCheck>>,
     #[serde(rename = "image")]
     pub image: ServiceImage,
+    #[serde(rename = "model", default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ServiceModelRef>,
     #[serde(rename = "name")]
     pub name: String,
     #[serde(rename = "ports")]
@@ -5554,6 +5556,7 @@ impl Fits for PermanentContainer {
             && self.environment.fits()
             && self.health_check.fits()
             && self.image.fits()
+            && self.model.fits()
             && self.name.fits()
             && self.ports.fits()
             && self.resources.fits()
@@ -5569,6 +5572,8 @@ pub struct PermanentHealthCheck {
     pub failure_threshold: u64,
     #[serde(rename = "intervalSeconds")]
     pub interval_seconds: u64,
+    #[serde(rename = "path", default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(rename = "port")]
     pub port: String,
     #[serde(rename = "successThreshold", default, skip_serializing_if = "Option::is_none")]
@@ -5582,6 +5587,7 @@ impl Fits for PermanentHealthCheck {
         true
             && self.failure_threshold.fits()
             && self.interval_seconds.fits()
+            && self.path.fits()
             && self.port.fits()
             && self.success_threshold.fits()
             && self.timeout_seconds.fits()
@@ -6112,6 +6118,7 @@ string_enum! {
         HostProjectNetworkLimit => "host_project_network_limit",
         ProjectNetworkCleanupPending => "project_network_cleanup_pending",
         VolumeHostMismatch => "volume_host_mismatch",
+        ModelNotReady => "model_not_ready",
         CapacityHeld => "capacity_held",
         ArchitectureMismatch => "architecture_mismatch",
         InsufficientBudget => "insufficient_budget",
@@ -7057,6 +7064,19 @@ impl Fits for ServiceMetrics {
         true
             && self.copies.fits()
             && self.now.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceModelRef {
+    #[serde(rename = "id")]
+    pub id: Id,
+}
+
+impl Fits for ServiceModelRef {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
     }
 }
 
@@ -8983,6 +9003,7 @@ pub fn round_trip(
         "ServiceImage" => again::<ServiceImage>(value),
         "ServiceMemberOutput" => again::<ServiceMemberOutput>(value),
         "ServiceMetrics" => again::<ServiceMetrics>(value),
+        "ServiceModelRef" => again::<ServiceModelRef>(value),
         "ServicePage" => again::<ServicePage>(value),
         "ServiceReplicaOutput" => again::<ServiceReplicaOutput>(value),
         "ServiceReplicaOutputVariant1" => again::<ServiceReplicaOutputVariant1>(value),

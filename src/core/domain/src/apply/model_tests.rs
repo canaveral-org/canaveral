@@ -342,7 +342,7 @@ impl Reading {
     fn stored(&self) -> PermanentResource {
         match required(&self.f.tx, self.object) {
             Ok(Resource::Permanent(value)) => *value,
-            other => panic!("expected a service, got {other:?}"),
+            _ => panic!("expected a service"),
         }
     }
 }
