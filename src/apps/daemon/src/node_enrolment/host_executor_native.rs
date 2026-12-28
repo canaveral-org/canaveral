@@ -596,6 +596,8 @@ fn stock_model(daemon: &Path) -> canaveral_image_cache::models::shelf::Shelf {
     let file = folder.join(MODEL_FILE.0);
     std::fs::write(&file, MODEL_FILE.1).unwrap();
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    // A download makes this too, before the model appears.
+    std::fs::create_dir(root.join("holds").join(MODEL.to_string())).unwrap();
     assert_eq!(shelf.list().unwrap(), [MODEL]);
     shelf
 }
