@@ -39,7 +39,7 @@ nor your session. They do not show how the window looks.
 `examples/snapshot` draws the real shell to a PNG file and opens no window:
 
 ```sh
-cargo run --example snapshot -- nodes.png --route nodes --appearance dark
+cargo run --example snapshot -- cluster.png --route cluster --appearance dark
 cargo run --example snapshot -- focus.png --size 900x600 --scale 2 --keys tab,down
 cargo run --example snapshot -- account.png --route account --session signed-in
 ```

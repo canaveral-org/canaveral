@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{route::Route, text::map as words},
     shell::Shell,
@@ -130,6 +132,58 @@ async fn a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated(
     let tree = spoken(cx, window);
     assert!(!tree.contains(words::WORK_FAILED), "{tree}");
     assert_spoken(&tree, &[words::NOTHING_HERE, "Everything is healthy"]);
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getNodeUsage", FakeResponse::problem(500, "internal"));
+    fixture.answer_cluster(1);
+    let (window, _) = on_map(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Birch. Runs the cluster", words::USAGE_FAILED]);
+    assert!(!tree.contains("% reserved"), "{tree}");
+
+    click(cx, window, "retry-usage");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["% reserved"]);
+    assert!(!tree.contains(words::USAGE_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(1);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let reads = || {
+        let of = |name: &str| {
+            let all = operations(&fixture);
+            all.iter().filter(|operation| *operation == name).count()
+        };
+        (of("getNodeUsage"), of("listServices"))
+    };
+    let wait = |cx: &mut TestAppContext| {
+        fixture.answer_cluster(1);
+        cx.executor().advance_clock(Duration::from_secs(15));
+        settle(cx);
+    };
+    assert_eq!(reads(), (1, 1));
+    wait(cx);
+    assert_eq!(reads(), (2, 2));
+
+    // The last answer was still on screen, so one more read follows it.
+    visit(cx, window, &shell, Route::Connection);
+    for _ in 0..4 {
+        wait(cx);
+        assert_eq!(reads(), (3, 3));
+    }
+    // It catches up at once, and goes on from there.
+    visit(cx, window, &shell, Route::Nodes);
+    assert_eq!(reads(), (4, 4));
+    wait(cx);
+    assert_eq!(reads(), (5, 5));
 }
 
 #[gpui_kit::test]

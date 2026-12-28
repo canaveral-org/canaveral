@@ -92,6 +92,15 @@ mod tests {
     }
 }
 
+/// Whether a screen drew the data since its last answer. See
+/// [`Live::while_seen`].
+#[derive(Default)]
+struct Sight {
+    seen: bool,
+    /// The next read is held back until a screen draws the data.
+    held: bool,
+}
+
 /// One piece of data that a screen shows, and where its read stands.
 pub struct Live<T> {
     session: Entity<Session>,
@@ -105,6 +114,7 @@ pub struct Live<T> {
     /// The pending read or the wait before the next one.
     reading: Option<Task<()>>,
     refresh: Refresh,
+    sight: Option<Sight>,
     _session: Subscription,
 }
 
@@ -123,6 +133,7 @@ impl<T: Send + 'static> Live<T> {
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
+            sight: None,
             _session: observing,
         };
         this.session_changed(cx);
@@ -152,6 +163,24 @@ impl<T: Send + 'static> Live<T> {
     fn described(mut self, describe: fn(&Error) -> Wording) -> Self {
         self.describe = describe;
         self
+    }
+
+    /// Refreshes only while a screen draws the data, for a read that costs many
+    /// requests. That screen calls [`Live::seen`] each time it is drawn. An
+    /// answer that nobody saw is the last one until then.
+    pub(super) fn while_seen(mut self) -> Self {
+        self.sight = Some(Sight::default());
+        self
+    }
+
+    /// Says that the data is on screen now, and does a read that was held back.
+    pub fn seen(&mut self, cx: &mut Context<Self>) {
+        if let Some(sight) = &mut self.sight {
+            sight.seen = true;
+            if std::mem::take(&mut sight.held) {
+                self.read(false, cx);
+            }
+        }
     }
 
     pub fn state(&self) -> &LiveState<T> {
@@ -189,6 +218,9 @@ impl<T: Send + 'static> Live<T> {
         };
         let client = session.client.as_ref().expect("a signed-in client");
         let answer = bridge::run(cx, (self.read)(client));
+        if let Some(sight) = &mut self.sight {
+            sight.held = false;
+        }
         if foreground {
             self.state = LiveState::Loading;
             cx.notify();
@@ -206,6 +238,9 @@ impl<T: Send + 'static> Live<T> {
                     return None;
                 }
                 let delay = this.refresh.next(&answer);
+                if let Some(sight) = &mut this.sight {
+                    sight.seen = false;
+                }
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
@@ -217,8 +252,9 @@ impl<T: Send + 'static> Live<T> {
                 return;
             };
             cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |this, cx| {
-                this.read(false, cx);
+            let _ = this.update(cx, |this, cx| match &mut this.sight {
+                Some(sight) if !sight.seen => sight.held = true,
+                _ => this.read(false, cx),
             });
         }));
     }
