@@ -55,6 +55,10 @@ trait Root {
     }
     /// Replace the root with an empty one, as a restore from an old backup.
     fn lose(&mut self);
+    /// The number of data files on disk, for a root that has any.
+    fn data_files(&self) -> Option<usize> {
+        None
+    }
 
     fn host(&self, node: NodeActor) -> StorageHost<Self::Driver> {
         storage_host(node, self.driver())
@@ -123,6 +127,13 @@ impl Root for Local {
 
     fn lose(&mut self) {
         *self = Self::new();
+    }
+
+    fn data_files(&self) -> Option<usize> {
+        let names = std::fs::read_dir(&self.path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        Some(names.filter(|name| name.starts_with("volume-")).count())
     }
 
     fn host(&self, node: NodeActor) -> StorageHost<LocalVolumeDriver> {
@@ -1114,6 +1125,7 @@ async fn a_delete_waits_for_its_node_and_never_reaches_a_newer_volume(root: impl
                     size_bytes: None,
                 })
             );
+            assert!(root.data_files().is_none_or(|files| files == 1));
         }
     }
     let (volume, copy) = f.volume().await;

@@ -1011,6 +1011,15 @@ async fn run(case: Case) {
             change(pin, edit).await
         };
         let delete_volume = || change(pin, Mutation::DeleteVolume { object: pin });
+        let volume_state = async || {
+            let kind = QueryKind::Get(Subject::Object(pin));
+            let actor = fixture.operator;
+            let query = Query { actor, at: 0, kind };
+            match fixture.store.read(query).await.unwrap().unwrap().value {
+                View::Resource(Resource::Volume(volume)) => volume.state,
+                _ => panic!("expected a volume"),
+            }
+        };
         let mut refused_in_use = false;
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
@@ -1246,6 +1255,7 @@ async fn run(case: Case) {
             stopped(worker.take().unwrap()).await;
             let kept = disk_blocks(local.path());
             assert!(kept > 0, "the volume went with its service");
+            assert_eq!(volume_state().await, VolumeState::Desired);
             let reply = delete_volume().await;
             assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
             assert_eq!(disk_blocks(local.path()), kept);
