@@ -69,17 +69,14 @@ pub enum DatabaseState {
     Deleting,
 }
 
-/// The server of a database: a volume with the database's own ID, and while
-/// it should run, one service. A start creates a new service, because the ID
-/// of a removed one is never used again.
+/// The server of a database: a volume with the database's own ID, and one
+/// service, which is stopped while the database is.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseRuntime {
     pub state: DatabaseState,
     pub node_id: Uuid,
     pub service_id: Uuid,
-    /// How often the server was created, the first time included.
-    pub starts: u64,
     pub engine_version: String,
 }
 
@@ -124,10 +121,10 @@ pub struct Database {
     pub status: Option<DatabaseStatus>,
 }
 
-/// The service that runs start number `start` of a database.
-pub fn database_service_id(object: Object, start: u64) -> Uuid {
-    let bytes = serde_json::to_vec(&("database-service-v1", object, start))
-        .expect("database service identity");
+/// The service that runs a database.
+pub fn database_service_id(object: Object) -> Uuid {
+    let bytes =
+        serde_json::to_vec(&("database-service-v1", object)).expect("database service identity");
     uuid::Builder::from_random_bytes(
         crate::Fingerprint::of(&bytes).bytes()[..16]
             .try_into()

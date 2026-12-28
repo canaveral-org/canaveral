@@ -284,6 +284,12 @@ impl Served {
         work
     }
 
+    fn release(&mut self, object: Object) {
+        let release = RemotePlacement::Release { object, replica: 0 };
+        let reply = remote(&mut self.tx, CONTROL, release);
+        assert!(!matches!(reply, Applied::Rejected(_)), "{reply:?}");
+    }
+
     /// The host proves the end of the server and lets go of its volume.
     fn leave(&mut self, work: PermanentWork) {
         let (host, service) = (self.host(), work.object);
@@ -298,17 +304,11 @@ impl Served {
         attest(&mut self.tx, host);
         self.storage(VolumeOperation::Detach);
         let _ = remote(&mut self.tx, CONTROL, offer);
-        for _ in 0..2 {
-            let release = RemotePlacement::Release {
-                object: service,
-                replica: 0,
-            };
-            let reply = remote(&mut self.tx, CONTROL, release);
-            assert!(!matches!(reply, Applied::Rejected(_)), "{reply:?}");
+        self.release(service);
+        if self.read().runtime.unwrap().state != DatabaseState::Running {
+            // The next pass ends the stop, or removes the deleted service.
+            self.release(service);
         }
-        assert!(permanent::engine_service(&self.tx, service)
-            .unwrap()
-            .is_none());
         confirm_network_cleanup(&mut self.tx, service, host);
     }
 }
@@ -322,7 +322,7 @@ fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
     // `SECOND` already holds a volume, so the emptier node gets this one.
     assert_eq!(runtime.node_id, HOST.node_id);
     assert_eq!(runtime.state, DatabaseState::Running);
-    assert_eq!(runtime.service_id, database_service_id(object, 1));
+    assert_eq!(runtime.service_id, database_service_id(object));
     assert_eq!((created.version, created.status), (1, None));
 
     let View::Resource(Resource::Volume(volume)) =
@@ -472,7 +472,7 @@ fn a_database_that_fits_nowhere_leaves_nothing_behind() {
 }
 
 #[test]
-fn a_stopped_database_keeps_its_data_and_starts_again_with_a_new_server() {
+fn a_stopped_database_keeps_its_data_and_starts_again_on_it() {
     let mut f = Served::running();
     f.allocate();
     let work = f.launch();
@@ -481,11 +481,6 @@ fn a_stopped_database_keeps_its_data_and_starts_again_with_a_new_server() {
     assert_eq!(stopped.runtime.unwrap().state, DatabaseState::Stopped);
     assert_eq!(f.phase(), DatabasePhase::Stopping);
     assert_eq!(f.read().status.unwrap().address, None);
-    // Two servers must never share the data.
-    assert_eq!(
-        f.set_running(true),
-        Applied::Rejected(ErrorCode::PermanentBusy)
-    );
     f.leave(work);
     assert_eq!(f.phase(), DatabasePhase::Stopped);
     let kept = f.copy().unwrap();
@@ -496,12 +491,63 @@ fn a_stopped_database_keeps_its_data_and_starts_again_with_a_new_server() {
     assert_eq!(database_reply(f.set_running(false)).version, version);
 
     let started = database_reply(f.set_running(true)).runtime.unwrap();
-    assert_eq!((started.state, started.starts), (DatabaseState::Running, 2));
-    assert_eq!(started.service_id, database_service_id(f.database, 2));
-    assert_ne!(started.service_id, work.object.id);
+    assert_eq!(started.state, DatabaseState::Running);
+    assert_eq!(started.service_id, work.object.id);
     let next = f.launch();
+    assert_ne!(next, work);
     assert_eq!(f.copy().unwrap().attachment.unwrap().work, next);
     assert_eq!(f.copy().unwrap().id, copy.id);
+}
+
+/// Two servers must never share the data, and a start takes the recipe that
+/// the asking version of Canaveral knows.
+#[test]
+fn a_start_during_a_stop_waits_for_the_old_server_and_takes_the_newer_recipe() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    database_reply(f.set_running(false));
+    let mut launch = postgresql_launch();
+    launch.engine_version = "18.8".into();
+    let digest = format!("sha256:{}", "8".repeat(64));
+    let ServiceImage::Registry(image) = &mut launch.image else {
+        panic!("the database image has no name");
+    };
+    image.digest.clone_from(&digest);
+    for pin in &mut launch.images {
+        pin.root.digest.clone_from(&digest);
+    }
+    let key = launch.image.key();
+    let start = Some(Box::new(DatabaseStart {
+        server: small(),
+        launch,
+    }));
+    let (object, version) = (f.database, f.read().version);
+    let started = database_reply(f.send(
+        Some(version),
+        Mutation::SetDatabaseRunning { object, start },
+    ));
+    assert_eq!(started.runtime.unwrap().engine_version, "18.8");
+    let service = f.service();
+    let generation = stored(&f.tx, service).generation;
+    assert!(generation > work.permit.generation);
+    // The old server still holds the data.
+    assert_eq!(f.copy().unwrap().attachment.unwrap().work, work);
+    let host = f.host();
+    attest(&mut f.tx, host);
+    let offer = RemotePlacement::Offer {
+        object: service,
+        replica: 0,
+        generation,
+        node: host,
+    };
+    assert!(!matches!(
+        remote(&mut f.tx, CONTROL, offer),
+        Applied::PermanentPermit(_)
+    ));
+    f.leave(work);
+    let images = storage::pinned_images(&f.tx, service, generation).unwrap();
+    assert!(images.unwrap().contains_key(&key));
 }
 
 #[test]
@@ -536,6 +582,12 @@ fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
     f.leave(work);
     // The host still has to remove the data, so the name stays taken.
     assert_eq!(f.phase(), DatabasePhase::Deleting);
+    assert_eq!(
+        f.set_running(true),
+        Applied::Rejected(ErrorCode::PermanentBusy)
+    );
+    let version = f.read().version;
+    assert_eq!(database_reply(f.delete()).version, version);
     let again = database_object(f.project, id(1_601));
     assert_eq!(
         f.send(None, postgresql(again, "orders", small())),

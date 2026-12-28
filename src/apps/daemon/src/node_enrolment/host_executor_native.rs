@@ -672,11 +672,12 @@ impl DatabaseHost<'_> {
         let View::PermanentExecution(view) = reply.value else {
             panic!("no execution of the server");
         };
+        let permit = view.permit.unwrap();
         let slot = Slot {
             object,
-            generation: 1,
+            generation: permit.generation,
             replica: 0,
-            reservation_revision: view.permit.unwrap().reservation_revision.unwrap(),
+            reservation_revision: permit.reservation_revision.unwrap(),
         };
         let read = Read {
             slot,
@@ -840,6 +841,18 @@ impl DatabaseHost<'_> {
             "before the crash\nbefore the stop"
         );
 
+        // Asked back while it stops: the old server still ends first, and
+        // cleanly, before a new one opens the data.
+        let stopping = self.pid();
+        for start in [None, start()] {
+            self.ask(Mutation::SetDatabaseRunning { object, start })
+                .await;
+        }
+        self.until(Some(DatabasePhase::Running), stopping).await;
+        let log = self.log().await;
+        assert!(log.contains("database system was shut down at"), "{log}");
+        assert_eq!(self.sql("select count(*) from kept"), "2");
+
         self.ask(Mutation::DeleteDatabase { object }).await;
         self.until(None, None).await;
         self.worker
@@ -881,7 +894,9 @@ async fn run(case: Case) {
         }
     });
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
+    let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
     let serve = |socket| {
+        let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
         let control_store = fixture.store.clone();
         let control_state = fixture.directory.path().to_owned();
@@ -889,6 +904,7 @@ async fn run(case: Case) {
         async move {
             let mut listener = Listener {
                 output,
+                metrics,
                 socket: Some(socket),
                 ..Listener::new(None)
             };
@@ -1145,6 +1161,7 @@ async fn run(case: Case) {
                             }),
                         }],
                         engine: None,
+                        stopped: false,
                     }),
                 }),
             },
@@ -1783,6 +1800,25 @@ async fn run(case: Case) {
     })
     .await
     .expect("running output did not arrive through the authenticated host");
+    // What the server really uses arrives on the same connection. Its rates
+    // need two rounds.
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let _ = host_member.pass(&probe, Some(&queue), &mut exchange).await;
+            let (measured, _) = metrics_hub.copy(subject.actor(), running_slot);
+            if measured.latest().is_some_and(|sample| {
+                sample.memory_bytes.is_some_and(|bytes| bytes > 0)
+                    && sample.cpu_millicores.is_some()
+                    && sample.receive_rate.is_some()
+                    && sample.disk_bytes.is_none()
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(750)).await;
+        }
+    })
+    .await
+    .expect("the server's measured use did not reach control");
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
     assert_eq!(shared.features, all_features());
@@ -1840,6 +1876,7 @@ async fn run(case: Case) {
                     environment: None,
                 }],
                 engine: None,
+                stopped: false,
             }),
         }),
     };

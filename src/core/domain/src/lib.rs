@@ -102,10 +102,10 @@ pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
     plan_visit, postgresql_launch, process_arguments_valid, process_items_valid,
     service_volume_destination_valid, slot_withdrawing, DatabaseLaunch, EnvironmentVariable,
-    HealthCheck, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
-    RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
-    ServiceEndpointPage, ServiceEngine, ServiceImage, ServiceImages, ServicePort,
-    ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
+    HealthCheck, ImageName, RegistryBlob, RegistryImageDescriptor, RegistryImageRef,
+    RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint,
+    ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine, ServiceImage, ServiceImages,
+    ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
     MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
     SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
     SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
@@ -144,7 +144,7 @@ pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
     EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, Query, QueryKind, ReadResult, Scope,
     StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant, WatchScope,
-    DEFAULT_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
+    DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
 };
 
 #[cfg(any(test, feature = "testing"))]

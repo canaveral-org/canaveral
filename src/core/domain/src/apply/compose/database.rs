@@ -107,37 +107,12 @@ fn choose_node(
         .ok_or_else(|| ErrorCode::NoEligibleNode.into())
 }
 
-/// Stages start number `start` of the server and pins its image.
-fn launch_server(
-    reader: &impl Reader,
-    object: Object,
-    database: &DatabaseSpec,
-    server: &DatabaseServer,
-    launch: &DatabaseLaunch,
-    node: &Node,
-    start: u64,
-) -> Decision<(Uuid, Plan)> {
-    let project = project_of(object)?;
-    let architecture = &node.inventory.architecture;
+/// The image of a server on a host of `architecture`, already pinned.
+fn server_images(launch: &DatabaseLaunch, architecture: &str) -> Decision<ServiceImages> {
     let image = launch
         .image_for(architecture)
         .ok_or(ErrorCode::NoEligibleNode)?;
-    let id = database_service_id(object, start);
-    let service = service_object(project, id);
-    let mut plan = permanent::create_engine(
-        reader,
-        &environment::Quota,
-        project,
-        service,
-        server_spec(database, object.id, server, launch, architecture),
-    )?;
-    storage::pin_images(
-        &mut plan,
-        service,
-        1,
-        ServiceImages::from([(launch.image.key(), image.clone())]),
-    );
-    Ok((id, plan))
+    Ok(ServiceImages::from([(launch.image.key(), image.clone())]))
 }
 
 fn project_of(object: Object) -> Decision<ProjectScope> {
@@ -177,7 +152,7 @@ pub(in crate::apply) fn create(
     Ok(plan)
 }
 
-/// Stages the volume and the first service of a database.
+/// Stages the volume and the service of a database.
 fn first_start(
     reader: &impl Reader,
     object: Object,
@@ -193,13 +168,22 @@ fn first_start(
         server.size_bytes,
         node.id,
     )?;
-    let (service_id, service) = launch_server(reader, object, spec, server, launch, &node, 1)?;
+    let architecture = &node.inventory.architecture;
+    let service_id = database_service_id(object);
+    let id = service_object(project, service_id);
+    let mut service = permanent::create_engine(
+        reader,
+        &environment::Quota,
+        project,
+        id,
+        server_spec(spec, object.id, server, launch, architecture),
+    )?;
+    storage::pin_images(&mut service, id, 1, server_images(launch, architecture)?);
     Ok((
         DatabaseRuntime {
             state: DatabaseState::Running,
             node_id: node.id,
             service_id,
-            starts: 1,
             engine_version: launch.engine_version.clone(),
         },
         [(Owner::Storage, volume), (Owner::Container, service)],
@@ -258,49 +242,36 @@ pub(in crate::apply) fn set_running(
         database.runtime = Some(runtime);
         return change(object, database, parts.into());
     };
-    let service = service_object(project, runtime.service_id);
-    match (runtime.state, start) {
-        (DatabaseState::Deleting, _) => Err(ErrorCode::PermanentBusy.into()),
-        (DatabaseState::Running, Some(_)) | (DatabaseState::Stopped, None) => unchanged(database),
-        (DatabaseState::Running, None) => {
-            let retired = permanent::retire_engine(reader, service)?;
-            runtime.state = DatabaseState::Stopped;
-            database.runtime = Some(runtime);
-            let parts = retired.map(|plan| (Owner::Container, plan));
-            change(object, database, parts.into_iter().collect())
-        }
-        (DatabaseState::Stopped, Some(start)) => {
-            // Two servers must never share one data directory.
-            if permanent::engine_service(reader, service)?.is_some() {
-                return Err(ErrorCode::PermanentBusy.into());
-            }
-            let Some(Resource::Node(node)) = resource(
-                reader,
-                Subject::Object(obj(Collection::Nodes, runtime.node_id)),
-            )?
-            else {
-                return Err(ErrorCode::NoEligibleNode.into());
-            };
-            let server = database.spec.server.ok_or(StoreError::Corrupt)?;
-            runtime.starts = runtime.starts.checked_add(1).ok_or(StoreError::Corrupt)?;
-            let (service_id, plan) = launch_server(
-                reader,
-                object,
-                &database.spec,
-                &server,
-                &start.launch,
-                &node,
-                runtime.starts,
-            )?;
-            runtime.state = DatabaseState::Running;
-            runtime.service_id = service_id;
-            runtime
-                .engine_version
-                .clone_from(&start.launch.engine_version);
-            database.runtime = Some(runtime);
-            change(object, database, vec![(Owner::Container, plan)])
-        }
+    if runtime.state == DatabaseState::Deleting {
+        return Err(ErrorCode::PermanentBusy.into());
     }
+    let id = service_object(project, runtime.service_id);
+    let mut spec = permanent::row(reader, id)?.spec;
+    let PermanentConfig::Service(service) = &mut spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    let images = match (runtime.state, start) {
+        (DatabaseState::Running, Some(_)) | (DatabaseState::Stopped, None) => {
+            return unchanged(database);
+        }
+        (_, None) => {
+            service.stopped = true;
+            runtime.state = DatabaseState::Stopped;
+            None
+        }
+        // A start takes the recipe of today, which may be newer.
+        (_, Some(DatabaseStart { launch, .. })) => {
+            let server = database.spec.server.ok_or(StoreError::Corrupt)?;
+            let architecture = service.architecture.clone();
+            spec = server_spec(&database.spec, object.id, &server, launch, &architecture);
+            runtime.state = DatabaseState::Running;
+            runtime.engine_version.clone_from(&launch.engine_version);
+            Some(server_images(launch, &architecture)?)
+        }
+    };
+    let edited = permanent::edit_engine(reader, &environment::Quota, id, spec, images)?;
+    database.runtime = Some(runtime);
+    change(object, database, vec![(Owner::Container, edited)])
 }
 
 /// Deletes a database that no application uses. The service leaves first,
@@ -309,7 +280,6 @@ pub(in crate::apply) fn delete(
     reader: &impl Reader,
     object: Object,
     expected: Option<Version>,
-    at: Timestamp,
 ) -> Decision<Plan> {
     let project = project_of(object)?;
     let mut database = records::row(reader, object)?;
@@ -319,39 +289,23 @@ pub(in crate::apply) fn delete(
     if database.service_id.is_some() {
         return Err(ErrorCode::ParentNotEmpty.into());
     }
-    let mut plan = Plan::new(Applied::Empty);
     let Some(mut runtime) = database.runtime.clone() else {
+        let mut plan = Plan::new(Applied::Empty);
         let mut record = Plan::new(Applied::Empty);
         records::remove(&mut record, object, &database)?;
         plan.absorb(Owner::Storage, record);
         return Ok(plan);
     };
     let service = service_object(project, runtime.service_id);
-    if let Some(retired) = permanent::retire_engine(reader, service)? {
-        runtime.state = DatabaseState::Deleting;
-        database.runtime = Some(runtime);
-        return change(object, database, vec![(Owner::Container, retired)]);
-    }
-    // The volume may go at once and take the record with it, so the changed
-    // record is staged first.
+    let Some(retired) = permanent::retire_engine(reader, service)? else {
+        // Asked again while only the data is left, which is leaving already.
+        return Ok(Plan::new(Applied::Resource(Resource::Database(Box::new(
+            database,
+        )))));
+    };
     runtime.state = DatabaseState::Deleting;
     database.runtime = Some(runtime);
-    let volume = storage::delete_data(reader, volume_object(project, object.id), at)?;
-    let gone = removes(&volume, object);
-    let mut plan = if gone {
-        plan
-    } else {
-        change(object, database, Vec::new())?
-    };
-    plan.absorb(Owner::Storage, volume);
-    Ok(plan)
-}
-
-fn removes(plan: &Plan, object: Object) -> bool {
-    let key = RecordKey::Subject(Subject::Object(object));
-    plan.writes
-        .iter()
-        .any(|(written, record)| *written == key && matches!(record, Record::Tombstone))
+    change(object, database, vec![(Owner::Container, retired)])
 }
 
 /// Continues a deletion once the server of the database is gone for good.
@@ -405,14 +359,22 @@ pub(in crate::apply) fn status(
     let project = project_of(object)?;
     let id = service_object(project, runtime.service_id);
     let Some(mut service) = permanent::engine_service(reader, id)? else {
-        return Ok(plain(match runtime.state {
-            DatabaseState::Deleting => Phase::Deleting,
-            DatabaseState::Running | DatabaseState::Stopped => Phase::Stopped,
-        }));
+        // Only the data is left to remove.
+        return Ok(plain(Phase::Deleting));
     };
     let phase = match runtime.state {
         DatabaseState::Deleting => Phase::Deleting,
-        DatabaseState::Stopped => Phase::Stopping,
+        DatabaseState::Stopped => {
+            let gone = service
+                .conditions
+                .iter()
+                .any(|condition| condition.kind == PermanentConditionType::Stopped);
+            if gone {
+                Phase::Stopped
+            } else {
+                Phase::Stopping
+            }
+        }
         DatabaseState::Running => match service
             .observed
             .iter()
@@ -434,7 +396,7 @@ pub(in crate::apply) fn status(
         &mut service,
     )?;
     // The most specific condition is projected last.
-    let reason = (phase != Phase::Running)
+    let reason = (!matches!(phase, Phase::Running | Phase::Stopped))
         .then(|| {
             service
                 .conditions

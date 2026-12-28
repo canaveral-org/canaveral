@@ -606,6 +606,7 @@ mod linux {
                     environment: None,
                 }],
                 engine: None,
+                stopped: false,
             };
             // Exercise the runtime index only. No mount or guest ownership is required.
             let mut pins = DirectoryBindings::new();

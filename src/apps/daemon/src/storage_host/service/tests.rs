@@ -153,6 +153,7 @@ impl Fixture {
                         replicas: 1,
                         containers: vec![],
                         engine: None,
+                        stopped: false,
                     }),
                 },
                 version: 1,

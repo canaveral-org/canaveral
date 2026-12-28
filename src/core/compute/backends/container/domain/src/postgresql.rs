@@ -128,6 +128,7 @@ impl DatabaseLaunch {
             architecture: architecture.into(),
             replicas: 1,
             engine: Some(self.engine),
+            stopped: false,
             containers: vec![ServiceContainer {
                 name: "server".into(),
                 image: self.image.clone(),

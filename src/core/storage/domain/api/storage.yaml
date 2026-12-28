@@ -705,16 +705,15 @@ components:
       type: object
       description: The server behind the database. Absent when the database was only declared.
       additionalProperties: false
-      required: [state, nodeId, serviceId, starts, engineVersion]
+      required: [state, nodeId, serviceId, engineVersion]
       properties:
         state:
           description: What was last asked for.
           enum: [running, stopped, deleting]
         nodeId: {$ref: '#/components/schemas/Id'}
         serviceId:
-          description: The service that runs the server. Every start creates a new one.
+          description: The service that runs the server.
           $ref: '#/components/schemas/Id'
-        starts: {$ref: '#/components/schemas/Version'}
         engineVersion: {type: string, minLength: 1, maxLength: 32}
     DatabaseStatus:
       type: object

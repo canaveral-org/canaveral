@@ -324,6 +324,7 @@ mod tests {
                         containers: Vec::new(),
                         replicas: 1,
                         engine: None,
+                        stopped: false,
                     }),
                 },
                 version: 1,

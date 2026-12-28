@@ -21,9 +21,9 @@ mod remote;
 mod visit;
 
 pub use image::{
-    environment_name_valid, environment_value_valid, EnvironmentVariable, RegistryImageRef,
-    ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, POSTGRESQL_FEATURE,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
+    RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    POSTGRESQL_FEATURE, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
 };
 pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
 pub use readiness::{healthy, probe_check, running, valid_until, Health};
@@ -253,6 +253,9 @@ pub struct ServiceSpec {
     pub architecture: String,
     pub containers: Vec<ServiceContainer>,
     pub replicas: u16,
+    /// No replica runs, and every setting stays, including `replicas`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
     /// Set by Canaveral on the service that runs a database, never by a
     /// caller. A host gives its container what that engine needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -353,8 +356,8 @@ pub type ServiceImages = BTreeMap<Uuid, RegistryImageDescriptor>;
 
 /// Digest of everything a container host launches from at one generation:
 /// the committed spec, including each container's command and arguments,
-/// and the pinned images. A count-only replica change keeps the generation,
-/// so the replica count is excluded.
+/// and the pinned images. A change of the replica count, a stop and a start
+/// keep the generation, so they are excluded.
 pub fn service_launch_digest(
     schema_version: u16,
     name: &str,
@@ -377,6 +380,7 @@ pub fn service_launch_digest(
 
     let mut service = service.clone();
     service.replicas = 0;
+    service.stopped = false;
     let spec = Spec {
         schema_version,
         name,
@@ -395,6 +399,15 @@ pub struct PinnedServiceImages {
 }
 
 impl ServiceSpec {
+    /// The replicas that should run now: none while the service is stopped.
+    pub fn desired_replicas(&self) -> u16 {
+        if self.stopped {
+            0
+        } else {
+            self.replicas
+        }
+    }
+
     /// Validate the workload fields before composition checks the total charge.
     pub fn valid_workload(&self) -> Result<bool, ErrorCode> {
         if !architecture(&self.architecture)

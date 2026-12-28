@@ -1274,6 +1274,7 @@ mod tests {
                     replicas: 1,
                     containers: vec![],
                     engine: None,
+                    stopped: false,
                 }),
             },
             images: Default::default(),

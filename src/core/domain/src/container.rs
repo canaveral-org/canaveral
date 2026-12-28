@@ -5,10 +5,10 @@ use canaveral_domain_container::service_launch_digest;
 pub use canaveral_domain_container::{
     absolute_guest_path, environment_name_valid, environment_value_valid, postgresql_launch,
     process_arguments_valid, process_items_valid, service_volume_destination_valid, DatabaseLaunch,
-    EnvironmentVariable, HealthCheck, PinnedServiceImages, RegistryBlob, RegistryImageDescriptor,
-    RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer,
-    ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine, ServiceImage,
-    ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
+    EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, RegistryBlob,
+    RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
+    ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine,
+    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
     MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
     SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
     SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
@@ -92,8 +92,49 @@ mod tests {
                     args: args.map(owned),
                     environment: None,
                 }],
+                stopped: false,
             }),
         }
+    }
+
+    #[test]
+    fn stopped_is_optional_and_leaves_every_other_setting_and_the_launch_alone() {
+        let running = service(None, None);
+        let mut stopped = running.clone();
+        let PermanentConfig::Service(config) = &mut stopped.workload else {
+            unreachable!()
+        };
+        config.stopped = true;
+        assert!(stopped.stopped() && stopped.validate().is_ok());
+        assert_eq!((running.replica_count(), stopped.replica_count()), (1, 0));
+
+        let encoded = serde_json::to_value(&stopped).unwrap();
+        assert_eq!(encoded["workload"]["config"]["stopped"], true);
+        assert_eq!(encoded["workload"]["config"]["replicas"], 1);
+        assert_eq!(PermanentSpec::decode_write(encoded).unwrap(), stopped);
+
+        // A running service is stored as before; `false` says the same.
+        let mut encoded = serde_json::to_value(&running).unwrap();
+        assert!(encoded["workload"]["config"].get("stopped").is_none());
+        encoded["workload"]["config"]["stopped"] = json!(false);
+        assert_eq!(
+            PermanentSpec::decode_write(encoded.clone()).unwrap(),
+            running
+        );
+        for value in [json!(null), json!("true"), json!(1)] {
+            encoded["workload"]["config"]["stopped"] = value;
+            assert_eq!(
+                PermanentSpec::decode_write(encoded.clone()),
+                Err(ErrorCode::InvalidRequest)
+            );
+        }
+        // Zero copies stays refused: stopping is a state of its own.
+        encoded["workload"]["config"]["stopped"] = json!(true);
+        encoded["workload"]["config"]["replicas"] = json!(0);
+        assert_eq!(
+            PermanentSpec::decode_write(encoded).unwrap().validate(),
+            Err(ErrorCode::InvalidRequest)
+        );
     }
 
     #[test]

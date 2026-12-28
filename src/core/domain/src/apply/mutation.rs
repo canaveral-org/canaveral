@@ -668,9 +668,7 @@ pub(super) fn prepare_under(
         Mutation::SetDatabaseRunning { object, start } => {
             compose::database::set_running(reader, *object, version, start.as_deref())
         }
-        Mutation::DeleteDatabase { object } => {
-            compose::database::delete(reader, *object, version, at)
-        }
+        Mutation::DeleteDatabase { object } => compose::database::delete(reader, *object, version),
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }

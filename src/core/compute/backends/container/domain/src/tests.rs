@@ -35,6 +35,7 @@ fn service() -> ServiceSpec {
             args: None,
             environment: None,
         }],
+        stopped: false,
     }
 }
 
@@ -304,4 +305,74 @@ fn only_the_new_inputs_need_a_newer_host() {
         }
         .into()
     );
+}
+
+#[test]
+fn image_names_read_as_people_type_them() {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let pinned = format!("ghcr.io/acme/app@{digest}");
+    let both = format!("nginx:1.29@{digest}");
+    for (text, registry, repository, tag, reference) in [
+        (
+            "nginx",
+            "docker.io",
+            "library/nginx",
+            Some("latest"),
+            "registry-1.docker.io/library/nginx:latest".to_owned(),
+        ),
+        (
+            " grafana/grafana:12.1 ",
+            "docker.io",
+            "grafana/grafana",
+            Some("12.1"),
+            "registry-1.docker.io/grafana/grafana:12.1".into(),
+        ),
+        (
+            "registry.example:5000/a/b/c",
+            "registry.example:5000",
+            "a/b/c",
+            Some("latest"),
+            "registry.example:5000/a/b/c:latest".into(),
+        ),
+        (&pinned, "ghcr.io", "acme/app", None, pinned.clone()),
+        (
+            &both,
+            "docker.io",
+            "library/nginx",
+            Some("1.29"),
+            format!("registry-1.docker.io/library/nginx@{digest}"),
+        ),
+    ] {
+        let name = ImageName::parse(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(
+            (&*name.registry, &*name.repository, name.tag.as_deref()),
+            (registry, repository, tag),
+            "{text}"
+        );
+        assert_eq!(name.reference(), reference);
+        assert!(ServiceImage::Registry(name.pinned(digest.clone())).valid());
+    }
+    let long = "a".repeat(600);
+    for text in [
+        "",
+        ":",
+        "@",
+        "/",
+        "Nginx",
+        "nginx:",
+        "nginx@sha256:12",
+        "nginx:a b",
+        "localhost/app",
+        "127.0.0.1/app",
+        "[::1]:5000/app",
+        "2130706433.1/app",
+        "https://ghcr.io/acme/app",
+        "user:pass@ghcr.io/acme/app",
+        "ghcr.io/../app",
+        "ghcr.io/acme/app?x=1",
+        "ghcr.io/",
+        &long,
+    ] {
+        assert_eq!(ImageName::parse(text), None, "{text}");
+    }
 }

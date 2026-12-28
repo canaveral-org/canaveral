@@ -1161,6 +1161,7 @@ fn samples() -> Golden {
                     environment: None,
                 },
             ],
+            stopped: false,
         }),
     };
     let route_spec = PermanentSpec {

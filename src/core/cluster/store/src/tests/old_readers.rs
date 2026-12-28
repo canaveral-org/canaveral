@@ -3,8 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_database_servers as before_gate, before_service_inputs, before_volume_destinations,
-    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_database_servers as before_gate, before_service_inputs, before_service_stop,
+    before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
+    VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -87,7 +88,7 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     edits_replay_the_rule_of_the_original_entry(
         "owners_build",
         before_volume_destinations::SCHEMA_VERSION,
-        |container| container.volumes[0].destination = Some("/data".into()),
+        |service| service.containers[0].volumes[0].destination = Some("/data".into()),
     )
     .await;
 }
@@ -100,8 +101,8 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
     edits_replay_the_rule_of_the_original_entry(
         "admins_build",
         before_service_inputs::SCHEMA_VERSION,
-        |container| {
-            container.image = ServiceImage::Registry(RegistryImageRef {
+        |service| {
+            service.containers[0].image = ServiceImage::Registry(RegistryImageRef {
                 registry: "docker.io".into(),
                 repository: "library/nginx".into(),
                 digest: format!("sha256:{}", "a".repeat(64)),
@@ -113,12 +114,23 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
     edits_replay_the_rule_of_the_original_entry(
         "admins_build",
         before_service_inputs::SCHEMA_VERSION,
-        |container| {
-            container.environment = Some(vec![EnvironmentVariable {
+        |service| {
+            service.containers[0].environment = Some(vec![EnvironmentVariable {
                 name: "LOG_LEVEL".into(),
                 value: "info".into(),
             }]);
         },
+    )
+    .await;
+}
+
+/// The same for the stop that schema 62 added.
+#[tokio::test]
+async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
+    edits_replay_the_rule_of_the_original_entry(
+        "service_inputs",
+        before_service_stop::SCHEMA_VERSION,
+        |service| service.stopped = true,
     )
     .await;
 }
@@ -128,7 +140,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
 async fn edits_replay_the_rule_of_the_original_entry(
     envelope: &str,
     schema: u32,
-    change: impl FnOnce(&mut canaveral_domain::ServiceContainer),
+    change: impl FnOnce(&mut canaveral_domain::ServiceSpec),
 ) {
     use super::project_roles::{
         copy_closed, create_service, keep_only_the_log, seed_project, set_schema,
@@ -161,12 +173,12 @@ async fn edits_replay_the_rule_of_the_original_entry(
         id: Uuid::from_u128(841),
         destination: None,
     });
-    let mut containers = service.containers.clone();
-    change(&mut containers[0]);
+    let mut wanted = service.clone();
+    change(&mut wanted);
     let patch = Mutation::EditPermanent {
         object: *object,
         manager: *manager,
-        patch: serde_json::json!({"workload":{"config":{"containers":containers}}}),
+        patch: serde_json::json!({"workload":{"config":wanted}}),
     };
     let created = store
         .propose(command(operator(), 8100, None, create))
@@ -199,11 +211,11 @@ async fn edits_replay_the_rule_of_the_original_entry(
     let Outcome::V1(Applied::Resource(Resource::Permanent(updated))) = changed else {
         panic!("new edit was refused")
     };
-    assert_eq!(updated.generation, original.generation + 1);
+    assert_eq!(updated.version, original.version + 1);
     let PermanentConfig::Service(service) = updated.spec.workload else {
         unreachable!()
     };
-    assert_eq!(service.containers, containers);
+    assert_eq!(service, wanted);
     let accepted = committed_rows(&store).await;
     store.shutdown().await.unwrap();
 
@@ -237,7 +249,7 @@ async fn an_earlier_database_entry_still_only_declares_the_database() {
     copy_closed(&source, &replay);
 
     let object = database_object(project, Uuid::from_u128(860));
-    // The encoding of schema 61, written out.
+    // The encoding of schema 62, written out.
     let mut entry =
         serde_json::to_value(command(operator(), 8200, None, Mutation::SignOut)).expect("command");
     entry["command"]["mutation"] = serde_json::json!({
@@ -245,7 +257,7 @@ async fn an_earlier_database_entry_still_only_declares_the_database() {
         "object": object,
         "spec": {"name": "watchlist", "engine": "postgresql"},
     });
-    let entry = serde_json::json!({"service_inputs": {"command": entry}});
+    let entry = serde_json::json!({"service_stop": {"command": entry}});
     let store = SqliteStore::open(&source, marker).await.unwrap();
     let prepared: crate::raft::Prepared = serde_json::from_value(entry.clone()).unwrap();
     assert_eq!(serde_json::to_value(&prepared).unwrap(), entry);

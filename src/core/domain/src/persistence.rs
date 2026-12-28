@@ -189,12 +189,8 @@ pub fn check_snapshot_row(
             && database.runtime.as_ref().is_none_or(|runtime| {
                 database.spec.server.is_some()
                     && !runtime.node_id.is_nil()
-                    && runtime.starts > 0
                     && runtime.service_id
-                        == crate::database_service_id(
-                            crate::database_object(*project, *id),
-                            runtime.starts,
-                        )
+                        == crate::database_service_id(crate::database_object(*project, *id))
             })
             && canaveral_domain_foundation::label(&database.spec.name) => {}
         (

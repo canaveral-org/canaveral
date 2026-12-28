@@ -6,7 +6,7 @@ use canaveral_domain::*;
 use canaveral_store::SqliteStore;
 use canaverald::ChangeSignal;
 pub(crate) use images::ImageResolver;
-use images::{bounded_image_lookup, ImageLookup, ImageResolutions, ImageWork};
+use images::{bounded_image_lookup, ImageLookup, ImageResolutions, ImageWork, Unresolved};
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
@@ -417,15 +417,20 @@ impl PlacementReconciler {
         images: ImageLookup,
     ) -> Result<(), Failure> {
         let success = images.is_ok();
+        let (images, failure) = match images {
+            Ok(images) => (Some(images), Unresolved::default()),
+            Err(failure) => (None, failure),
+        };
+        let settled = failure.settled;
         let result = self
             .submit(
                 store,
                 replicated,
                 RemotePlacement::ResolveImages {
-                    failure: images.as_ref().err().cloned().flatten(),
+                    failure: failure.message,
                     object: work.object,
                     generation: work.generation,
-                    images: images.ok(),
+                    images,
                 },
                 signal,
             )
@@ -434,7 +439,7 @@ impl PlacementReconciler {
             // The mutation checks the desired generation atomically with
             // the write. A removed service or a concurrent pin is finished too.
             Ok(_) if success => self.images.forget(work.object),
-            Ok(_) => self.images.failed(work),
+            Ok(_) => self.images.failed(work, settled),
             Err(Failure::Api(
                 ErrorCode::PermanentReportStale
                 | ErrorCode::NotFound
@@ -442,10 +447,10 @@ impl PlacementReconciler {
             )) => {}
             Err(Failure::Api(ErrorCode::InvalidRequest)) if success => {
                 // For example, policy no longer permits registry images.
-                self.images.failed(work);
+                self.images.failed(work, false);
             }
             Err(error) => {
-                self.images.failed(work);
+                self.images.failed(work, false);
                 return Err(error);
             }
         }
@@ -878,8 +883,14 @@ impl PlacementReconciler {
                         {
                             self.images.spawn(work, lookup);
                         } else {
-                            self.record_images(store, replicated, signal, work, Err(None))
-                                .await?;
+                            self.record_images(
+                                store,
+                                replicated,
+                                signal,
+                                work,
+                                Err(Unresolved::default()),
+                            )
+                            .await?;
                         }
                     }
                     return Ok(Visit::Done);
@@ -987,7 +998,10 @@ pub(crate) async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::images::{IMAGE_LOOKUP_TIMEOUT, IMAGE_RETRY_INITIAL, MAX_IMAGE_LOOKUPS};
+    use super::images::{
+        IMAGE_LOOKUP_TIMEOUT, IMAGE_RETRY_CAP, IMAGE_RETRY_INITIAL, MAX_IMAGE_LOOKUPS,
+        SETTLED_RETRY_CAP, SETTLED_RETRY_INITIAL,
+    };
     use super::*;
     use crate::private_file;
 
@@ -1155,7 +1169,7 @@ mod tests {
         let work = image_work(4);
         for seconds in [4, 8, 16, 32, 60, 60] {
             assert!(images.eligible(work));
-            images.failed(work);
+            images.failed(work, false);
             assert!(!images.eligible(work));
             assert!(images.eligible(image_work(5)));
             let delay = Duration::from_secs(seconds);
@@ -1165,7 +1179,7 @@ mod tests {
         }
         // A successful pin forgets failure history.
         images.forget(work.object);
-        images.failed(work);
+        images.failed(work, false);
         assert_eq!(images.retries[&work.object].delay, IMAGE_RETRY_INITIAL);
         // An edited spec is ready immediately, even after a failure.
         for edited in [
@@ -1178,11 +1192,20 @@ mod tests {
                 ..work
             },
         ] {
-            images.failed(work);
+            images.failed(work, false);
             assert!(images.eligible(edited));
-            images.failed(edited);
+            images.failed(edited, false);
             assert_eq!(images.retries[&work.object].delay, IMAGE_RETRY_INITIAL);
         }
+        // An answer that will not change is asked for much less often.
+        images.failed(work, true);
+        assert_eq!(images.retries[&work.object].delay, SETTLED_RETRY_INITIAL);
+        for _ in 0..8 {
+            images.failed(work, true);
+        }
+        assert_eq!(images.retries[&work.object].delay, SETTLED_RETRY_CAP);
+        images.failed(work, false);
+        assert_eq!(images.retries[&work.object].delay, IMAGE_RETRY_CAP);
         images.end_scan();
         images.end_scan();
         assert!(images.retries.is_empty());
@@ -1214,9 +1237,8 @@ mod tests {
         tokio::time::advance(IMAGE_LOOKUP_TIMEOUT).await;
         tokio::task::yield_now().await;
         let (_, result) = images.finish().expect("hung lookup must time out");
-        assert!(result
-            .unwrap_err()
-            .is_some_and(|text| text.contains("in time")));
+        let failure = result.unwrap_err();
+        assert!(failure.message.unwrap().contains("in time") && !failure.settled);
         assert!(images.eligible(extra));
     }
 
@@ -1276,8 +1298,11 @@ mod tests {
                 args: None,
                 environment: None,
             }],
+            stopped: false,
         };
-        let failure = resolver.resolve(project, &spec).await.unwrap_err().unwrap();
+        let failure = resolver.resolve(project, &spec).await.unwrap_err();
+        assert!(failure.settled);
+        let failure = failure.message.unwrap();
         assert!(
             failure.contains(&Uuid::from_u128(8).to_string()),
             "{failure}"

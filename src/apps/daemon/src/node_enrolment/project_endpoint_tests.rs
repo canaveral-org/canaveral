@@ -43,6 +43,7 @@ async fn offer_service(
                 environment: None,
             }],
             engine: None,
+            stopped: false,
         }),
     };
     propose(

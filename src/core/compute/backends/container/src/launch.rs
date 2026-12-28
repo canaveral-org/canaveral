@@ -183,6 +183,7 @@ mod tests {
             containers,
             replicas: 1,
             engine: None,
+            stopped: false,
         }
     }
 
