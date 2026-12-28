@@ -9,6 +9,8 @@ mod common;
 #[cfg(target_os = "linux")]
 #[path = "durable/microvm_host.rs"]
 mod microvm_host;
+#[path = "durable/secrets.rs"]
+mod secrets;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -44,6 +46,28 @@ struct WorkingDirectory {
 }
 
 impl WorkingDirectory {
+    /// The names in the runtime directory of a running daemon, once it has
+    /// written its status report. A start removes the old report, and each
+    /// write goes through a `.tmp` file that a kill can leave behind.
+    async fn settled_runtime_files(&self) -> std::collections::BTreeSet<String> {
+        timeout(TIMEOUT, async {
+            loop {
+                let names: std::collections::BTreeSet<_> =
+                    std::fs::read_dir(self.path().join("run"))
+                        .unwrap()
+                        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                        .filter(|name| !name.starts_with(".tmp"))
+                        .collect();
+                if names.contains("status.json") {
+                    return names;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the daemon wrote no status report")
+    }
+
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.json");
@@ -439,7 +463,7 @@ async fn acknowledged_cli_writes_survive_sigkill() {
         .await;
     let key_id = key["key"]["id"].as_str().unwrap();
     let port = daemon.address.port();
-    let setup_files = std::fs::read_dir(work.path().join("run")).unwrap().count();
+    let setup_files = work.settled_runtime_files().await;
     daemon.kill().await;
     daemon.logs.await.unwrap();
     let local = work.local_status().await;
@@ -493,10 +517,7 @@ async fn acknowledged_cli_writes_survive_sigkill() {
             .await["items"][0]["id"],
         key_id
     );
-    assert_eq!(
-        std::fs::read_dir(work.path().join("run")).unwrap().count(),
-        setup_files
-    );
+    assert_eq!(work.settled_runtime_files().await, setup_files);
     daemon.stop("-TERM").await;
 }
 
@@ -1422,9 +1443,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (67, 47));
+    assert_eq!((schema, raft), (68, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP55");
+    assert_eq!(snapshot, "CNVSNP56");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -2901,6 +2922,16 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         let replay = create(leader.address).await.unwrap();
         assert_eq!(replay.status(), 201, "{}", replay.text().await.unwrap());
         assert_eq!(replay.json::<Value>().await.unwrap(), body);
+        secrets::assert_refused_with_several_voters(
+            &client,
+            token,
+            organisation,
+            [follower.address, leader.address],
+        )
+        .await;
+    }
+    for work in [&control, &hosts[0], &hosts[1]] {
+        assert!(!work.path().join(secrets::DEFAULT_KEY).exists());
     }
     let relay_endpoint = relay_endpoint.expect("no committed follower offered enrolment");
     // Keep the verified trust set and force this report through the follower.
@@ -4025,7 +4056,7 @@ fn assert_absent(name: &str, bytes: &[u8], needles: &[Vec<u8>]) {
             !bytes
                 .windows(needle.len())
                 .any(|window| window == needle.as_slice()),
-            "{name} holds private recovery key material"
+            "{name} holds secret material"
         );
     }
 }

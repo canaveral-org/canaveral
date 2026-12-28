@@ -68,6 +68,8 @@ pub(super) enum Identity {
         read: bool,
         ephemeral_use: bool,
         permanent_write: bool,
+        secret_use: bool,
+        secret_write: bool,
         client_connect: bool,
     },
 }
@@ -200,6 +202,8 @@ pub(super) fn identify_under(
                             read: key.actions.contains(&KeyAction::ProjectRead),
                             ephemeral_use: key.actions.contains(&KeyAction::EphemeralUse),
                             permanent_write: key.actions.contains(&KeyAction::PermanentWrite),
+                            secret_use: key.actions.contains(&KeyAction::SecretUse),
+                            secret_write: key.actions.contains(&KeyAction::SecretWrite),
                             client_connect: key.actions.contains(&KeyAction::ClientConnect),
                         }
                     }
