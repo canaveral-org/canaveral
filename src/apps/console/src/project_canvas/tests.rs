@@ -169,7 +169,7 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     assert_eq!(value(&map, route, "Port"), Some("http"));
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
     let detail = map.blocks[&volume].detail.as_deref();
-    assert_eq!(detail, Some("Volume, 10 GiB"));
+    assert_eq!(detail, Some("Volume, 10 GB"));
     assert_eq!(map.blocks[&volume].label, "/data-1");
 }
 
@@ -283,14 +283,14 @@ fn a_hostname_does_as_its_claim_says() {
             "ready",
             1,
             Tone::Warning,
-            "1 of 2 nodes take its traffic",
+            "1 of 2 machines take its traffic",
         ),
         (
             "active",
             "ready",
             0,
             Tone::Danger,
-            "No node takes its traffic",
+            "No machine takes its traffic",
         ),
         ("verified", "ready", 0, Tone::Busy, "Being opened"),
         (
@@ -362,7 +362,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&map, thing),
         (Tone::Danger, "1 of 3 healthy. Keeps stopping")
     );
-    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 nodes"));
+    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 machines"));
     assert_eq!(
         map.blocks[&thing].copies,
         [Tone::Active, Tone::Danger, Tone::Warning]
@@ -639,18 +639,18 @@ fn a_thing_is_described_in_one_line_without_repeating_it() {
     let (service, volume) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
     let about = [
         text::about(Thing::Route(id(1, 1)), Some("TCP port 5432")),
-        text::about(service, Some("On 2 nodes")),
+        text::about(service, Some("On 2 machines")),
         text::about(service, Some("Service")),
-        text::about(volume, Some("Volume, 10 GiB")),
+        text::about(volume, Some("Volume, 10 GB")),
         text::about(volume, None),
     ];
     assert_eq!(
         about,
         [
             "Address, TCP port 5432",
-            "Service, on 2 nodes",
+            "Service, on 2 machines",
             "Service",
-            "Volume, 10 GiB",
+            "Volume, 10 GB",
             "Volume"
         ]
     );

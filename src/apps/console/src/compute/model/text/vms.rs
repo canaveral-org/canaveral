@@ -25,7 +25,7 @@ pub const IMAGE: &str = "Image ID";
 pub const WINDOWS_MEDIA: &str =
     "Supply your own Windows x64 ISO. Enter its registered install media image ID above.";
 pub const WINDOWS_ARCHITECTURE_REQUIRED: &str =
-    "Windows VMs require x86-64. Change the architecture to continue.";
+    "Windows needs Intel or AMD, 64-bit. Change the architecture to continue.";
 pub const OPEN_WINDOWS_ISO: &str = "Open Microsoft’s Windows 11 ISO page";
 pub const RESOURCES: &str =
     "Resources: CPU millicores, memory, disk and GPU memory, separated by commas";
@@ -53,8 +53,8 @@ pub fn gaps() -> Vec<String> {
 
 pub fn architecture(architecture: &PermanentVmConfigArchitecture) -> String {
     match architecture {
-        PermanentVmConfigArchitecture::X8664 => "x86-64".into(),
-        PermanentVmConfigArchitecture::Aarch64 => "ARM64 (aarch64)".into(),
+        PermanentVmConfigArchitecture::X8664 => "Intel or AMD, 64-bit".into(),
+        PermanentVmConfigArchitecture::Aarch64 => "ARM, 64-bit".into(),
         PermanentVmConfigArchitecture::Unknown(other) => format!("Other ({other})"),
     }
 }

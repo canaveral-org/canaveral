@@ -582,6 +582,20 @@ pub fn describe_services(error: &Error) -> Wording {
     }
 }
 
+/// A cluster from before it measured what services use.
+pub const USE_NOT_MEASURED: Wording = w(
+    "This cluster doesn't measure what services use yet.",
+    "Update it to see charts.",
+);
+
+/// The text for a failed read of what a service uses.
+pub fn describe_service_use(error: &Error) -> Wording {
+    match error.status() {
+        Some(404) => USE_NOT_MEASURED,
+        _ => describe(error),
+    }
+}
+
 /// The text for a failed read of what the containers of a service wrote.
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {

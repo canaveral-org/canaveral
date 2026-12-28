@@ -41,8 +41,8 @@ pub const HOSTNAME_LOADING: &str = "Loading the hostname claim…";
 pub const NO_HOSTNAME: &str = "No hostname is claimed for this route.";
 pub const CLAIM: &str = "Claim hostname";
 pub const CLAIM_TITLE: &str = "Claim the hostname";
-pub const CLAIM_INTRO: &str = "This claims the route's exact hostname for the project. Name the ingress nodes that serve it; each needs the shared web ports reserved.";
-pub const NODES: &str = "Serving node IDs, separated by commas";
+pub const CLAIM_INTRO: &str = "This claims the route's exact hostname for the project. Name the ingress machines that serve it; each needs the shared web ports reserved.";
+pub const NODES: &str = "Serving machine IDs, separated by commas";
 pub const VERIFY: &str = "Verify";
 pub const VERIFY_TITLE: &str = "Verify the hostname";
 pub const VERIFY_INTRO: &str =
@@ -57,8 +57,8 @@ pub const PUBLICATION_SECTION: &str = "Publication";
 pub const PUBLICATION_LOADING: &str = "Loading the publication…";
 pub const PUBLISH: &str = "Publish";
 pub const PUBLISH_TITLE: &str = "Publish the TCP port";
-pub const PUBLISH_INTRO: &str = "This reserves the route's port on the addresses given. Each address must be delegated to the project on its node.";
-pub const BINDS: &str = "Binds: node ID@address, separated by commas";
+pub const PUBLISH_INTRO: &str = "This reserves the route's port on the addresses given. Each address must be delegated to the project on its machine.";
+pub const BINDS: &str = "Binds: machine ID@address, separated by commas";
 pub const WITHDRAW_PUBLICATION: &str = "Withdraw publication";
 pub const WITHDRAW_PUBLICATION_TITLE: &str = "Withdraw the publication";
 pub const WITHDRAW_PUBLICATION_INTRO: &str =
@@ -70,8 +70,8 @@ pub const TXT_NAME: &str = "TXT record";
 pub const TXT_VALUE: &str = "TXT value";
 pub const VERIFICATION: &str = "Verification";
 pub const CERTIFICATE: &str = "Certificate";
-pub const SERVING_NODES: &str = "Serving nodes";
-pub const READY_NODES: &str = "Ready nodes";
+pub const SERVING_NODES: &str = "Serving machines";
+pub const READY_NODES: &str = "Ready machines";
 pub const PORT_LABEL: &str = "Port";
 pub const REASON: &str = "Reason";
 pub const CLAIM_GENERATION: &str = "Claim generation";
@@ -139,19 +139,19 @@ fn publication_reason(reason: &IngressStatusReason) -> String {
     let text = match reason {
         PublicationRequired => "it has to be published",
         ListenerPending => "the listener is being set up",
-        BackendUnresolved => "its backend is not resolved",
-        NoReadyReplica => "no replica of its backend is ready",
-        NodeUnavailable => "a node is unavailable",
-        NodeBindingWithdrawn => "a node's binding was withdrawn",
+        BackendUnresolved => "what it leads to is not known yet",
+        NoReadyReplica => "no copy of what it leads to is ready",
+        NodeUnavailable => "a machine is unavailable",
+        NodeBindingWithdrawn => "a machine's binding was withdrawn",
         BindAddressRevoked => "an address was revoked",
         DelegationRevoked => "the port's delegation was revoked",
         WithdrawalPending => "its withdrawal is pending",
         Serving => "it serves",
         ProjectConnectionShareExhausted => "the project's share of connections is used up",
-        NodeConnectionLimitExhausted => "the node's connections are used up",
+        NodeConnectionLimitExhausted => "the machine's connections are used up",
         ConnectionSharePending => "its share of connections is pending",
-        DescriptorLimitInsufficient => "the node cannot open enough connections",
-        ListenerAddressInUse => "the address is in use on the node",
+        DescriptorLimitInsufficient => "the machine cannot open enough connections",
+        ListenerAddressInUse => "the address is in use on the machine",
         Unknown(other) => return format!("a reason this Console does not know ({other})"),
     };
     text.into()
@@ -277,7 +277,7 @@ pub fn hostname(status: &HostnameStatus) -> Vec<(&'static str, String)> {
             match &status.verification {
                 None => NOT_YET.into(),
                 Some(verification) => format!(
-                    "On {}, {} (node {})",
+                    "On {}, {} (machine {})",
                     format::moment(verification.observed_at),
                     self::verification(&verification.result),
                     verification.verifier.node_id

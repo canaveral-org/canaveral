@@ -6,7 +6,7 @@ mod common;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use canaveral_console::{
-    model::route::Route,
+    model::{route::Route, text::TRY_AGAIN},
     service_panel::{
         self,
         model::{facts::NameUse, text as words},
@@ -521,4 +521,22 @@ async fn use_is_shown_only_for_its_own_settings_and_session(cx: &mut TestAppCont
     settle(cx);
     let tree = said(cx, window);
     assert!(!tree.contains(NUMBER), "keeps numbers: {tree}");
+}
+
+#[gpui_kit::test]
+async fn a_cluster_that_does_not_measure_use_yet_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::volumes());
+    answer("listServices", common::service_resources());
+    let missing = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("getServiceMetrics", missing);
+    let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
+    let tree = said(cx, window);
+    let why = "This cluster doesn't measure what services use yet. Update it to see charts.";
+    expect(&tree, &["Memory: 512 MB", why]);
+    for wrong in [words::USE_UNREAD, TRY_AGAIN] {
+        assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+    }
 }

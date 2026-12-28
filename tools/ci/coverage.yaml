@@ -8316,6 +8316,7 @@ coverage:
           - service_panel::use_that_is_not_measured_is_never_a_number
           - service_panel::a_copy_that_runs_no_more_has_no_use_of_now
           - service_panel::use_is_shown_only_for_its_own_settings_and_session
+          - service_panel::a_cluster_that_does_not_measure_use_yet_says_so
           - canaveral_console::model::usage::tests::newer_points_replace_and_follow_the_ones_kept
           - canaveral_console::model::usage::tests::what_was_not_measured_is_a_gap_and_not_a_zero
           - canaveral_console::model::usage::tests::a_copy_that_is_first_measured_later_gets_its_whole_hour

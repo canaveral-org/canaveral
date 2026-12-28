@@ -427,8 +427,8 @@ pub fn last_error(error: &LastError) -> String {
 
 pub fn architecture(architecture: &PermanentServiceConfigArchitecture) -> String {
     match architecture {
-        PermanentServiceConfigArchitecture::X8664 => "x86-64".into(),
-        PermanentServiceConfigArchitecture::Aarch64 => "ARM64 (aarch64)".into(),
+        PermanentServiceConfigArchitecture::X8664 => "Intel or AMD, 64-bit".into(),
+        PermanentServiceConfigArchitecture::Aarch64 => "ARM, 64-bit".into(),
         PermanentServiceConfigArchitecture::Unknown(other) => format!("Other ({other})"),
     }
 }

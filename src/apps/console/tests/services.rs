@@ -269,7 +269,7 @@ async fn copies_that_wait_for_different_reasons_are_told_apart(cx: &mut TestAppC
         &[
             "0 of 3 copies healthy, 3 without a machine",
             "2 copies cannot be placed: no machine has the processor it needs.",
-            "The service is made for x86-64. It needs a machine with that processor.",
+            "The service is made for Intel or AMD, 64-bit. It needs a machine with that processor.",
             "1 copy cannot be placed: the machine is draining.",
         ],
     );

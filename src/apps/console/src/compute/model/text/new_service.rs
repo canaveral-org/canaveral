@@ -56,7 +56,7 @@ pub fn version(platform: &ImagePlatform) -> String {
     format!(
         "{}, {} to download",
         architecture(platform),
-        format::bytes(platform.download_bytes)
+        format::size(platform.download_bytes)
     )
 }
 

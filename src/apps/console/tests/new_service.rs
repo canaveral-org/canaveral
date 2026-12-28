@@ -162,8 +162,8 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
         &[
             "docker.io/library/nginx:1.29",
             "sha256:0123456789ab",
-            "x86-64, 64.0 MiB to download",
-            "The image is also for ARM64 (aarch64), but no such machine can run it now.",
+            "Intel or AMD, 64-bit, 64 MB to download",
+            "The image is also for ARM, 64-bit, but no such machine can run it now.",
             "This image may not work as it is.",
             detail,
             r#"The image starts: /docker-entrypoint.sh nginx -g \"daemon off;\""#,
@@ -312,7 +312,7 @@ async fn an_image_that_cannot_start_is_not_created(cx: &mut TestAppContext) {
     let problems = problem("start_command", true, "Set the command.");
     answer_image(&fixture, json!([version("x86_64", false, &[], problems)]));
     look_up(cx, window, &screen, "nginx:1.29");
-    let waits = "No machine for x86-64 can run it now. The service waits for one.";
+    let waits = "No machine for Intel or AMD, 64-bit can run it now. The service waits for one.";
     expect(&spoken(cx, window), &["Set the command.", waits]);
     click_far(cx, window, "create");
     assert_eq!(stage(cx, &screen), refused(errors::COMMAND_MISSING));

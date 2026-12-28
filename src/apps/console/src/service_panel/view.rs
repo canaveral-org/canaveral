@@ -19,7 +19,7 @@ use super::{
 use crate::{
     kit::{self, hue, timeline::Line, Icon},
     model::{
-        format,
+        errors, format,
         live::LiveState,
         route::Route,
         services::{self, Copy, CopyState, Rest},
@@ -138,7 +138,7 @@ impl ServicePanel {
         let colors = colors(cx);
         let reading = self.usage.as_ref().map(|(_, usage, _)| usage.read(cx));
         let failed = match reading.map(|usage| usage.state()) {
-            Some(LiveState::Failed(wording)) => Some(wording.what.as_ref()),
+            Some(LiveState::Failed(wording)) => Some(wording),
             _ => None,
         };
         let unknown = Usage::default();
@@ -154,7 +154,12 @@ impl ServicePanel {
         });
         let answered = self.used.is_some() || failed.is_some();
         if answered && !used.is_known() {
-            let unread = failed.map(|_| {
+            let unread = failed.map(|wording| {
+                if *wording == errors::USE_NOT_MEASURED {
+                    // Reading again does not help.
+                    let text = format!("{} {}", wording.what, wording.then);
+                    return quiet(0, text).into_any_element();
+                }
                 let reload: Reload = |this, cx| {
                     if let Some((_, usage, _)) = &this.usage {
                         usage.update(cx, |live, cx| live.reload(cx));
@@ -186,7 +191,7 @@ impl ServicePanel {
             .flex_col()
             .gap(px(8.))
             .child(div().flex().flex_wrap().gap(px(16.)).children(charts))
-            .children(old.map(|what| quiet(0, words::no_newer(what))))
+            .children(old.map(|wording| quiet(0, words::no_newer(&wording.what))))
             .children(messages)
             .into_any_element()
     }
