@@ -108,7 +108,7 @@ impl HomeScreen {
         self.cards.update(cx, |cards, _| cards.rest());
     }
 
-    fn map(&self, nodes: &[Node], work: &Work, cx: &App) -> ClusterMap {
+    fn map(&self, nodes: Option<&[Node]>, work: &Work, cx: &App) -> ClusterMap {
         let unmeasured = HashMap::new();
         let machines = self.machines.as_ref();
         let metrics = machines.and_then(|it| it.metrics.read(cx).state().loaded());
@@ -133,7 +133,7 @@ impl HomeScreen {
             }
         }
         let nodes = machines.and_then(|it| it.nodes.read(cx).state().loaded());
-        let nodes = nodes.map(Vec::as_slice).unwrap_or_default();
+        let nodes = nodes.map(Vec::as_slice);
         state_of(
             "home-data",
             &self.work,
