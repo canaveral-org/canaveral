@@ -227,6 +227,13 @@ impl<T: Send + 'static> Live<T> {
         }
     }
 
+    /// Reads again after a change, and keeps what is on screen until the answer.
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refresh.can_reload() {
+            self.read(false, cx);
+        }
+    }
+
     fn session_changed(&mut self, cx: &mut Context<Self>) {
         let epoch = self.session.read(cx).epoch();
         if epoch == self.epoch {

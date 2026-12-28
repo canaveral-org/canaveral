@@ -1,11 +1,10 @@
 //! A change that a button sends without a dialog: one at a time, with what
 //! went wrong said beside it.
 
-use gpui_kit::{AnyElement, App, IntoElement as _};
+use gpui_kit::App;
 
 use crate::{
     api::{MutationId, MutationState, Mutations},
-    kit,
     model::errors::{self, Wording},
 };
 
@@ -56,8 +55,7 @@ impl Sending {
     }
 
     /// Why the last change was not made.
-    pub fn problem(&self, cx: &App) -> Option<AnyElement> {
-        let wording = self.problem.as_ref()?;
-        Some(kit::problem("problem", wording, cx).into_any_element())
+    pub fn problem(&self) -> Option<&Wording> {
+        self.problem.as_ref()
     }
 }

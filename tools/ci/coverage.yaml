@@ -8765,6 +8765,17 @@ coverage:
           - dashboard::someone_in_no_project_is_told_what_to_do
           - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other
           - dashboard::an_admin_shows_a_service_with_a_preview
+          - dashboard::a_lost_connection_moves_nobody
+          - dashboard::a_role_that_ends_leaves_nothing_behind_back
+          - dashboard::the_next_person_gets_nothing_of_the_last_one
+          - dashboard::a_first_read_that_fails_leads_on_once_it_works
+          - dashboard::a_cluster_from_before_the_dashboard_keeps_every_screen
+          - dashboard::a_tile_that_cannot_be_changed_now_says_so
+          - dashboard::a_dialog_that_failed_to_open_does_not_come_up_later
+          - dashboard::a_dialog_that_still_waits_does_not_open_on_another_screen
+          - dashboard::a_tile_whose_address_is_gone_asks_for_another
+          - project_canvas::what_a_member_reports_is_on_the_block_and_beside_it
+          - canaveral_console::model::history::tests::what_someone_may_no_longer_see_is_not_behind_back
           - dashboard::a_signed_out_window_shows_no_apps
           - canaveral_console::model::apps::tests::who_builds_gets_the_screens_for_it
           - canaveral_console::model::apps::tests::a_favourite_is_not_shown_twice

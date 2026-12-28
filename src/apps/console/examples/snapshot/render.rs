@@ -134,6 +134,8 @@ pub struct Snapshot {
     pub steps: Vec<Step>,
     /// How many blocks the project has on its canvas.
     pub blocks: usize,
+    /// A member said that one of its services does not work.
+    pub reported: bool,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -197,6 +199,9 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    if snapshot.reported {
+        shop.report(1.min(shop.services.len() - 1));
+    }
     let creates = snapshot
         .steps
         .iter()

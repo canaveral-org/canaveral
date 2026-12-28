@@ -169,6 +169,7 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
 async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
+    fixture.answer_no_choice();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     fixture.answer_projects();
@@ -759,6 +760,7 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     const DOCS: &str = "9b000000-0000-4000-8000-000000000002";
     let fixture = Fixture::signed_in();
     fixture.answer_me();
+    fixture.answer_no_choice();
     let (window, shell) = on_projects(cx, &fixture).await;
     fixture.answer_project();
     let empty = json!({ "items": [], "nextCursor": null, "watchCursor": "v" });

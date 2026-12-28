@@ -192,6 +192,16 @@ impl Screens {
         {
             nodes.update(cx, |nodes, cx| nodes.leave(cx));
         }
+        if let (Some(dashboard), false) = (&self.dashboard, route == Route::Dashboard) {
+            dashboard.update(cx, |dashboard, cx| dashboard.leave(cx));
+        }
+        if let Some(kept) = &self.service {
+            let (organisation, project, id) = kept.place;
+            if route != Route::Service(organisation, project, id) {
+                let tile = kept.service.read(cx).tile().clone();
+                tile.update(cx, |tile, cx| tile.leave(cx));
+            }
+        }
         match route {
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Dashboard => self

@@ -253,6 +253,7 @@ fn left_at(fixture: &Fixture, account: &str, screen: &str, project: &str) {
 async fn the_project_that_was_open_last_opens_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
+    fixture.answer_no_choice();
     fixture.answer_project();
     fixture.answer_empty_projects();
     left_at(&fixture, ADA, "Project", PROJECT);
@@ -320,6 +321,7 @@ async fn a_last_project_that_is_gone_is_a_start_at_all_projects(cx: &mut TestApp
     }
     fixture.answer_projects();
     fixture.answer_empty_projects();
+    fixture.answer_no_choice();
     let (window, shell) = launch(cx, fixture.connection()).await;
     settle(cx);
     assert_eq!(route(cx, &shell), Route::Projects);

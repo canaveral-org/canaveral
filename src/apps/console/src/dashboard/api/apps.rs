@@ -67,14 +67,16 @@ pub fn project_apps(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<
     live
 }
 
+/// Reads what is on screen again. The tiles stay meanwhile, with the focus on
+/// the button that was pressed.
 fn reload(cx: &mut App) {
     let reads = cx.default_global::<Reads>();
     let (every, project) = (reads.every.clone(), reads.project.clone());
     if let Some(live) = every.and_then(|live| live.upgrade()) {
-        live.update(cx, |live, cx| live.reload(cx));
+        live.update(cx, |live, cx| live.refresh(cx));
     }
     if let Some(live) = project.and_then(|(_, live)| live.upgrade()) {
-        live.update(cx, |live, cx| live.reload(cx));
+        live.update(cx, |live, cx| live.refresh(cx));
     }
 }
 
@@ -85,6 +87,7 @@ async fn read(client: CanaveralClient) -> Result<Vec<ProjectApps>, Error> {
         every(list, |item| serde_json::from_value(item).ok()).await?
     };
     let mut found = Vec::new();
+    let mut unheard = None;
     for organisation in organisations.into_iter().map(|item| item.id) {
         let projects: Vec<Project> = {
             let client = client.clone();
@@ -101,23 +104,21 @@ async fn read(client: CanaveralClient) -> Result<Vec<ProjectApps>, Error> {
                 }),
                 // An owner of the organisation sees projects that they have
                 // no role in, and a role can end between two reads.
-                Err(error) if no_role(&error) => {}
+                Err(error) if error.code() == Some(&ErrorCode::Forbidden) => {}
+                Err(error) if error.code() == Some(&ErrorCode::NotFound) => unheard = Some(error),
                 Err(error) => return Err(error),
             }
         }
     }
-    Ok(found)
+    match unheard {
+        // None of the projects knows of apps: the cluster is from before them.
+        Some(error) if found.is_empty() => Err(error),
+        _ => Ok(found),
+    }
 }
 
 fn shown(answer: Value) -> Result<ShownApps, Error> {
     serde_json::from_value(answer).map_err(|_| invalid(200))
-}
-
-fn no_role(error: &Error) -> bool {
-    matches!(
-        error.code(),
-        Some(ErrorCode::Forbidden | ErrorCode::NotFound)
-    )
 }
 
 /// Every page of a list.

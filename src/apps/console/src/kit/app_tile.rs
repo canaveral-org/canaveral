@@ -17,7 +17,7 @@ use super::{
     cards::card,
     look::{hsla, palette, status},
 };
-use crate::model::look::Tone;
+use crate::model::{errors::Wording, look::Tone};
 
 // Only these are put in the application, of the more than a thousand there are.
 icon_assets!(
@@ -77,6 +77,8 @@ pub struct AppTile {
     pub project: Option<String>,
     /// Lines below the state.
     pub notes: Vec<String>,
+    /// Why the last thing that was asked of it did not happen.
+    pub problem: Option<Wording>,
 }
 
 impl AppTile {
@@ -136,6 +138,10 @@ impl AppTile {
             state.into_any_element(),
         ];
         parts.extend(notes.map(IntoElement::into_any_element));
+        let problem = self.problem.as_ref();
+        parts.extend(
+            problem.map(|wording| super::problem("problem", wording, cx).into_any_element()),
+        );
         if !actions.is_empty() {
             // The buttons of tiles beside each other are on one line.
             let actions = div().flex().flex_wrap().gap_2().mt_auto().children(actions);

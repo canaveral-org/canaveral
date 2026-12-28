@@ -29,6 +29,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
   --blocks <number>      The blocks on the canvas of a project [12]
+  --reported             A member said that a service on the canvas does not
+                         work
   --machines <number>    So many made-up machines on the Cluster screen
   --projects <number>    So many made-up projects on the Projects screen
 
@@ -66,6 +68,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         projects: None,
         steps: Vec::new(),
         blocks: 12,
+        reported: false,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -74,6 +77,10 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
         if argument == "--create" {
             snapshot.steps.push(Step::Create);
+            continue;
+        }
+        if argument == "--reported" {
+            snapshot.reported = true;
             continue;
         }
         let value = arguments

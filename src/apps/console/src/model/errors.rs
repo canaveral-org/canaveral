@@ -143,6 +143,12 @@ pub const NOTHING_TO_OPEN: Wording = w(
     "Give it a port first. Then you can show it to members.",
 );
 
+/// What the tile opened is gone, and there is something else that it can open.
+pub const NOTHING_CHOSEN: Wording = w(
+    "This tile does not open anything yet.",
+    "Choose what it opens. What it opened before may be gone.",
+);
+
 /// An edit on a version that someone changed meanwhile. The Console has read
 /// it again.
 pub const REOPEN_CHANGED: Wording = w(

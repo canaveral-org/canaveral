@@ -4,8 +4,9 @@
 
 use canaveral_sdk::types::{AppState, Id};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window,
+    div, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window,
 };
 
 use super::{change_dialog::ChangeDialog, sending::Sending, show_app::TileEditor};
@@ -27,10 +28,14 @@ pub struct DashboardScreen {
     projects: Entity<Live<Vec<ProjectApps>>>,
     /// Whether an admin looks at it as a member does.
     as_member: bool,
+    /// Who looks at it. Nothing that they chose here is for someone else.
+    account: Option<Id>,
     /// The last change that a tile sent.
     sending: Sending,
-    /// The tile that an admin changes, while what it can open is read.
-    changing: Option<Entity<TileEditor>>,
+    /// The button that sent it, and its app.
+    sent: Option<(ElementId, Id)>,
+    /// The app whose tile an admin changes, from when they choose to.
+    changing: Option<(Id, Entity<TileEditor>, Subscription)>,
     _observing: [Subscription; 3],
 }
 
@@ -39,10 +44,11 @@ impl DashboardScreen {
         let session = Session::global(cx);
         let projects = api::shown_apps(cx);
         let mutations = Mutations::global(cx);
+        let account = account(&session, cx);
         Self {
             _observing: [
-                cx.observe(&session, |_, _, cx| cx.notify()),
-                cx.observe(&projects, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, _, cx| this.follow(cx)),
+                cx.observe(&projects, |this, _, cx| this.read(cx)),
                 cx.observe(&mutations, |this, _, cx| {
                     if this.sending.settled(cx) {
                         cx.notify();
@@ -52,6 +58,8 @@ impl DashboardScreen {
             session,
             projects,
             as_member: false,
+            account,
+            sent: None,
             sending: Sending::default(),
             changing: None,
         }
@@ -63,7 +71,41 @@ impl DashboardScreen {
 
     /// The dialog that changes a tile, while it is open.
     pub fn dialog(&self, cx: &App) -> Option<Entity<ChangeDialog>> {
-        self.changing.as_ref()?.read(cx).dialog()
+        self.changing.as_ref()?.1.read(cx).dialog()
+    }
+
+    /// Someone goes to another screen: a dialog that still waits does not open
+    /// there.
+    pub fn leave(&mut self, cx: &App) {
+        let changing = self.changing.as_ref();
+        if changing.is_some_and(|(_, editor, _)| editor.read(cx).dialog().is_none()) {
+            self.changing = None;
+        }
+    }
+
+    /// Follows who is signed in.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let account = account(&self.session, cx);
+        if account.is_some() && account != self.account {
+            self.account = account;
+            self.as_member = false;
+            self.sending = Sending::default();
+            self.sent = None;
+            self.changing = None;
+        }
+        cx.notify();
+    }
+
+    /// Someone who no longer chooses what members see has no other view to come
+    /// back from.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        let projects = self.projects.read(cx).state();
+        let answered = projects.has_answered();
+        let mut projects = projects.loaded().into_iter().flatten();
+        if answered && !projects.any(|project| project.apps.manages) {
+            self.as_member = false;
+        }
+        cx.notify();
     }
 
     fn view_as_member(&mut self, as_member: bool, cx: &mut Context<Self>) {
@@ -80,24 +122,47 @@ impl DashboardScreen {
         change: Send,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let place = place(tile);
+        let button = control(id, tile);
         kit::action(
-            control(id, tile),
+            button.clone(),
             label,
             Some(words::on(label, &tile.app.name)),
-            !self.sending.is_sending(),
-            cx.listener(move |this, _, _, cx| {
-                this.sending.send(|cx| change(place, cx), cx);
-                cx.notify();
-            }),
+            self.may_send(&button),
+            self.on_send(button, place(tile), change, cx),
         )
         .into_any_element()
+    }
+
+    /// Whether a button works now. One change goes at a time, and the button
+    /// that sent it keeps the focus until the answer.
+    fn may_send(&self, button: &ElementId) -> bool {
+        let sent = self.sent.as_ref();
+        !self.sending.is_sending() || sent.is_some_and(|(sent, _)| sent == button)
+    }
+
+    fn on_send(
+        &self,
+        button: ElementId,
+        place: (Id, Id, Id),
+        change: Send,
+        cx: &Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let screen = cx.weak_entity();
+        move |_, _, cx| {
+            let _ = screen.update(cx, |this, cx| {
+                if !this.sending.is_sending() {
+                    this.sent = Some((button.clone(), place.2));
+                    this.sending.send(|cx| change(place, cx), cx);
+                    cx.notify();
+                }
+            });
+        }
     }
 
     fn tile(&self, tile: Tile, favourite: bool, manages: bool, cx: &Context<Self>) -> AnyElement {
         let Tile { project, app } = tile;
         let now = project.apps.clock;
-        let broken = app.state == AppState::Broken;
+        let mut problem = None;
         let mut notes = Vec::new();
         let mut actions = Vec::new();
         match apps::opening(app) {
@@ -123,6 +188,13 @@ impl DashboardScreen {
                 actions.push(self.sends("clear", clear, tile, api::clear_app_report, cx));
             }
             let place = place(tile);
+            let changing = self.changing.as_ref().filter(|(id, ..)| *id == app.id);
+            let editor = changing.map(|(_, editor, _)| editor.read(cx));
+            let reading = editor.is_some_and(TileEditor::is_reading);
+            if reading {
+                notes.push(words::READING_TARGETS.into());
+            }
+            problem = editor.and_then(TileEditor::problem);
             actions.push(
                 kit::action(
                     control("change", tile),
@@ -130,15 +202,26 @@ impl DashboardScreen {
                     Some(words::on(words::CHANGE, &app.name)),
                     true,
                     cx.listener(move |this, _, window, cx| {
-                        this.changing = Some(cx.new(|cx| TileEditor::open(place, window, cx)));
+                        if !reading {
+                            let editor = cx.new(|cx| TileEditor::open(place, window, cx));
+                            let observing = cx.observe(&editor, |_, _, cx| cx.notify());
+                            this.changing = Some((place.2, editor, observing));
+                            cx.notify();
+                        }
                     }),
                 )
                 .into_any_element(),
             );
         } else if let Some(told) = words::told(app, now) {
             notes.push(told);
-        } else if broken {
+        } else if app.state == AppState::Broken {
             actions.push(self.sends("report", words::REPORT, tile, api::report_app, cx));
+        } else if app.state == AppState::Works {
+            let report = words::REPORT_WORKING;
+            actions.push(self.sends("report", report, tile, api::report_app, cx));
+        }
+        if self.sent.as_ref().is_some_and(|(_, sent)| *sent == app.id) {
+            problem = self.sending.problem().or(problem);
         }
         let (star, change): (_, Send) = if app.favourite {
             (words::NOT_FAVOURITE, |place, cx| {
@@ -149,16 +232,13 @@ impl DashboardScreen {
                 api::set_app_favourite(place, true, cx)
             })
         };
-        let place = place(tile);
+        let button = control("favourite", tile);
         let star = kit::star(
-            control("favourite", tile),
+            button.clone(),
             words::on(star, &app.name),
             app.favourite,
-            !self.sending.is_sending(),
-            cx.listener(move |this, _, _, cx| {
-                this.sending.send(|cx| change(place, cx), cx);
-                cx.notify();
-            }),
+            self.may_send(&button),
+            self.on_send(button, place(tile), change, cx),
         );
         let shown = AppTile {
             icon: app.icon.clone(),
@@ -168,6 +248,7 @@ impl DashboardScreen {
             state: words::state(app, now),
             project: favourite.then(|| project.name.clone()),
             notes,
+            problem: problem.cloned(),
         };
         let star = Some(star.into_any_element());
         shown
@@ -243,7 +324,6 @@ impl DashboardScreen {
             .flex_col()
             .gap_8()
             .children(note)
-            .children(self.sending.problem(cx))
             .children(favourites)
             .children(
                 projects
@@ -252,6 +332,10 @@ impl DashboardScreen {
             )
             .into_any_element()
     }
+}
+
+fn account(session: &Entity<Session>, cx: &App) -> Option<Id> {
+    session.read(cx).state().me().map(|me| me.account.id)
 }
 
 fn place(tile: Tile) -> (Id, Id, Id) {

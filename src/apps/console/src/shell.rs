@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use canaveral_sdk::types::Id;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
@@ -115,8 +116,12 @@ pub struct Shell {
     settled: bool,
     /// Whether a sign-in leads anywhere.
     follows: bool,
-    /// The sign-in that `audience` belongs to.
-    epoch: Option<u64>,
+    /// The account that `audience` belongs to. It stays while the connection is
+    /// lost, which comes back for the same person.
+    account: Option<Id>,
+    /// Whether the person is on the dashboard only because what they may do
+    /// could not be read. Once it is, they go to where they work.
+    waits: bool,
     /// What the projects show, which tells whom the window is for when the
     /// account does not.
     apps: Option<(Entity<Live<Vec<ProjectApps>>>, Subscription)>,
@@ -170,7 +175,8 @@ impl Shell {
             audience: Audience::Operators,
             settled: true,
             follows: home,
-            epoch: None,
+            account: None,
+            waits: false,
             apps: None,
             restored: None,
             _announced: cx.observe_global::<kit::Announced>(|_, cx| cx.notify()),
@@ -189,11 +195,19 @@ impl Shell {
     }
 
     /// Offers the person the screens that are for them. Someone who signs in
-    /// is a member until their account or a project says otherwise.
+    /// is a member until their account or a project says otherwise. The same
+    /// person who comes back keeps what they had until then, and nobody is
+    /// moved while it is not known.
     fn follow_audience(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let menus_before = self.menus_now();
         let session = self.session.read(cx);
-        let epoch = session.epoch();
+        let waiting = session.is_reconnecting() || *session.state() == State::Connecting;
+        if waiting && self.account.is_some() {
+            cx.notify();
+            return;
+        }
+        let account = session.state().me().map(|me| me.account.id);
+        let arrived = account != std::mem::replace(&mut self.account, account);
         let known = match session.state().me() {
             None => Some(Audience::Operators),
             // Nobody has a role in a project without one in its organisation.
@@ -202,7 +216,6 @@ impl Shell {
             }
             Some(me) => apps::runs(me),
         };
-        let arrived = epoch != std::mem::replace(&mut self.epoch, epoch);
         let audience = if let Some(audience) = known {
             self.apps = None;
             self.settled = true;
@@ -216,10 +229,14 @@ impl Shell {
                 (live, observing)
             });
             let state = live.read(cx).state();
-            self.settled = !matches!(state, LiveState::SignedOut | LiveState::Loading);
+            // Only a cluster from before the dashboard has none of it. It cannot
+            // say who only uses apps, so everyone keeps the screens of then.
+            let unheard = live.read(cx).refused();
+            self.settled = state.has_answered() || unheard;
             match state {
                 LiveState::Loaded(projects) => apps::audience(projects),
                 LiveState::Empty => Audience::Members,
+                _ if unheard => Audience::Builders,
                 // A read that fails takes no screen away.
                 _ if arrived => Audience::Members,
                 _ => self.audience,
@@ -231,11 +248,14 @@ impl Shell {
         if self.follows {
             self.follow_sign_in(window, cx);
         }
-        if !audience.may_visit(self.route()) {
-            // Nothing that they may not see stays behind Back.
-            self.history = History::new(Route::Dashboard);
-            window.focus(&self.content, cx);
-        } else if self.on_hidden_place(window) {
+        // Nothing that they may not see stays on screen or behind Back.
+        let may_visit = |route| audience.may_visit(route);
+        if self.settled && self.history.retain(may_visit, Route::Dashboard) {
+            self.moved(true, window, cx);
+        }
+        let back = self.back.is_focused(window) && !self.history.can_go_back();
+        let forward = self.forward.is_focused(window) && !self.history.can_go_forward();
+        if back || forward || self.on_hidden_place(window) {
             window.focus(&self.content, cx);
         }
         // Showing them closes one that is open.
@@ -268,19 +288,36 @@ impl Shell {
     /// elsewhere meanwhile stays there.
     fn follow_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
+        // The Connection screen shows the ID of an account just set up, which
+        // the person needs to sign in again.
+        let stays = session.new_account().is_some();
         let start = match session.state() {
-            State::SignedIn(_) if !self.settled => return,
+            State::SignedIn(_) if !self.settled => {
+                let apps = self.apps.as_ref();
+                let failed = apps.is_some_and(|(apps, _)| {
+                    let state = apps.read(cx).state();
+                    matches!(state, LiveState::Failed(_))
+                });
+                if failed && self.leads_home && !stays && self.route() == Route::Connection {
+                    // The dashboard says what went wrong and tries again.
+                    self.waits = true;
+                    self.history = History::new(Route::Dashboard);
+                    self.show_menus(cx);
+                    window.focus(&self.content, cx);
+                }
+                return;
+            }
             State::SignedIn(me) => Route::start(me, self.audience, session.last_place()),
             State::SignedOut(_) | State::Expired => {
                 self.leads_home = true;
+                self.waits = false;
                 return;
             }
             State::Connecting | State::ConnectionLost(_) => return,
         };
-        // The Connection screen shows the ID of an account just set up, which
-        // the person needs to sign in again.
-        let stays = session.new_account().is_some();
-        if std::mem::take(&mut self.leads_home) && !stays && self.route() == Route::Connection {
+        let waits = std::mem::take(&mut self.waits) && self.route() == Route::Dashboard;
+        let from_here = waits || self.route() == Route::Connection;
+        if std::mem::take(&mut self.leads_home) && !stays && from_here {
             // Back leads from a project to all of them, but not to a form that is
             // no longer there.
             self.history = History::new(start.parent());

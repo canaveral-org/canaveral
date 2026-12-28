@@ -648,13 +648,16 @@ impl ServicePanel {
         Some(look::part("volumes", words::VOLUMES, None, content, cx))
     }
 
-    /// Whether members see it on their dashboard, for who chooses that.
-    fn members(&self, cx: &App) -> Option<AnyElement> {
+    /// Whether members see it on their dashboard, for who chooses that, and
+    /// whether one of them reported that it does not work.
+    fn members(&self, cx: &App) -> (bool, Option<AnyElement>) {
         let tile = self.service.read(cx).tile().clone();
-        tile.read(cx).is_offered(cx).then(|| {
+        let reported = tile.read(cx).is_reported(cx);
+        let part = tile.read(cx).is_offered(cx).then(|| {
             let content = div().text_size(px(14.)).child(tile);
             look::part("members", apps::MEMBERS_SECTION, None, content, cx)
-        })
+        });
+        (reported, part)
     }
 
     fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
@@ -870,12 +873,20 @@ impl ServicePanel {
             Loaded::Service(service, copies) => {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
+                // Someone may have come for what a member reported.
+                let (reported, members) = self.members(cx);
+                let (first, later) = if reported {
+                    (members, None)
+                } else {
+                    (None, members)
+                };
+                body.extend(first);
                 body.extend(self.conditions(&service, &copies, cx));
                 body.push(self.usage(&service, cx));
                 body.push(self.copies(&service, &copies, cx));
                 body.extend(self.last_error(&copies, cx));
                 body.push(self.addresses(&service, cx));
-                body.extend(self.members(cx));
+                body.extend(later);
                 body.extend(self.volumes(&service, cx));
                 body.push(self.technical(&service, cx));
                 let foot = div()
@@ -941,8 +952,12 @@ impl ServicePanel {
         };
         let mut runs = vec![self.usage(&service, cx), self.copies(&service, &copies, cx)];
         runs.extend(self.last_error(&copies, cx));
+        let (reported, members) = self.members(cx);
         let mut reached = vec![self.addresses(&service, cx)];
-        reached.extend(self.members(cx));
+        reached.extend(members);
+        if reported {
+            reached.reverse();
+        }
         reached.extend(self.volumes(&service, cx));
         div()
             .id("service-panel")

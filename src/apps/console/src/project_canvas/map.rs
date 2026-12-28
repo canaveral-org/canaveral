@@ -119,6 +119,22 @@ impl Map {
         map
     }
 
+    /// Marks a service that a member said does not work. It can do so while its
+    /// copies run, so what they do stays beside it.
+    pub fn report(&mut self, service: Id) {
+        let Some(block) = self.blocks.get_mut(&Thing::Service(service)) else {
+            return;
+        };
+        block
+            .rows
+            .push(row(text::REPORTED, text::NOT_WORKING.into()));
+        if let Some(state) = &mut block.state {
+            if state.tone == Tone::Active {
+                state.tone = Tone::Warning;
+            }
+        }
+    }
+
     fn service(&mut self, service: &ServiceResource, answers: &Answers) {
         let thing = Thing::Service(service.id);
         let copies = services::copies(service);

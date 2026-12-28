@@ -22,6 +22,8 @@ pub const OPEN: &str = "Open";
 pub const FAVOURITE: &str = "Make favourite";
 pub const NOT_FAVOURITE: &str = "Remove from favourites";
 pub const REPORT: &str = "Tell the admins";
+/// The same for an app that works as far as Canaveral can tell.
+pub const REPORT_WORKING: &str = "It does not work";
 pub const CHANGE: &str = "Change";
 pub const HIDE: &str = "Stop showing";
 pub const CLEAR: &str = "Mark as solved";
@@ -48,6 +50,8 @@ pub const TILE_NAME: &str = "Name";
 pub const DESCRIPTION: &str = "What it is for, in one sentence";
 pub const ICON: &str = "Icon";
 pub const OPENS: &str = "What it opens";
+/// Said while the dialog waits for the ports and addresses of the service.
+pub const READING_TARGETS: &str = "Reading what this service can open…";
 pub const PREVIEW: &str = "What members see";
 pub const SAVE: &str = "Show";
 pub const SAVE_CHANGE: &str = "Save";

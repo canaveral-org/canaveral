@@ -10,13 +10,17 @@ use gpui_kit::{
     Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
-use super::change_dialog::{self, Change, ChangeDialog, ChoiceSpec, FieldSpec, Form, Values};
+use super::{
+    change_dialog::{self, Change, ChangeDialog, ChoiceSpec, FieldSpec, Form, Values},
+    sending::Sending,
+};
 use crate::{
-    api::{self, live, Live, WithSpec},
+    api::{self, live, Live, Mutations, Session, WithSpec},
     kit::{self, AppTile},
     model::{
         apps::{self, Target},
-        errors,
+        errors::{self, Wording},
+        live::LiveState,
         look::Tone,
         text::apps as words,
     },
@@ -25,16 +29,25 @@ use crate::{
 /// The organisation, the project and the service.
 type Place = (Id, Id, Id);
 
+/// How far the dialog is.
+enum Stage {
+    /// What the service can open is being read.
+    Reading,
+    /// That failed. It does not go on by itself: the dialog would then open
+    /// over something else.
+    Failed(Wording),
+    /// The dialog has opened, or there is nobody any more to open it for.
+    Over(Option<WeakEntity<ChangeDialog>>),
+}
+
 /// Reads what the service can open, then opens the dialog. It is kept while
-/// the dialog is open.
+/// the dialog is open, and dropped when the person leaves before that.
 pub struct TileEditor {
     place: Place,
     service: Entity<Live<WithSpec<ServiceResource>>>,
     routes: Entity<Live<Vec<RouteResource>>>,
     apps: Entity<Live<ShownApps>>,
-    /// Whether the dialog has opened, which it does once.
-    opened: bool,
-    dialog: Option<WeakEntity<ChangeDialog>>,
+    stage: Stage,
     _observing: [Subscription; 3],
 }
 
@@ -44,6 +57,13 @@ impl TileEditor {
         let service = live::service(organisation, project, id, cx);
         let routes = live::routes(organisation, project, cx);
         let shown = api::project_apps(organisation, project, cx);
+        // What another screen reads too may have failed before.
+        if matches!(routes.read(cx).state(), LiveState::Failed(_)) {
+            routes.update(cx, |live, cx| live.reload(cx));
+        }
+        if matches!(shown.read(cx).state(), LiveState::Failed(_)) {
+            shown.update(cx, |live, cx| live.reload(cx));
+        }
         let mut this = Self {
             _observing: [
                 cx.observe_in(&service, window, |this, _, window, cx| {
@@ -60,25 +80,52 @@ impl TileEditor {
             service,
             routes,
             apps: shown,
-            opened: false,
-            dialog: None,
+            stage: Stage::Reading,
         };
         this.ready(window, cx);
         this
     }
 
     pub fn dialog(&self) -> Option<Entity<ChangeDialog>> {
-        self.dialog.as_ref()?.upgrade()
+        match &self.stage {
+            Stage::Over(dialog) => dialog.as_ref()?.upgrade(),
+            Stage::Reading | Stage::Failed(_) => None,
+        }
+    }
+
+    /// Whether the dialog still waits for what the service can open.
+    pub fn is_reading(&self) -> bool {
+        matches!(self.stage, Stage::Reading)
+    }
+
+    /// Why the dialog did not open.
+    pub fn problem(&self) -> Option<&Wording> {
+        match &self.stage {
+            Stage::Failed(wording) => Some(wording),
+            Stage::Reading | Stage::Over(_) => None,
+        }
     }
 
     fn ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.opened {
+        if !self.is_reading() {
             return;
         }
+        let service = self.service.read(cx).state();
         let shown = self.apps.read(cx).state();
         let routes = self.routes.read(cx).state();
+        let failed = [failed(service), failed(shown), failed(routes)];
+        let failed = failed.into_iter().flatten().next().cloned();
+        let over = match failed {
+            Some(wording) => Some(Stage::Failed(wording)),
+            None => matches!(service, LiveState::SignedOut).then_some(Stage::Over(None)),
+        };
+        if let Some(stage) = over {
+            self.stage = stage;
+            cx.notify();
+            return;
+        }
         let (Some(service), true, true) = (
-            self.service.read(cx).state().loaded(),
+            service.loaded(),
             shown.has_answered(),
             routes.has_answered(),
         ) else {
@@ -88,9 +135,17 @@ impl TileEditor {
         let targets = apps::targets(&service.resource, routes);
         let app = tile(shown.loaded(), self.place).cloned();
         let name = service.resource.spec.name.clone();
-        self.opened = true;
+        self.stage = Stage::Over(None);
         let dialog = open(self.place, name, app, targets, window, cx);
-        self.dialog = Some(dialog.downgrade());
+        self.stage = Stage::Over(Some(dialog.downgrade()));
+        cx.notify();
+    }
+}
+
+fn failed<T>(state: &LiveState<T>) -> Option<&Wording> {
+    match state {
+        LiveState::Failed(wording) => Some(wording),
+        _ => None,
     }
 }
 
@@ -164,7 +219,7 @@ fn open(
             if name.is_empty() || description.is_empty() {
                 return Err(errors::TILE_INCOMPLETE);
             }
-            let opens = chosen(values, &sent).ok_or(errors::NOTHING_TO_OPEN)?;
+            let opens = chosen(values, &sent).ok_or(nothing_chosen(&sent))?;
             let tile = Tile {
                 name,
                 description,
@@ -215,12 +270,13 @@ fn preview(values: &Values, targets: &[Target], cx: &App) -> AnyElement {
         state: words::WORKS.into(),
         project: None,
         notes: Vec::new(),
+        problem: None,
     };
     let said = |text: &str| kit::note("opens-note", vec![text.into()], cx).into_any_element();
     let note = match chosen(values, targets) {
         Some(Target::Address { .. }) => said(words::PUBLIC_WARNING),
         Some(Target::Port(_)) => said(words::PORT_NOTE),
-        None => kit::problem("opens-note", &errors::NOTHING_TO_OPEN, cx).into_any_element(),
+        None => kit::problem("opens-note", &nothing_chosen(targets), cx).into_any_element(),
     };
     // As wide as a tile on the dashboard.
     let tile = div()
@@ -240,26 +296,58 @@ fn chosen<'a>(values: &Values, targets: &'a [Target]) -> Option<&'a Target> {
     targets.get((*values.choices.get(1)?)?)
 }
 
+/// Why the tile opens nothing: the service has nothing, or what the tile
+/// opened is gone and nobody chose something else.
+fn nothing_chosen(targets: &[Target]) -> Wording {
+    if targets.is_empty() {
+        errors::NOTHING_TO_OPEN
+    } else {
+        errors::NOTHING_CHOSEN
+    }
+}
+
 /// What the panel of a service says about its tile, to someone who chooses
 /// what the project shows.
 pub struct ServiceTile {
     place: Place,
+    session: Entity<Session>,
     apps: Entity<Live<ShownApps>>,
-    editor: Option<Entity<TileEditor>>,
+    editor: Option<(Entity<TileEditor>, Subscription)>,
     /// The dialog that asks before the tile goes, while it is open.
     hiding: Option<WeakEntity<ChangeDialog>>,
-    _observing: Subscription,
+    /// Marking what a member reported as solved.
+    sending: Sending,
+    _observing: [Subscription; 2],
 }
 
 impl ServiceTile {
     pub fn new(organisation: Id, project: Id, id: Id, cx: &mut Context<Self>) -> Self {
         let shown = api::project_apps(organisation, project, cx);
+        let mutations = Mutations::global(cx);
         Self {
-            _observing: cx.observe(&shown, |_, _, cx| cx.notify()),
+            _observing: [
+                cx.observe(&shown, |_, _, cx| cx.notify()),
+                cx.observe(&mutations, |this, _, cx| {
+                    if this.sending.settled(cx) {
+                        cx.notify();
+                    }
+                }),
+            ],
             place: (organisation, project, id),
+            session: Session::global(cx),
             apps: shown,
             editor: None,
             hiding: None,
+            sending: Sending::default(),
+        }
+    }
+
+    /// Someone goes to another screen: a dialog that still waits does not open
+    /// there.
+    pub fn leave(&mut self, cx: &App) {
+        let editor = self.editor.as_ref();
+        if editor.is_some_and(|(editor, _)| editor.read(cx).dialog().is_none()) {
+            self.editor = None;
         }
     }
 
@@ -270,10 +358,16 @@ impl ServiceTile {
         shown.is_some_and(|shown| shown.manages)
     }
 
+    /// Whether a member said that the app does not work.
+    pub fn is_reported(&self, cx: &App) -> bool {
+        let shown = self.apps.read(cx).state().loaded();
+        tile(shown, self.place).is_some_and(|app| app.reported_at.is_some())
+    }
+
     /// The dialog about the tile, while it is open.
     pub fn dialog(&self, cx: &App) -> Option<Entity<ChangeDialog>> {
         let hiding = self.hiding.as_ref().and_then(WeakEntity::upgrade);
-        hiding.or_else(|| self.editor.as_ref()?.read(cx).dialog())
+        hiding.or_else(|| self.editor.as_ref()?.0.read(cx).dialog())
     }
 }
 
@@ -286,6 +380,11 @@ impl Render for ServiceTile {
             None => words::NOT_SHOWN.into(),
         };
         let place = self.place;
+        let editor = self.editor.as_ref().map(|(editor, _)| editor.read(cx));
+        let reading = editor.is_some_and(TileEditor::is_reading);
+        let problem = editor.and_then(TileEditor::problem).cloned();
+        let problem = problem.or_else(|| self.sending.problem().cloned());
+        let report = app.and_then(|app| Some((app, words::reported(app, shown?.clock)?)));
         let edit = kit::action(
             "show-app",
             if app.is_some() {
@@ -296,7 +395,12 @@ impl Render for ServiceTile {
             app.map(|app| words::on(words::CHANGE, &app.name)),
             true,
             cx.listener(move |this, _, window, cx| {
-                this.editor = Some(cx.new(|cx| TileEditor::open(place, window, cx)));
+                if this.session.read(cx).state().me().is_some() && !reading {
+                    let editor = cx.new(|cx| TileEditor::open(place, window, cx));
+                    let observing = cx.observe(&editor, |_, _, cx| cx.notify());
+                    this.editor = Some((editor, observing));
+                    cx.notify();
+                }
             }),
         );
         let hide = app.map(|app| {
@@ -312,11 +416,34 @@ impl Render for ServiceTile {
         });
         let mut buttons = vec![edit.into_any_element()];
         buttons.extend(hide.map(IntoElement::into_any_element));
+        let report = report.map(|(app, report)| {
+            let clear = kit::action(
+                "clear-report",
+                words::CLEAR,
+                Some(words::on(words::CLEAR, &app.name)),
+                true,
+                cx.listener(move |this, _, _, cx| {
+                    this.sending.send(|cx| api::clear_app_report(place, cx), cx);
+                    cx.notify();
+                }),
+            );
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(kit::note("app-report", vec![report], cx))
+                .child(clear)
+        });
+        let waiting = reading
+            .then(|| kit::paragraphs("app-reading", vec![words::READING_TARGETS.into()], cx));
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .children(report)
             .child(kit::paragraphs("app-tile", vec![text], cx))
             .child(kit::row("app-actions", buttons))
+            .children(waiting)
+            .children(problem.map(|wording| kit::problem("app-problem", &wording, cx)))
     }
 }
