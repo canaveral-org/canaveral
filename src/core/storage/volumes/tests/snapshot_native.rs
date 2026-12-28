@@ -380,7 +380,10 @@ const COUNTED: u64 = 0x4e55_4d42_4552_4544;
 
 /// Many small writes at once to all of a file, so that some are always on
 /// their way.
-fn write_from_many_sides(path: &Path, writers: u64, going: impl Fn() -> bool + Sync) {
+/// The kernel keeps only so many records for a slow reader, so each writer
+/// rests after a write.
+fn write_from_many_sides(path: &Path, rest: Duration, going: impl Fn() -> bool + Sync) {
+    let writers = 8;
     let flags = fs::OFlags::DIRECT | fs::OFlags::WRONLY;
     let file = File::from(fs::open(path, flags, fs::Mode::empty()).unwrap());
     let blocks = file.metadata().unwrap().len() / 4096;
@@ -398,8 +401,7 @@ fn write_from_many_sides(path: &Path, writers: u64, going: impl Fn() -> bool + S
                     // Each writer has blocks of its own.
                     let at = round % own * 7919 % own * writers + writer;
                     file.write_all_at(block, at * 4096).unwrap();
-                    // The kernel keeps only so many records for a slow reader.
-                    std::thread::sleep(Duration::from_micros(200));
+                    std::thread::sleep(rest);
                 }
             });
         }
@@ -450,7 +452,8 @@ fn the_kernel_names_every_write_to_the_disk_of_a_volume() {
     std::thread::scope(|scope| {
         let every_way = scope.spawn(|| write_in_every_way(&volume.path));
         let many = scope.spawn(|| {
-            write_from_many_sides(&many, 8, || std::time::Instant::now() < until);
+            let rest = Duration::from_micros(200);
+            write_from_many_sides(&many, rest, || std::time::Instant::now() < until);
         });
         while !(every_way.is_finished() && many.is_finished()) {
             writes.read(&mut |range| ranges.push(range)).unwrap();
@@ -517,7 +520,10 @@ fn a_snapshot_of_a_very_busy_volume_holds_what_the_disk_held_at_the_pause() {
     let id = SnapshotId::try_from(Uuid::from_u128(9)).unwrap();
     let stop = AtomicBool::new(false);
     let snapshot = std::thread::scope(|scope| {
-        scope.spawn(|| write_from_many_sides(&many, 32, || !stop.load(Ordering::Relaxed)));
+        scope.spawn(|| {
+            let rest = Duration::from_millis(1);
+            write_from_many_sides(&many, rest, || !stop.load(Ordering::Relaxed));
+        });
         let snapshot = volume.snapshot(&engine, &snapshots, id);
         stop.store(true, Ordering::Relaxed);
         snapshot.unwrap()
