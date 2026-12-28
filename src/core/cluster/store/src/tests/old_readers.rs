@@ -4,7 +4,8 @@ use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
     before_client_ports as before_gate, before_service_inputs, before_service_stop,
-    before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
+    VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -142,11 +143,13 @@ async fn client_port_edits_replay_the_rule_of_the_original_entry() {
             "service_stop",
             before_gate::SCHEMA_VERSION,
             |service| {
-                service.containers[0].ports.push(canaveral_domain::ServicePort {
-                    name: "http".into(),
-                    port: 8080,
-                    clients: Some(clients),
-                });
+                service.containers[0]
+                    .ports
+                    .push(canaveral_domain::ServicePort {
+                        name: "http".into(),
+                        port: 8080,
+                        clients: Some(clients),
+                    });
             },
         )
         .await;

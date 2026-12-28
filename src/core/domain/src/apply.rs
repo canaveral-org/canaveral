@@ -865,10 +865,7 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild
-            | Self::ServiceInputs
-            | Self::ServiceStop
-            | Self::ServiceClients => {
+            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::ServiceClients => {
                 ProjectRules::AdminsBuild
             }
         }
