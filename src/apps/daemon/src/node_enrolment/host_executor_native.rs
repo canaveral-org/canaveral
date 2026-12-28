@@ -1198,7 +1198,7 @@ async fn run(case: Case) {
             root: &root,
             object: database_object(project, Uuid::new_v4()),
             worker: tokio::task::spawn_blocking(move || {
-                executor::Worker::run_fixture(daemon, queue_path, config, ca, control)
+                executor::Worker::run_fixture(daemon, queue_path, config, None, ca, control)
             }),
         };
         let worker = host.check(registry.address.to_string()).await;
