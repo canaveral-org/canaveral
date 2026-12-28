@@ -467,18 +467,19 @@ fn room_goes_to_the_highest_level_and_then_to_what_waited_longest() {
     let second = second_app(&mut tx, owner, first, 40);
     pin(&mut tx, second);
     budget(&mut tx, 200);
-    // The scheduler gives room only on a machine it has just heard from.
-    attest(&mut tx, HOST);
     let level = |tx: &mut MemoryTransaction, op, app: Object, level| {
         let chosen = choose(project, LevelKind::App, app.id, level);
         assert_eq!(run(tx, command(owner, op, None, chosen)), Applied::Empty);
+        // The command moved the clock, and the scheduler gives room only on a
+        // machine it has just heard from.
+        attest(tx, HOST);
     };
     level(&mut tx, 60, first, Some(LOW));
     assert_eq!(goes_first(&tx, first, &[]), Some(second));
     assert_eq!(goes_first(&tx, second, &[]), None);
     // One that could not start after all keeps nothing from the rest.
     assert_eq!(goes_first(&tx, first, &[second]), None);
-    // Nor does one that fits nowhere: the first app needs 32, the second 40.
+    // Nor does one that fits nowhere: the first app needs 32, the second 80.
     budget(&mut tx, 35);
     assert_eq!(goes_first(&tx, first, &[]), None);
 
