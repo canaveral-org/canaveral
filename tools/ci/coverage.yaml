@@ -8282,6 +8282,7 @@ coverage:
       - job: core/console
         tests:
           - dialogs::a_dialog_takes_the_focus_and_escape_gives_it_back
+          - dialogs::enter_and_space_press_the_button_of_a_dialog_that_has_the_focus
           - dialogs::a_new_name_is_sent_on_the_version_read_and_shown_everywhere
           - dialogs::a_change_on_an_old_version_says_so_and_reads_again
           - dialogs::a_lost_answer_is_tried_again_as_the_same_change
