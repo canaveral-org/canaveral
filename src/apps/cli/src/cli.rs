@@ -46,6 +46,8 @@ pub mod render;
 mod resources;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "compute/stack.rs"]
+mod stack;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
@@ -287,6 +289,15 @@ enum Operation {
         #[command(subcommand)]
         command: resources::Key,
     },
+    /// Deploy a whole app from one file.
+    Stack {
+        #[arg(long)]
+        organisation: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[command(subcommand)]
+        command: stack::Command,
+    },
 }
 
 impl Args {
@@ -432,14 +443,34 @@ pub enum Failure {
         status: Option<u16>,
         refusal: Option<Refusal>,
     },
+    /// Mistakes in a stack file: each line, and the message with its place.
+    StackFile {
+        problems: Vec<(usize, String)>,
+    },
+    /// The plan was printed and cannot be applied.
+    StackBlocked,
+    /// A plan removes or stops something, and nobody could be asked.
+    StackNeedsYes,
+    /// A stack was applied up to this resource.
+    StackStopped {
+        item: String,
+        reason: String,
+        /// What the next run needs to finish a removal that was begun.
+        remove: Option<String>,
+        cause: Option<Box<Failure>>,
+    },
 }
 
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) | Self::Image(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
+            Self::Local(_) | Self::Image(_) | Self::StackFile { .. } => 2,
+            Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
+            Self::StackStopped {
+                cause: Some(cause), ..
+            } => cause.exit_code(),
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
@@ -481,6 +512,28 @@ impl Failure {
                 "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
                 "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
             }),
+            Self::StackFile { problems } => json!({
+                "code": "invalid_stack_file",
+                "title": "The stack file has mistakes",
+                "problems": problems
+                    .iter()
+                    .map(|(line, message)| json!({"line": line, "message": message}))
+                    .collect::<Vec<_>>(),
+            }),
+            Self::StackBlocked => json!({"code": "stack_blocked", "title": self.to_string()}),
+            Self::StackNeedsYes => json!({"code": "stack_needs_yes", "title": self.to_string()}),
+            Self::StackStopped {
+                item,
+                remove,
+                cause,
+                ..
+            } => json!({
+                "code": "stack_stopped",
+                "title": self.to_string(),
+                "resource": item,
+                "nextRunNeeds": remove,
+                "cause": cause.as_ref().map(|cause| cause.json()),
+            }),
             _ => json!({"code": "local_error", "title": self.to_string()}),
         }
     }
@@ -512,6 +565,36 @@ impl fmt::Display for Failure {
             ),
             Self::Local(message) => out.write_str(message),
             Self::Image(message) => out.write_str(message),
+            Self::StackFile { problems } => {
+                for (index, (_, message)) in problems.iter().enumerate() {
+                    if index > 0 {
+                        out.write_str("\n")?;
+                    }
+                    out.write_str(message)?;
+                }
+                Ok(())
+            }
+            Self::StackBlocked => out.write_str("Nothing was changed."),
+            Self::StackNeedsYes => out.write_str(
+                "Nothing was changed. This removes something, or stops it for a while. Look at the \
+                 plan, and add --yes to do it.",
+            ),
+            Self::StackStopped {
+                item,
+                reason,
+                remove,
+                ..
+            } => {
+                write!(
+                    out,
+                    "Stopped at {item}: {reason}. What was done before it stays. Run the same \
+                     command again"
+                )?;
+                if let Some(flag) = remove {
+                    write!(out, " with {flag}")?;
+                }
+                out.write_str(" to continue.")
+            }
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {
@@ -1042,6 +1125,14 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             project,
             command,
         } => command.run(&api, organisation, project).await?,
+        Operation::Stack {
+            organisation,
+            project,
+            command,
+        } => {
+            let format = Format::detect(args.output);
+            return command.run(&api, organisation, project, format).await;
+        }
     };
     Ok(Some(result))
 }

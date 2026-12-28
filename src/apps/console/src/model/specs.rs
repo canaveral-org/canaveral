@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_virtual_machine_form_is_checked_before_it_is_sent() {
-        let entry = vm(&vm_form(IMAGE, "2000, 4 GiB, 20 GiB, 0", IMAGE)).unwrap();
+        let entry = vm(&vm_form(IMAGE, "2000, 4 GB, 20 GB, 0", IMAGE)).unwrap();
         assert_eq!(entry.name, "build");
         assert_eq!(entry.architecture, PermanentVmConfigArchitecture::Aarch64);
         assert_eq!(entry.platform, Platform::Linux);
@@ -393,15 +393,15 @@ mod tests {
 
         let refused = |form: VmForm<'_>| vm(&form).unwrap_err();
         assert_eq!(
-            refused(vm_form("image", "2000, 4 GiB, 20 GiB, 0", "")),
+            refused(vm_form("image", "2000, 4 GB, 20 GB, 0", "")),
             errors::IMAGE_ID_INVALID
         );
         assert_eq!(refused(vm_form(IMAGE, "2000", "")), errors::AMOUNTS_INVALID);
         assert_eq!(
-            refused(vm_form(IMAGE, "2000, 4 GiB, 20 GiB, 0", "one, two")),
+            refused(vm_form(IMAGE, "2000, 4 GB, 20 GB, 0", "one, two")),
             errors::IDS_INVALID
         );
-        let mut unchosen = vm_form(IMAGE, "2000, 4 GiB, 20 GiB, 0", "");
+        let mut unchosen = vm_form(IMAGE, "2000, 4 GB, 20 GB, 0", "");
         unchosen.platform = None;
         assert_eq!(refused(unchosen), errors::CHOICE_MISSING);
     }
