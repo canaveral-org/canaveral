@@ -338,6 +338,8 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     // An older executor opens the socket again and leaves the newer file.
     std::fs::remove_file(&host.socket).unwrap();
     assert!(features(own()).is_empty());
+    // File times move in steps of a few milliseconds; a restart takes longer.
+    tokio::time::sleep(Duration::from_millis(50)).await;
     let older = UnixListener::bind(&host.socket).unwrap();
     assert!(features(own()).is_empty());
     drop(older);
