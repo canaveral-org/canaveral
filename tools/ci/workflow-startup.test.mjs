@@ -266,29 +266,49 @@ test('one core job fetches the complete lockfile before saving a main download m
 });
 
 // Cargo and npm repeat a download themselves. These programs give up at once.
+// Nothing else may run again: a check that fails by chance would end green.
+// Cargo installs the pinned toolchain at its first use, without a second try,
+// and the Console pins its own.
+const consoleFolder = 'src/apps/console';
+function toolchains(folder) {
+  if (folder === "${{ matrix.console && 'src/apps/console' || '.' }}") return ['.', consoleFolder];
+  return [folder.startsWith(consoleFolder) ? consoleFolder : '.'];
+}
 function singleDownloads(workflows) {
-  const once = /(?<!retry\.sh"? (?:sudo )?)\b(?:rustup (?:toolchain install|target add)|apt-get (?:update|install)|go install)\b/;
+  const download = String.raw`(?:sudo )?(?:rustup (?:toolchain install|target add)|apt-get (?:update|install)|go install)\b(?!.*\.deb)`;
+  const once = new RegExp(String.raw`(?<!retry\.sh"? (?:sudo )?)\b` + download);
+  const other = new RegExp(String.raw`retry\.sh"? (?!${download})`);
   const cargo = /^\s*(?:cargo |bash tools\/build\/linux-agent|npm run check:(?!no-python)|node tools\/ci\/round\.mjs run)/m;
-  return Object.entries(workflows).flatMap(([file, { jobs }]) => Object.entries(jobs).flatMap(([id, { steps = [] }]) => {
+  const consoleBuild = /^\s*node tools\/release\/console-(?:app|deb)\.mjs build/m;
+  return Object.entries(workflows).flatMap(([file, { jobs }]) => Object.entries(jobs).flatMap(([id, { steps = [], defaults }]) => {
     const issues = steps.flatMap(({ run = '' }) => run.split('\n'))
-      .filter(line => once.test(line) || /\bcurl\b/.test(line) && !line.includes('--retry-all-errors'))
-      .map(line => `${file} job ${id} downloads only once: ${line.trim()}`);
-    // Cargo installs the pinned toolchain at its first use, without a second try.
-    const uses = steps.findIndex(({ run = '' }) => cargo.test(run));
-    const installs = steps.findIndex(({ run = '' }) => /^\S*tools\/ci\/retry\.sh"? rustup toolchain install$/.test(run));
-    if (uses >= 0 && (installs < 0 || installs > uses)) issues.push(`${file} job ${id} starts Cargo before it installs the toolchain`);
-    return issues;
+      .flatMap(line => [
+        ...once.test(line) || /\bcurl\b/.test(line) && !line.includes('--retry-all-errors') ? [`${file} job ${id} downloads only once: ${line.trim()}`] : [],
+        ...other.test(line) ? [`${file} job ${id} repeats more than a download: ${line.trim()}`] : [],
+      ]);
+    const installed = new Set(), missing = new Set();
+    for (const step of steps) {
+      const { run = '' } = step, own = toolchains(step['working-directory'] ?? defaults?.run?.['working-directory'] ?? '.');
+      if (!step.if && /^\S*tools\/ci\/retry\.sh"? rustup toolchain install$/.test(run)) own.forEach(name => installed.add(name));
+      const uses = consoleBuild.test(run) ? [consoleFolder] : cargo.test(run) ? own : [];
+      uses.filter(name => !installed.has(name)).forEach(name => missing.add(name));
+    }
+    return [...issues, ...[...missing].map(name => `${file} job ${id} starts Cargo in ${name} before it installs the toolchain`)];
   }));
 }
 
 test('a lost connection does not end a required job or a round', () => {
-  const files = ['core.yaml', 'validate.yaml', 'round.yaml'];
+  const files = ['core.yaml', 'validate.yaml', 'round.yaml', 'console-app.yaml'];
   assert.deepEqual(singleDownloads(Object.fromEntries(files.map(file => [file, parse(readFileSync(new URL(file, directory), 'utf8'))]))), []);
-  const issues = (...runs) => singleDownloads({ 'a.yaml': { jobs: { one: { steps: runs.map(run => ({ run })) } } } }).length;
+  const issues = (...runs) => singleDownloads({ 'a.yaml': { jobs: { one: { steps: runs.map(run => typeof run === 'string' ? { run } : run) } } } }).length;
   const install = 'tools/ci/retry.sh rustup toolchain install';
   assert.equal(issues(install, 'cargo clippy', 'tools/ci/retry.sh sudo apt-get update'), 0);
   for (const runs of [['cargo clippy'], ['cargo clippy', install], ['rustup toolchain install'], ['sudo apt-get update'],
-    ['set -e\n  rustup target add x'], ['go install x@v1'], ['curl --fail --retry 3 -o a b']]) assert.equal(issues(...runs), 1, runs.join('; '));
+    ['set -e\n  rustup target add x'], ['go install x@v1'], ['curl --fail --retry 3 -o a b'],
+    [install, 'tools/ci/retry.sh cargo clippy'], ['tools/ci/retry.sh sudo apt-get install ./a.deb'],
+    [{ run: install, if: 'false' }, 'cargo clippy'], [install, { run: 'cargo clippy', 'working-directory': consoleFolder }],
+    [{ run: install, 'working-directory': consoleFolder }, 'cargo clippy'],
+    [install, 'node tools/release/console-app.mjs build --output a']]) assert.equal(issues(...runs), 1, JSON.stringify(runs));
 });
 
 test('a download runs three times before it fails', () => {
@@ -540,6 +560,7 @@ test('hosted validation, image builds and dispatches never execute development s
     ['foundation', 'npm run check:generated'],
     ['foundation-store', 'cargo deny --locked check advisories licenses sources bans'],
     ['console', 'cargo deny --locked check'],
+    ['console-link', 'cargo build --locked'],
     ['console-daemon', 'cargo build --locked -p canaverald --bin canaverald'],
     ['installer-windows', 'cargo check -p canaverald --bin canaverald --test install_commands --locked'],
     ['installer-windows', 'cargo check -p canaverald --bin canaverald --test install_commands --no-default-features --locked'],

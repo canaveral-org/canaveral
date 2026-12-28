@@ -3536,7 +3536,6 @@ impl Fits for ImageProblem {
 string_enum! {
     ImageProblemCode {
         RunsAsRoot => "runs_as_root",
-        PrivilegedPort => "privileged_port",
         WorkingDirectory => "working_directory",
         ImageVolumes => "image_volumes",
         HealthCheck => "health_check",
