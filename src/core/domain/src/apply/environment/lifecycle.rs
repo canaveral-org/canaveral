@@ -190,7 +190,10 @@ impl HeldReturn {
 /// lease: a later generation under the same ID never answers for it. The
 /// entry is removed when the lease's capacity returns, so a mismatch is
 /// corruption.
-pub(super) fn assigned(reader: &impl Reader, lease_id: Uuid) -> Decision<Option<EphemeralRequest>> {
+pub(in crate::apply) fn assigned(
+    reader: &impl Reader,
+    lease_id: Uuid,
+) -> Decision<Option<EphemeralRequest>> {
     let Some(object) = records::get(reader, &AssignmentKey::new(lease_id))? else {
         return Ok(None);
     };

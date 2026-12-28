@@ -14,7 +14,8 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use common::{click, field, press, settle, spoken, type_into, Fixture, ADA};
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, OwnedMenuItem,
+    TestAppContext,
 };
 use serde_json::json;
 
@@ -33,6 +34,13 @@ async fn launch(
         .unwrap();
     settle(cx);
     opened
+}
+
+/// Whether the application menu has an entry with this name.
+fn in_menu(cx: &mut TestAppContext, name: &str) -> bool {
+    let menus = cx.update(|cx| cx.get_menus()).unwrap();
+    let mut items = menus.iter().flat_map(|menu| &menu.items);
+    items.any(|item| matches!(item, OwnedMenuItem::Action { name: entry, .. } if entry == name))
 }
 
 fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
@@ -105,6 +113,9 @@ async fn an_operator_is_offered_the_cluster(cx: &mut TestAppContext) {
     press(cx, window, &["secondary-1"]);
     click(cx, window, "Cluster");
     assert_eq!(route(cx, &shell), Route::Nodes);
+    for entry in ["Cluster", "Placement", "Installation"] {
+        assert!(in_menu(cx, entry), "{entry}");
+    }
 }
 
 #[gpui_kit::test]
@@ -148,6 +159,27 @@ fn sign_in_again(cx: &mut TestAppContext, fixture: &Fixture) {
         session.update(cx, |session, cx| session.retry_connection(cx));
     });
     settle(cx);
+}
+
+/// The menu follows who is signed in, as the side bar does.
+#[gpui_kit::test]
+async fn the_menu_leaves_out_what_a_person_is_not_offered(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
+    launch(cx, fixture.connection()).await;
+    let hidden = ["Cluster", "Placement", "Installation"];
+    for entry in hidden {
+        assert!(in_menu(cx, entry), "{entry}");
+    }
+    sign_in_again(cx, &fixture);
+    for entry in hidden {
+        assert!(!in_menu(cx, entry), "{entry}");
+    }
+    for entry in ["Projects", "Storage", "Services", "Account"] {
+        assert!(in_menu(cx, entry), "{entry}");
+    }
 }
 
 /// Someone signs in while a place has the focus that they are not offered.
