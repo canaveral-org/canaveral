@@ -16,7 +16,7 @@ use super::{
 use crate::{
     api::ProjectLists,
     canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone},
-    model::look,
+    model::{look, text::volumes},
 };
 
 const NODE: &str = "4d000000-0000-4000-8000-000000000001";
@@ -487,7 +487,7 @@ fn a_volume_shows_how_full_it_is() {
     }
     // One that nobody gave a name goes by the folder it is in.
     let unnamed = project.volume(json!([]));
-    unnamed.spec.name = format!("volume-{:012}", 3);
+    unnamed.spec.name = volumes::unnamed(unnamed.id);
     project.service("web", &[3]);
     let map = project.map();
     let (some, full) = (Thing::Volume(id(3, 1)), Thing::Volume(id(3, 2)));
@@ -918,7 +918,7 @@ fn a_miniature_is_the_canvas_in_small() {
     }
     // Only the last one has a name that someone gave it.
     for volume in &mut project.volumes[..2] {
-        volume.spec.name = crate::model::text::volumes::unnamed(volume.id);
+        volume.spec.name = volumes::unnamed(volume.id);
     }
     project.service("web", &[1]);
     project.route("shop.example", 1, "http");

@@ -59,9 +59,7 @@ impl Space {
 /// ID, which says nothing.
 pub fn given_name(volume: &VolumeResource) -> Option<&str> {
     let name = volume.spec.name.as_str();
-    let id = volume.id.to_string();
-    let made_up = name.strip_prefix("volume-") == id.get(id.len() - 12..);
-    (!made_up).then_some(name)
+    (name != words::unnamed(volume.id)).then_some(name)
 }
 
 /// What a volume is called: its own name, or else the folders that its
@@ -215,7 +213,7 @@ mod tests {
             service("worker", UPLOADS),
             service("api", NODE),
         ];
-        let unnamed = json!({ "spec": { "name": "volume-000000000001",
+        let unnamed = json!({ "spec": { "name": "volume-7a000000000040008000000000000001",
             "sizeBytes": 10_737_418_240_u64, "placement": { "kind": "scheduled" } } });
         assert_eq!(row(unnamed, Some(&services)).name, "/var/lib/uploads");
         let row = row(json!({}), Some(&services));

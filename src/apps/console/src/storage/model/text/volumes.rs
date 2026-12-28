@@ -72,10 +72,10 @@ pub fn growing(name: &str, volume: &VolumeResource) -> Vec<String> {
     vec![now, "It cannot be made smaller later.".into()]
 }
 
-/// The name that the API gives a volume that nobody named.
+/// The name that the API gives a volume that nobody named: its whole ID,
+/// without the dashes.
 pub fn unnamed(id: Id) -> String {
-    let id = id.to_string();
-    format!("volume-{}", &id[id.len() - 12..])
+    format!("volume-{}", id.simple())
 }
 
 /// Its size, such as "20 GB".
