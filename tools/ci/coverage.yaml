@@ -8296,6 +8296,7 @@ coverage:
           - window::the_side_bar_works_from_the_keyboard
           - window::the_tabs_work_from_the_keyboard
           - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
+          - canaveral_console::kit::arrows::tests::the_keys_go_to_the_card_that_is_next_to_it
           - window::tab_follows_the_reading_order
           - window::the_focus_survives_the_ends_of_the_history
           - window::keys_still_work_when_what_had_the_focus_is_gone
@@ -8591,6 +8592,7 @@ coverage:
           - cluster_map::a_machine_without_measurements_says_why
           - cluster_map::an_app_lights_up_on_every_machine_that_has_it
           - cluster_map::an_app_in_the_panel_lights_up_under_the_keyboard
+          - cluster_map::the_arrow_keys_go_from_machine_to_machine
           - cluster_map::an_app_that_was_opened_is_not_lit_up_any_more
           - cluster_map::an_app_that_is_gone_does_not_stay_lit_up
           - cluster_map::a_tile_that_goes_from_under_the_pointer_is_not_lit_up

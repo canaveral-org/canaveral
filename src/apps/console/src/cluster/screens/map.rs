@@ -138,6 +138,8 @@ pub struct MapView {
     light: Light,
     /// Of the card of each machine that was drawn.
     cards: HashMap<Id, FocusHandle>,
+    /// Of the card that adds a machine.
+    add_focus: FocusHandle,
     /// The width that the map was drawn in last.
     width: Option<Pixels>,
     _observing: [Subscription; 3],
@@ -170,6 +172,7 @@ impl MapView {
             selected: None,
             light: Light::default(),
             cards: HashMap::new(),
+            add_focus: cx.focus_handle(),
             width: None,
         };
         this.follow(cx);
@@ -732,6 +735,7 @@ impl MapView {
         kit::pressable("add-machine", words::ADD, surface, move |_, window, cx| {
             add(window, cx);
         })
+        .focus(self.add_focus.clone())
     }
 
     /// Which colour is which app, where the cards have no room for names.
@@ -997,17 +1001,23 @@ impl Render for MapView {
         let removed = |machine: &&Machine| machine.condition == Condition::Removed;
         let (gone, there): (Vec<_>, Vec<_>) = map.machines.iter().partition(removed);
         let cards: Vec<_> = there
-            .into_iter()
+            .iter()
             .map(|machine| self.card(machine, layout, cx).into_any_element())
             .collect();
-        let gone: Vec<_> = gone
-            .into_iter()
+        let removed: Vec<_> = gone
+            .iter()
             .map(|machine| self.card(machine, layout, cx).into_any_element())
             .collect();
+        // In the order of the cards below.
+        let focus = |machine: &&Machine| self.card_focus(machine.id);
+        let handles = there.iter().filter_map(focus);
+        let handles = handles.chain([self.add_focus.clone()]);
+        let handles = handles.chain(gone.iter().filter_map(focus)).collect();
         let machines = div()
             .id("nodes")
             .role(Role::List)
             .aria_label(words::MAP)
+            .on_key_down(kit::between_cards(handles, layout.columns))
             .flex_1()
             .min_w_0()
             .flex()
@@ -1015,7 +1025,7 @@ impl Render for MapView {
             .gap(kit::points(GAP))
             .children(cards)
             .child(self.add_card(layout, cx))
-            .children(gone);
+            .children(removed);
         let waiting = (!map.waiting.is_empty()).then(|| self.waiting(&map.waiting, cx));
         let elsewhere = (!map.elsewhere.is_empty()).then(|| self.elsewhere(&map.elsewhere, cx));
         let body = div().flex().gap(kit::points(GAP * 2.));
