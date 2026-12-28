@@ -23,7 +23,7 @@ use crate::{
     model::{
         live::LiveState,
         look::Tone,
-        map::{self, ClusterMap, Condition, Machine, Work},
+        map::{ClusterMap, Machine, Work},
         route::Route,
         text::map as map_words,
     },
@@ -108,18 +108,14 @@ impl HomeScreen {
         self.cards.update(cx, |cards, _| cards.rest());
     }
 
-    fn map(&self, nodes: &[Node], work: &Work, cx: &App) -> ClusterMap {
+    fn map(&self, nodes: Option<&[Node]>, work: &Work, cx: &App) -> ClusterMap {
         let unmeasured = HashMap::new();
         let machines = self.machines.as_ref();
         let metrics = machines.and_then(|it| it.metrics.read(cx).state().loaded());
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);
         let clock = clock.map_or(0, |time| time.as_secs());
         let metrics = metrics.unwrap_or(&unmeasured);
-        let mut map = map::map(nodes, &HashMap::new(), metrics, Some(work), clock);
-        // The map keeps one that was removed. It is not part of how things are.
-        let machines = &mut map.machines;
-        machines.retain(|machine| machine.condition != Condition::Removed);
-        map
+        model::map(nodes, metrics, work, clock)
     }
 
     fn open(&self, route: Route) -> kit::OnSelect {
@@ -137,7 +133,7 @@ impl HomeScreen {
             }
         }
         let nodes = machines.and_then(|it| it.nodes.read(cx).state().loaded());
-        let nodes = nodes.map(Vec::as_slice).unwrap_or_default();
+        let nodes = nodes.map(Vec::as_slice);
         state_of(
             "home-data",
             &self.work,

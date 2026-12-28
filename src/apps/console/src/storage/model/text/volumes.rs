@@ -67,7 +67,7 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, String) {
     if volume.state == VolumeState::Deleting {
         return (Tone::Busy, REMOVING.into());
     }
-    let worst = volume.conditions.iter().map(condition);
+    let worst = volume.conditions.iter().filter_map(condition);
     if let Some((_, tone, words)) = worst.max_by_key(|(rank, ..)| *rank) {
         return (tone, words);
     }
@@ -85,7 +85,7 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, String) {
 pub const NOT_ATTACHED: &str = "Not attached";
 const REMOVING: &str = "Being removed";
 
-fn condition(condition: &VolumeCondition) -> (u8, Tone, String) {
+fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, String)> {
     use VolumeCondition::*;
     let (rank, tone, words) = match condition {
         AllocationPending => (1, Tone::Busy, "Choosing a machine"),
@@ -95,10 +95,13 @@ fn condition(condition: &VolumeCondition) -> (u8, Tone, String) {
         DeletionPending => (3, Tone::Busy, REMOVING),
         DetachUnconfirmed => (4, Tone::Warning, "Its old machine still holds it"),
         StaleCopy => (4, Tone::Warning, "An old copy is left on a machine"),
+        NearlyFull => (4, Tone::Warning, "Nearly full"),
         Unavailable => (5, Tone::Danger, "Not available"),
         EngineRefused => (5, Tone::Danger, "The machine refused it"),
+        // Who manages it says nothing about how it does.
+        ManagementDrift => return None,
         // A newer cluster can say more than this Console knows.
-        Unknown(other) => return (0, Tone::Idle, format!("Other state ({other})")),
+        Unknown(other) => return Some((0, Tone::Idle, format!("Other state ({other})"))),
     };
-    (rank, tone, words.into())
+    Some((rank, tone, words.into()))
 }

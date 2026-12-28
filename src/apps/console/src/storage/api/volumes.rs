@@ -1,7 +1,7 @@
 //! The changes of a volume.
 
 use canaveral_sdk::{
-    types::{Id, VolumePlacement, VolumePlacementLocal, VolumeSpec},
+    types::{Id, VolumeCreate, VolumePlacement, VolumePlacementLocal},
     Uuid,
 };
 use gpui_kit::App;
@@ -22,7 +22,9 @@ pub fn create_volume(
     cx: &mut App,
 ) -> Result<(MutationId, Id), Wording> {
     let id = Uuid::new_v4();
-    let spec = VolumeSpec {
+    let spec = VolumeCreate {
+        manager: None,
+        name: None,
         placement: VolumePlacement::Local(VolumePlacementLocal {
             kind: "local".into(),
             node_id: machine,
