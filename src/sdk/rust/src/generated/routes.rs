@@ -1238,6 +1238,16 @@ pub(crate) const GET_SERVICE_METRICS: Route = Route {
     body: false,
 };
 
+/// `connectService`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect`
+pub(crate) const CONNECT_SERVICE: Route = Route {
+    operation_id: "connectService",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1583,6 +1593,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SERVICE_LOGS,
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
+    CONNECT_SERVICE,
     LIST_VMS,
     GET_VM,
     CREATE_VM,

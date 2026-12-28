@@ -2732,6 +2732,14 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for a port open to clients before schema 67.
+            if !rules.service_client_ports()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if service.containers.iter().flat_map(|member| &member.ports)
+                        .any(|port| port.clients.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             // Before schema 66, so was a route's HTTP redirect choice.
             if !rules.route_redirects()
                 && matches!(
@@ -2762,8 +2770,12 @@ pub(super) fn prepare_under(
             if value.spec != spec {
                 let previous_count = value.spec.replica_count();
                 let next_count = spec.replica_count();
-                let count_only = value.spec.with_replica_count(next_count)
-                    == spec.with_replica_count(next_count);
+                // Which ports are open to clients changes nothing that runs, so
+                // that keeps the generation and every running copy too.
+                let running = |spec: &PermanentSpec| {
+                    spec.with_replica_count(next_count).without_client_ports()
+                };
+                let count_only = running(&value.spec) == running(&spec);
                 let stop = value.spec.stopped() || spec.stopped();
                 let span = replica_span(reader, object, &value)?;
                 let retiring = span > previous_count;
