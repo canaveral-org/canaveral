@@ -2988,6 +2988,7 @@ async fn a_member_catches_up_while_a_volume_snapshot_exists() {
         created_at: 1,
         result: None,
         failure: None,
+        scheduled: true,
     }));
     let db = Connection::open(&path).unwrap();
     for collection in [
