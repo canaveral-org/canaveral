@@ -5,6 +5,7 @@
 mod bars;
 pub mod card;
 mod cards;
+pub mod chart;
 mod charts;
 mod colors;
 pub mod hue;

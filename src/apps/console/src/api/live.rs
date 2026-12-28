@@ -4,7 +4,12 @@
 //! A newer read replaces an older one: dropping the older task aborts its
 //! request (see [`crate::bridge`]).
 
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use canaveral_sdk::{
     collect_pages,
@@ -13,12 +18,12 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceResource, SetupAudit,
-        VmResource, VolumeResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceMetrics,
+        ServiceResource, SetupAudit, VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
-    GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
-    ListOptions,
+    GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
+    ListGrantCandidatesOptions, ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use serde_json::Value;
@@ -31,6 +36,7 @@ use crate::{
         errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
         live::LiveState,
+        usage::{self, Usage},
     },
 };
 
@@ -113,6 +119,8 @@ pub struct Live<T> {
     /// The pending read or the wait before the next one.
     reading: Option<Task<()>>,
     refresh: Refresh,
+    /// The wait after a read that succeeded.
+    every: Duration,
     _session: Subscription,
 }
 
@@ -132,6 +140,7 @@ impl<T: Send + 'static> Live<T> {
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
+            every: REFRESH_INTERVAL,
             _session: observing,
         };
         this.session_changed(cx);
@@ -160,6 +169,12 @@ impl<T: Send + 'static> Live<T> {
     /// here than on every screen.
     fn described(mut self, describe: fn(&Error) -> Wording) -> Self {
         self.describe = describe;
+        self
+    }
+
+    /// Reads this often, where that brings something new.
+    fn every(mut self, every: Duration) -> Self {
+        self.every = every;
         self
     }
 
@@ -225,6 +240,7 @@ impl<T: Send + 'static> Live<T> {
                 let delay = this.refresh.next(&answer);
                 let status = answer.as_ref().err().and_then(Error::status);
                 this.refused = matches!(status, Some(403 | 404));
+                let delay = delay.map(|delay| if answer.is_ok() { this.every } else { delay });
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
@@ -823,6 +839,38 @@ pub fn service(
         )
         .described(errors::describe_services)
     })
+}
+
+/// What each copy of a service used during the last hour: `getServiceMetrics`.
+/// After the first read, only what is new is asked for. The API gives it to an
+/// admin of the project.
+pub fn service_usage(
+    organisation: Id,
+    project: Id,
+    service: Id,
+    cx: &mut App,
+) -> Entity<Live<Usage>> {
+    let known = Arc::new(Mutex::new(Usage::default()));
+    let read: Read<Usage> = Arc::new(move |client| {
+        let known = known.clone();
+        let since = known.lock().unwrap_or_else(PoisonError::into_inner).since();
+        let options = GetServiceMetricsOptions {
+            step: Some(usage::STEP),
+            since,
+        };
+        let call = client.get_service_metrics(organisation, project, service, options);
+        Box::pin(async move {
+            let response = call.await?;
+            let answer = serde_json::from_value::<ServiceMetrics>(response.data)
+                .map_err(|_| invalid(response.status))?;
+            let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+            known.add(answer);
+            Ok(known.clone())
+        })
+    });
+    // A node measures once in each step.
+    let every = Duration::from_secs(usage::STEP.into());
+    cx.new(|cx| Live::new(read, |_| false, cx).every(every))
 }
 
 /// One service with what each copy wrote before it last stopped:

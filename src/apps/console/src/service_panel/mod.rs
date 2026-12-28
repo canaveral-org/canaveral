@@ -27,7 +27,7 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Live, Place},
-    model::route::Route,
+    model::{live::LiveState, route::Route, usage::Usage},
     screens::{service::ServiceScreen, Navigate},
 };
 
@@ -61,6 +61,11 @@ pub struct ServicePanel {
     services: Entity<Live<Vec<ServiceResource>>>,
     /// The volumes of its project, once the service turns out to use one.
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
+    /// What its copies use, for the settings they have. Other settings start
+    /// other copies, which use something else.
+    usage: Option<(u64, Entity<Live<Usage>>, Subscription)>,
+    /// The use as it was read last, also when a later read failed.
+    used: Option<Usage>,
     /// How it closes, when it is beside a canvas.
     beside: Option<Close>,
     navigate: Navigate,
@@ -104,6 +109,8 @@ impl ServicePanel {
             routes,
             services,
             volumes: None,
+            usage: None,
+            used: None,
             beside,
             navigate,
             changing: false,
@@ -118,13 +125,33 @@ impl ServicePanel {
         &self.service
     }
 
-    /// Reads the volumes once the service names one.
+    /// Reads what the copies use, and the volumes once the service names one.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let uses_volumes = || {
             let read = self.service.read(cx).service().read(cx).state().loaded()?;
             let containers = &read.resource.spec.workload.config.containers;
             Some(containers.iter().any(|one| !one.volumes.is_empty()))
         };
+        let service = self.service.read(cx);
+        let generation = service.service().read(cx).state().loaded();
+        let generation = generation.map(|read| read.resource.generation);
+        if !service.signed_in(cx) {
+            // Someone else may sign in, who may not read this.
+            (self.usage, self.used) = (None, None);
+        } else if let Some(generation) =
+            generation.filter(|new| self.usage.as_ref().is_none_or(|(of, ..)| of != new))
+        {
+            let (organisation, project, id) = self.place;
+            let usage = live::service_usage(organisation, project, id, cx);
+            let observing = cx.observe(&usage, |this, usage, cx| {
+                if let LiveState::Loaded(used) = usage.read(cx).state() {
+                    this.used = Some(used.clone());
+                }
+                cx.notify();
+            });
+            self.usage = Some((generation, usage, observing));
+            self.used = None;
+        }
         if self.volumes.is_none() && uses_volumes() == Some(true) {
             let (organisation, project, _) = self.place;
             let volumes = live::volumes(organisation, project, cx);

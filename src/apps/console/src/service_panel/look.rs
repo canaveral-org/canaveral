@@ -25,20 +25,23 @@ pub struct Colors {
     pub quiet: Hsla,
     pub edge: Hsla,
     active: Hsla,
-    warning: Hsla,
+    pub warning: Hsla,
     danger: Hsla,
     service: Hsla,
     volume: Hsla,
     address: Hsla,
+    /// The lines of a chart.
+    pub processor: Hsla,
+    pub memory: Hsla,
 }
 
 pub fn colors(cx: &App) -> Colors {
     let appearance = kit::theme::shown(cx);
     let palette = Palette::of(appearance);
     let of = |Rgb(value)| Hsla::from(rgb(value));
-    let [card, active, service, volume, address] = match appearance {
-        Appearance::Light => [0xf0eeea, 0x1c6d3c, 0x2b5fb0, 0x7447b8, 0x57534d],
-        Appearance::Dark => [0x252321, 0x6fcf97, 0x7fb0f5, 0xc29bf2, 0xd6d2cb],
+    let [card, active, service, volume, address, memory] = match appearance {
+        Appearance::Light => [0xf0eeea, 0x1c6d3c, 0x2b5fb0, 0x7447b8, 0x57534d, 0x0b6b6b],
+        Appearance::Dark => [0x252321, 0x6fcf97, 0x7fb0f5, 0xc29bf2, 0xd6d2cb, 0x67cbc9],
     }
     .map(|value| of(Rgb(value)));
     Colors {
@@ -55,6 +58,8 @@ pub fn colors(cx: &App) -> Colors {
         service,
         volume,
         address,
+        processor: service,
+        memory,
     }
 }
 

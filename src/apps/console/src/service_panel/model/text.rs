@@ -4,13 +4,20 @@
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigAudience};
 
 use super::facts::{Glance, NameUse, Reach, Shown, Volume, VolumeHealth, Where};
-use crate::model::{format, ingress::Open, services::CopyState, text::services as words};
+use crate::model::{
+    format, ingress::Open, services::CopyState, text::services as words, usage::Measure,
+};
 
 pub const CLOSE: &str = "Close";
 pub const OWN_SCREEN: &str = "Open on its own screen";
 pub const LIMITS: &str = "Each copy may use";
 pub const PROCESSOR: &str = "Processor";
 pub const MEMORY: &str = "Memory";
+pub const USE: &str = "What it uses";
+pub const HOUR_AGO: &str = "An hour ago";
+pub const LIMIT: &str = "Limit";
+pub const NOW: &str = "Now";
+pub const CLOSE_TO_LIMIT: &str = "Close to its limit";
 pub const COPIES: &str = "Copies";
 pub const ADDRESSES: &str = "Addresses";
 pub const VOLUMES: &str = "Volumes";
@@ -27,6 +34,73 @@ pub const ROUTES_UNREAD: &str = "Its addresses from outside the project could no
 pub const NAME_UNREAD: &str = "Whether other services can use its name could not be read.";
 pub const VOLUMES_UNREAD: &str = "Their size and state could not be read.";
 pub const LAST_WORDS: &str = "It wrote last:";
+
+/// What a chart is of. With several copies its number is of the busiest.
+pub fn measure(measure: Measure, several: bool) -> String {
+    let name = match measure {
+        Measure::Processor => PROCESSOR,
+        Measure::Memory => MEMORY,
+    };
+    if several {
+        format!("{name}, busiest copy")
+    } else {
+        name.into()
+    }
+}
+
+fn amount(measure: Measure, amount: u64) -> String {
+    match measure {
+        Measure::Processor => format::cpu(amount),
+        Measure::Memory => format::bytes(amount).replacen(".0 ", " ", 1),
+    }
+}
+
+/// How much is used, and of how much when there is a limit. A part of a
+/// processor says little by itself, so that is a share.
+pub fn used(measure: Measure, used: u64, limit: u64) -> String {
+    match (measure, limit) {
+        (_, 0) => amount(measure, used),
+        (Measure::Processor, limit) => {
+            let share = match (used as f64 / limit as f64 * 100.).round() as u64 {
+                0 if used > 0 => "Under 1%".into(),
+                share => format!("{share}%"),
+            };
+            format!("{share} of {}", amount(measure, limit))
+        }
+        (Measure::Memory, limit) => {
+            format!("{} of {}", amount(measure, used), amount(measure, limit))
+        }
+    }
+}
+
+/// The limit alone, while nothing is known of the use.
+pub fn limit(measure: Measure, limit: u64) -> String {
+    match limit {
+        0 => "No limit".into(),
+        limit => format!("{LIMIT} {}", amount(measure, limit)),
+    }
+}
+
+/// What a chart shows, for who does not see it.
+pub fn chart(title: &str, value: &str, most: Option<String>) -> String {
+    match most {
+        Some(most) => format!("{title}: {value}. The most in the last hour was {most}."),
+        None => format!("{title}: {value}. Nothing was measured in the last hour."),
+    }
+}
+
+/// Why there are no numbers of now, with the copies when there are others.
+pub fn no_numbers(message: &str, copies: &[u64], of: usize) -> String {
+    if copies.len() == of {
+        message.into()
+    } else {
+        format!("{}: {message}", words::error_of(copies))
+    }
+}
+
+pub fn no_newer(what: &str) -> String {
+    format!("These numbers are not of now. {what}")
+}
 
 pub fn copies_now(count: u64) -> String {
     match count {

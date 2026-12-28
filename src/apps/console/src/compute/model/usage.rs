@@ -1,0 +1,295 @@
+//! What the copies of a service used during the last hour, kept from one read
+//! to the next. What was not measured stays unknown, and is never a zero.
+
+use std::collections::BTreeMap;
+
+use canaveral_sdk::types::{MetricsReason, MetricsSample, MetricsState, ServiceMetrics};
+
+/// How far back a chart goes, in seconds.
+pub const WINDOW: u64 = 3600;
+/// The seconds between two points.
+pub const STEP: u16 = 10;
+/// From this share of its limit, something is close to it.
+pub const CLOSE: f64 = 0.8;
+
+/// What is measured of a copy, against a limit of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measure {
+    Processor,
+    Memory,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Point {
+    processor: Option<u64>,
+    memory: Option<u64>,
+}
+
+impl Point {
+    fn get(self, measure: Measure) -> Option<u64> {
+        match measure {
+            Measure::Processor => self.processor,
+            Measure::Memory => self.memory,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct CopyUsage {
+    replica: u64,
+    state: MetricsState,
+    reason: Option<MetricsReason>,
+    message: Option<String>,
+    latest: Option<MetricsSample>,
+    /// By the moment each point starts.
+    points: BTreeMap<u64, Point>,
+}
+
+/// A line without a gap: when, as a share of the hour, and how much.
+pub type Run = Vec<(f32, u64)>;
+
+/// The last value to show, and whether it is of now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Last {
+    pub replica: u64,
+    pub value: u64,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Usage {
+    now: u64,
+    copies: Vec<CopyUsage>,
+}
+
+impl Usage {
+    /// From when to read again. The last point of a copy may have changed
+    /// since, and some copies may be behind the others.
+    pub fn since(&self) -> Option<u64> {
+        let last = |copy: &CopyUsage| copy.points.keys().next_back().copied();
+        self.copies.iter().filter_map(last).min()
+    }
+
+    /// Takes in a newer answer. Its points replace those of the same moment.
+    pub fn add(&mut self, answer: ServiceMetrics) {
+        let mut known: BTreeMap<u64, _> = std::mem::take(&mut self.copies)
+            .into_iter()
+            .map(|copy| (copy.replica, copy.points))
+            .collect();
+        self.now = answer.now;
+        let oldest = self.now.saturating_sub(WINDOW);
+        let copies = answer.copies.into_iter().map(|copy| {
+            let mut points = known.remove(&copy.replica).unwrap_or_default();
+            if let Some(new) = copy.points {
+                let step = new.step_seconds.max(1);
+                let measured = new.cpu_millicores.iter().zip(&new.memory_bytes);
+                points.extend((0..).zip(measured).map(|(index, (processor, memory))| {
+                    let at = new.start.saturating_add(step.saturating_mul(index));
+                    let (processor, memory) = (*processor, *memory);
+                    (at, Point { processor, memory })
+                }));
+            }
+            points.retain(|at, _| *at >= oldest);
+            CopyUsage {
+                replica: copy.replica,
+                state: copy.state,
+                reason: copy.reason,
+                message: copy.message,
+                latest: copy.latest,
+                points,
+            }
+        });
+        self.copies = copies.collect();
+    }
+
+    /// Whether anything was measured of any copy.
+    pub fn is_known(&self) -> bool {
+        let known = |copy: &CopyUsage| copy.latest.is_some() || !copy.points.is_empty();
+        self.copies.iter().any(known)
+    }
+
+    /// The copy that uses the most, of those whose numbers are of now, or of
+    /// all when no number is.
+    pub fn busiest(&self, measure: Measure) -> Option<Last> {
+        let last = self.copies.iter().filter_map(|copy| {
+            let latest = copy.latest.as_ref()?;
+            let value = match measure {
+                Measure::Processor => latest.cpu_millicores,
+                Measure::Memory => latest.memory_bytes,
+            };
+            Some(Last {
+                replica: copy.replica,
+                value: value?,
+                current: copy.state == MetricsState::Current,
+            })
+        });
+        last.max_by_key(|last| (last.current, last.value))
+    }
+
+    /// The most that any copy used in the hour.
+    pub fn peak(&self, measure: Measure) -> Option<u64> {
+        let points = self.copies.iter().flat_map(|copy| copy.points.values());
+        points.filter_map(|point| point.get(measure)).max()
+    }
+
+    /// The lines of each copy. A moment without a number ends a line, and so
+    /// does one that is missing.
+    pub fn lines(&self, measure: Measure) -> Vec<(u64, Vec<Run>)> {
+        let start = self.now.saturating_sub(WINDOW);
+        let lines = self.copies.iter().map(|copy| {
+            let mut runs: Vec<Run> = Vec::new();
+            let mut before = None;
+            for (at, point) in &copy.points {
+                let Some(value) = point.get(measure) else {
+                    before = None;
+                    continue;
+                };
+                let place = at.saturating_sub(start) as f32 / WINDOW as f32;
+                let place = (place.min(1.), value);
+                match runs.last_mut() {
+                    Some(run) if before.is_some_and(|last| at - last <= u64::from(STEP)) => {
+                        run.push(place);
+                    }
+                    _ => runs.push(vec![place]),
+                }
+                before = Some(*at);
+            }
+            (copy.replica, runs)
+        });
+        lines.collect()
+    }
+
+    /// Why there are no numbers of now, in the words of the installation, with
+    /// the copies that it is about. What the copies say themselves is left out.
+    pub fn messages(&self) -> Vec<(String, Vec<u64>)> {
+        let mut messages: Vec<(String, Vec<u64>)> = Vec::new();
+        for copy in &self.copies {
+            let said = matches!(
+                copy.reason,
+                Some(MetricsReason::Starting | MetricsReason::NotPlaced)
+            );
+            let Some(message) = copy.message.as_ref().filter(|_| !said) else {
+                continue;
+            };
+            match messages.iter_mut().find(|(known, _)| known == message) {
+                Some((_, copies)) => copies.push(copy.replica),
+                None => messages.push((message.clone(), vec![copy.replica])),
+            }
+        }
+        messages
+    }
+
+    pub fn copies(&self) -> usize {
+        self.copies.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::*;
+    use Measure::{Memory, Processor};
+
+    fn answer(now: u64, copies: Value) -> ServiceMetrics {
+        serde_json::from_value(json!({ "now": now, "copies": copies })).unwrap()
+    }
+
+    fn copy(replica: u64, state: &str, latest: u64, start: u64, processor: Value) -> Value {
+        let count = processor.as_array().unwrap().len();
+        json!({
+            "replica": replica, "state": state,
+            "latest": { "at": start, "cpuMillicores": latest, "memoryBytes": 10 },
+            "points": { "start": start, "stepSeconds": 10, "cpuMillicores": processor,
+                        "memoryBytes": vec![10; count],
+                        "networkReceiveBytesPerSecond": vec![0; count],
+                        "networkSendBytesPerSecond": vec![0; count] },
+        })
+    }
+
+    #[test]
+    fn newer_points_replace_and_follow_the_ones_kept() {
+        let mut usage = Usage::default();
+        assert_eq!(usage.since(), None);
+        usage.add(answer(
+            7230,
+            json!([
+                copy(0, "current", 3, 7200, json!([1, 2, 3])),
+                copy(1, "current", 9, 7200, json!([9])),
+            ]),
+        ));
+        // The copy that is behind decides, so that nothing of it is missed.
+        assert_eq!(usage.since(), Some(7200));
+        usage.add(answer(
+            7240,
+            json!([copy(0, "current", 5, 7220, json!([4, 5]))]),
+        ));
+        assert_eq!(usage.copies(), 1);
+        let values: Vec<_> = usage.lines(Processor)[0].1[0]
+            .iter()
+            .map(|(_, value)| *value)
+            .collect();
+        assert_eq!(values, [1, 2, 4, 5]);
+        // What is older than an hour goes.
+        usage.add(answer(
+            10_830,
+            json!([copy(0, "current", 6, 10_820, json!([6]))]),
+        ));
+        assert_eq!(usage.lines(Processor)[0].1, [vec![(3590. / 3600., 6)]]);
+    }
+
+    #[test]
+    fn what_was_not_measured_is_a_gap_and_not_a_zero() {
+        let mut usage = Usage::default();
+        usage.add(answer(
+            3600,
+            json!([copy(0, "current", 5, 0, json!([1, 2, null, 4]))]),
+        ));
+        // Nothing at all is said of the moments between two answers.
+        usage.add(answer(3600, json!([copy(0, "current", 5, 60, json!([5]))])));
+        let lines = usage.lines(Processor);
+        let values: Vec<Vec<u64>> = lines[0]
+            .1
+            .iter()
+            .map(|run| run.iter().map(|(_, value)| *value).collect())
+            .collect();
+        assert_eq!(values, [vec![1, 2], vec![4], vec![5]]);
+        assert_eq!(usage.peak(Processor), Some(5));
+        assert_eq!(usage.lines(Memory)[0].1.len(), 2);
+    }
+
+    #[test]
+    fn the_busiest_copy_is_one_with_numbers_of_now() {
+        let mut usage = Usage::default();
+        usage.add(answer(
+            100,
+            json!([
+                copy(0, "outdated", 90, 60, json!([])),
+                copy(1, "current", 20, 90, json!([])),
+                copy(2, "current", 30, 90, json!([])),
+            ]),
+        ));
+        let last = usage.busiest(Processor).unwrap();
+        assert_eq!((last.replica, last.value, last.current), (2, 30, true));
+        usage.add(answer(200, json!([copy(0, "outdated", 90, 60, json!([]))])));
+        assert!(!usage.busiest(Processor).unwrap().current);
+
+        // Without any number there is nothing to draw, only a reason.
+        let old = "This machine does not measure use.";
+        let none = |replica, reason: &str, message: &str| json!({ "replica": replica, "state": "none", "reason": reason, "message": message });
+        usage.add(answer(
+            300,
+            json!([
+                none(0, "not_measured", old),
+                none(1, "not_placed", "It has no machine."),
+                none(2, "later_reason", old),
+            ]),
+        ));
+        assert_eq!(usage.busiest(Memory), None);
+        assert_eq!(usage.messages(), [(old.to_owned(), vec![0, 2])]);
+        // What was measured before is still of the last hour.
+        let mut new = Usage::default();
+        new.add(answer(300, json!([none(0, "not_measured", old)])));
+        assert!(!new.is_known());
+    }
+}
