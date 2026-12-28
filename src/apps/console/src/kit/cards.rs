@@ -63,30 +63,46 @@ fn grid(
     least: f32,
     most: f32,
 ) -> Stateful<Div> {
-    let place = move || {
-        div()
-            .flex()
-            .flex_grow(1.)
-            .flex_basis(super::points(least))
-            .min_w_0()
-            .max_w(super::points(most))
-    };
-    let cards = cards
-        .into_iter()
-        .enumerate()
-        .map(|(index, card)| place().mb_4().id(index).role(Role::ListItem).child(card));
-    // Without these the last row would be shared by fewer and wider cards. Rows of
-    // only these have no height, so the space between rows belongs to the cards.
-    let rest = (0..6).map(|_| place());
-    div()
+    let cards = cards.into_iter().enumerate().map(|(index, card)| {
+        let place = place(least, most).mb_4().id(index);
+        place.role(Role::ListItem).child(card).into_any_element()
+    });
+    rows(cards.collect(), least, most)
         .id(id)
         .role(Role::List)
         .aria_label(name)
+}
+
+/// Things in columns of the same width, as many as fit, for inside a card. A
+/// column is between `least` and `most` wide.
+pub fn columns(things: Vec<AnyElement>, least: f32, most: f32) -> impl IntoElement {
+    let things = things.into_iter();
+    let things = things.map(|thing| {
+        let place = place(least, most).mb_4();
+        place.child(thing).into_any_element()
+    });
+    rows(things.collect(), least, most)
+}
+
+fn place(least: f32, most: f32) -> Div {
+    div()
+        .flex()
+        .flex_grow(1.)
+        .flex_basis(super::points(least))
+        .min_w_0()
+        .max_w(super::points(most))
+}
+
+fn rows(places: Vec<AnyElement>, least: f32, most: f32) -> Div {
+    // Without these the last row would be shared by fewer and wider cards. Rows of
+    // only these have no height, so the space between rows belongs to the cards.
+    let rest = (0..6).map(|_| place(least, most));
+    div()
         .flex()
         .flex_wrap()
         .gap_x_4()
         .mb(px(-16.))
-        .children(cards)
+        .children(places)
         .children(rest)
 }
 
@@ -238,6 +254,20 @@ pub fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .child(name.into())
 }
 
+/// A few amounts beside each other, each under what it is of. They go on below
+/// where there is no room.
+pub fn facts(facts: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
+    let facts = facts.into_iter().map(|(name, value)| {
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(quiet(name, cx))
+            .child(div().text_sm().child(value))
+    });
+    div().flex().flex_wrap().gap_x_6().gap_y_2().children(facts)
+}
+
 /// Words that a screen reader reads on their own. Inside a card that opens as a
 /// whole they are part of its name instead.
 pub fn spoken(
@@ -380,6 +410,18 @@ pub fn technical(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    named_technical(id, text::TECHNICAL.into(), content, window, cx)
+}
+
+/// The same with a name of its own for a screen reader, such as on one card of
+/// several.
+pub fn named_technical(
+    id: &'static str,
+    name: String,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let is_open = *open.read(cx);
     let chevron = if is_open {
@@ -417,9 +459,11 @@ pub fn technical(
         .gap_3()
         .child(
             // The words, not the edge of the button, line up with the rest.
-            div().flex().min_w_0().ml(px(-9.)).child(
-                super::pressable("toggle", text::TECHNICAL, surface, toggle).expanded(is_open),
-            ),
+            div()
+                .flex()
+                .min_w_0()
+                .ml(px(-9.))
+                .child(super::pressable("toggle", name, surface, toggle).expanded(is_open)),
         )
         .when(is_open, |this| this.child(content))
 }

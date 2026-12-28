@@ -16,17 +16,18 @@
 
 pub mod model;
 mod view;
+mod volumes;
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{RouteResource, ServiceResource, VolumeResource};
+use canaveral_sdk::types::{RouteResource, ServiceResource, VmResource, VolumeResource};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
 };
 
 use crate::{
     api::{live, Live, Place},
-    model::{live::LiveState, route::Route, usage::Usage},
+    model::{live::LiveState, route::Route, usage::Usage, volume_use},
     screens::{service::ServiceScreen, Navigate},
 };
 
@@ -58,8 +59,12 @@ pub struct ServicePanel {
     routes: Entity<Live<Vec<RouteResource>>>,
     /// The services of its project, of which another may have its name.
     services: Entity<Live<Vec<ServiceResource>>>,
-    /// The volumes of its project, once the service turns out to use one.
+    /// The volumes of its project, once the service turns out to use one or to
+    /// be able to.
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
+    /// The virtual machines of its project, once there is a volume that it can
+    /// have unless one of them does.
+    vms: Option<Entity<Live<Vec<VmResource>>>>,
     /// What its copies use, for the settings they have. Other settings start
     /// other copies, which use something else.
     usage: Option<(u64, Entity<Live<Usage>>, Subscription)>,
@@ -101,13 +106,14 @@ impl ServicePanel {
             _observing: vec![
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
                 cx.observe(&routes, |_, _, cx| cx.notify()),
-                cx.observe(&services, |_, _, cx| cx.notify()),
+                cx.observe(&services, |this, _, cx| this.follow(cx)),
             ],
             place,
             service,
             routes,
             services,
             volumes: None,
+            vms: None,
             usage: None,
             used: None,
             measures: false,
@@ -129,9 +135,11 @@ impl ServicePanel {
         let service = self.service.read(cx);
         let read = service.service().read(cx).state().loaded();
         let generation = read.map(|read| read.resource.generation);
-        let uses_volumes = read.is_some_and(|read| {
+        let wants_volumes = read.is_some_and(|read| {
             let containers = &read.resource.spec.workload.config.containers;
-            containers.iter().any(|one| !one.volumes.is_empty())
+            // One that can get a volume is offered those of the project.
+            volume_use::takes(&read.resource)
+                || containers.iter().any(|one| !one.volumes.is_empty())
         });
         if !service.signed_in(cx) {
             // Someone else may sign in, who may not read this.
@@ -156,12 +164,24 @@ impl ServicePanel {
             self.usage = Some((generation, usage, observing));
             self.used = None;
         }
-        if self.volumes.is_none() && uses_volumes {
+        if self.volumes.is_none() && wants_volumes {
             let (organisation, project, _) = self.place;
             let volumes = live::volumes(organisation, project, cx);
             self._observing
-                .push(cx.observe(&volumes, |_, _, cx| cx.notify()));
+                .push(cx.observe(&volumes, |this, _, cx| this.follow(cx)));
             self.volumes = Some(volumes);
+        }
+        let service = self.service.read(cx);
+        let read = service.service().read(cx).state().loaded();
+        let offers = read.is_some_and(|read| {
+            volume_use::takes(&read.resource) && !self.offers(&read.resource, &[], cx).is_empty()
+        });
+        if self.vms.is_none() && offers {
+            let (organisation, project, _) = self.place;
+            let vms = live::vms(organisation, project, cx);
+            self._observing
+                .push(cx.observe(&vms, |_, _, cx| cx.notify()));
+            self.vms = Some(vms);
         }
         cx.notify();
     }
