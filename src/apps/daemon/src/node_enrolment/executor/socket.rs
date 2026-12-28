@@ -98,7 +98,7 @@ impl Served {
     fn bind(&self) -> std::io::Result<UnixListener> {
         use std::io::ErrorKind;
         let own = rustix::process::geteuid().as_raw();
-        let directory = own_directory(&self.socket)?;
+        own_directory(&self.socket)?;
         match std::fs::symlink_metadata(&self.socket) {
             Ok(old) if old.file_type().is_socket() && old.uid() == own => {
                 std::fs::remove_file(&self.socket)?;
