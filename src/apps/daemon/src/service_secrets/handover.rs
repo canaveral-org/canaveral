@@ -539,6 +539,7 @@ impl AnswerPeers for Custody {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service_secrets::files::KeyFiles;
 
     fn peer(node: u128, incarnation: u64) -> PeerIdentity {
         PeerIdentity {
