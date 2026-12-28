@@ -8216,6 +8216,9 @@ async fn volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner() {
         .send(Method::PUT, &path, &deploy, body.clone(), None)
         .await;
     made.assert_status(201);
+    // This key cannot read, so it does not learn the volume's name or node.
+    assert_eq!(made.json(), json!({"version": 1}));
+    let made = server.send(Method::GET, &path, owner, None, None).await;
     let made = made.json();
     assert_eq!(made["state"], "creating");
     assert_eq!(made["volume"], json!({"id": volume, "name": "orders-6060"}));

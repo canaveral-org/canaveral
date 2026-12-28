@@ -300,7 +300,10 @@ paths:
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeSnapshotResource"}
+              schema:
+                anyOf:
+                  - {$ref: "#/components/schemas/VolumeSnapshotResource"}
+                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
           headers:
             ETag:
               schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
@@ -1086,18 +1089,19 @@ components:
     VolumeSnapshotBlock:
       type: string
       description: Volume unused means that nothing has used the volume yet. Node outdated means that the software on the node cannot take snapshots.
-      enum: [volume_not_ready, volume_unused, snapshot_in_progress, node_unavailable, node_outdated, node_full]
+      enum: [volume_not_ready, volume_unused, snapshot_in_progress, node_unavailable, node_outdated, node_full, over_quota]
     VolumeSnapshotPreview:
       type: object
       additionalProperties: false
-      required: [block, neededBytes, copySeconds, pauseSeconds, measured]
+      required: [block, neededBytes, reservedBytes, copySeconds, pauseSeconds, measured]
       properties:
         block:
           description: Why the volume cannot get a snapshot now.
           anyOf:
             - {$ref: '#/components/schemas/VolumeSnapshotBlock'}
             - type: "null"
-        neededBytes: {type: integer, minimum: 0, maximum: 1099511627776}
+        neededBytes: {type: integer, minimum: 0, maximum: 1099511627776, description: What the copy can take.}
+        reservedBytes: {type: integer, minimum: 0, maximum: 1099511627776, description: What it counts for until it is ready. There has to be room for this.}
         copySeconds: {type: integer, minimum: 0, maximum: 9007199254740991}
         pauseSeconds:
           description: How long writes would wait. Null when nothing uses the volume.

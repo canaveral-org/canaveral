@@ -57,7 +57,7 @@ crate::operations::operations! {
     /// `createVolumeSnapshot`: `PUT /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
     create_volume_snapshot: CREATE_VOLUME_SNAPSHOT
         (organisation_id, project_id, resource_id) json [body: crate::types::VolumeSnapshotCreate]
-        -> crate::types::VolumeSnapshotResource;
+        -> crate::types::CreateVolumeSnapshotResponse;
     /// Delete a volume snapshot.
     ///
     /// `deleteVolumeSnapshot`: `DELETE /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`

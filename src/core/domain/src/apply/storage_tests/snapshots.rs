@@ -254,6 +254,144 @@ fn a_restored_volume_is_filled_before_anything_uses_it() {
 }
 
 #[test]
+fn a_volume_that_is_not_filled_yet_cannot_grow_or_be_used() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let (snapshot, _) = f.take(500, volume);
+    f.tell(snapshot, HOST, done());
+    let restored = f.restore(301, snapshot, 4096).0;
+    let not_ready = refused(ErrorCode::VolumeNotReady);
+    // The snapshot would no longer fit, and the volume would stay empty.
+    let larger = |f: &mut Volumes| f.edit(restored, None, Some(8192), PermanentManager::Direct);
+    assert_eq!(larger(&mut f), not_ready);
+
+    // Software without snapshots makes an empty volume and calls it done.
+    let known = |f: &mut Volumes, known: bool| {
+        let mut host = fixture_node(&f.tx, HOST);
+        let feature = VOLUME_SNAPSHOT_FEATURE.to_owned();
+        match known {
+            true => host.inventory.features.insert(feature),
+            false => host.inventory.features.remove(&feature),
+        };
+        put_node(&mut f.tx, host);
+    };
+    known(&mut f, false);
+    assert_eq!(f.allocate(restored, id(401), HOST), not_ready);
+    known(&mut f, true);
+    f.allocate(restored, id(401), HOST);
+    assert_eq!(larger(&mut f), not_ready);
+    known(&mut f, false);
+    assert_eq!(f.begin(restored, VolumeOperation::Provision), not_ready);
+    known(&mut f, true);
+
+    f.begin(restored, VolumeOperation::Provision);
+    f.complete(restored, VolumeEvent::Provisioned { size_bytes: 4096 });
+    assert!(matches!(larger(&mut f), Applied::Resource(_)));
+    assert_eq!(f.volume(restored).spec.size_bytes, 8192);
+}
+
+#[test]
+fn a_service_waits_until_its_volume_is_filled() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let (snapshot, _) = f.take(500, volume);
+    f.tell(snapshot, HOST, done());
+    let restored = f.restore(301, snapshot, 4096).0;
+    f.allocate(restored, id(401), HOST);
+    let mut host = fixture_node(&f.tx, HOST);
+    host.cluster.budgets.permanent.disk_bytes = 8192;
+    put_node(&mut f.tx, host);
+    let workload = f.workload(restored, 1);
+    let expected_revision = f.ledger(HOST).revision;
+    let assign = Mutation::AssignPermanent {
+        object: workload,
+        replica: 0,
+        generation: 1,
+        node: HOST,
+        expected_revision,
+    };
+    let early = f.send(Actor::Node(HOST), None, assign);
+    assert!(matches!(early, Applied::Rejected(_)), "{early:?}");
+    // Nor can anything attach it, whatever a node asks for.
+    let not_ready = refused(ErrorCode::VolumeNotReady);
+    assert_eq!(f.begin(restored, growth::ATTACH), not_ready);
+
+    f.begin(restored, VolumeOperation::Provision);
+    f.complete(restored, VolumeEvent::Provisioned { size_bytes: 4096 });
+    let work = f.grant(workload, 0);
+    let attach = Mutation::GrantVolumeAttachments { work };
+    let ready = f.send(Actor::Node(HOST), None, attach);
+    assert_eq!(ready, Applied::Empty);
+}
+
+#[test]
+fn a_project_can_go_once_its_snapshots_are_gone() {
+    let (mut f, volume, work) = Volumes::with_snapshots();
+    let (ready, _) = f.take(500, volume);
+    f.tell(ready, HOST, done());
+    let (failed, _) = f.take(501, volume);
+    let failure = VolumeSnapshotFailure::NodeFailed;
+    f.tell(failed, HOST, VolumeSnapshotReport::Failed { failure });
+
+    // The service and the volume go first.
+    let object = work.object;
+    let service = QueryKind::Get(Subject::Object(object));
+    let View::Resource(service) = read_as(&f.tx, f.owner, service).unwrap() else {
+        panic!("no service")
+    };
+    let delete = Mutation::DeletePermanent { object };
+    f.send(f.owner, Some(service.version()), delete);
+    f.stop(work);
+    f.begin(volume, VolumeOperation::Detach);
+    let proof_id = f.copy(volume).dispatch.unwrap().proof_id;
+    f.complete(volume, VolumeEvent::Detached { proof_id });
+    let gone = PermanentObservation {
+        sequence: 2,
+        exits: 0,
+        restarts: 0,
+        uncertain_if_live: false,
+        state: PermanentObservationState::Absent,
+    };
+    for update in [
+        PermanentRunUpdate::Track { retiring: true },
+        PermanentRunUpdate::Observe(gone),
+        PermanentRunUpdate::Cleaned,
+    ] {
+        let update = Mutation::UpdatePermanentRun { work, update };
+        let updated = f.send(Actor::Node(HOST), None, update);
+        assert!(!matches!(updated, Applied::Rejected(_)), "{updated:?}");
+    }
+    let unassign = Mutation::Unassign {
+        node: HOST,
+        expected_revision: f.ledger(HOST).revision,
+        workload_id: permanent_assignment(object, 0),
+    };
+    let unassigned = f.send(Actor::Node(CONTROL), None, unassign);
+    assert!(
+        !matches!(unassigned, Applied::Rejected(_)),
+        "{unassigned:?}"
+    );
+    let confirm = Mutation::ConfirmPermanentRemoval { object };
+    let confirmed = f.send(Actor::Node(CONTROL), None, confirm);
+    assert_eq!(confirmed, Applied::Empty);
+    f.delete(volume);
+    f.begin(volume, VolumeOperation::Delete);
+    f.complete(volume, VolumeEvent::Deleted);
+
+    let remove = |f: &mut Volumes| {
+        let object = project_object(f.project);
+        f.send(f.owner, Some(1), Mutation::Delete { object })
+    };
+    let in_use = refused(ErrorCode::ParentNotEmpty);
+    assert_eq!(remove(&mut f), in_use);
+    f.drop_snapshot(ready);
+    f.tell(ready, HOST, VolumeSnapshotReport::Removed);
+    // A failed one takes no room, and still belongs to the project.
+    assert_eq!(f.used(), 0);
+    assert_eq!(remove(&mut f), in_use);
+    assert_eq!(f.drop_snapshot(failed), Applied::Empty);
+    assert_eq!(remove(&mut f), Applied::Empty);
+}
+
+#[test]
 fn a_volume_that_is_never_filled_lets_its_snapshot_go() {
     let (mut f, volume, _) = Volumes::with_snapshots();
     let (snapshot, _) = f.take(500, volume);
@@ -290,6 +428,7 @@ fn a_preview_says_what_a_snapshot_takes_or_why_there_is_none() {
     let free = f.ask(volume);
     assert_eq!((free.block, free.needed_bytes), (None, 4096));
     assert_eq!((free.pause_seconds, free.measured), (Some(1), false));
+    assert_eq!(free.reserved_bytes, 4096);
     let mut host = fixture_node(&f.tx, HOST);
     let budgets = host.cluster.budgets;
     host.cluster.budgets.volume_bytes = 8192;
@@ -303,6 +442,20 @@ fn a_preview_says_what_a_snapshot_takes_or_why_there_is_none() {
     let outdated = Some(VolumeSnapshotBlock::NodeOutdated);
     assert_eq!(f.ask(volume).block, outdated);
     let refusal = refused(ErrorCode::VolumeSnapshotUnsupported);
+    assert_eq!(f.take(500, volume).1, refusal);
+}
+
+#[test]
+fn a_preview_says_that_the_project_has_no_room() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    for number in 310..313 {
+        f.create(number, MAX_VOLUME_BYTES);
+    }
+    let left = PROJECT_VOLUME_BYTES - f.used();
+    f.create(313, left);
+    assert_eq!(f.used(), PROJECT_VOLUME_BYTES);
+    assert_eq!(f.ask(volume).block, Some(VolumeSnapshotBlock::OverQuota));
+    let refusal = refused(ErrorCode::VolumeQuota);
     assert_eq!(f.take(500, volume).1, refusal);
 }
 

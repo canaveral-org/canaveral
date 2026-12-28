@@ -10000,7 +10000,8 @@
           "snapshot_in_progress",
           "node_unavailable",
           "node_outdated",
-          "node_full"
+          "node_full",
+          "over_quota"
         ],
         "type": "string"
       },
@@ -10089,6 +10090,7 @@
             "type": "boolean"
           },
           "neededBytes": {
+            "description": "What the copy can take.",
             "maximum": 1099511627776,
             "minimum": 0,
             "type": "integer"
@@ -10105,11 +10107,18 @@
               }
             ],
             "description": "How long writes would wait. Null when nothing uses the volume."
+          },
+          "reservedBytes": {
+            "description": "What it counts for until it is ready. There has to be room for this.",
+            "maximum": 1099511627776,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "block",
           "neededBytes",
+          "reservedBytes",
           "copySeconds",
           "pauseSeconds",
           "measured"
@@ -22479,7 +22488,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VolumeSnapshotResource"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VolumeSnapshotResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PermanentWriteReceipt"
+                    }
+                  ]
                 }
               }
             },

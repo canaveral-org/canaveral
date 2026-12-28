@@ -56,6 +56,10 @@ pub enum Collection {
     VolumeSnapshots {
         project: ProjectScope,
     },
+    /// The snapshots of a project that are not deleted yet.
+    LiveVolumeSnapshots {
+        project: ProjectScope,
+    },
     /// The snapshots that a node still has to make or remove.
     VolumeSnapshotWork {
         node_id: Uuid,
@@ -149,6 +153,7 @@ impl Collection {
             | Self::Volumes { project }
             | Self::Databases { project }
             | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project.organisation_id),
@@ -165,6 +170,7 @@ impl Collection {
             | Self::Volumes { project }
             | Self::Databases { project }
             | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
