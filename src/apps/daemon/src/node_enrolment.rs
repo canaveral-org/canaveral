@@ -1,4 +1,4 @@
-use crate::{local, local_cli::Failure, private_file};
+use crate::{local, local_cli::Failure, private_file, state_backup::copies};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
@@ -272,6 +272,10 @@ enum Request {
     OutputPollV1 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    /// The next part of a backup newer than the one on this machine.
+    BackupV1 {
+        request: copies::Request,
+    },
 }
 
 impl Request {
@@ -286,7 +290,8 @@ impl Request {
             | Self::MeshV2 { .. }
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
-            | Self::OutputPollV1 { .. } => Err(crypto_error()),
+            | Self::OutputPollV1 { .. }
+            | Self::BackupV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -356,6 +361,10 @@ enum Reply {
     OutputOfferV1 {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
+    },
+    /// The bytes of the part follow the message.
+    BackupV1 {
+        part: Option<copies::Part>,
     },
 }
 

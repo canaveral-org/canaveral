@@ -916,6 +916,7 @@ pub(crate) async fn run_member(
     let subject = state.local_identity()?.0;
     let (observed, latest) = tokio::sync::watch::channel(state.clone());
     let mesh_latest = latest.clone();
+    let backup_latest = latest.clone();
     let vm_latest = latest.clone();
     let vm_probe = mesh.probe.clone();
     let placement_latest = latest.clone();
@@ -944,6 +945,9 @@ pub(crate) async fn run_member(
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { contact_mesh(&state?, key, request).await }
+        }) => Ok(()),
+        _ = copies::follow(directory, subject.installation_id, async |request| {
+            contact_backup(&pinned_state(&backup_latest, epoch)?, key, request).await
         }) => Ok(()),
         _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
@@ -1004,6 +1008,48 @@ pub(super) async fn contact_mesh(
         Err(Failure::Network) => exchange(Request::MeshV1 { request }).await,
         result => result,
     }
+}
+
+async fn contact_backup(
+    state: &MemberState,
+    key: &KeyPair,
+    request: copies::Request,
+) -> Result<Option<(copies::Part, Vec<u8>)>, Failure> {
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    let mut stream = connect(
+        &state.endpoints,
+        &state.authorities,
+        Some((key, certificate)),
+    )
+    .await?;
+    placement_server(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    tokio::time::timeout(DEADLINE, async {
+        write_frame(&mut stream, &Request::BackupV1 { request }, REQUEST_LIMIT).await?;
+        let part = match read_frame(&mut stream, REPLY_LIMIT).await? {
+            Reply::BackupV1 { part } => part,
+            Reply::Rejected { code } => return Err(Failure::Api(code)),
+            _ => return Err(crypto_error()),
+        };
+        let Some(part) = part else { return Ok(None) };
+        if part.length > copies::PART_BYTES {
+            return Err(crypto_error());
+        }
+        let mut bytes = vec![0; part.length as usize];
+        stream
+            .read_exact(&mut bytes)
+            .await
+            .map_err(|_| Failure::Network)?;
+        Ok(Some((part, bytes)))
+    })
+    .await
+    .map_err(|_| Failure::Network)?
 }
 
 async fn report_inventory(

@@ -6,6 +6,7 @@
 //! copies it to a second folder when one is set. [`restore`] turns such a
 //! file into the state of a new machine.
 
+pub(crate) mod copies;
 mod restore;
 mod sealed;
 
@@ -80,6 +81,10 @@ pub(crate) struct Settings {
 pub(crate) struct Status {
     /// When the newest backup was made, in seconds since 1970.
     pub(crate) last_backup_at: Option<u64>,
+    /// When the newest backup that another machine of the cluster also has
+    /// was made.
+    #[serde(default)]
+    pub(crate) last_copy_at: Option<u64>,
     /// Why the last attempt made none, or left it out of the folder.
     pub(crate) problem: Option<String>,
 }
@@ -324,7 +329,12 @@ struct Basis {
 }
 
 /// Keep backups current until the daemon stops.
-pub(crate) async fn run(store: &SqliteStore, settings: Settings, status: watch::Sender<Status>) {
+pub(crate) async fn run(
+    store: &SqliteStore,
+    settings: Settings,
+    copies: &copies::Copies,
+    status: watch::Sender<Status>,
+) {
     let installation = store.marker().installation_id;
     status.send_modify(|status| {
         status.last_backup_at = list(&settings.state.join(DIRECTORY), installation)
@@ -337,6 +347,10 @@ pub(crate) async fn run(store: &SqliteStore, settings: Settings, status: watch::
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         timer.tick().await;
+        status.send_if_modified(|status| {
+            let newest = copies.newest();
+            std::mem::replace(&mut status.last_copy_at, newest) != newest
+        });
         let attempt = async {
             let state = store.backup_preview().await.map_err(describe)?;
             let basis = Basis {
@@ -378,3 +392,5 @@ pub(crate) async fn run(store: &SqliteStore, settings: Settings, status: watch::
 #[cfg(test)]
 #[path = "state_backup/tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::fixture;

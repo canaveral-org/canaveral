@@ -135,6 +135,12 @@ async fn assert_applied_trust_serves_only_promises(
             },
         ),
         ("output", Request::OutputPollV1 { retained: vec![] }),
+        (
+            "backup",
+            Request::BackupV1 {
+                request: Default::default(),
+            },
+        ),
     ];
     // Keep each batch below the per-prefix TLS handshake limit.
     for batch in requests.chunks(3) {

@@ -1,9 +1,19 @@
 use super::*;
+use canaveral_store::Identity;
 use uuid::Uuid;
 
-const INSTALLATION: Uuid = Uuid::from_u128(1);
+pub(super) const INSTALLATION: Uuid = Uuid::from_u128(1);
 
-fn write(directory: &Path, installation: Uuid, at: u64) -> PathBuf {
+pub(super) fn write(directory: &Path, installation: Uuid, at: u64) -> PathBuf {
+    write_content(directory, installation, at, b"content")
+}
+
+pub(super) fn write_content(
+    directory: &Path,
+    installation: Uuid,
+    at: u64,
+    content: &[u8],
+) -> PathBuf {
     let recipient = ed25519_dalek::SigningKey::from_bytes(&[7; 32])
         .verifying_key()
         .to_bytes();
@@ -18,9 +28,16 @@ fn write(directory: &Path, installation: Uuid, at: u64) -> PathBuf {
         &key,
     )
     .unwrap();
-    sealer.write_all(b"content").unwrap();
+    sealer.write_all(content).unwrap();
     sealer.finish().unwrap();
     path
+}
+
+/// One backup of the control node that keeps its state in `state`.
+pub(crate) fn fixture(state: &Path, identity: Identity) -> PathBuf {
+    let directory = state.join(DIRECTORY);
+    private_file::private_state_dir(&directory).unwrap();
+    write(&directory, identity.installation_id, 60)
 }
 
 #[test]

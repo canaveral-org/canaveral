@@ -1,0 +1,141 @@
+use super::{
+    super::tests::{write, write_content, INSTALLATION},
+    *,
+};
+use std::{cell::Cell, fs};
+
+const CONTROL: Uuid = Uuid::from_u128(10);
+const WORKER: Uuid = Uuid::from_u128(11);
+
+struct Machines {
+    control: tempfile::TempDir,
+    worker: tempfile::TempDir,
+    copies: Copies,
+}
+
+impl Machines {
+    fn new() -> Self {
+        let control = tempfile::tempdir().unwrap();
+        fs::create_dir(control.path().join(DIRECTORY)).unwrap();
+        Self {
+            copies: Copies::new(
+                control.path(),
+                Identity {
+                    installation_id: INSTALLATION,
+                    node_id: CONTROL,
+                },
+            ),
+            control,
+            worker: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn made(&self) -> PathBuf {
+        self.control.path().join(DIRECTORY)
+    }
+
+    fn kept(&self) -> PathBuf {
+        self.worker.path().join(DIRECTORY)
+    }
+
+    async fn fetch(
+        &self,
+        contact: impl AsyncFn(Request) -> Result<Option<(Part, Vec<u8>)>, Failure>,
+    ) -> Result<bool, Problem> {
+        fetch(&self.kept(), INSTALLATION, &contact).await
+    }
+
+    async fn answer(&self, request: Request) -> Result<Option<(Part, Vec<u8>)>, Failure> {
+        Ok(self.copies.part(WORKER, request).unwrap())
+    }
+
+    /// Every file on the worker, also an unfinished one.
+    fn files(&self) -> usize {
+        fs::read_dir(self.kept()).unwrap().count()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_keeps_a_whole_copy_and_says_so() {
+    let machines = Machines::new();
+    let ask = async |request| machines.answer(request).await;
+    assert!(!machines.fetch(ask).await.unwrap());
+    let content: Vec<_> = (0..PART_BYTES * 5 / 2).map(|at| (at % 251) as u8).collect();
+    let now = crate::node_enrolment::now();
+    write(&machines.made(), INSTALLATION, now - 60);
+    let newest = write_content(&machines.made(), INSTALLATION, now, &content);
+
+    let asked = Cell::new(0);
+    let busy_once = async |request| {
+        asked.set(asked.get() + 1);
+        match asked.get() {
+            2 => Err(Failure::Api(ErrorCode::RateLimited)),
+            _ => machines.answer(request).await,
+        }
+    };
+    assert!(machines.fetch(busy_once).await.unwrap());
+    assert_eq!(asked.get(), 4);
+    let kept = machines.kept().join(name(now));
+    assert_eq!(fs::read(kept).unwrap(), fs::read(newest).unwrap());
+    assert_eq!(machines.files(), 1);
+
+    // The control node learns it from the next question, but not from its
+    // own host role, which looks at the same disk.
+    let held = Request {
+        held: Some(now),
+        next: None,
+    };
+    assert_eq!(machines.copies.part(CONTROL, held).unwrap(), None);
+    assert_eq!(
+        machines.copies.part(CONTROL, Request::default()).unwrap(),
+        None
+    );
+    assert_eq!(machines.copies.newest(), None);
+    assert!(!machines.fetch(ask).await.unwrap());
+    assert_eq!(machines.copies.newest(), Some(now));
+    // A machine cannot have what was never made.
+    let claim = Request {
+        held: Some(now + 1),
+        next: None,
+    };
+    assert_eq!(machines.copies.part(WORKER, claim).unwrap(), None);
+    assert_eq!(machines.copies.newest(), Some(now));
+}
+
+#[tokio::test]
+async fn an_unfinished_or_wrong_copy_is_not_kept() {
+    let machines = Machines::new();
+    let content = vec![7; PART_BYTES as usize * 2];
+    let now = crate::node_enrolment::now();
+    let made = write_content(&machines.made(), INSTALLATION, now, &content);
+    let first = |request: Request| request.next.is_none();
+
+    // The connection ends, or the backup is removed, after the first part.
+    let lost = async |request| match first(request) {
+        true => machines.answer(request).await,
+        false => Err(Failure::Network),
+    };
+    let result = machines.fetch(lost).await;
+    assert!(matches!(result, Err(Problem::Contact)), "{result:?}");
+    let removed = async |request| {
+        if !first(request) {
+            fs::remove_file(&made).unwrap();
+        }
+        machines.answer(request).await
+    };
+    assert!(!machines.fetch(removed).await.unwrap());
+
+    // It belongs to another installation.
+    let other = write(&machines.made(), Uuid::from_u128(2), now);
+    let bytes = fs::read(other).unwrap();
+    let part = Part {
+        created_at: now,
+        size: bytes.len() as u64,
+        length: bytes.len() as u64,
+    };
+    let result = machines
+        .fetch(async |_| Ok(Some((part, bytes.clone()))))
+        .await;
+    assert!(matches!(result, Err(Problem::Contact)), "{result:?}");
+    assert_eq!(machines.files(), 0);
+}
