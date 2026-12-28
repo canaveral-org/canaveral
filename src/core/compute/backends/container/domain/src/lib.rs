@@ -28,7 +28,10 @@ pub use image::{
 pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
 pub use readiness::{healthy, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
-pub use visit::{plan_visit, slot_withdrawing, ServiceSlot, VisitAction, VisitPlacement};
+pub use visit::{
+    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, ServiceSlot, VisitAction,
+    VisitPlacement,
+};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
