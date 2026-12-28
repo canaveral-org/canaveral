@@ -722,7 +722,7 @@ fn a_neighbour_renews_after_settling_and_before_the_detach() {
     let id = network(1);
     run(&mut driver, 1, Command::Ensure(id));
     let [ending, running] = [11, 12].map(|number| {
-        let mut spec = spec(id, number);
+        let mut spec = spec(id, number.into());
         spec.deadline = Some(now(8_000));
         attach(&mut driver, number, spec).0
     });
