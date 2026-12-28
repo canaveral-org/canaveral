@@ -248,7 +248,7 @@ impl Shop {
         let mut service = Self::new(1).services.remove(0);
         service["id"] = json!(id);
         service["spec"]["name"] = asked["name"].clone();
-        for field in ["containers/0/image", "replicas"] {
+        for field in ["containers/0/image", "containers/0/resources", "replicas"] {
             let field = format!("/workload/config/{field}");
             let asked = asked.pointer(&field).unwrap().clone();
             *service["spec"].pointer_mut(&field).unwrap() = asked;

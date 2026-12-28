@@ -263,7 +263,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
-            fixture.answer_databases();
+            if !creates {
+                fixture.answer_databases();
+            }
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
             fixture
