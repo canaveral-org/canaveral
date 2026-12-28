@@ -1395,6 +1395,12 @@ fn accept_observation(
         {
             let slot = slot.as_ref().ok_or(StoreError::Corrupt)?;
             let restart = match (&slot.spec.workload, container) {
+                // The executor reports a whole VM as its first member.
+                (PermanentConfig::Vm(_), Some(0))
+                    if exit_observation == ExitObservation::RemoteReplica =>
+                {
+                    true
+                }
                 (PermanentConfig::Vm(_), container) => {
                     canaveral_domain_compute::vm_exit_restarts(container)?
                 }
@@ -1429,7 +1435,7 @@ fn accept_observation(
         && run.exit.is_some_and(|exit| {
             exit.count == sample.exits
                 && (sample.state == Absent
-                    || (service
+                    || ((service || exit_observation == ExitObservation::RemoteReplica)
                         && exit.restart
                         && run.hold.is_none()
                         && matches!(
@@ -1954,27 +1960,26 @@ fn put_runs(plan: &mut Plan, object: Object, runs: Option<Vec<PermanentRun>>) {
     }
 }
 
-/// Writes a service's retiring replica span; `None` prunes it. A service's
-/// goes through Container's port.
+/// Writes an object's retiring replica span; `None` prunes it. A virtual
+/// machine's goes through Compute's port and a service's through
+/// Container's.
 fn put_replica_span(plan: &mut Plan, object: Object, span: Option<u16>) {
-    match container::ServiceView::of(object) {
-        Some(service) => plan.stage(service.stage_replica_span(span)),
-        None => plan.put(
+    if let Some(vm) = compute::VmView::of(object) {
+        plan.stage(vm.replica_span(span));
+    } else if let Some(service) = container::ServiceView::of(object) {
+        plan.stage(service.stage_replica_span(span));
+    } else {
+        plan.put(
             RecordKey::ServiceReplicaSpan(object),
             span.map_or(Record::Pruned, Record::ServiceReplicaSpan),
-        ),
+        );
     }
 }
 
-/// Prunes one replica slot's restart streak. A service's goes through
-/// Container's port.
+/// Prunes one replica slot's restart streak, which only a service has.
 fn put_restart_streak(plan: &mut Plan, object: Object, replica: u16) {
-    match container::ServiceView::of(object) {
-        Some(service) => plan.stage(service.stage_restart_streak(replica, None)),
-        None => plan.put(
-            RecordKey::ServiceRestartStreak(object, replica),
-            Record::Pruned,
-        ),
+    if let Some(service) = container::ServiceView::of(object) {
+        plan.stage(service.stage_restart_streak(replica, None));
     }
 }
 
@@ -2196,8 +2201,9 @@ pub(super) fn execution(
         runnable,
     } = authorise(reader, identity, object, replica)?;
     let slot = crate::cluster_records::slot_reservation(reader, object, replica)?;
-    // Compute owns the in-place restart of a virtual machine; a service
-    // restarts through a fresh permit. Only a runnable permit restarts.
+    // Compute owns the in-place restart of a virtual machine that a local
+    // agent runs; a service, and a VM that an executor runs, restarts through
+    // a fresh permit. Only a runnable permit restarts.
     let exit = permit
         .filter(|_| runnable)
         .and_then(|permit| visible_runs.iter().find(|run| run.work.permit == permit))
@@ -2211,7 +2217,7 @@ pub(super) fn execution(
         restart_due,
         granted_volumes: match permit {
             Some(permit)
-                if permit.node == actor && resource.spec.kind() == PermanentKind::Service =>
+                if permit.node == actor && resource.spec.kind() != PermanentKind::Route =>
             {
                 storage::execution_volumes(
                     reader,
@@ -2233,7 +2239,12 @@ pub(super) fn execution(
             permit,
         )?,
         restart_blocked: restart_blocked(reader, object, replica, resource.generation)?,
-        restart_reserved: restart_reserved(reader, object, replica, &resource)?,
+        // A permit that is gone was cleaned up, which only happens after an
+        // executor ran the work. A local agent keeps its permit for a restart.
+        restart_reserved: restart_reserved(reader, object, replica, &resource)?
+            || (permit.is_none()
+                && restart_state(reader, object, replica, resource.generation)?
+                    .is_some_and(|restart| restart.retry_at.is_some())),
         refresh_service_readiness: container::readiness::needs_refresh(
             reader,
             &resource,
@@ -2796,6 +2807,17 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for a VM's `stopped` and `sshKeys` before schema 64.
+            if kind == PermanentKind::Vm
+                && !rules.vm_settings()
+                && ["stopped", "sshKeys"].iter().any(|field| {
+                    merged
+                        .pointer(&format!("/workload/config/{field}"))
+                        .is_some()
+                })
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             let spec = PermanentSpec::decode_write(merged)?;
             // Likewise for a volume destination before schema 59.
             if !rules.service_volume_destinations()
@@ -2927,7 +2949,7 @@ pub(super) fn prepare_under(
                     value.generation = generation;
                 }
                 value.spec = spec;
-                if kind == PermanentKind::Service {
+                if kind == PermanentKind::Service || stop {
                     let span = (held > next_count).then_some(held);
                     project_retiring(&mut plan, reader, object, &mut value, span)?;
                 }
@@ -3379,9 +3401,12 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     }
     for (object, span) in &spans {
         if !resources.get(object).is_some_and(|value| {
-            value.spec.kind() == PermanentKind::Service
-                && *span > value.spec.replica_count()
-                && *span <= MAX_SERVICE_REPLICAS
+            let most = match value.spec.kind() {
+                PermanentKind::Service => MAX_SERVICE_REPLICAS,
+                PermanentKind::Vm => 1,
+                PermanentKind::Route => 0,
+            };
+            *span > value.spec.replica_count() && *span <= most
         }) {
             return fail(format!("{object:?} holds an invalid replica span {span}"));
         }

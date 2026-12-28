@@ -104,6 +104,12 @@ impl ServiceWithVolume {
 
     pub(super) fn attach(&mut self) -> PermanentWork {
         let work = self.offer();
+        self.attach_to(work);
+        work
+    }
+
+    /// The host attaches the volume for its offered `work`.
+    pub(super) fn attach_to(&mut self, work: PermanentWork) {
         assert_eq!(
             self.on_host(7, Mutation::GrantVolumeAttachments { work }),
             Applied::Empty
@@ -125,7 +131,6 @@ impl ServiceWithVolume {
             self.begin(10, VolumeOperation::Detach),
             Applied::Rejected(ErrorCode::VolumeNotReady)
         );
-        work
     }
 
     pub(super) fn delete_service(&mut self) {
