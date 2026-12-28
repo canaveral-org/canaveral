@@ -327,7 +327,13 @@ fn create_on(
             })?;
             // The name stays with this disk now that it is open. Make sure that
             // it already was the chosen one.
-            choose(list()?, id, *erase, layout.bytes)?;
+            if !disks::still(&list()?, &disk) {
+                return Err(problem(format!(
+                    "{} is no longer the disk that you chose. Nothing was written. List the \
+                     disks again with `canaveral os disks`",
+                    device.display()
+                )));
+            }
             (file, device, Some(disk))
         }
     };
@@ -501,7 +507,19 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     impl Attached {
-        fn new(image: &Path) -> Self {
+        /// A new image, with a file system on it if it gets a format.
+        fn new(image: &Path, format: Option<&str>) -> Self {
+            if let Some(format) = format {
+                let made = std::process::Command::new("/usr/bin/hdiutil")
+                    .args(["create", "-quiet", "-size", "48m", "-volname", "HOLIDAY"])
+                    .args(["-fs", format])
+                    .arg(image)
+                    .status()
+                    .unwrap();
+                assert!(made.success());
+            } else {
+                fs::write(image, vec![9; 1 << 20]).unwrap();
+            }
             let said = std::process::Command::new("/usr/bin/hdiutil")
                 .args(["attach", "-nomount", "-nobrowse", "-imagekey"])
                 .arg("diskimage-class=CRawDiskImage")
@@ -509,7 +527,9 @@ mod tests {
                 .output()
                 .unwrap();
             let said = String::from_utf8(said.stdout).unwrap();
-            let name = said.split_whitespace().next().unwrap();
+            // An APFS container shows up as a disk of its own, maybe first.
+            let whole = said.lines().find(|line| line.contains("_scheme"));
+            let name = whole.unwrap_or(&said).split_whitespace().next().unwrap();
             Self(name.replace("/dev/", "/dev/r").into())
         }
     }
@@ -527,24 +547,64 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_disk_gets_the_whole_medium_and_is_ejected() {
+        let original = image(&["esp", "canaveral_7", SETTINGS]);
+        for format in [None, Some("FAT32"), Some("APFS")] {
+            let directory = tempfile::tempdir().unwrap();
+            let (source, disk, keys) = (
+                directory.path().join("image"),
+                directory.path().join("disk.dmg"),
+                directory.path().join("keys"),
+            );
+            fs::write(&source, &original).unwrap();
+            let attached = Attached::new(&disk, format);
+            // What macOS really says of it, also while the medium is written.
+            let list = || disks::list_image(&attached.0);
+            let chosen = list().unwrap().remove(0);
+            assert_eq!(chosen.refused, None);
+            assert_eq!(chosen.volumes.is_empty(), format.is_none());
+            let target = Target::Disk {
+                id: chosen.id,
+                erase: true,
+            };
+            let said = create_on(&source, &target, &keys, list).unwrap_or_else(|error| {
+                panic!("{format:?}: {error}");
+            });
+            assert_eq!(said["ejected"], true);
+            assert!(!attached.0.exists());
+            assert!(Path::new(said["keyFile"].as_str().unwrap()).exists());
+            let holds = fs::read(&disk).unwrap();
+            let place = (PLACE * SECTOR) as usize..((PLACE + ROOM) * SECTOR) as usize;
+            assert!(holds[..place.start] == original[..place.start]);
+            assert!(holds[place.end..original.len()] == original[place.end..]);
+            assert!(holds[place].starts_with(b"{\"version\":1,"));
+            // The rest stays, except for the spare partition table at the end.
+            let end = holds.len() - SECTOR as usize;
+            assert!(holds[end..].iter().all(|&byte| byte == 0));
+            if format.is_none() {
+                assert!(holds[original.len()..end].iter().all(|&byte| byte == 9));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_disk_with_the_same_name_is_not_written() {
         let directory = tempfile::tempdir().unwrap();
-        let (source, disk, keys) = (
+        let (source, device, keys) = (
             directory.path().join("image"),
-            directory.path().join("disk.img"),
+            directory.path().join("disk"),
             directory.path().join("keys"),
         );
         let original = image(&["esp", "canaveral_7", SETTINGS]);
         fs::write(&source, &original).unwrap();
-        fs::write(&disk, vec![9; 1 << 20]).unwrap();
-        let attached = Attached::new(&disk);
-        let target = Target::Disk {
-            id: "0a1b".into(),
-            erase: true,
-        };
+        fs::write(&device, vec![9; 1 << 20]).unwrap();
+        // The system lists another disk once this one is open.
+        let opened = std::cell::Cell::new(false);
         let list = || {
             Ok(vec![Disk {
                 id: "0a1b".into(),
-                device: attached.0.clone(),
+                hardware: if opened.replace(true) { "0b" } else { "0a" }.into(),
+                device: device.clone(),
                 model: "Example Stick".into(),
                 bytes: 1 << 20,
                 connection: "USB".into(),
@@ -553,21 +613,14 @@ mod tests {
                 refused: None,
             }])
         };
-        let said = create_on(&source, &target, &keys, list).unwrap_or_else(|error| {
-            panic!("{error}");
-        });
-        assert_eq!(said["ejected"], true);
-        assert!(!attached.0.exists());
-        assert!(Path::new(said["keyFile"].as_str().unwrap()).exists());
-        let holds = fs::read(&disk).unwrap();
-        let place = (PLACE * SECTOR) as usize..((PLACE + ROOM) * SECTOR) as usize;
-        assert!(holds[..place.start] == original[..place.start]);
-        assert!(holds[place.end..original.len()] == original[place.end..]);
-        assert!(holds[place].starts_with(b"{\"version\":1,"));
-        // The rest stays, except for the spare partition table at the end.
-        let end = holds.len() - SECTOR as usize;
-        assert!(holds[original.len()..end].iter().all(|&byte| byte == 9));
-        assert!(holds[end..].iter().all(|&byte| byte == 0));
+        let target = Target::Disk {
+            id: "0a1b".into(),
+            erase: true,
+        };
+        let said = create_on(&source, &target, &keys, list);
+        assert!(said.err().unwrap().to_string().contains("no longer"));
+        assert!(fs::read(&device).unwrap().iter().all(|&byte| byte == 9));
+        assert!(!keys.exists());
     }
 
     #[test]
@@ -614,6 +667,7 @@ mod tests {
         let disk = |refused: Option<&str>| {
             vec![Disk {
                 id: "0a1b".into(),
+                hardware: "0a".into(),
                 device: "/dev/sdb".into(),
                 model: "Example Stick".into(),
                 bytes: 16_000_000_000,

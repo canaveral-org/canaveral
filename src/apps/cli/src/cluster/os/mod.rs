@@ -113,7 +113,8 @@ fn private_folder(folder: &Path) -> io::Result<()> {
     }
     #[cfg(unix)]
     if let Some((user, group)) = caller() {
-        std::os::unix::fs::lchown(folder, Some(user), Some(group))?;
+        std::os::unix::fs::lchown(folder, Some(user), Some(group))
+            .inspect_err(|_| drop(fs::remove_dir(folder)))?;
     }
     Ok(())
 }
@@ -127,7 +128,9 @@ fn private_file(path: &Path) -> io::Result<fs::File> {
     let file = options.open(path)?;
     #[cfg(unix)]
     if let Some((user, group)) = caller() {
-        std::os::unix::fs::fchown(&file, Some(user), Some(group))?;
+        // Some file systems, such as FAT, have no owners.
+        std::os::unix::fs::fchown(&file, Some(user), Some(group))
+            .inspect_err(|_| drop(fs::remove_file(path)))?;
     }
     Ok(file)
 }
