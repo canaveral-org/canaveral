@@ -190,7 +190,7 @@ impl ServiceScreen {
 
     /// Opens the dialog that replaces every copy.
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (place, reload) = (self.place, self.reload());
+        let (place, reload) = (self.place, self.reload(cx));
         let send = Box::new(move |_: &Values, cx: &mut App| {
             let reload = reload.clone();
             api::restart(place, move |cx| reload(cx), cx)
