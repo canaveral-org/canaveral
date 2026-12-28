@@ -125,20 +125,49 @@ impl InternetPath {
             Ok(())
         };
         let exceptions = self.docker(None);
-        let forwarding = self.restore_forwarding(None);
-        down.and(exceptions).and(forwarding)
+        // The guard goes last: only a card that no longer forwards for this
+        // link can do without it. It would drop the traffic of whoever turns
+        // forwarding on next.
+        let rules = self
+            .restore_forwarding(None)
+            .and_then(|()| self.close_host_rules());
+        down.and(exceptions).and(rules)
+    }
+
+    /// Leave a host table that only refuses the link, or none without a link.
+    fn close_host_rules(&mut self) -> Result<(), Error> {
+        if !self.owned_table(&self.host_ruleset()?)? {
+            return Ok(());
+        }
+        let handoff = if self.owned(&self.host_links()?)? {
+            self.host_handoff()?
+        } else {
+            None
+        };
+        match handoff {
+            Some(handoff) => self.install_host(handoff, None, &[], false),
+            None => self.delete_host_table(),
+        }
+    }
+
+    fn delete_host_table(&mut self) -> Result<(), Error> {
+        self.host_rules = None;
+        let script = format!("delete table inet {TABLE}\n");
+        self.tools
+            .nft
+            .run(&["-f", "-"], Some(script.as_bytes()))
+            .map(drop)
     }
 
     /// Remove the connection and everything that belongs to it.
     pub fn remove(&mut self) -> Result<(), Error> {
         self.close()?;
         self.remove_link()?;
-        self.host_rules = None;
         self.mesh_rules = None;
-        let script = format!("table inet {TABLE}\ndelete table inet {TABLE}\n");
         if self.owned_table(&self.host_ruleset()?)? {
-            self.tools.nft.run(&["-f", "-"], Some(script.as_bytes()))?;
+            self.delete_host_table()?;
         }
+        let script = format!("delete table inet {TABLE}\n");
         if self.owned_table(&self.mesh_ruleset()?)? {
             self.mesh_run(&self.tools.nft, &["-f", "-"], Some(script.as_bytes()))?;
         }
@@ -286,28 +315,20 @@ impl InternetPath {
         if !self.owned(links)? || !ready(links, HOST_LINK) || !ready(&self.mesh_links()?, LINK) {
             return Ok(None);
         }
-        let address = |bytes: Vec<u8>| -> Result<Option<Ipv4Addr>, Error> {
-            let interfaces: Vec<Value> = parse(&bytes)?;
-            let [interface] = interfaces.as_slice() else {
-                return Ok(None);
-            };
-            Ok(match interface["addr_info"].as_array().map(Vec::as_slice) {
-                Some([only]) if only["prefixlen"] == 30 => {
-                    only["local"].as_str().and_then(|local| local.parse().ok())
-                }
-                _ => None,
-            })
-        };
-        let show = |link| ["-j", "-4", "addr", "show", "dev", link];
-        let host = address(self.tools.ip.run(&show(HOST_LINK), None)?)?;
-        let Some(handoff) = host.and_then(Handoff::of_host) else {
+        let Some(handoff) = self.host_handoff()? else {
             return Ok(None);
         };
-        let inside = address(self.mesh_ip(&show(LINK))?)?;
+        let inside = only_address(&self.mesh_ip(&["-j", "-4", "addr", "show", "dev", LINK])?)?;
         Ok(
             (inside == Some(handoff.inside()) && self.mesh_routes_match(handoff)?)
                 .then_some(handoff),
         )
+    }
+
+    /// The /30 the host's end of the link has an address in.
+    fn host_handoff(&self) -> Result<Option<Handoff>, Error> {
+        let show = ["-j", "-4", "addr", "show", "dev", HOST_LINK];
+        Ok(only_address(&self.tools.ip.run(&show, None)?)?.and_then(Handoff::of_host))
     }
 
     fn mesh_routes_match(&self, handoff: Handoff) -> Result<bool, Error> {
@@ -567,6 +588,20 @@ fn listing(json: &[u8]) -> Result<String, Error> {
     let mut value: Value = parse(json)?;
     strip(&mut value);
     Ok(value.to_string())
+}
+
+/// The address of a link that has exactly one, in a /30.
+fn only_address(json: &[u8]) -> Result<Option<Ipv4Addr>, Error> {
+    let interfaces: Vec<Value> = parse(json)?;
+    let [interface] = interfaces.as_slice() else {
+        return Ok(None);
+    };
+    Ok(match interface["addr_info"].as_array().map(Vec::as_slice) {
+        Some([only]) if only["prefixlen"] == 30 => {
+            only["local"].as_str().and_then(|local| local.parse().ok())
+        }
+        _ => None,
+    })
 }
 
 fn parse<T: serde::de::DeserializeOwned>(json: &[u8]) -> Result<T, Error> {

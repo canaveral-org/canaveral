@@ -177,7 +177,7 @@ fn denied_set(denied: &[Ipv4Addr]) -> String {
 /// is decided again. It denies the internal ranges once more, because the
 /// machine's own rules may have changed the destination. The last chain
 /// refuses an IPsec VPN, which takes traffic by policy and has no interface
-/// of its own. `guard` keeps a card on which this module turned
+/// of its own. `guard` keeps a card on which this module turned IPv4
 /// forwarding on from forwarding anything else.
 pub(crate) fn host_table(
     owner: &str,
@@ -198,7 +198,7 @@ pub(crate) fn host_table(
     iif {index} oifname \"{HOST_LINK}\" ct state established,related counter accept\n"
         );
         if guard {
-            guarded = format!("    iif {index} oif != {index} counter drop\n");
+            guarded = format!("    meta nfproto ipv4 iif {index} oif != {index} counter drop\n");
         }
         nat = format!(
             "    iifname \"{HOST_LINK}\" oif {index} ip saddr {inside} counter masquerade\n"
@@ -516,7 +516,7 @@ mod tests {
             "    iif 2 oifname \"cvl-wan-host\" ct state established,related counter accept\n",
             "    iifname \"cvl-wan-host\" counter drop\n",
             "    oifname \"cvl-wan-host\" counter drop\n",
-            "    iif 2 oif != 2 counter drop\n",
+            "    meta nfproto ipv4 iif 2 oif != 2 counter drop\n",
         )));
         // Next hop and destination are equal for the gateway itself.
         assert!(open.contains(", 192.0.2.1 }; }"));

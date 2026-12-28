@@ -657,6 +657,49 @@ pub(super) fn run() {
     let earlier = arrivals();
     assert_eq!(reached(Some(&router), &["172.17.0.2"]), [""; 0]);
     assert_eq!(arrivals(), earlier, "the card forwards for others");
+    // A machine that routes IPv6 keeps doing so.
+    set("net.ipv6.conf.all.forwarding", "1");
+    for (guest, link, address) in [
+        (None, CARD, "fd00:7:1::2/64"),
+        (Some(&router), "lan", "fd00:7:1::1/64"),
+        (None, "docker0", "fd00:17::1/64"),
+        (Some(&container), "eth0", "fd00:17::2/64"),
+    ] {
+        let name = format!("net.ipv6.conf.{link}.disable_ipv6");
+        let mut args = Vec::new();
+        match guest {
+            None => set(&name, "0"),
+            Some(guest) => {
+                let on = guest
+                    .command(Path::new("/usr/sbin/sysctl"))
+                    .args(["-qw", &format!("{name}=0")])
+                    .status()
+                    .unwrap();
+                assert!(on.success());
+                args.extend(["-n", guest.0]);
+            }
+        }
+        args.extend(["-6", "addr", "add", address, "dev", link, "nodad"]);
+        ip(&args);
+    }
+    for (guest, network, via) in [
+        (&router, "fd00:17::/64", "fd00:7:1::2"),
+        (&container, "fd00:7:1::/64", "fd00:17::1"),
+    ] {
+        ip(&["-n", guest.0, "-6", "route", "add", network, "via", via]);
+    }
+    assert!(router.ping("fd00:17::2"), "IPv6 forwarding stopped");
+    set("net.ipv6.conf.all.forwarding", "0");
+    // A closed link leaves nothing in the way of whoever turns forwarding on
+    // next, such as Docker.
+    path.close().unwrap();
+    set("net.ipv4.ip_forward", "1");
+    assert_eq!(reached(Some(&router), &["172.17.0.2"]), ["172.17.0.2"]);
+    set("net.ipv4.ip_forward", "0");
+    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    let earlier = arrivals();
+    assert_eq!(reached(Some(&router), &["172.17.0.2"]), [""; 0]);
+    assert_eq!(arrivals(), earlier, "the guard did not return");
 
     // The default route moves. The kernel stops the traffic by itself, and
     // only a new decision lets it flow again.
