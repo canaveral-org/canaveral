@@ -409,7 +409,7 @@ fn never_eligible(reason: PlacementBlockReason) -> bool {
 
 /// Whether the host could take the replica with nothing reserved on it:
 /// false for an architecture mismatch or a budget below the replica.
-fn fits_when_empty(value: &PermanentResource, node: &Node) -> Decision<bool> {
+pub(in crate::apply) fn fits_when_empty(value: &PermanentResource, node: &Node) -> Decision<bool> {
     let request = value
         .spec
         .placement_for(value.project, node)
@@ -663,6 +663,16 @@ fn replicas_by_node(
 struct VolumesPlacement {
     required: Option<NodeActor>,
     blocked: Option<ErrorCode>,
+}
+
+/// The node that has room set aside for `replica` of `object`.
+pub(in crate::apply) fn placed_on(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+) -> StorageResult<Option<Uuid>> {
+    let reservation = value_reservation(reader, permanent_assignment(object, replica))?;
+    Ok(reservation.map(|reservation| reservation.node.node_id))
 }
 
 fn volume_target(

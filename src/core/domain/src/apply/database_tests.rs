@@ -68,6 +68,7 @@ fn create(object: Object, name: &str, engine: DatabaseEngine) -> Mutation {
             name: name.into(),
             engine,
             server: None,
+            file: None,
         },
         launch: None,
     }
@@ -161,6 +162,7 @@ fn database_roles_scope_and_watch() {
             phase: DatabasePhase::Declared,
             reason: None,
             address: None,
+            path: None,
         }),
         ..created
     };
@@ -293,7 +295,11 @@ fn database_binding_requires_current_version_and_live_service_in_project() {
             Applied::Resource(Resource::Permanent(_))
         ));
     }
-    let bind = |service_id| Mutation::BindDatabase { object, service_id };
+    let bind = |service_id| Mutation::BindDatabase {
+        object,
+        service_id,
+        mount: None,
+    };
     assert_eq!(
         f.send(f.owner, None, bind(Some(service.id))),
         Applied::Rejected(ErrorCode::PreconditionRequired)

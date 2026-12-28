@@ -775,6 +775,7 @@ impl DatabaseHost<'_> {
                 name: "orders".into(),
                 engine: DatabaseEngine::Postgresql,
                 server: Some(server),
+                file: None,
             },
             launch: Some(Box::new(launch.clone())),
         })

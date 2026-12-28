@@ -30,13 +30,12 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
             launch: None,
         } => {
             // Server settings without a recipe would never run.
-            if spec.server.is_some() {
+            let sized =
+                spec.engine == DatabaseEngine::Sqlite && spec.file.is_some_and(|file| file.valid());
+            if spec.server.is_some() || (spec.file.is_some() && !sized) {
                 return Err(ErrorCode::InvalidRequest.into());
             }
             create(reader, *object, spec, None)
-        }
-        Mutation::BindDatabase { object, service_id } => {
-            bind(reader, *object, command.if_match, *service_id)
         }
         _ => Err(StoreError::Corrupt.into()),
     }
@@ -68,6 +67,7 @@ pub(in crate::apply) fn create(
             spec: spec.clone(),
             service_id: None,
             runtime,
+            data: None,
             status: None,
         })),
     );
@@ -75,33 +75,21 @@ pub(in crate::apply) fn create(
     Ok(plan)
 }
 
-fn bind(
+/// Connects `database` to the service `service_id`, or to none. The caller
+/// publishes the record.
+pub(in crate::apply) fn connect(
+    plan: &mut Plan,
     reader: &impl Reader,
-    object: Object,
-    expected: Option<Version>,
+    database: &mut Database,
     service_id: Option<Uuid>,
-) -> Decision<Plan> {
-    let project = scope(object)?;
-    let Resource::Database(mut database) = required(reader, object)? else {
-        return Err(StoreError::Corrupt.into());
-    };
-    if expected.ok_or(ErrorCode::PreconditionRequired)? != database.version {
-        return Ok(Plan::new(Applied::PermanentVersionConflict {
-            version: database.version,
-        }));
-    }
-    if service_id.is_some()
-        && database
-            .runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.state == DatabaseState::Deleting)
-    {
+) -> Decision<()> {
+    if service_id.is_some() && being_deleted(database) {
         return Err(ErrorCode::PermanentBusy.into());
     }
     if database.service_id == service_id {
-        return Ok(Plan::new(Applied::Resource(Resource::Database(database))));
+        return Ok(());
     }
-
+    let project = database.project;
     let service = |id| {
         obj(
             Collection::Permanent {
@@ -143,19 +131,25 @@ fn bind(
     };
     let previous_binding = database.service_id;
     database.service_id = service_id;
-    database.version = database.version.checked_add(1).ok_or(StoreError::Corrupt)?;
-    let mut plan = Plan::returning(Subject::Object(object), Resource::Database(database));
     if let Some(previous_id) = previous_binding {
         let object = service(previous_id);
         let count = bindings(reader, object)?
             .checked_sub(1)
             .ok_or(StoreError::Corrupt)?;
-        put_bindings(&mut plan, object, count);
+        put_bindings(plan, object, count);
     }
     if let Some((object, count)) = next_binding {
-        put_bindings(&mut plan, object, count);
+        put_bindings(plan, object, count);
     }
-    Ok(plan)
+    Ok(())
+}
+
+fn being_deleted(database: &Database) -> bool {
+    database
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.state == DatabaseState::Deleting)
+        || database.data.is_some_and(|data| data.deleting)
 }
 
 /// The database `object` names, at the version the caller expects.
@@ -187,7 +181,8 @@ pub(in crate::apply) fn of_data(
     match reader.get(&RecordKey::Subject(Subject::Object(object)))? {
         None | Some(Record::Tombstone) => Ok(None),
         Some(Record::Resource(Resource::Database(database))) => {
-            Ok(database.runtime.is_some().then_some(*database))
+            let held = database.runtime.is_some() || database.data.is_some();
+            Ok(held.then_some(*database))
         }
         Some(_) => Err(StoreError::Corrupt),
     }
@@ -200,9 +195,7 @@ pub(in crate::apply) fn deleting(
     project: ProjectScope,
     volume_id: Uuid,
 ) -> StorageResult<bool> {
-    Ok(of_data(reader, project, volume_id)?
-        .and_then(|database| database.runtime)
-        .is_some_and(|runtime| runtime.state == DatabaseState::Deleting))
+    Ok(of_data(reader, project, volume_id)?.is_some_and(|database| being_deleted(&database)))
 }
 
 /// Refuses a direct change or use of a volume that holds a database's data.

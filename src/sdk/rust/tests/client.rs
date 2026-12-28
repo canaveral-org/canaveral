@@ -60,7 +60,11 @@ async fn database_binding_sends_explicit_null_and_decodes_a_write_receipt() {
                 project,
                 database,
                 version,
-                DatabaseBinding { service_id },
+                DatabaseBinding {
+                    service_id,
+                    path: None,
+                    container: None,
+                },
             )
             .await
             .unwrap();

@@ -19,6 +19,59 @@ pub struct DatabaseSpec {
     /// declared: before schema 60, or for an engine without a server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<DatabaseServer>,
+    /// What an engine without a server may use. Absent on a SQLite database
+    /// that was only declared, until its first connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<DatabaseFile>,
+}
+
+/// The room of a database that is a file in a folder of one service.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseFile {
+    pub size_bytes: u64,
+}
+
+impl Default for DatabaseFile {
+    fn default() -> Self {
+        Self {
+            size_bytes: 1 << 30,
+        }
+    }
+}
+
+pub const MIN_DATABASE_FILE_BYTES: u64 = 64 << 20;
+
+impl DatabaseFile {
+    pub fn valid(&self) -> bool {
+        (MIN_DATABASE_FILE_BYTES..=MAX_VOLUME_BYTES).contains(&self.size_bytes)
+            && self.size_bytes.is_multiple_of(4096)
+    }
+}
+
+/// Where a service gets the folder of a database that is a file.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseMount {
+    /// Absent keeps the folder where it is, or takes [`DATABASE_FOLDER`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Absent keeps the container, or takes the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    /// The room of a database that has none yet.
+    pub file: DatabaseFile,
+}
+
+pub const DATABASE_FOLDER: &str = "/data";
+
+/// The folder of a database that is a file: a volume with the database's own
+/// ID, made for its first connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseData {
+    pub node_id: Uuid,
+    pub deleting: bool,
 }
 
 /// What the server of one database may use, and where it may run.
@@ -86,6 +139,8 @@ pub enum DatabasePhase {
     Declared,
     Starting,
     Running,
+    /// The folder of a database without a server can be used.
+    Ready,
     NotReady,
     Stopping,
     Stopped,
@@ -103,6 +158,9 @@ pub struct DatabaseStatus {
     /// Where services of the same project reach the server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The folder that the connected service has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// A committed database declaration and its requested service binding.
@@ -116,6 +174,8 @@ pub struct Database {
     pub service_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<DatabaseRuntime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DatabaseData>,
     /// Derived when a database is read. Never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<DatabaseStatus>,

@@ -2,11 +2,13 @@
 //! database and volume, and Container's service. One command changes them
 //! together, so none of them exists without the others.
 
+mod file;
+
 use super::*;
 use crate::apply::{
     container::placement::supported, ports::ClusterReservations, storage::database as records,
 };
-use crate::{DatabaseLaunch, DatabaseStart, DatabaseStatus, ServiceImages};
+use crate::{DatabaseLaunch, DatabaseMount, DatabaseStart, DatabaseStatus, ServiceImages};
 use canaveral_domain_cluster::{explain_node, PlacementDecision, PlacementNode};
 use canaveral_domain_container::eligible;
 
@@ -46,16 +48,16 @@ fn service_name(database: &str) -> String {
     format!("{database}-db")
 }
 
-/// The node that gets the data: one that can run the server and hold the
-/// volume now. The node with the fewest volumes wins, then the lowest ID.
-/// The data never moves by itself, so this is decided once.
+/// The node that gets the data: one that can run what `service` asks of it
+/// and hold a volume of `size_bytes` now. The node with the fewest volumes
+/// wins, then the lowest ID. The data never moves by itself, so this is
+/// decided once.
 fn choose_node(
     reader: &impl Reader,
     project: ProjectScope,
-    id: Uuid,
-    spec: &DatabaseSpec,
-    server: &DatabaseServer,
-    launch: &DatabaseLaunch,
+    size_bytes: u64,
+    wanted: Option<Uuid>,
+    service: impl Fn(&Node) -> Option<PermanentSpec>,
 ) -> Decision<Node> {
     let cluster = ClusterReservations::reading(reader);
     let mut best: Option<(usize, Node)> = None;
@@ -70,20 +72,17 @@ fn choose_node(
             let Record::Resource(Resource::Node(node)) = record else {
                 continue;
             };
-            let architecture = &node.inventory.architecture;
-            if server.node_id.is_some_and(|wanted| wanted != node.id)
+            if wanted.is_some_and(|wanted| wanted != node.id)
                 || !eligible(&node, project)
-                || launch.image_for(architecture).is_none()
                 || cluster.volume_host(&node, project.organisation_id).is_err()
-                || cluster.probe_volume(&node, server.size_bytes)?.is_none()
+                || cluster.probe_volume(&node, size_bytes)?.is_none()
             {
                 continue;
             }
-            let request = server_spec(spec, id, server, launch, architecture);
             // Earlier software would not know that this is a database.
-            if !supported(&node, &request) {
+            let Some(request) = service(&node).filter(|request| supported(&node, request)) else {
                 continue;
-            }
+            };
             let request = request
                 .placement_for(project, &node)
                 .ok_or(StoreError::Corrupt)?;
@@ -125,6 +124,7 @@ fn project_of(object: Object) -> Decision<ProjectScope> {
 fn check_server(spec: &DatabaseSpec, server: &DatabaseServer) -> Decision<()> {
     if !server.valid()
         || spec.engine != DatabaseEngine::Postgresql
+        || spec.file.is_some()
         || spec.name.len() > MAX_SERVED_DATABASE_NAME
     {
         return Err(ErrorCode::InvalidRequest.into());
@@ -161,7 +161,11 @@ fn first_start(
     server: &DatabaseServer,
     launch: &DatabaseLaunch,
 ) -> Decision<(DatabaseRuntime, [(Owner, Plan); 2])> {
-    let node = choose_node(reader, project, object.id, spec, server, launch)?;
+    let node = choose_node(reader, project, server.size_bytes, server.node_id, |node| {
+        let architecture = &node.inventory.architecture;
+        launch.image_for(architecture)?;
+        Some(server_spec(spec, object.id, server, launch, architecture))
+    })?;
     let volume = storage::create_data(
         reader,
         volume_object(project, object.id),
@@ -208,6 +212,39 @@ fn change(object: Object, database: Database, parts: Vec<(Owner, Plan)>) -> Deci
     Ok(plan)
 }
 
+/// Connects a database to a service, or to none. A database with a server
+/// only records it.
+pub(in crate::apply) fn bind(
+    reader: &impl Reader,
+    object: Object,
+    expected: Option<Version>,
+    service_id: Option<Uuid>,
+    mount: Option<&DatabaseMount>,
+) -> Decision<Plan> {
+    let mut database = records::row(reader, object)?;
+    if expected.ok_or(ErrorCode::PreconditionRequired)? != database.version {
+        return Ok(conflict(&database));
+    }
+    let sqlite = database.spec.engine == DatabaseEngine::Sqlite;
+    if sqlite && (mount.is_some() || database.data.is_some()) {
+        return file::bind(reader, object, database, service_id, mount);
+    }
+    if mount.is_some_and(|mount| mount.path.is_some() || mount.container.is_some()) {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let previous = database.service_id;
+    let mut link = Plan::new(Applied::Empty);
+    records::connect(&mut link, reader, &mut database, service_id)?;
+    if previous == service_id {
+        return Ok(unchanged(database));
+    }
+    change(object, database, vec![(Owner::Storage, link)])
+}
+
+fn unchanged(database: Database) -> Plan {
+    Plan::new(Applied::Resource(Resource::Database(Box::new(database))))
+}
+
 pub(in crate::apply) fn set_running(
     reader: &impl Reader,
     object: Object,
@@ -219,15 +256,10 @@ pub(in crate::apply) fn set_running(
     if expected.ok_or(ErrorCode::PreconditionRequired)? != database.version {
         return Ok(conflict(&database));
     }
-    let unchanged = |database| {
-        Ok(Plan::new(Applied::Resource(Resource::Database(Box::new(
-            database,
-        )))))
-    };
     let Some(mut runtime) = database.runtime.clone() else {
         // A database from before Canaveral ran servers gets one now.
         let Some(start) = start else {
-            return unchanged(database);
+            return Ok(unchanged(database));
         };
         let server = *database.spec.server.get_or_insert(start.server);
         check_server(&database.spec, &server)?;
@@ -252,7 +284,7 @@ pub(in crate::apply) fn set_running(
     };
     let images = match (runtime.state, start) {
         (DatabaseState::Running, Some(_)) | (DatabaseState::Stopped, None) => {
-            return unchanged(database);
+            return Ok(unchanged(database));
         }
         (_, None) => {
             service.stopped = true;
@@ -280,6 +312,7 @@ pub(in crate::apply) fn delete(
     reader: &impl Reader,
     object: Object,
     expected: Option<Version>,
+    at: Timestamp,
 ) -> Decision<Plan> {
     let project = project_of(object)?;
     let mut database = records::row(reader, object)?;
@@ -288,6 +321,9 @@ pub(in crate::apply) fn delete(
     }
     if database.service_id.is_some() {
         return Err(ErrorCode::ParentNotEmpty.into());
+    }
+    if let Some(data) = database.data {
+        return file::delete(reader, object, database, data, at);
     }
     let Some(mut runtime) = database.runtime.clone() else {
         let mut plan = Plan::new(Applied::Empty);
@@ -299,9 +335,7 @@ pub(in crate::apply) fn delete(
     let service = service_object(project, runtime.service_id);
     let Some(retired) = permanent::retire_engine(reader, service)? else {
         // Asked again while only the data is left, which is leaving already.
-        return Ok(Plan::new(Applied::Resource(Resource::Database(Box::new(
-            database,
-        )))));
+        return Ok(unchanged(database));
     };
     runtime.state = DatabaseState::Deleting;
     database.runtime = Some(runtime);
@@ -352,7 +386,11 @@ pub(in crate::apply) fn status(
         phase,
         reason: None,
         address: None,
+        path: None,
     };
+    if let Some(data) = database.data {
+        return file::status(reader, object, database, data);
+    }
     let Some(runtime) = &database.runtime else {
         return Ok(plain(Phase::Declared));
     };
@@ -424,6 +462,7 @@ pub(in crate::apply) fn status(
         reason,
         address: (runtime.state == DatabaseState::Running)
             .then(|| format!("{}.cvl", service_name(&database.spec.name))),
+        path: None,
     })
 }
 

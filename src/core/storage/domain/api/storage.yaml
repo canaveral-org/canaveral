@@ -108,7 +108,7 @@ paths:
       operationId: createDatabase
       x-domain-binding: "Mutation::CreateDatabase"
       summary: Create a database
-      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
+      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database gets its folder when the first service connects.
       x-authorization:
         - action: write_database
           actors: [project_admin]
@@ -152,7 +152,7 @@ paths:
       operationId: bindDatabase
       x-domain-binding: "Mutation::BindDatabase"
       summary: Set a database service binding
-      description: Records one desired connection to a service in the same project. Send serviceId as null to disconnect the service.
+      description: Records one desired connection to a service in the same project. Send serviceId as null to disconnect the service. A service that connects to an SQLite database gets a folder for the file on a volume that no other service can use, and starts again with it. Such a service runs one copy; more are refused with volume_writer_busy. Disconnecting takes the folder away and keeps the data.
       x-authorization:
         - action: write_database
           actors: [project_admin]
@@ -199,7 +199,7 @@ paths:
       operationId: deleteDatabase
       x-domain-binding: "Mutation::DeleteDatabase"
       summary: Delete a database and its data
-      description: Stops the server, then removes the data for good. Refused while a service is connected.
+      description: Stops the server, then removes the data for good. Refused while a service is connected, and while the last copy of a disconnected service still runs with the data.
       x-authorization:
         - action: write_database
           actors: [project_admin]
@@ -668,6 +668,17 @@ components:
           anyOf:
             - {$ref: '#/components/schemas/Id'}
             - type: "null"
+        path:
+          description: The folder that the service gets for an SQLite database, a top-level directory of the container. Absent keeps the present one, or selects /data. Not for PostgreSQL.
+          type: string
+          minLength: 2
+          maxLength: 64
+          pattern: '^/[a-z][a-z0-9-]{0,62}$'
+        container:
+          description: The container of the service that gets the folder. Absent keeps the present one, or selects the first. Not for PostgreSQL.
+          type: string
+          minLength: 1
+          maxLength: 63
     DatabaseEngine:
       type: string
       enum: [postgresql, sqlite]
@@ -683,6 +694,14 @@ components:
           pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
         engine: {$ref: '#/components/schemas/DatabaseEngine'}
         server: {$ref: '#/components/schemas/DatabaseServer'}
+        file: {$ref: '#/components/schemas/DatabaseFile'}
+    DatabaseFile:
+      type: object
+      description: The disk space of an SQLite database. Absent in a request selects 1 GiB.
+      additionalProperties: false
+      required: [sizeBytes]
+      properties:
+        sizeBytes: {type: integer, minimum: 67108864, maximum: 1099511627776, multipleOf: 4096}
     DatabaseServer:
       type: object
       description: What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.
@@ -715,6 +734,16 @@ components:
           description: The service that runs the server.
           $ref: '#/components/schemas/Id'
         engineVersion: {type: string, minLength: 1, maxLength: 32}
+    DatabaseData:
+      type: object
+      description: The folder of an SQLite database. Absent until a service connects for the first time.
+      additionalProperties: false
+      required: [nodeId, deleting]
+      properties:
+        nodeId:
+          description: The node that holds the data. The data does not move to another node by itself.
+          $ref: '#/components/schemas/Id'
+        deleting: {type: boolean}
     DatabaseStatus:
       type: object
       description: What the database does now. Present on reads, absent from write responses and watch events.
@@ -722,9 +751,9 @@ components:
       required: [phase]
       properties:
         phase:
-          enum: [declared, starting, running, not_ready, stopping, stopped, deleting]
+          enum: [declared, starting, running, ready, not_ready, stopping, stopped, deleting]
         reason:
-          description: Why the database is not running yet, in the terms of its service.
+          description: Why the database cannot be used yet, in the terms of its service or volume.
           type: string
           minLength: 1
           maxLength: 128
@@ -733,6 +762,11 @@ components:
           type: string
           minLength: 1
           maxLength: 67
+        path:
+          description: The folder that the connected service has for an SQLite database.
+          type: string
+          minLength: 2
+          maxLength: 64
     DatabaseResource:
       type: object
       description: Desired database settings and service binding.
@@ -748,6 +782,7 @@ components:
             - {$ref: '#/components/schemas/Id'}
             - type: "null"
         runtime: {$ref: '#/components/schemas/DatabaseRuntime'}
+        data: {$ref: '#/components/schemas/DatabaseData'}
         status: {$ref: '#/components/schemas/DatabaseStatus'}
     DatabasePage:
       type: object

@@ -680,10 +680,15 @@ pub(super) fn prepare_under(
         Mutation::SetDatabaseRunning { object, start } => {
             compose::database::set_running(reader, *object, version, start.as_deref())
         }
-        Mutation::DeleteDatabase { object } => compose::database::delete(reader, *object, version),
-        Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
-            database::prepare(reader, command)
+        Mutation::DeleteDatabase { object } => {
+            compose::database::delete(reader, *object, version, at)
         }
+        Mutation::BindDatabase {
+            object,
+            service_id,
+            mount,
+        } => compose::database::bind(reader, *object, version, *service_id, mount.as_ref()),
+        Mutation::CreateDatabase { .. } => database::prepare(reader, command),
         Mutation::ConfirmPermanentRemoval { object } => compose::database::confirm_removal(
             reader,
             *object,

@@ -1436,6 +1436,7 @@ fn samples() -> Golden {
         name: "fixture-db".into(),
         engine: DatabaseEngine::Postgresql,
         server: None,
+        file: None,
     };
     let storage_mutations = [
         (
@@ -1455,6 +1456,7 @@ fn samples() -> Golden {
                         node_id: Some(id),
                         ..DatabaseServer::default()
                     }),
+                    file: None,
                     ..database_spec.clone()
                 },
                 launch: Some(Box::new(postgresql_launch())),
@@ -1486,6 +1488,7 @@ fn samples() -> Golden {
             Mutation::BindDatabase {
                 object: database,
                 service_id: Some(id),
+                mount: None,
             },
         ),
         (

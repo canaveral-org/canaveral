@@ -433,9 +433,9 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
             launch: Some(_), ..
         }
         | M::SetDatabaseRunning { .. }
+        | M::BindDatabase { .. }
         | M::DeleteDatabase { .. } => Owner::Composition,
         M::CreateDatabase { .. }
-        | M::BindDatabase { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
         | M::DeleteVolume { .. }

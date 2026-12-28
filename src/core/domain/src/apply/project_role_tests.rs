@@ -189,6 +189,7 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
                     name: "app".into(),
                     engine: DatabaseEngine::Sqlite,
                     server: None,
+                    file: None,
                 },
                 launch: None,
             },
@@ -198,6 +199,7 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
             Mutation::BindDatabase {
                 object: database,
                 service_id: Some(service.id),
+                mount: None,
             },
         ),
         (

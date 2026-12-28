@@ -2554,6 +2554,36 @@ pub(in crate::apply) fn edit_engine(
     Ok(plan)
 }
 
+/// Gives an application the folder of its database, or takes it away. `None`
+/// when `spec` changes nothing.
+pub(in crate::apply) fn edit_mounts(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    object: Object,
+    spec: PermanentSpec,
+) -> Decision<Option<Plan>> {
+    spec.validate()?;
+    let mut value = row(reader, object)?;
+    if value.spec == spec {
+        return Ok(None);
+    }
+    // The application itself stays the same, so its images do too.
+    let images = storage::pinned_images(reader, object, value.generation)?;
+    let mut plan = Plan::new(Applied::Empty);
+    edit(
+        &mut plan,
+        reader,
+        quota,
+        object,
+        &mut value,
+        spec,
+        PermanentManager::Direct,
+        images,
+    )?;
+    publish(&mut plan, object, value)?;
+    Ok(Some(plan))
+}
+
 /// Asks the service of a deleted database to leave. `None` when
 /// it is gone; an empty plan when it is already leaving.
 pub(in crate::apply) fn retire_engine(
@@ -2585,6 +2615,34 @@ pub(in crate::apply) fn engine_service(
 
 fn engine(spec: &PermanentSpec) -> bool {
     matches!(&spec.workload, PermanentConfig::Service(service) if service.engine.is_some())
+}
+
+/// Changes a resource to `spec` for `manager`, and remembers when that is not
+/// the one that manages it.
+#[allow(clippy::too_many_arguments)]
+fn edit(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    object: Object,
+    value: &mut PermanentResource,
+    spec: PermanentSpec,
+    manager: PermanentManager,
+    images: Option<ServiceImages>,
+) -> Decision<()> {
+    if value.state == PermanentState::Deleting {
+        return Err(ErrorCode::PermanentBusy.into());
+    }
+    if value.drift.is_some_and(|drifter| manager != drifter) {
+        return Err(ErrorCode::PermanentManagementConflict.into());
+    }
+    if value.spec != spec {
+        respec(plan, reader, quota, object, value, spec, images)?;
+        if manager != value.managed_by {
+            value.drift = Some(manager);
+        }
+    }
+    Ok(())
 }
 
 /// Stages the change of a resource to `spec`. `images` are the pins of the new
@@ -2899,7 +2957,12 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::InvalidRequest.into());
             }
             validate_spec(kind, &spec, *manager)?;
-            for volume in spec.volume_ids() {
+            // A connected service keeps its database's volume. Only a change
+            // of the connection gives or takes one.
+            for &volume in spec
+                .volume_ids()
+                .symmetric_difference(&value.spec.volume_ids())
+            {
                 database::require_not_data(reader, project, volume)?;
             }
             let cluster_vm = kind == PermanentKind::Vm
@@ -2907,18 +2970,9 @@ pub(super) fn prepare_under(
             if cluster_vm && !spec.cluster_vm() {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            if value.state == PermanentState::Deleting {
-                return Err(ErrorCode::PermanentBusy.into());
-            }
-            if value.drift.is_some_and(|drifter| *manager != drifter) {
-                return Err(ErrorCode::PermanentManagementConflict.into());
-            }
-            if value.spec != spec {
-                respec(&mut plan, reader, quota, object, &mut value, spec, None)?;
-                if *manager != value.managed_by {
-                    value.drift = Some(*manager);
-                }
-            }
+            edit(
+                &mut plan, reader, quota, object, &mut value, spec, *manager, None,
+            )?;
         }
         DeletePermanent { .. } => {
             if kind == PermanentKind::Service {

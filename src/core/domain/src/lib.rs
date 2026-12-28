@@ -86,12 +86,13 @@ pub use canaveral_domain_network::{
 };
 pub use canaveral_domain_storage::{
     database_object, database_service_id, volume_consumer_id, volume_detach_proof_id,
-    volume_engine_id, volume_object, Database, DatabaseEngine, DatabasePhase, DatabaseRuntime,
-    DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus, Volume, VolumeAccess,
-    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
-    VolumeExposure, VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction,
-    VolumeRefusal, VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
-    MAX_SERVED_DATABASE_NAME, MIN_DATABASE_BYTES,
+    volume_engine_id, volume_object, Database, DatabaseData, DatabaseEngine, DatabaseFile,
+    DatabaseMount, DatabasePhase, DatabaseRuntime, DatabaseServer, DatabaseSpec, DatabaseState,
+    DatabaseStatus, Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch,
+    VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure, VolumeObservation,
+    VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport,
+    VolumeRequirements, VolumeSpec, VolumeState, DATABASE_FOLDER, MAX_SERVED_DATABASE_NAME,
+    MIN_DATABASE_BYTES, MIN_DATABASE_FILE_BYTES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,

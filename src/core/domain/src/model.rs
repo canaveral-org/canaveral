@@ -247,6 +247,10 @@ pub enum Mutation {
     BindDatabase {
         object: Object,
         service_id: Option<Uuid>,
+        /// Where the service gets the folder of a SQLite database. An entry
+        /// without one only records the connection.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mount: Option<crate::DatabaseMount>,
     },
     CreateVolume {
         object: Object,

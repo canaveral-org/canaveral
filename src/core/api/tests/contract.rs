@@ -140,12 +140,23 @@ fn database_requests_validate_engine_names_and_nullable_service_ids() {
         refused::<CreateDatabaseRequest>(json!({"name": name, "engine": "sqlite"}));
     }
     refused::<CreateDatabaseRequest>(json!({"name": "db", "engine": "mysql"}));
+    let sized = |bytes| json!({"name": "db", "engine": "sqlite", "file": {"sizeBytes": bytes}});
+    from_value::<CreateDatabaseRequest>(sized(64 << 20)).unwrap();
+    refused::<CreateDatabaseRequest>(sized(4096));
 
     for service_id in [Value::Null, json!("00000000-0000-4000-8000-000000000001")] {
         let body = json!({"serviceId": service_id});
         let binding: BindDatabaseRequest = from_value(body.clone()).unwrap();
         assert_eq!(serde_json::to_value(binding).unwrap(), body);
     }
+    let folder = json!({
+        "serviceId": "00000000-0000-4000-8000-000000000001",
+        "path": "/data",
+        "container": "web",
+    });
+    let binding: BindDatabaseRequest = from_value(folder.clone()).unwrap();
+    assert_eq!(serde_json::to_value(binding).unwrap(), folder);
+    refused::<BindDatabaseRequest>(json!({"serviceId": null, "path": "data"}));
     refused::<BindDatabaseRequest>(json!({}));
     refused::<BindDatabaseRequest>(json!({"serviceId": "invalid"}));
 }

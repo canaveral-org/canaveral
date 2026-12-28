@@ -3024,6 +3024,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         name: "watchlist".into(),
         engine: DatabaseEngine::Sqlite,
         server: None,
+        file: None,
     };
     let create_database = command(
         operator(),
@@ -3042,6 +3043,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         Mutation::BindDatabase {
             object,
             service_id: Some(service.id),
+            mount: None,
         },
     );
     let desired = |version, service_id| {
@@ -3063,6 +3065,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         phase: canaveral_domain::DatabasePhase::Declared,
         reason: None,
         address: None,
+        path: None,
     });
     let unbound = Outcome::from(Applied::Resource(desired(1, None)));
     let bound = Outcome::from(Applied::Resource(desired(2, Some(service.id))));

@@ -46,6 +46,8 @@ pub(super) const SPECIAL: &[Endpoint] = &[];
 struct DatabaseBinding {
     #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     service_id: Option<Uuid>,
+    path: Option<String>,
+    container: Option<String>,
 }
 
 input!(DatabaseRunningInput { running: bool });
@@ -197,6 +199,8 @@ async fn decode(
             let served = spec.engine == DatabaseEngine::Postgresql;
             if served {
                 spec.server.get_or_insert_default();
+            } else {
+                spec.file.get_or_insert_default();
             }
             Mutation::CreateDatabase {
                 object: endpoint.object(ids)?,
@@ -219,10 +223,24 @@ async fn decode(
                     })
                 }),
         },
-        (Database, &Method::PATCH) => Mutation::BindDatabase {
-            object: endpoint.object(ids)?,
-            service_id: body::<DatabaseBinding>(request).await?.service_id,
-        },
+        (Database, &Method::PATCH) => {
+            let binding: DatabaseBinding = body(request).await?;
+            let folder = DatabaseMount {
+                path: binding.path,
+                container: binding.container,
+                file: DatabaseFile::default(),
+            };
+            // Nobody who disconnects a service can mean a folder.
+            if binding.service_id.is_none() && (folder.path.is_some() || folder.container.is_some())
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Mutation::BindDatabase {
+                object: endpoint.object(ids)?,
+                service_id: binding.service_id,
+                mount: binding.service_id.map(|_| folder),
+            }
+        }
         (Volume, &Method::PUT) => Mutation::CreateVolume {
             object: endpoint.object(ids)?,
             spec: body::<VolumeSpec>(request).await?,

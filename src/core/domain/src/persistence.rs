@@ -213,6 +213,14 @@ pub fn check_snapshot_row(
                     && runtime.service_id
                         == crate::database_service_id(crate::database_object(*project, *id))
             })
+            && database.data.is_none_or(|data| {
+                database.spec.file.is_some()
+                    && database.runtime.is_none()
+                    && !data.node_id.is_nil()
+                    && !(data.deleting && database.service_id.is_some())
+            })
+            && (database.spec.file.is_none()
+                || database.spec.engine == crate::DatabaseEngine::Sqlite)
             && canaveral_domain_foundation::label(&database.spec.name) => {}
         (
             RecordKey::Subject(Subject::Object(Object {

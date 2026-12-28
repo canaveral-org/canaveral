@@ -962,6 +962,41 @@ pub(in crate::apply) fn delete_data(
     }
 }
 
+/// The only node that may hold `volume_ids` together. `None` for no volumes.
+pub(in crate::apply) fn home(
+    reader: &impl Reader,
+    project: ProjectScope,
+    volume_ids: &BTreeSet<Uuid>,
+) -> Decision<Option<Uuid>> {
+    let mut home = None;
+    for &id in volume_ids {
+        let object = volume_object(project, id);
+        let node_id = match (copy(reader, object)?, row(reader, object)?.spec.placement) {
+            (Some(copy), _) => copy.node.node_id,
+            (None, VolumePlacement::Local { node_id }) => node_id,
+            // Its node is not chosen yet.
+            (None, _) => return Err(ErrorCode::VolumeNotReady.into()),
+        };
+        if home.is_some_and(|home| home != node_id) {
+            return Err(ErrorCode::NoEligibleNode.into());
+        }
+        home = Some(node_id);
+    }
+    Ok(home)
+}
+
+/// What the volume `object` waits for or suffers from, `None` when it is gone.
+pub(in crate::apply) fn data_conditions(
+    reader: &impl Reader,
+    object: Object,
+) -> Decision<Option<Vec<VolumeCondition>>> {
+    match resource(reader, Subject::Object(object))? {
+        Some(Resource::Volume(value)) => Ok(Some(value.conditions)),
+        None => Ok(None),
+        Some(_) => Err(StoreError::Corrupt.into()),
+    }
+}
+
 fn begin_delete(
     reader: &impl Reader,
     identity: Identity,

@@ -1,6 +1,9 @@
 use super::{resources::Page, Api, Failure};
 use canaveral_sdk::{
-    types::{DatabaseBinding, DatabaseEngine, DatabaseRunning, DatabaseServer, DatabaseSpec},
+    types::{
+        DatabaseBinding, DatabaseEngine, DatabaseFile, DatabaseRunning, DatabaseServer,
+        DatabaseSpec,
+    },
     Call, CanaveralClient,
 };
 use clap::{Args, Subcommand, ValueEnum};
@@ -13,25 +16,29 @@ pub(super) enum Engine {
     Sqlite,
 }
 
-/// What the server of a PostgreSQL database may use.
+/// What a database may use. All but the disk space is for PostgreSQL.
 #[derive(Args)]
 pub(super) struct Server {
-    /// Disk space for the data, in whole MiB.
-    #[arg(long, value_name = "MIB", default_value_t = 10_240, value_parser = clap::value_parser!(u32).range(512..=1_048_576))]
-    disk_mib: u32,
+    /// Disk space for the data, in whole MiB. Without it, PostgreSQL gets
+    /// 10240 and SQLite 1024.
+    #[arg(long, value_name = "MIB", value_parser = clap::value_parser!(u32).range(64..=1_048_576))]
+    disk_mib: Option<u32>,
+    /// Memory of a PostgreSQL server, in whole MiB.
     #[arg(long, value_name = "MIB", default_value_t = 512, value_parser = clap::value_parser!(u32).range(256..))]
     memory_mib: u32,
-    /// Thousandths of a CPU.
+    /// Thousandths of a CPU for a PostgreSQL server.
     #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u32).range(100..))]
     cpu_millicores: u32,
-    /// The node that must hold the data. Canaveral chooses one without it.
+    /// The node that must hold the data of a PostgreSQL database. Canaveral
+    /// chooses one without it.
     #[arg(long)]
     node: Option<Uuid>,
 }
 
 #[derive(Subcommand)]
 pub(super) enum Command {
-    /// Create a database. A PostgreSQL database starts right away.
+    /// Create a database. A PostgreSQL database starts right away. A SQLite
+    /// database gets its folder when a service connects.
     Create {
         id: Uuid,
         #[arg(long)]
@@ -45,13 +52,23 @@ pub(super) enum Command {
     Show {
         id: Uuid,
     },
+    /// Connect a service. With SQLite the service gets a folder for the file,
+    /// starts again with it, and can run only one copy.
     Connect {
         id: Uuid,
         #[arg(long)]
         version: u64,
         #[arg(long)]
         service: Uuid,
+        /// The folder of a SQLite database, a top-level directory such as
+        /// /data, which is the default.
+        #[arg(long)]
+        path: Option<String>,
+        /// The container that gets the folder. The first one without it.
+        #[arg(long)]
+        container: Option<String>,
     },
+    /// Disconnect the service. A SQLite database keeps its data.
     Disconnect {
         id: Uuid,
         #[arg(long)]
@@ -69,7 +86,8 @@ pub(super) enum Command {
         #[arg(long)]
         version: u64,
     },
-    /// Delete a database and all its data, for good.
+    /// Delete a database and all its data, for good. Refused while a service
+    /// is connected.
     Delete {
         id: Uuid,
         #[arg(long)]
@@ -100,22 +118,26 @@ impl Command {
                 server,
             } => {
                 let mib = |count: u32| u64::from(count) << 20;
-                let (engine, server) = match engine {
-                    Engine::Postgresql => (
-                        DatabaseEngine::Postgresql,
-                        Some(DatabaseServer {
-                            size_bytes: mib(server.disk_mib),
+                let spec = match engine {
+                    Engine::Postgresql => DatabaseSpec {
+                        name,
+                        engine: DatabaseEngine::Postgresql,
+                        server: Some(DatabaseServer {
+                            size_bytes: mib(server.disk_mib.unwrap_or(10_240)),
                             memory_bytes: mib(server.memory_mib),
                             cpu_millicores: server.cpu_millicores.into(),
                             node_id: server.node,
                         }),
-                    ),
-                    Engine::Sqlite => (DatabaseEngine::Sqlite, None),
-                };
-                let spec = DatabaseSpec {
-                    name,
-                    engine,
-                    server,
+                        file: None,
+                    },
+                    Engine::Sqlite => DatabaseSpec {
+                        name,
+                        engine: DatabaseEngine::Sqlite,
+                        server: None,
+                        file: Some(DatabaseFile {
+                            size_bytes: mib(server.disk_mib.unwrap_or(1_024)),
+                        }),
+                    },
                 };
                 client.create_database(org, project, id, spec).untyped()
             }
@@ -125,6 +147,8 @@ impl Command {
                 id,
                 version,
                 service,
+                path,
+                container,
             } => client
                 .bind_database(
                     org,
@@ -133,6 +157,8 @@ impl Command {
                     version,
                     DatabaseBinding {
                         service_id: Some(service),
+                        path,
+                        container,
                     },
                 )
                 .untyped(),
@@ -142,7 +168,11 @@ impl Command {
                     project,
                     id,
                     version,
-                    DatabaseBinding { service_id: None },
+                    DatabaseBinding {
+                        service_id: None,
+                        path: None,
+                        container: None,
+                    },
                 )
                 .untyped(),
             Self::Start { id, version } => running(client, (org, project, id), version, true),

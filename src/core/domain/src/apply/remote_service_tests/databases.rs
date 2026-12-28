@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "sqlite.rs"]
+mod sqlite;
+
 const GIB: u64 = 1 << 30;
 
 struct Served {
@@ -33,6 +36,7 @@ fn postgresql(object: Object, name: &str, server: DatabaseServer) -> Mutation {
             name: name.into(),
             engine: DatabaseEngine::Postgresql,
             server: Some(server),
+            file: None,
         },
         launch: Some(Box::new(postgresql_launch())),
     }
@@ -611,7 +615,11 @@ fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
         PermanentManager::Direct,
     );
     resource_reply(f.send(None, direct));
-    let bind = |service_id| Mutation::BindDatabase { object, service_id };
+    let bind = |service_id| Mutation::BindDatabase {
+        object,
+        service_id,
+        mount: None,
+    };
     database_reply(f.send(Some(1), bind(Some(app.id))));
     assert_eq!(f.delete(), Applied::Rejected(ErrorCode::ParentNotEmpty));
     database_reply(f.send(Some(2), bind(None)));
@@ -758,6 +766,7 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
     let bind = Mutation::BindDatabase {
         object: f.database,
         service_id: Some(service.id),
+        mount: None,
     };
     for (version, mutation) in [
         (current.version, edit),
@@ -809,6 +818,7 @@ fn a_database_that_was_only_declared_gets_its_server_on_the_first_start() {
             name: format!("declared-{}", object.id.as_u128()),
             engine,
             server: None,
+            file: None,
         },
         launch: None,
     };

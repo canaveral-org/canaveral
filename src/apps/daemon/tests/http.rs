@@ -2460,6 +2460,7 @@ async fn tenant_matrix() {
                                 name: format!("database-{number}"),
                                 engine: DatabaseEngine::Sqlite,
                                 server: None,
+                                file: None,
                             },
                             launch: None,
                         },
