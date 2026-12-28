@@ -399,7 +399,10 @@ fn an_older_host_opens_the_journal_and_a_newer_one_goes_on_from_there() {
     // Until the first removal the journal is what the older host wrote.
     let text = journal_text(&dir);
     let before: Before = serde_json::from_str(&text).unwrap();
-    assert_eq!(serde_json::to_string(&before).unwrap(), text);
+    let whole: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(serde_json::to_value(&before).unwrap(), whole);
+    let mut records = before.replicas.iter().chain(before.receipts.values());
+    assert!(records.all(|record| record.get("kind").is_none()));
 
     finish(&mut driver, 0, 2);
     assert_eq!(forget(&mut driver, 2, &[]), 0);
