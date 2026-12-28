@@ -1129,11 +1129,8 @@ async fn run(case: Case) {
     let image_id = Uuid::new_v4();
     let client_image = Uuid::new_v4();
     const VOLUME_BYTES: u64 = 16 << 20;
-    let volume = matches!(
-        case,
-        Case::VolumeAfterExit | Case::VolumeAfterRestart | Case::VolumeGrowth
-    )
-    .then(|| volume_object(project, Uuid::new_v4()));
+    let volume = !matches!(case, Case::Renewal | Case::Database);
+    let volume = volume.then(|| volume_object(project, Uuid::new_v4()));
     // A database gets the smallest server.
     let scale = if case == Case::Database { 8 } else { 1 };
     for (mutation, if_match) in [
