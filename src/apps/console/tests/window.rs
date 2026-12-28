@@ -230,10 +230,10 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
             text::PASSWORD,
             text::SIGN_IN,
             text::TRY_AGAIN,
+            text::SETUP_SECTION,
             text::start::CREATE,
             text::start::CONNECT,
             text::ADD_PROFILE,
-            text::SETUP_SECTION,
         ];
         for expected in screen
             .iter()

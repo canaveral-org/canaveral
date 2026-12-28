@@ -243,12 +243,13 @@ pub fn profile_row(row: &ProfileRow) -> String {
     text
 }
 
-/// What a profile in the list shows below its name.
-pub fn profile_detail(row: &ProfileRow) -> String {
-    if row.signed_in {
-        format!("{} · signed in", row.address)
-    } else {
-        row.address.clone()
+/// Whether a saved cluster is in use and signed in, on its card.
+pub fn profile_state(row: &ProfileRow) -> &'static str {
+    match (row.current, row.signed_in) {
+        (true, true) => "In use, signed in",
+        (true, false) => "In use, not signed in",
+        (false, true) => "Signed in",
+        (false, false) => "Not signed in",
     }
 }
 

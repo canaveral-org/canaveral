@@ -5,7 +5,10 @@
 
 use std::time::SystemTime;
 
-use canaveral_sdk::{stored::ProfileStore, ApiOrigin, ConnectionLink, Error};
+use canaveral_sdk::{
+    stored::{moved_by, ProfileStore},
+    ApiOrigin, ConnectionLink, Error,
+};
 use gpui_kit::Context;
 
 use super::{sign_in::blocking, Clients, Session, Source};
@@ -212,8 +215,7 @@ async fn read(text: &str, profiles: ProfileStore, clients: &Clients) -> Result<R
         })
         .await
         .map_err(errors::link)?;
-    let moved = known.iter().find(|profile| !profile.agrees_with(&link));
-    let kind = match (moved, known.first()) {
+    let kind = match (moved_by(&known, &link, &origin), known.first()) {
         (Some(profile), _) => LinkKind::Moved {
             title: profile.title().to_owned(),
             from: profile.origin.to_string(),

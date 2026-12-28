@@ -7389,6 +7389,7 @@ coverage:
           - links::a_new_computer_connects_with_a_link
           - links::a_false_cluster_is_noticed_before_the_sign_in
           - links::a_link_that_moves_a_cluster_asks_first_and_signs_out
+          - links::a_link_offers_the_address_that_still_answers
           - links::an_operator_makes_a_link_for_someone_else
           - links::the_cluster_on_this_computer_stays_one_step_away
           - links::an_address_with_a_public_certificate_needs_no_file

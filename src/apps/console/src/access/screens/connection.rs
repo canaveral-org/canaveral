@@ -8,10 +8,11 @@ use gpui_kit::{
 
 use crate::{
     api::Session,
-    kit::{self, Field, ListRow},
+    kit::{self, Field, Symbol},
     model::{
         errors::Wording,
         forms,
+        look::{Kind, Tone},
         session::{Attempt, ProfileRow},
         text,
     },
@@ -220,12 +221,12 @@ impl ConnectionScreen {
         let list = if rows.is_empty() {
             kit::paragraphs("no-profiles", vec![text::NO_PROFILES.into()], cx).into_any_element()
         } else {
-            let rows = rows
+            let cards = rows
                 .iter()
                 .enumerate()
-                .map(|(index, row)| self.profile_row(index, row, sending, cx))
+                .map(|(index, row)| self.profile_card(index, row, sending, cx))
                 .collect();
-            kit::rows("profile-list", text::PROFILES_SECTION, rows, cx).into_any_element()
+            kit::cards("profile-list", text::PROFILES_SECTION, cards).into_any_element()
         };
         let confirm = self.removing.as_ref().and_then(|name| {
             let row = rows.iter().find(|row| &row.name == name)?;
@@ -321,16 +322,18 @@ impl ConnectionScreen {
             .children(confirm)
             .child(self.start.clone())
             .child(add);
-        kit::section("profiles", text::PROFILES_SECTION, content, cx).into_any_element()
+        kit::wide_section("profiles", text::PROFILES_SECTION, content, cx).into_any_element()
     }
 
-    fn profile_row(
+    /// A saved cluster: where it is, whether the person is signed in to it, and
+    /// what can be done with it here.
+    fn profile_card(
         &self,
         index: usize,
         row: &ProfileRow,
         sending: bool,
         cx: &mut Context<Self>,
-    ) -> ListRow {
+    ) -> AnyElement {
         let mut actions = Vec::new();
         if !row.current {
             let name = row.name.clone();
@@ -363,13 +366,30 @@ impl ConnectionScreen {
             )
             .into_any_element(),
         );
-        ListRow {
-            main: row.title().to_owned(),
-            beside: text::profile_detail(row),
-            name: text::profile_row(row),
-            current: row.current,
-            actions,
-        }
+        let tone = if row.signed_in {
+            Tone::Active
+        } else {
+            Tone::Idle
+        };
+        let head = kit::card_head(
+            Symbol::Cluster,
+            row.title().to_owned(),
+            row.address.clone(),
+            cx,
+        );
+        let content = vec![
+            head.into_any_element(),
+            kit::status("state", tone, text::profile_state(row), cx).into_any_element(),
+            kit::row("actions", actions).into_any_element(),
+        ];
+        kit::card(
+            ("profile", index),
+            text::profile_row(row),
+            None,
+            content,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Making a link to the cluster in use.
@@ -417,7 +437,23 @@ impl ConnectionScreen {
                     ))
             }
         };
-        kit::section("invite", text::start::INVITE_SECTION, content, cx).into_any_element()
+        let head = kit::card_head(
+            Symbol::Kind(Kind::Address),
+            text::start::INVITE_SECTION,
+            text::start::INVITE_DETAIL,
+            cx,
+        );
+        let content = vec![head.into_any_element(), content.into_any_element()];
+        div()
+            .max_w_128()
+            .child(kit::card(
+                "invite",
+                text::start::INVITE_SECTION,
+                None,
+                content,
+                cx,
+            ))
+            .into_any_element()
     }
 
     fn setup_form(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -541,7 +577,7 @@ impl Render for ConnectionScreen {
                 ))
             })
             .when(signed_in, |this| this.child(self.invite(sending, cx)))
-            .when(uses_profiles, |this| this.child(self.profiles(sending, cx)))
             .when(can_sign_in, |this| this.child(self.setup_form(sending, cx)))
+            .when(uses_profiles, |this| this.child(self.profiles(sending, cx)))
     }
 }

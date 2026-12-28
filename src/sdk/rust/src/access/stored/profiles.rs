@@ -114,7 +114,7 @@ impl Profile {
     }
 
     /// Whether the link leads to where this profile already goes.
-    pub fn agrees_with(&self, link: &ConnectionLink) -> bool {
+    fn agrees_with(&self, link: &ConnectionLink) -> bool {
         link.addresses().contains(&self.origin)
             && link.trusts_the_same(self.ca_certificate.as_deref())
     }
@@ -401,11 +401,7 @@ impl ProfileStore {
             self.bump()?;
             return Ok(Connected::Added(name));
         };
-        // The first one is the one to use from here, and its address was asked
-        // first. When another one answered, the saved one no longer works.
-        let changed = |profile: &Profile| {
-            !profile.agrees_with(link) || (profile.name == first.name && profile.origin != *origin)
-        };
+        let changed = |profile: &Profile| is_moved(&known, profile, link, origin);
         let moved = known.iter().any(changed);
         if moved && !replace {
             return Err(StoreError::ClusterChanged);
@@ -538,6 +534,33 @@ impl ProfileStore {
         self.bump()?;
         Ok(true)
     }
+}
+
+/// The first of the link's [`ProfileStore::known`] profiles that gets another
+/// address or certificate when the link is used at `origin`. The person must
+/// agree to that before [`ProfileStore::connect`] replaces it.
+pub fn moved_by<'a>(
+    known: &'a [Profile],
+    link: &ConnectionLink,
+    origin: &ApiOrigin,
+) -> Option<&'a Profile> {
+    known
+        .iter()
+        .find(|profile| is_moved(known, profile, link, origin))
+}
+
+/// The first one is the one to use from here, and its address was asked first.
+/// When another one answered, the saved one no longer works.
+fn is_moved(
+    known: &[Profile],
+    profile: &Profile,
+    link: &ConnectionLink,
+    origin: &ApiOrigin,
+) -> bool {
+    let first = known
+        .first()
+        .is_some_and(|first| first.name == profile.name);
+    !profile.agrees_with(link) || (first && profile.origin != *origin)
 }
 
 fn of_cluster(mut profiles: Vec<Profile>, link: &ConnectionLink) -> Vec<Profile> {

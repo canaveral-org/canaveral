@@ -33,15 +33,15 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    App, AppContext as _, ClickEvent, Context, Decorations, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
-pub use cards::{card, card_head, cards, empty, side_panel, technical};
+pub use cards::{card, card_head, card_text, cards, empty, side_panel, technical};
 pub use charts::{chip, copies, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
@@ -341,6 +341,16 @@ pub fn section(
     content: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
+    wide_section(id, title, content, cx).max_w_128()
+}
+
+/// A titled part of a screen that uses its whole width, such as for cards.
+pub fn wide_section(
+    id: &'static str,
+    title: &'static str,
+    content: impl IntoElement,
+    cx: &App,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Group)
@@ -348,7 +358,6 @@ pub fn section(
         .flex()
         .flex_col()
         .gap_3()
-        .max_w_128()
         .child(
             Label::new(title)
                 .id("title")

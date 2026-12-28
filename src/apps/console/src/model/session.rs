@@ -101,6 +101,16 @@ pub struct LinkReview {
     pub kind: LinkKind,
 }
 
+impl LinkReview {
+    /// What the person calls the cluster already, or else its own name.
+    pub fn title(&self) -> &str {
+        match &self.kind {
+            LinkKind::New => &self.name,
+            LinkKind::Saved { title } | LinkKind::Moved { title, .. } => title,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkKind {
     New,

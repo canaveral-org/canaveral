@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
+        label::Label,
         ActiveTheme as _, IconName, Sizable as _, StyledExt as _,
     },
     div, point,
@@ -30,6 +31,8 @@ pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> im
             .flex_grow(1.)
             .flex_basis(px(260.))
             .max_w(px(400.))
+            // A long text wraps instead of pushing the next card down.
+            .min_w_0()
             .child(card)
     });
     // Without these the last row would be shared by fewer and wider cards.
@@ -119,6 +122,14 @@ pub fn card_head(
                         .child(detail.into()),
                 ),
         )
+}
+
+/// A quiet line or two of text on a card.
+pub fn card_text(id: &'static str, text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    Label::new(text)
+        .id(id)
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
 }
 
 /// Details of one thing, at the right of the work it belongs to. Its close

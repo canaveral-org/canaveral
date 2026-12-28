@@ -156,6 +156,31 @@ async fn a_link_that_moves_a_cluster_asks_first_and_signs_out(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn a_link_offers_the_address_that_still_answers(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let first = ConnectionLink::parse(&link(HOME), SystemTime::now()).unwrap();
+    let origin = first.addresses()[0].clone();
+    fixture
+        .profiles
+        .connect(&first, &origin, None, false)
+        .unwrap();
+    let (window, shell) = first_start(cx, &fixture).await;
+    click(cx, window, "connect-cluster");
+    // The saved address is asked first and is gone, though the link lists it.
+    fixture.api.disconnect("getMe");
+    answer(&fixture);
+    let second = "https://192.0.2.2:8443";
+    let both = link(HOME).replace("&ca=", "&at=https%3A%2F%2F192.0.2.2%3A8443&ca=");
+    paste(cx, window, &shell, &both);
+    let tree = spoken(cx, window);
+    assert!(tree.contains(text::start::REPLACE), "{tree}");
+    assert!(tree.contains(second), "{tree}");
+    click(cx, window, "accept-link");
+    let saved = fixture.profiles.list().unwrap();
+    assert_eq!(saved[0].origin.to_string(), second);
+}
+
+#[gpui_kit::test]
 async fn an_operator_makes_a_link_for_someone_else(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
     let made = ConnectionLink::parse(&link(HOME), SystemTime::now()).unwrap();

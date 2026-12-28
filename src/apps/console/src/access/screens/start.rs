@@ -1,15 +1,18 @@
 //! The way to a first or another cluster: the choice between creating one and
 //! connecting to one, and the form for a connection link.
 
+use std::rc::Rc;
+
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, Context, Div, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
     api::Session,
-    kit::{self, Field},
+    kit::{self, Field, Symbol},
     model::{
+        look::Kind,
         session::{LinkKind, LinkReview},
         text::start as text,
     },
@@ -127,22 +130,75 @@ impl StartView {
         .into_any_element()
     }
 
+    /// A way to a cluster, on a card that is one button.
+    fn way(
+        &self,
+        way: &text::Way,
+        symbol: Symbol,
+        page: Page,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let sending = self.session.read(cx).attempt().is_sending();
+        let open: kit::OnSelect = Rc::new(move |window, cx| {
+            let _ = this.update(cx, |this, cx| this.go(page, window, cx));
+        });
+        let content = vec![
+            kit::card_head(symbol, way.title, way.detail, cx).into_any_element(),
+            kit::card_text("about", way.about, cx).into_any_element(),
+        ];
+        kit::card(way.id, way.title, (!sending).then_some(open), content, cx).into_any_element()
+    }
+
     fn choice(&self, first: bool, cx: &mut Context<Self>) -> AnyElement {
-        let mut actions = vec![
-            self.to("create-cluster", text::CREATE, Page::Create, cx),
-            self.to("connect-cluster", text::CONNECT, Page::Link, cx),
+        let mut ways = vec![
+            self.way(&text::TO_CREATE, Symbol::Cluster, Page::Create, cx),
+            self.way(
+                &text::TO_CONNECT,
+                Symbol::Kind(Kind::Address),
+                Page::Link,
+                cx,
+            ),
         ];
         if first {
-            actions.push(self.to("this-computer", text::THIS_COMPUTER, Page::ThisComputer, cx));
+            let here = Symbol::Kind(Kind::Vm);
+            ways.push(self.way(&text::TO_THIS_COMPUTER, here, Page::ThisComputer, cx));
         }
         div()
             .flex()
             .flex_col()
             .gap_4()
             .when(first, |this| {
-                this.child(kit::paragraphs("start-intro", text::intro(), cx))
+                let [title, about] = text::INTRO;
+                this.child(kit::empty(
+                    "start-intro",
+                    Symbol::Cluster,
+                    title,
+                    about,
+                    None,
+                    cx,
+                ))
             })
-            .child(kit::row("start-choices", actions))
+            .child(kit::cards("start-choices", text::CHOICES, ways))
+            .into_any_element()
+    }
+
+    /// One step on a card of its own.
+    fn step(
+        &self,
+        id: &'static str,
+        way: &text::Way,
+        symbol: Symbol,
+        content: Div,
+        cx: &App,
+    ) -> AnyElement {
+        let content = vec![
+            kit::card_head(symbol, way.title, way.detail, cx).into_any_element(),
+            content.into_any_element(),
+        ];
+        div()
+            .max_w_128()
+            .child(kit::card(id, way.title, None, content, cx))
             .into_any_element()
     }
 
@@ -159,7 +215,7 @@ impl StartView {
             .gap_4()
             .child(kit::paragraphs("create-steps", text::create_steps(), cx))
             .child(kit::row("create-actions", actions));
-        kit::section("create", text::CREATE, content, cx).into_any_element()
+        self.step("create", &text::TO_CREATE, Symbol::Cluster, content, cx)
     }
 
     fn link_form(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -192,10 +248,11 @@ impl StartView {
                 )),
             Some(review) => self.review(&review, sending, cx),
         };
-        kit::section("link", text::CONNECT, content, cx).into_any_element()
+        let symbol = Symbol::Kind(Kind::Address);
+        self.step("link", &text::TO_CONNECT, symbol, content, cx)
     }
 
-    fn review(&self, review: &LinkReview, sending: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn review(&self, review: &LinkReview, sending: bool, cx: &mut Context<Self>) -> Div {
         let accept = match review.kind {
             LinkKind::New => text::SAVE,
             LinkKind::Saved { .. } => text::OPEN,
@@ -205,7 +262,13 @@ impl StartView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(kit::note("link-review", text::review(review), cx))
+            .child(kit::card_head(
+                Symbol::Cluster,
+                review.title().to_owned(),
+                review.address.clone(),
+                cx,
+            ))
+            .child(kit::paragraphs("link-review", text::review(review), cx))
             .child(kit::announcement(
                 "link-review-said",
                 text::review(review).join(" "),
