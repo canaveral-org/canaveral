@@ -304,8 +304,11 @@ pub(crate) async fn membership<S: Store>(
                 }
                 *state.archive_failure.lock().expect("archive failure lock") = Some(failure);
                 ApiError(refusal.code).with_detail(detail)
-            } else if let Some(detail) = refusal.detail {
-                ApiError(refusal.code).with_detail(detail.to_owned())
+            } else if refusal.code == ErrorCode::ParentNotEmpty {
+                // Only container services hold a membership change back.
+                ApiError(refusal.code).with_detail(
+                    "Container services run with one control node only. Remove them before you add or replace a control node.".into(),
+                )
             } else {
                 ApiError(refusal.code).into_response()
             };

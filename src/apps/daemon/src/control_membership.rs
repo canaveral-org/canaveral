@@ -45,8 +45,6 @@ pub struct MembershipRefusal {
     pub code: ErrorCode,
     pub leader: Option<SocketAddr>,
     pub archive: Option<ArchiveFailure>,
-    /// Tells the operator what the code alone does not.
-    pub detail: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -63,7 +61,6 @@ impl From<ArchiveFailure> for MembershipRefusal {
             code: ErrorCode::Unavailable,
             leader: None,
             archive: Some(archive),
-            detail: None,
         }
     }
 }
@@ -74,7 +71,6 @@ impl From<ErrorCode> for MembershipRefusal {
             code,
             leader: None,
             archive: None,
-            detail: None,
         }
     }
 }
@@ -121,7 +117,6 @@ fn local_membership_authority(
                 code: ErrorCode::ControlLeaderRequired,
                 leader: Some(address),
                 archive: None,
-                detail: None,
             }),
             None => Err(ErrorCode::ControlLeaderAddressUnavailable.into()),
         },
@@ -217,9 +212,6 @@ async fn execute_local(
     }
 }
 
-const SERVICES_NEED_ONE_CONTROL_NODE: &str = "Container services run with one control node only. \
-    Remove them before you add or replace a control node.";
-
 /// Whether `change` ends the single control node that containers depend on.
 /// A container pins the control configuration it starts under and does not
 /// follow a change of it, and none starts beside a second voter. With a
@@ -277,10 +269,7 @@ async fn keep_services_running(
                 }
             )
         }) {
-            return Err(MembershipRefusal {
-                detail: Some(SERVICES_NEED_ONE_CONTROL_NODE),
-                ..ErrorCode::ParentNotEmpty.into()
-            });
+            return Err(ErrorCode::ParentNotEmpty.into());
         }
         if next_after.is_none() {
             return Ok(());
