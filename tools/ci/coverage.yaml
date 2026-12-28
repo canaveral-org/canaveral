@@ -9461,6 +9461,42 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_simulator_is_offered_to_every_project_but_only_as_what_it_is
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_project_reads_what_it_can_ask_for_without_the_nodes
   - capabilities:
+      - feature:ios-simulator-control
+      - mcp-tool:input_gestures
+      - mcp-tool:accessibility_tree
+      - mcp-tool:accessibility_query
+      - mcp-tool:accessibility_act
+      - mcp-tool:apps_install
+      - mcp-tool:apps_list
+      - mcp-tool:apps_launch
+      - mcp-tool:apps_terminate
+    checks:
+      - job: core/foundation
+        tests:
+          - http::capability_routes::simulator::an_agent_controls_the_simulator_that_another_mac_lends_it
+          - canaveral-bin::cli::mcp::app::tests::an_app_directory_is_packed_and_an_archive_is_taken_as_it_is
+          - canaveral-bin::cli::mcp::app::tests::what_is_not_an_app_is_refused
+      - job: core/mobile-native
+        tests:
+          - canaveral_mobile::control::tests::touches_land_where_the_picture_shows_them
+          - canaveral_mobile::control::tests::a_gesture_is_one_finger_with_its_own_times
+          - canaveral_mobile::control::tests::text_and_keys_are_those_of_a_us_keyboard
+          - canaveral_mobile::control::tests::elements_are_found_by_name_and_pressed_where_they_are
+          - canaveral_mobile::control::tests::an_app_is_uploaded_in_parts_and_installed
+          - canaveral_mobile::control::tests::only_an_installed_app_is_opened_and_closed
+          - canaveral_mobile::control::tests::a_companion_that_cannot_or_is_gone_gives_a_clear_answer
+  - capabilities:
+      - feature:ios-simulator-line-from-its-mac
+      - trait:TargetConnector.reaches
+      - trait:CapabilityHop.check_reach
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::simulators::tests::a_borrower_reaches_a_simulator_over_the_line_of_its_mac
+          - canaveral_domain_access::carried::tests::a_line_serves_only_the_lease_of_its_own_node
+          - canaveral_domain_access::carried::tests::a_call_that_the_line_loses_has_an_unknown_end
+          - canaveral_domain_access::carried::tests::a_viewer_gets_a_picture_once_the_screen_has_changed
+  - capabilities:
       - daemon:simulators
       - feature:ios-simulators-off-until-the-owner-accepts
     checks:
@@ -17936,7 +17972,7 @@ unhosted:
   - capability: firecracker-physical-host-reboot
     reason: Requires an authorized reboot with persistent state on a physical Linux host
   - capability: ios-simulator-native-borrow
-    reason: The a_worker_lends_a_simulator_and_leaves_nothing_behind and a_real_simulator_starts_clean_and_leaves_nothing_behind tests boot real simulators. They need a Mac with Xcode, an installed iOS, idb and free memory, whose owner accepts that simulator apps reach its files
+    reason: The a_worker_lends_a_simulator_and_leaves_nothing_behind, an_agent_controls_the_simulator_it_borrowed and a_real_simulator_starts_clean_and_leaves_nothing_behind tests boot real simulators. They need a Mac with Xcode, an installed iOS, idb and free memory, whose owner accepts that simulator apps reach its files
   - capability: container-shared-host-and-macos-native
     reason: Requires the per-organisation Linux execution VM and authorized Linux and physical Mac trials
 
