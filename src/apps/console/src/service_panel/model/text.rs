@@ -109,8 +109,9 @@ pub fn no_numbers(message: &str, copies: &[u64], of: usize) -> String {
     }
 }
 
-pub fn no_newer(what: &str) -> String {
-    format!("These numbers are not of now. {what}")
+pub fn no_newer(why: Option<&str>) -> String {
+    let old = "These numbers are not of now.";
+    why.map_or_else(|| old.into(), |why| format!("{old} {why}"))
 }
 
 pub fn copies_now(count: u64) -> String {

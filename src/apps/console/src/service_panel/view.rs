@@ -155,7 +155,7 @@ impl ServicePanel {
         let answered = self.used.is_some() || failed.is_some();
         if answered && !used.is_known() {
             let unread = failed.map(|wording| {
-                if *wording == errors::USE_NOT_MEASURED {
+                if self.used.is_none() && *wording == errors::USE_NOT_MEASURED {
                     // Reading again does not help.
                     let text = format!("{} {}", wording.what, wording.then);
                     return quiet(0, text).into_any_element();
@@ -191,7 +191,11 @@ impl ServicePanel {
             .flex_col()
             .gap(px(8.))
             .child(div().flex().flex_wrap().gap(px(16.)).children(charts))
-            .children(old.map(|wording| quiet(0, words::no_newer(&wording.what))))
+            .children(old.map(|wording| {
+                // A cluster that answered before does measure.
+                let known = *wording != errors::USE_NOT_MEASURED;
+                quiet(0, words::no_newer(known.then(|| wording.what.as_ref())))
+            }))
             .children(messages)
             .into_any_element()
     }
