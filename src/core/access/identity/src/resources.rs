@@ -31,6 +31,11 @@ pub enum KeyAction {
     EphemeralUse,
     #[serde(rename = "permanent:write")]
     PermanentWrite,
+    /// Name a secret in a service, and change a service that names one.
+    #[serde(rename = "secret:use")]
+    SecretUse,
+    #[serde(rename = "secret:write")]
+    SecretWrite,
     #[serde(rename = "client:connect")]
     ClientConnect,
 }

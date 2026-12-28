@@ -287,13 +287,13 @@ async fn a_lost_vm_start_grant_can_be_abandoned_after_supervisor_restart() {
         .spawn(driver.clone(), work, move |mut binding| {
             let started = owner.launch_with_renewal(&mut binding, work, &trust, |heartbeat| {
                 request.send(heartbeat).unwrap();
-                assert!(authorization.recv_timeout(4 * DEADLINE).is_err());
+                assert!(authorization.recv_timeout(5 * SETTLE_LIMIT).is_err());
                 None
             });
             assert!(matches!(started, Err(ProtectedRefusal::Supervisor(None))));
         })
         .unwrap();
-    let heartbeat = tokio::time::timeout(DEADLINE, challenge)
+    let heartbeat = tokio::time::timeout(SETTLE_LIMIT, challenge)
         .await
         .unwrap()
         .unwrap();
@@ -474,12 +474,19 @@ impl VmClient {
         .await
     }
 
-    async fn authorize_with_quorum(&self, store: &SqliteStore, claim: VmClaim) -> placement::Reply {
-        tokio::time::timeout(2 * DEADLINE, async {
+    /// Control's answer to a claim. Like a host, it marks a repeated claim as one:
+    /// Control can have accepted the first before its reply was lost.
+    async fn authorize_with_quorum(
+        &self,
+        store: &SqliteStore,
+        mut claim: VmClaim,
+    ) -> placement::Reply {
+        tokio::time::timeout(SETTLE_LIMIT, async {
             loop {
                 match self.authorize(claim).await {
                     Ok(reply) => return reply,
-                    Err(Failure::Api(ErrorCode::Unavailable)) => {
+                    Err(Failure::Api(ErrorCode::Unavailable) | Failure::Network) => {
+                        claim.retry = true;
                         wait_for_fixture_quorum(store).await
                     }
                     Err(error) => panic!("VM placement failed: {error:?}"),
@@ -488,6 +495,27 @@ impl VmClient {
         })
         .await
         .expect("a majority did not authorize the original VM claim within the fixture deadline")
+    }
+
+    /// Control's answer to a stop report. Like a host, it sends the same report
+    /// again while Control has no majority for a moment and so has not judged it.
+    async fn judged_report(
+        &self,
+        store: &SqliteStore,
+        stop: &placement::VmStop,
+    ) -> Result<(), Failure> {
+        tokio::time::timeout(SETTLE_LIMIT, async {
+            loop {
+                match self.report(stop).await {
+                    Err(Failure::Api(ErrorCode::Unavailable) | Failure::Network) => {
+                        wait_for_fixture_quorum(store).await
+                    }
+                    answer => return answer,
+                }
+            }
+        })
+        .await
+        .expect("a majority did not judge the stop report")
     }
 
     async fn report(&self, stop: &placement::VmStop) -> Result<(), Failure> {
@@ -627,7 +655,6 @@ async fn supervise(
         checkpoint,
         work,
         drain,
-        2 * DEADLINE,
         async |_, grant, _| grant,
     )
     .await
@@ -660,7 +687,7 @@ async fn renew_with_quorum(
     clock: &BootClock,
 ) -> VerifiedEnvelope {
     let mut worker = member::HeartbeatWorker::default();
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         loop {
             if let Some(reply) =
                 member::submit_heartbeat(state, key, request, Some(clock), &mut worker).await
@@ -678,17 +705,57 @@ async fn renew_with_quorum(
     .expect("a majority did not renew the original heartbeat within the fixture deadline")
 }
 
+/// The checkpoint a voter proves with a quorum read, which a busy machine can
+/// hold up for a moment.
+async fn settled_checkpoint(store: &SqliteStore) -> Checkpoint {
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        let mut tick = tokio::time::interval(Duration::from_millis(20));
+        loop {
+            tick.tick().await;
+            match control_proof::current(store).await {
+                Ok(checkpoint) => return checkpoint,
+                Err(control_proof::Refusal::EvidenceUnavailable) => {}
+                Err(error) => panic!("no checkpoint: {error:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the voter proved no checkpoint")
+}
+
+/// The authority of a voter that leads. A busy machine can take its majority
+/// away for a moment.
+async fn settled_authority(
+    store: &SqliteStore,
+) -> canaveral_store::replication::LeaderCommandAuthority {
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        loop {
+            match store.leader_command_authority().await {
+                Ok(authority) => return authority,
+                Err(canaveral_domain::StoreError::Unavailable) => {
+                    wait_for_fixture_quorum(store).await
+                }
+                Err(error) => panic!("no leader authority: {error:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the voter does not lead a majority")
+}
+
 async fn wait_for_fixture_quorum(store: &SqliteStore) {
+    fixture_barrier(store).await;
+}
+
+async fn fixture_barrier(store: &SqliteStore) -> canaveral_store::replication::LeaderBarrier {
     let local = store.marker().node_id;
     let mut tick = tokio::time::interval(Duration::from_millis(20));
     loop {
         tick.tick().await;
-        if store
-            .leader_barrier()
-            .await
-            .is_ok_and(|barrier| barrier.leader.node_id == local)
-        {
-            return;
+        if let Ok(barrier) = store.leader_barrier().await {
+            if barrier.leader.node_id == local {
+                return barrier;
+            }
         }
     }
 }
@@ -699,7 +766,6 @@ async fn supervise_during(
     checkpoint: &Checkpoint,
     work: PermanentWork,
     drain: bool,
-    wall_budget: Duration,
     during_lease: impl AsyncFnOnce(LiveRun<'_>, Heartbeat, LeaseAdmission) -> Heartbeat,
 ) -> (placement::VmStop, Heartbeat, LeaseAdmission, VmClaim) {
     let directory = tempfile::tempdir().unwrap();
@@ -764,7 +830,7 @@ async fn supervise_during(
             let (run, admitted) = owner
                 .launch_with_renewal(&mut binding, work, &trust, |heartbeat| {
                     request.send(heartbeat).unwrap();
-                    authorization.recv_timeout(4 * DEADLINE).ok()
+                    authorization.recv_timeout(5 * SETTLE_LIMIT).ok()
                 })
                 .unwrap();
             let exit = owner.drive_renewals(&mut binding, work, &admitted, &trust, inbox);
@@ -774,7 +840,7 @@ async fn supervise_during(
             let _ = done.send((exit, run, stopped));
         })
         .unwrap();
-    let heartbeat = tokio::time::timeout(DEADLINE, challenge)
+    let heartbeat = tokio::time::timeout(SETTLE_LIMIT, challenge)
         .await
         .unwrap()
         .unwrap();
@@ -800,7 +866,19 @@ async fn supervise_during(
         ("replica", invalid_replica),
         ("reservation", stale),
     ] {
-        let error = contact(invalid).await.err();
+        let error = tokio::time::timeout(SETTLE_LIMIT, async {
+            loop {
+                match contact(invalid).await.err() {
+                    // No majority for a moment: Control has not judged the claim.
+                    Some(Failure::Api(ErrorCode::Unavailable) | Failure::Network) => {
+                        wait_for_fixture_quorum(store).await
+                    }
+                    error => return error,
+                }
+            }
+        })
+        .await
+        .expect("a majority did not judge the invalid claim");
         assert!(
             matches!(
                 error,
@@ -879,7 +957,7 @@ async fn supervise_during(
     }
     let finish = FinishClock(driver.clone());
     release.send((admission, verified)).unwrap();
-    let progress = tokio::time::timeout(wall_budget, async {
+    let progress = tokio::time::timeout(5 * SETTLE_LIMIT, async {
         let first = transport.record_request(None).await.unwrap().unwrap();
         assert_eq!(first.execution, heartbeat.execution);
         assert!(first.request.challenge > heartbeat.request.challenge);
@@ -1284,7 +1362,7 @@ async fn four_voters_accept_abandonment_after_the_initial_grant() {
     let (mut voters, stores, _network, operator) = four_vm_voters().await;
     let leader = elected(&voters, &stores, None).await;
     let store = &stores[leader];
-    let checkpoint = control_proof::current(store).await.unwrap();
+    let checkpoint = settled_checkpoint(store).await;
     let (key, issued) = enrol_vm_hosts(
         store,
         operator,
@@ -1527,9 +1605,9 @@ impl Partition<'_> {
         } else {
             self.split(&[old]);
         }
-        let (new, leader) = tokio::time::timeout(Duration::from_secs(4), async {
+        let (new, leader) = tokio::time::timeout(SETTLE_LIMIT, async {
             let new = elected(voters, stores, Some(old)).await;
-            let leader = stores[new].leader_command_authority().await.unwrap();
+            let leader = settled_authority(&stores[new]).await;
             assert!(leader.term > authority.term);
             assert_eq!(leader.membership, authority.membership);
 
@@ -1550,7 +1628,7 @@ impl Partition<'_> {
             (new, leader)
         })
         .await
-        .expect("no successor and matching local role before the heartbeat window");
+        .expect("no successor and matching local role after the cut");
         let fresh = fresh().await;
         // A native guest can spend seconds booting before its next request.
         // Open the connection only when the heartbeat is ready to send.
@@ -1572,10 +1650,11 @@ impl Partition<'_> {
             Duration::from_secs(1),
         ));
         send_heartbeat(&mut stream, fresh, None).await;
-        let reply = tokio::time::timeout(DEADLINE, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
-            .await
-            .expect("deposed leader did not answer")
-            .unwrap();
+        let reply =
+            tokio::time::timeout(SETTLE_LIMIT, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
+                .await
+                .expect("deposed leader did not answer")
+                .unwrap();
         assert_unavailable(reply);
         let receipt = self
             .lane
@@ -1684,7 +1763,7 @@ impl Partition<'_> {
             read_frame::<Reply>(&mut stream, REPLY_LIMIT).await.unwrap()
         };
         let (report, barrier) = tokio::join!(
-            tokio::time::timeout(DEADLINE, send_stop),
+            tokio::time::timeout(SETTLE_LIMIT, send_stop),
             store.leader_barrier()
         );
         let report = report.expect("no reply to the stop during the split");
@@ -1742,7 +1821,7 @@ async fn start_four_voter_lab() -> FourVoterLab {
 async fn start_four_voter_lab_with(protected: bool) -> FourVoterLab {
     let (mut voters, stores, network, operator) = four_vm_voters_with(protected).await;
     let old = elected(&voters, &stores, None).await;
-    let checkpoint = control_proof::current(&stores[old]).await.unwrap();
+    let checkpoint = settled_checkpoint(&stores[old]).await;
     let roster = roster_from_verified_checkpoint(
         &checkpoint,
         canaverald::control_renewal::AuthorityEpoch::BOOTSTRAP,
@@ -1917,7 +1996,7 @@ async fn four_voter_move(cut: Cut) {
         canaverald::control_renewal::AuthorityEpoch::BOOTSTRAP,
     )
     .unwrap();
-    let authority = store.leader_command_authority().await.unwrap();
+    let authority = settled_authority(store).await;
     let mut partition = Partition {
         old,
         voters: &voters,
@@ -1937,13 +2016,6 @@ async fn four_voter_move(cut: Cut) {
         &checkpoint,
         work,
         cut == Cut::AfterDrain,
-        // Two elections each include a listener refusal and a separate
-        // quorum read. Bound wall time independently of the VM's lease clock.
-        if cut == Cut::Successive {
-            5 * DEADLINE
-        } else {
-            2 * DEADLINE
-        },
         async |live, mut last_granted, admission| {
             if cut == Cut::AfterDrain {
                 return last_granted;
@@ -1975,7 +2047,7 @@ async fn four_voter_move(cut: Cut) {
                 partition.old = new;
                 partition.endpoint = addresses[new];
                 partition.lane = &lanes[new];
-                partition.authority = stores[new].leader_command_authority().await.unwrap();
+                partition.authority = settled_authority(&stores[new]).await;
                 assert!(partition.authority.term > authority.term);
                 assert_eq!(partition.authority.membership, authority.membership);
                 let grant = partition
@@ -2019,7 +2091,7 @@ async fn four_voter_move(cut: Cut) {
     eprintln!("four-voter successor {new} replaces {old}");
     assert_ne!(new, old);
     let successor = &stores[new];
-    let elected = successor.leader_command_authority().await.unwrap();
+    let elected = settled_authority(successor).await;
     assert!(elected.term > authority.term);
     assert_eq!(elected.membership, authority.membership);
     let refused = store
@@ -2050,7 +2122,7 @@ async fn four_voter_move(cut: Cut) {
         .await,
     );
     source.state = MemberState::vm_lab(addresses[new], issued.clone(), &checkpoint);
-    source.report(&first).await.unwrap();
+    source.judged_report(successor, &first).await.unwrap();
     assert_eq!(admission_for_run(successor, &first).await, None);
     let destination = VmClient {
         key: other_key,
@@ -2081,7 +2153,7 @@ async fn four_voter_move(cut: Cut) {
     if cut != Cut::OneWay {
         assert!(store.health().await.unwrap().last_applied.unwrap() < confirmed.applied.index);
     }
-    source.report(&first).await.unwrap();
+    source.judged_report(successor, &first).await.unwrap();
     assert!(source.authorize(first_claim).await.is_err());
     assert_eq!(admission_for_run(successor, &first).await, None);
     assert_eq!(admission_for_run(successor, &second).await, Some(current));
@@ -2093,11 +2165,13 @@ async fn four_voter_move(cut: Cut) {
         Some(evidence)
     );
 
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         loop {
             match successor.sign_renewal(&confirmed, |_, _| ()).await {
                 Ok(()) => return,
-                Err(RenewalError::MajorityContactStale) => wait_for_fixture_quorum(successor).await,
+                Err(RenewalError::MajorityContactStale | RenewalError::Unavailable) => {
+                    wait_for_fixture_quorum(successor).await
+                }
                 Err(error) => panic!("successor could not sign the confirmed heartbeat: {error:?}"),
             }
         }
@@ -2106,7 +2180,7 @@ async fn four_voter_move(cut: Cut) {
     .expect("successor did not sign the confirmed heartbeat within the fixture deadline");
 
     partition.split(&[]);
-    tokio::time::timeout(2 * DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         let mut tick = tokio::time::interval(Duration::from_millis(20));
         while store.health().await.unwrap().last_applied.unwrap() < confirmed.applied.index {
             tick.tick().await;
@@ -2117,7 +2191,7 @@ async fn four_voter_move(cut: Cut) {
     for replica in &stores {
         assert_eq!(admission_for_run(replica, &first).await, None);
         assert_eq!(admission_for_run(replica, &second).await, Some(current));
-        assert_eq!(control_proof::current(replica).await.unwrap(), checkpoint);
+        assert_eq!(settled_checkpoint(replica).await, checkpoint);
     }
     assert_eq!(
         store
@@ -2126,7 +2200,7 @@ async fn four_voter_move(cut: Cut) {
             .unwrap(),
         None
     );
-    destination.report(&second).await.unwrap();
+    destination.judged_report(successor, &second).await.unwrap();
     for replica in &stores {
         assert_eq!(admission_for_run(replica, &second).await, None);
     }

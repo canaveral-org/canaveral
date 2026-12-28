@@ -54,15 +54,25 @@ const PROTOCOL_MASK: u64 = 0xffff_ffff;
 // MPTCP whenever it listens. Zero selects the type's default.
 const INTERNET_SOCKETS: [(u64, &[u64]); 2] = [(1, &[0, 6, 262]), (2, &[0, 17])];
 
-/// Which internet sockets a rendered profile admits.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Sockets {
-    TcpAndUdp,
-    /// The profile of 0.10.0-rc.1, frozen in `oci.json`, which checked the
-    /// address family alone. Nothing is created with it. It identifies the
-    /// containers an earlier release left behind, so an upgraded host can
-    /// still stop and remove them.
+/// The descriptions that this release may find on a host, oldest first. A
+/// host knows its own containers by comparing the stored description byte for
+/// byte with one it writes itself, so a change to it needs an entry here.
+/// Containers are created with the newest alone. Drop an entry once no
+/// supported upgrade starts from a release that wrote it.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Rendering {
+    /// Checks only the address family of an internet socket, as 0.10.0-rc.1
+    /// did. Frozen in `oci.json`.
     AnyProtocol,
+    /// Limits internet sockets to TCP and UDP.
+    TcpAndUdp,
+    /// Any port can be listened on, and `/run` is writable memory.
+    LowPorts,
+}
+
+impl Rendering {
+    pub(super) const CURRENT: Self = Self::LowPorts;
+    pub(super) const ALL: [Self; 3] = [Self::LowPorts, Self::TcpAndUdp, Self::AnyProtocol];
 }
 
 pub(super) fn spec(
@@ -71,7 +81,7 @@ pub(super) fn spec(
     owner: &str,
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
-    sockets: Sockets,
+    rendering: Rendering,
 ) -> Result<Vec<u8>, Error> {
     render(
         member,
@@ -80,15 +90,15 @@ pub(super) fn spec(
         network,
         directories,
         std::env::consts::ARCH,
-        sockets,
+        rendering,
     )
 }
 
-fn internet_socket_rules(sockets: Sockets) -> Vec<serde_json::Value> {
+fn internet_socket_rules(rendering: Rendering) -> Vec<serde_json::Value> {
     let mut rules = Vec::new();
     for family in [2, 10] {
         let family = json!({"index":0,"value":family,"op":"SCMP_CMP_EQ"});
-        if sockets == Sockets::AnyProtocol {
+        if rendering < Rendering::TcpAndUdp {
             rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[family]}));
             continue;
         }
@@ -123,7 +133,7 @@ fn matches_spec(
             network,
             directories,
             architecture,
-            Sockets::TcpAndUdp,
+            Rendering::CURRENT,
         )?)
 }
 
@@ -134,7 +144,7 @@ fn render(
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
     arch: &str,
-    sockets: Sockets,
+    rendering: Rendering,
 ) -> Result<Vec<u8>, Error> {
     if !attached_volumes::matches(member, directories) {
         return Err(Error::PrivateDirectory);
@@ -315,6 +325,17 @@ fn render(
         json!({"destination":"/dev","type":"tmpfs","source":"tmpfs","options":["nosuid","noexec","mode=755","size=65536k"]}),
         json!({"destination":"/tmp","type":"tmpfs","source":"tmpfs","options":["nosuid","noexec","nodev","mode=1777","size=65536k"]}),
     ];
+    if rendering >= Rendering::LowPorts {
+        // Most servers keep a process ID or socket here. The image's own
+        // directories in it are copied, with who may write to them. Its pages
+        // count against the container's memory limit, like those of /tmp.
+        mounts.push(json!({
+            "destination":"/run",
+            "type":"tmpfs",
+            "source":"tmpfs",
+            "options":["nosuid","noexec","nodev","tmpcopyup","mode=1777","size=65536k"]
+        }));
+    }
     if let Some(network) = network {
         mounts.push(json!({
             "destination":"/etc/resolv.conf",
@@ -384,6 +405,12 @@ fn render(
         },
         "annotations": {OWNER: owner, "canaveral.network": annotation}
     });
+    if rendering >= Rendering::LowPorts {
+        // The namespace is the project network's own, or the container's.
+        // Only what runs in it can listen there, so a low port needs no
+        // privilege. This gives the process no capability.
+        value["linux"]["sysctl"] = json!({"net.ipv4.ip_unprivileged_port_start": "0"});
+    }
     let rules = value["linux"]["seccomp"]["syscalls"]
         .as_array_mut()
         .expect("seccomp rules are a list");
@@ -392,7 +419,7 @@ fn render(
         .iter()
         .position(|rule| rule["names"][0] == "socket")
         .expect("the AF_UNIX rule is present");
-    rules.splice(unix + 1..unix + 1, internet_socket_rules(sockets));
+    rules.splice(unix + 1..unix + 1, internet_socket_rules(rendering));
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
     // those two socket forms only in an isolated lab namespace, never on a
@@ -457,7 +484,7 @@ mod tests {
                 "execution-fixture",
                 None,
                 &[],
-                Sockets::TcpAndUdp,
+                Rendering::CURRENT,
             )
             .unwrap(),
         )
@@ -493,7 +520,7 @@ mod tests {
             owner,
             None,
             &directories,
-            Sockets::TcpAndUdp,
+            Rendering::CURRENT,
         )
         .unwrap();
         let doc: Value = serde_json::from_slice(&actual).unwrap();
@@ -541,7 +568,7 @@ mod tests {
                 owner,
                 Some(&network),
                 &directories,
-                Sockets::TcpAndUdp,
+                Rendering::CURRENT,
             )
             .unwrap(),
         )
@@ -555,7 +582,7 @@ mod tests {
         .enumerate()
         {
             assert_eq!(
-                doc["mounts"][index + 3],
+                doc["mounts"][index + 4],
                 json!({
                     "destination": destination, "source": source, "type": "bind",
                     "options": ["bind", access, "nosuid", "nodev", "noexec"]
@@ -576,10 +603,10 @@ mod tests {
         assert!(compares(&directories, &actual).unwrap());
         assert!(compares(&directories[..1], &actual).is_err());
         let mut changed = doc;
-        changed["mounts"][3]["source"] = json!("/run/pilot/replacement");
+        changed["mounts"][4]["source"] = json!("/run/pilot/replacement");
         assert!(!compares(&directories, &serde_json::to_vec(&changed).unwrap()).unwrap());
-        changed["mounts"][3]["source"] = json!("/run/pilot/config");
-        changed["mounts"][3]["options"][0] = json!("rbind");
+        changed["mounts"][4]["source"] = json!("/run/pilot/config");
+        changed["mounts"][4]["options"][0] = json!("rbind");
         assert!(!compares(&directories, &serde_json::to_vec(&changed).unwrap()).unwrap());
 
         let mut invalid = member.clone();
@@ -593,7 +620,7 @@ mod tests {
             owner,
             None,
             &directories,
-            Sockets::TcpAndUdp
+            Rendering::CURRENT
         )
         .is_err());
         invalid.secrets.clear();
@@ -604,7 +631,7 @@ mod tests {
             owner,
             None,
             &directories,
-            Sockets::TcpAndUdp
+            Rendering::CURRENT
         )
         .is_err());
 
@@ -625,23 +652,61 @@ mod tests {
                     source: "/run/pilot/media",
                 },
             ];
-            assert!(spec(&invalid, cgroup, owner, None, &bindings, Sockets::TcpAndUdp).is_err());
+            assert!(spec(&invalid, cgroup, owner, None, &bindings, Rendering::CURRENT).is_err());
         }
     }
 
-    /// An upgraded host recognises the containers of an earlier release by
-    /// these exact bytes, so the digest also holds the order of the fields.
+    /// A changed fingerprint means that a host no longer knows the containers
+    /// it already runs. Add a rendering instead of editing one.
     #[test]
-    fn the_previous_profile_keeps_its_exact_bytes() {
-        let before = rendered("x86_64", Sockets::AnyProtocol);
+    fn every_rendering_keeps_its_exact_bytes() {
+        for (rendering, fingerprint) in [
+            (
+                Rendering::AnyProtocol,
+                "9c5d8ed82735391fad5d2efbd6a4f8bb99ce49ff2705c78eda01a94e44ea2ba4",
+            ),
+            (
+                Rendering::TcpAndUdp,
+                "ce8d2804f7b1a89b482fe6db545aa87c02bacbe9906548717ed4790a326615a4",
+            ),
+            (
+                Rendering::LowPorts,
+                "90281ed30102f677a6a581c54242dd1f6f78ae44a0d582d720a5c48983dab6d0",
+            ),
+        ] {
+            assert_eq!(
+                format!("{:x}", Sha256::digest(rendered("x86_64", rendering))),
+                fingerprint,
+                "{rendering:?}"
+            );
+        }
+        let newest = Rendering::ALL.iter().max();
+        assert_eq!(newest, Some(&Rendering::CURRENT));
+    }
+
+    #[test]
+    fn only_a_new_container_gets_low_ports_and_a_writable_run() {
+        let render = |rendering| -> Value {
+            let document = spec(&member(), "/group", "owner", None, &[], rendering);
+            serde_json::from_slice(&document.unwrap()).unwrap()
+        };
+        let mut current = render(Rendering::LowPorts);
         assert_eq!(
-            format!("{:x}", Sha256::digest(&before)),
-            "9c5d8ed82735391fad5d2efbd6a4f8bb99ce49ff2705c78eda01a94e44ea2ba4"
+            current["linux"]["sysctl"],
+            json!({"net.ipv4.ip_unprivileged_port_start": "0"})
         );
-        assert_golden(
-            include_str!("../../tests/fixtures/oci.json"),
-            Sockets::AnyProtocol,
+        let run = current["mounts"].as_array_mut().unwrap().remove(3);
+        assert_eq!(
+            (&run["destination"], &run["type"]),
+            (&json!("/run"), &json!("tmpfs"))
         );
+        let options = run["options"].as_array().unwrap();
+        for option in ["nosuid", "noexec", "nodev", "size=65536k"] {
+            assert!(options.contains(&json!(option)), "{option}");
+        }
+        current["linux"].as_object_mut().unwrap().remove("sysctl");
+        // Nothing else changes: same user, root, capabilities and calls.
+        assert_eq!(current, render(Rendering::TcpAndUdp));
     }
 
     #[test]
@@ -659,15 +724,21 @@ mod tests {
 
     #[test]
     fn oci_golden() {
+        // The first is what 0.10.0-rc.1 wrote.
+        assert_golden(
+            include_str!("../../tests/fixtures/oci.json"),
+            Rendering::AnyProtocol,
+        );
         assert_golden(
             include_str!("../../tests/fixtures/oci-tcp-udp.json"),
-            Sockets::TcpAndUdp,
+            Rendering::TcpAndUdp,
         );
         assert_eq!(actual(&member()), actual_for(std::env::consts::ARCH));
     }
 
-    fn assert_golden(golden: &str, sockets: Sockets) {
-        let parsed = |arch| -> Value { serde_json::from_slice(&rendered(arch, sockets)).unwrap() };
+    fn assert_golden(golden: &str, rendering: Rendering) {
+        let parsed =
+            |arch| -> Value { serde_json::from_slice(&rendered(arch, rendering)).unwrap() };
         let expected: Value = serde_json::from_str(golden).unwrap();
         assert_eq!(parsed("x86_64"), expected);
         let mut arm_expected = expected;
@@ -684,10 +755,10 @@ mod tests {
     }
 
     fn actual_for(arch: &str) -> Value {
-        serde_json::from_slice(&rendered(arch, Sockets::TcpAndUdp)).unwrap()
+        serde_json::from_slice(&rendered(arch, Rendering::CURRENT)).unwrap()
     }
 
-    fn rendered(arch: &str, sockets: Sockets) -> Vec<u8> {
+    fn rendered(arch: &str, rendering: Rendering) -> Vec<u8> {
         render(
             &member(),
             "/canaveral-fixture/r-fixture/member",
@@ -695,7 +766,7 @@ mod tests {
             None,
             &[],
             arch,
-            sockets,
+            rendering,
         )
         .unwrap()
     }
@@ -722,7 +793,7 @@ mod tests {
             owner,
             Some(&network),
             &[],
-            Sockets::TcpAndUdp,
+            Rendering::CURRENT,
         )
         .unwrap();
         let document: Value = serde_json::from_slice(&attached).unwrap();
@@ -765,7 +836,7 @@ mod tests {
             None,
             &[],
             "x86_64",
-            Sockets::TcpAndUdp,
+            Rendering::CURRENT,
         )
         .unwrap();
         assert!(matches_spec(&member, cgroup, owner, None, &[], &current, "x86_64").unwrap());
