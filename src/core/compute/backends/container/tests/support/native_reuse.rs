@@ -151,14 +151,42 @@ pub fn run(
         fixture.find(&runtime, other, &pin),
         LocalImage::Absent
     ));
+
+    // As the version before this one left it, no layer says what its files
+    // should be. The container needs them, so they stay. The image under its
+    // new name is unpacked once, and create, which comes second, needs no room.
+    for snapshot in ctr(root, &["snapshots", "list"]).lines() {
+        let words: Vec<_> = snapshot.split_whitespace().collect();
+        if let [name, .., "Committed"] = words[..] {
+            ctr(root, &["snapshots", "label", name, "canaveral.files="]);
+        }
+    }
+    let (pin, fetched) = native_registry::pinned(root, project);
+    let images = [fetched];
+    let preparer = runtime.image_preparer(fixture.request(1, 1).execution);
+    let preparer = preparer.unwrap();
+    preparer.prepare(&images).unwrap();
+    let filler = fixture.fill();
+    preparer.prepare(&images).unwrap();
+    fs::remove_file(filler).unwrap();
+    assert!(matches!(
+        fixture.find(&runtime, project, &pin),
+        LocalImage::Absent
+    ));
+    fixture.running(&mut runtime, 2);
     fixture.end(&mut runtime, 2);
+    // Without that container the layer is replaced, and used again from then.
+    let [image] = images;
+    fixture.start(&mut runtime, 3, image);
+    fixture.end(&mut runtime, 3);
+    fixture.ready(&runtime, &pin);
 
     // Another run of the program reads the files again.
     drop(runtime);
     let mut runtime = open();
     let image = fixture.ready(&runtime, &pin);
-    fixture.start(&mut runtime, 3, image);
-    fixture.end(&mut runtime, 3);
+    fixture.start(&mut runtime, 4, image);
+    fixture.end(&mut runtime, 4);
     let views = ctr(root, &["snapshots", "list"]);
     assert!(!views.contains("canaveral-layers-"), "{views}");
 
@@ -177,14 +205,14 @@ pub fn run(
     // Fetched again from a registry on another port, so by another name and
     // with the same layer: the damaged copy is replaced, not used again.
     let (again, fetched) = native_registry::pinned(root, project);
-    fixture.start(&mut runtime, 4, fetched);
+    fixture.start(&mut runtime, 5, fetched);
     let [file] = fixture.unpacked().try_into().unwrap();
     assert_eq!(fs::read(&file).unwrap(), sound);
     assert!(matches!(
         fixture.find(&runtime, project, &pin),
         LocalImage::Absent
     ));
-    fixture.end(&mut runtime, 4);
+    fixture.end(&mut runtime, 5);
     fs::write(root.join(PIN), serde_json::to_vec(&again).unwrap()).unwrap();
     println!("{CASE} passed");
 }
@@ -206,12 +234,12 @@ pub fn after_reboot(
     let pin: ResolvedImage = serde_json::from_slice(&fs::read(root.join(PIN)).unwrap()).unwrap();
     let mut runtime = open();
     let image = fixture.ready(&runtime, &pin);
-    fixture.start(&mut runtime, 5, image);
-    fixture.end(&mut runtime, 5);
+    fixture.start(&mut runtime, 6, image);
+    fixture.end(&mut runtime, 6);
 
     // Nothing used it for six days, twice, with a start in between.
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-    for permit in [6, 7] {
+    for permit in [7, 8] {
         assert_eq!(fixture.unused(&runtime).sweep(DAY).unwrap(), 0);
         assert_eq!(fixture.unused(&runtime).sweep(6 * DAY).unwrap(), 0);
         let image = fixture.ready(&runtime, &pin);

@@ -12,7 +12,7 @@ use super::{document, valid_digest, Archive, PulledImage, RegistryProject, Resol
 use super::{Document, ImageConfiguration, Platform, PullError};
 use crate::{Error, ImageDigest};
 use ring::digest::{Context, SHA256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
@@ -35,6 +35,8 @@ pub(crate) struct Layer {
     pub(crate) parent: String,
     /// The digest of its files, from right after this machine unpacked it.
     pub(crate) files: Option<String>,
+    /// A container's own files stand right on it.
+    pub(crate) used: bool,
 }
 
 /// An image the engine has.
@@ -174,18 +176,27 @@ pub(crate) async fn import<S: Store>(
         found = checks.condition(store, image).await?;
     }
     if !found.intact() {
-        clear(store, image, &found).await?;
-        let kept = store.layers().await?;
-        store.unpack(archive).await?;
-        checks.seal(store, &image.layers, &kept).await;
-        found = checks.condition(store, image).await?;
+        store.release().await?;
+        let used = used(&store.layers().await?);
         // A damaged layer stays while a running container needs it.
-        if !found.registered || !found.documents || found.missing || !found.damaged.is_empty() {
+        if found.damaged.iter().any(|layer| used.contains(layer)) {
             return Err(Error::EngineUnavailable);
         }
         // So does a layer from before this machine kept digests. It runs as
         // it did then, but the next start fetches the image again.
-        if !found.unknown.is_empty() {
+        let old = found.unknown.iter().any(|layer| used.contains(layer));
+        found.unknown.retain(|layer| !used.contains(layer));
+        if !found.intact() {
+            clear(store, image, &found).await?;
+            let kept = store.layers().await?;
+            store.unpack(archive).await?;
+            checks.seal(store, &image.layers, &kept).await;
+            found = checks.condition(store, image).await?;
+            if !found.registered || !found.documents || found.missing || !found.damaged.is_empty() {
+                return Err(Error::EngineUnavailable);
+            }
+        }
+        if old || !found.unknown.is_empty() {
             return Ok(());
         }
     }
@@ -196,6 +207,18 @@ pub(crate) async fn import<S: Store>(
     store.label_image(name, &image.mark, top).await
 }
 
+/// The layers that the files of a container stand on.
+fn used(layers: &BTreeMap<String, Layer>) -> BTreeSet<String> {
+    let mut used = BTreeSet::new();
+    for (name, _) in layers.iter().filter(|(_, layer)| layer.used) {
+        let mut next = Some(name);
+        while let Some(name) = next.filter(|name| layers.contains_key(*name)) {
+            next = used.insert(name.clone()).then(|| &layers[name].parent);
+        }
+    }
+    used
+}
+
 /// Removes what is wrong with `image`. The engine keeps a layer and a
 /// document it already has, so unpacking alone would not repair either.
 async fn clear<S: Store>(store: &S, image: &PulledImage, found: &Condition) -> Result<(), Error> {
@@ -204,7 +227,6 @@ async fn clear<S: Store>(store: &S, image: &PulledImage, found: &Condition) -> R
     if wrong.is_empty() && !stale {
         return Ok(());
     }
-    store.release().await?;
     let layers = store.layers().await?;
     let shares = |top: &String| {
         let below = |layer: &&String| layers.get(*layer).map(|layer| &layer.parent);

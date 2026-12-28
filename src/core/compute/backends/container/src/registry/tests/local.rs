@@ -103,15 +103,16 @@ impl Store for Engine {
     }
 
     async fn layers(&self) -> Result<BTreeMap<String, Layer>, Error> {
-        let layer = |layer: &Unpacked| Layer {
-            parent: layer.parent.clone(),
-            files: layer.files.clone(),
-        };
         Ok(self.kept(|kept| {
-            let layers = kept.layers.iter();
-            layers
-                .map(|(name, kept)| (name.clone(), layer(kept)))
-                .collect()
+            let layer = |(name, layer): (&String, &Unpacked)| {
+                let layer = Layer {
+                    parent: layer.parent.clone(),
+                    files: layer.files.clone(),
+                    used: kept.running.iter().any(|(_, top)| top == name),
+                };
+                (name.clone(), layer)
+            };
+            kept.layers.iter().map(layer).collect()
         }))
     }
 
@@ -538,8 +539,10 @@ fn repairing_a_shared_layer_leaves_other_images_and_running_containers_alone() {
         });
         let fetched = client(1, &machine.staging, PullLimits::default());
         let fetched = fetched.pull(&one).await.unwrap();
+        let unpacked = machine.engine.kept(|kept| kept.unpacked);
         let refused = import(&machine.engine, &machine.checks, &fetched).await;
         assert!(matches!(refused, Err(Error::EngineUnavailable)));
+        assert_eq!(machine.engine.kept(|kept| kept.unpacked), unpacked);
         machine
             .engine
             .kept(|kept| assert!(kept.images.contains_key(&name)));
@@ -563,26 +566,41 @@ fn repairing_a_shared_layer_leaves_other_images_and_running_containers_alone() {
 #[test]
 fn a_layer_from_before_its_digest_was_kept_runs_while_it_is_in_use() {
     run(async {
-        let machine = Machine::new(app());
-        let pin = machine.pin("v1").await;
-        let image = machine.start(1, &pin).await.unwrap();
+        let mut machine = Machine::new(app());
+        let (one, two) = (machine.pin("v1").await, machine.pin("v2").await);
+        let image = machine.start(1, &one).await.unwrap();
         let name = image.image.as_str().to_owned();
         // A container of the version before this one still runs.
-        let old = Checks::default();
+        machine.restart();
         machine.engine.kept(|kept| {
-            kept.layers
-                .values_mut()
-                .for_each(|layer| layer.files = None);
+            let layers = kept.layers.values_mut();
+            layers.for_each(|layer| layer.files = None);
             kept.images.get_mut(&name).unwrap().labels.clear();
             let top = kept.images[&name].top.clone();
             kept.running.push((name.clone(), top));
         });
-        let fetched = client(1, &machine.staging, PullLimits::default());
-        let fetched = fetched.pull(&pin).await.unwrap();
-        import(&machine.engine, &old, &fetched).await.unwrap();
-        // Nothing says what its files should be, so it is not reused.
-        let found = find(&machine.engine, &old, scope(1), &pin).await.unwrap();
-        assert!(matches!(found, LocalImage::Absent));
+        let unpacked = || machine.engine.kept(|kept| kept.unpacked);
+        // Both the preparer and create import. Of the same image nothing is
+        // unpacked again, and of another one on the same layer only once.
+        for (pin, times) in [(&one, 0), (&two, 1)] {
+            let before = unpacked();
+            let fetched = client(1, &machine.staging, PullLimits::default());
+            let fetched = fetched.pull(pin).await.unwrap();
+            for _ in 0..2 {
+                let imported = import(&machine.engine, &machine.checks, &fetched).await;
+                imported.unwrap();
+            }
+            assert_eq!(unpacked() - before, times);
+            // Nothing says what its files should be, so it is not reused.
+            assert!(matches!(machine.find(1, pin).await, LocalImage::Absent));
+        }
         assert!(Path::new(&machine.engine.layer(&image, 1)).exists());
+
+        // Once that container is gone, the image is replaced and then reused.
+        machine.engine.kept(|kept| kept.running.clear());
+        machine.start(1, &one).await.unwrap();
+        machine.asked();
+        machine.start(1, &one).await.unwrap();
+        assert_eq!(machine.asked(), 0);
     });
 }
