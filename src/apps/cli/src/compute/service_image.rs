@@ -169,9 +169,9 @@ impl Options {
             container["args"] = json!(self.args);
         }
         let mut config = json!({
-                "architecture": platform.architecture,
-                "replicas": self.replicas,
-                "containers": [container],
+            "architecture": platform.architecture,
+            "replicas": self.replicas,
+            "containers": [container],
         });
         if self.internet_access {
             config["internetAccess"] = json!(true);

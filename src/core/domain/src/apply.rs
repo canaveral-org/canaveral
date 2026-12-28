@@ -903,7 +903,16 @@ impl CommandRules {
     }
 
     fn service_internet(self) -> bool {
-        self == Self::ServiceInternet
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => false,
+            Self::ServiceInternet => true,
+        }
     }
 
     fn project_rules(self) -> ProjectRules {
