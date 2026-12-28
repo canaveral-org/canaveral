@@ -62,7 +62,7 @@ impl Table {
             .ok_or_else(invalid)?;
         let until = horizon
             .sent_nanos
-            .checked_add(nanos(MAX_SNAPSHOT_AGE.min(Duration::from_secs(lifetime))))
+            .checked_add(nanos(MAX_SNAPSHOT_AGE.min(committed_seconds(lifetime))))
             .ok_or_else(invalid)?
             .min(horizon.lease_deadline_nanos);
         // Every projected row, and the ones this node serves. A row committed
@@ -189,6 +189,9 @@ impl Table {
                 .header(CONTENT_TYPE, "application/octet-stream")
                 .body(Full::new(Bytes::copy_from_slice(token.as_bytes())))
                 .expect("fixed response headers");
+        }
+        if !self.names.get(&name).is_some_and(|grant| grant.redirect) {
+            return refused();
         }
         Response::builder()
             .status(StatusCode::PERMANENT_REDIRECT)
@@ -321,8 +324,9 @@ impl Listeners {
                             loop {
                                 let (stream, _) =
                                     super::reactor::accept_with_backoff(|| listener.accept()).await;
-                                if accepted.try_send((ip, stream)).is_err() {
-                                    tokio::task::yield_now().await;
+                                // A burst waits in the socket's own queue.
+                                if accepted.send((ip, stream)).await.is_err() {
+                                    return;
                                 }
                             }
                         }),

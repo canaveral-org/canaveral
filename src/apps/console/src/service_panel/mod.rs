@@ -8,13 +8,12 @@
 //! let place = (organisation, project, service);
 //! let panel = service_panel::open(place, navigate, close, cx);
 //! // Later, in a column of any width from service_panel::NARROWEST up:
-//! div().w(px(service_panel::WIDTH)).h_full().child(panel.clone())
+//! div().w(kit::points(service_panel::WIDTH)).h_full().child(panel.clone())
 //! ```
 //!
 //! The panel reads the service itself and keeps reading while it is kept, so
 //! the canvas drops it when the selection changes.
 
-mod look;
 pub mod model;
 mod view;
 
@@ -66,6 +65,8 @@ pub struct ServicePanel {
     usage: Option<(u64, Entity<Live<Usage>>, Subscription)>,
     /// The use as it was read last, also when a later read failed.
     used: Option<Usage>,
+    /// That the cluster answered once, so a 404 means that the service is gone.
+    measures: bool,
     /// How it closes, when it is beside a canvas.
     beside: Option<Close>,
     navigate: Navigate,
@@ -73,8 +74,6 @@ pub struct ServicePanel {
     changing: bool,
     /// The button that showed it. The focus returns there after a change.
     change_button: Option<FocusHandle>,
-    /// The technical details are shown.
-    technical: bool,
     focus: FocusHandle,
     /// Of the buttons in its head.
     buttons: [FocusHandle; 2],
@@ -111,11 +110,11 @@ impl ServicePanel {
             volumes: None,
             usage: None,
             used: None,
+            measures: false,
             beside,
             navigate,
             changing: false,
             change_button: None,
-            technical: false,
             focus: cx.focus_handle(),
             buttons: [cx.focus_handle(), cx.focus_handle()],
         }
@@ -146,8 +145,10 @@ impl ServicePanel {
                 let usage = usage.read(cx);
                 if let LiveState::Loaded(used) = usage.state() {
                     this.used = Some(used.clone());
-                } else if usage.refused() {
-                    // What was read before is no longer theirs to see.
+                    this.measures = true;
+                } else if usage.refused() || matches!(usage.state(), LiveState::Loading) {
+                    // What was read before is no longer theirs to see, or from
+                    // before the panel was off screen, which may be hours ago.
                     this.used = None;
                 }
                 cx.notify();

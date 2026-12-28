@@ -1,16 +1,20 @@
 //! Compute's HTTP adapter: the operations of `src/core/compute/domain/api/compute.yaml`.
 //!
-//! The operations of a virtual machine run on the shared permanent resource
-//! code in `api.rs` and `input.rs`, bound here for `PermanentKind::Vm`. Its
-//! screen and its SSH server are client connections, as to a service port.
+//! The list of system images and the operations of a virtual machine. Those run
+//! on the shared permanent resource code in `api.rs` and `input.rs`, bound here
+//! for `PermanentKind::Vm`. Its screen and its SSH server are client
+//! connections, as to a service port.
 
-use super::{input::Decoded, Binding, Endpoint, Ids, Read};
+mod system_images;
+
+use super::{input::Decoded, Binding, Endpoint, Ids, Read, State};
 use crate::ApiResult;
 use axum::{extract::Request, http::Method};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
 
 pub(super) const BINDINGS: &[Binding] = &[
+    (OperationId::ListSystemImages, Endpoint::SystemImages),
     (
         OperationId::ListVms,
         Endpoint::PermanentList(PermanentKind::Vm),
@@ -50,8 +54,16 @@ pub(super) const SPECIAL: &[Endpoint] = &[
 ];
 
 /// Compute's reads. `None` for an endpoint Compute does not read.
-pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
+pub(super) async fn query<S: Store>(
+    state: &State<S>,
+    endpoint: Endpoint,
+    ids: &Ids,
+    actor: Actor,
+) -> ApiResult<Option<Read>> {
     Ok(Some(match endpoint {
+        Endpoint::SystemImages => {
+            Read::Response(system_images::get(state, actor, ids.project()?).await?)
+        }
         Endpoint::PermanentList(PermanentKind::Vm) => Read::List,
         Endpoint::PermanentItem(PermanentKind::Vm) => {
             Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?)))

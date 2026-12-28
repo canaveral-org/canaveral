@@ -22,9 +22,7 @@ impl Fixture {
                 spec: DatabaseSpec {
                     name: format!("database-{number}"),
                     engine: DatabaseEngine::Sqlite,
-                    server: None,
                 },
-                launch: None,
             };
             assert!(matches!(
                 self.send(self.owner, None, create),
@@ -161,9 +159,7 @@ fn moving_blocks_leaves_room_for_every_other_change() {
         spec: DatabaseSpec {
             name: "database-772".into(),
             engine: DatabaseEngine::Sqlite,
-            server: None,
         },
-        launch: None,
     };
     assert!(matches!(
         f.send(f.owner, None, create),

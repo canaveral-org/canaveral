@@ -2,6 +2,12 @@ use super::*;
 use canaverald::ingress::{Clock, Horizon, Platform, Refusal, Report};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod certificates;
+use certificates::{Announcement, Fetcher};
+
+/// The controller closed the connection without an answer.
+const UNANSWERED: &str = "could not read ingress reply length";
+
 // Up to 512 TCP publications plus bounded HTTP-01 grants with explicit addresses.
 pub(super) const REPLY_BYTES: usize = 8 * 1024 * 1024;
 
@@ -169,7 +175,7 @@ pub(super) async fn exchange(
         .await
         .map_err(|error| {
             local(match error {
-                FrameReadError::Length => "could not read ingress reply length",
+                FrameReadError::Length => UNANSWERED,
                 FrameReadError::Size => "invalid ingress reply size",
                 FrameReadError::Payload => "could not read ingress reply payload",
                 FrameReadError::Decode => "could not decode ingress reply",
@@ -178,6 +184,8 @@ pub(super) async fn exchange(
 }
 
 const WITHDRAWAL_JOURNAL_VERSION: u8 = 1;
+/// Certificates are fetched between refreshes, so some time always remains.
+const SHORTEST_PAUSE: Duration = Duration::from_millis(100);
 const WITHDRAWAL_ACK_BUDGET: Duration = Duration::from_millis(INGRESS_ACK_BUDGET_MILLIS);
 
 #[derive(Serialize, Deserialize)]
@@ -240,11 +248,39 @@ pub(super) async fn drive<F, Fut, P, Probe>(
         recipient,
         platform,
         || canaveral_supervisor::BootClock::open().map(|clock| Arc::new(clock) as Arc<dyn Clock>),
-        || rustix::process::getrlimit(rustix::process::Resource::Nofile).current,
+        descriptor_limit,
         probe,
         contact,
     )
     .await;
+}
+
+/// Room for the largest ingress limits, with two sockets for each connection.
+const DESCRIPTORS: u64 = 262_144;
+
+/// The usual limit of a Linux service is 1,024 open files, too few for the
+/// default ingress limits. A process may raise its own up to a hard maximum.
+fn descriptor_limit() -> Option<u64> {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    let limit = getrlimit(Resource::Nofile);
+    if let Some(raised) = raised(limit.current, limit.maximum) {
+        let wanted = Rlimit {
+            current: Some(raised),
+            maximum: limit.maximum,
+        };
+        if let Err(error) = setrlimit(Resource::Nofile, wanted) {
+            tracing::warn!(%error, "could not raise the limit for open files");
+        }
+    }
+    getrlimit(Resource::Nofile).current
+}
+
+/// The limit to ask for, if the current one is lower than it could be.
+fn raised(current: Option<u64>, maximum: Option<u64>) -> Option<u64> {
+    let wanted = maximum.map_or(DESCRIPTORS, |maximum| maximum.min(DESCRIPTORS));
+    current
+        .is_some_and(|current| current < wanted)
+        .then_some(wanted)
 }
 
 async fn drive_platform<F, Fut, P, Probe>(
@@ -337,20 +373,34 @@ where
     P: FnMut(Uuid) -> Probe,
     Probe: std::future::Future<Output = Option<mesh::Grant>>,
 {
-    use canaverald::ingress::Engine;
-    let engine = Engine::spawn(recipient.actor(), clock.clone(), platform.connector())
-        .map_err(|_| local("could not start ingress forwarding reactor"))?;
+    use canaverald::ingress::{Certificates, Engine, HttpWorker};
+    // Certificates stay in memory. A restart fetches them again.
+    let certificates = Arc::new(Certificates::default());
+    let engine = Engine::spawn_with_https(
+        recipient.actor(),
+        clock.clone(),
+        platform.connector(),
+        Box::new(HttpWorker::new(certificates.clone())),
+    )
+    .map_err(|_| local("could not start ingress forwarding reactor"))?;
+    let mut fetcher = Fetcher::new(certificates);
+    let mut announcement = Announcement::default();
     let file = directory.join("ingress-withdrawals.json");
     let (mut journal, mut created) = load_withdrawals(&file, recipient)?;
     let mut capacity_refused = false;
     let mut cadence = Duration::from_millis(INGRESS_FASTEST_REFRESH_MILLIS);
+    let mut answered = tokio::time::Instant::now();
     let mut observations = IngressObservations::default();
     loop {
-        tokio::time::sleep(cadence).await;
+        // Counted from the last answer: a slow gate preparation must not also
+        // postpone the refresh that has to replace its short admission window.
+        let next = (answered + cadence).max(tokio::time::Instant::now() + SHORTEST_PAUSE);
+        fetcher.run(next, contact).await;
         flush_withdrawal_acks(&file, &mut journal, contact).await?;
         let Some((boot, sent)) = clock.sample() else {
             continue;
         };
+        let serves_https = announcement.made();
         let request = Request::Snapshot {
             nonce: Uuid::new_v4(),
             observations: std::mem::take(&mut observations),
@@ -358,9 +408,12 @@ where
                 .challenge_acknowledgement()
                 .await
                 .map_err(|_| local("ingress forwarding reactor stopped"))?,
-            serves_https: false,
+            serves_https,
         };
-        let reply = match contact(request).await {
+        let reply = contact(request).await;
+        answered = tokio::time::Instant::now();
+        announcement.answered(serves_https, &reply);
+        let reply = match reply {
             Ok(reply) => reply,
             Err(Failure::Api(
                 ErrorCode::IngressNodeUnavailable
@@ -379,6 +432,11 @@ where
             continue;
         };
         cadence = Duration::from_millis(projection.limits.refresh_interval_millis());
+        if !serves_https {
+            // This controller cannot give a hostname access to its replicas.
+            projection.hostname_https.clear();
+        }
+        fetcher.want(&projection.hostname_https);
         let permits_capacity = canaverald::ingress::descriptor_budget_allows(
             descriptor_limit,
             projection.limits.node_listeners,
@@ -412,13 +470,12 @@ where
             }
         }
         if capacity_refused {
+            let tcp = projection.publications.iter().map(|row| row.generation);
+            let hostnames = projection.hostname_https.iter();
             observations =
-                complete_observations(projection.publications.iter().map(|publication| {
-                    (
-                        publication.generation,
-                        IngressRuntimeState::DescriptorLimitInsufficient,
-                    )
-                }));
+                complete_observations(tcp.chain(hostnames.map(|row| row.listener.generation)).map(
+                    |generation| (generation, IngressRuntimeState::DescriptorLimitInsufficient),
+                ));
             continue;
         }
         let Some(grant) = probe(reply.controller.node_id).await else {
@@ -430,12 +487,14 @@ where
         else {
             continue;
         };
-        projection.publications.retain(|publication| {
+        let held = |publication: &IngressPublication| {
             !journal.pending.contains(&IngressRetirement {
                 route: publication.route,
                 generation: publication.generation,
             })
-        });
+        };
+        projection.publications.retain(held);
+        projection.hostname_upstreams.retain(held);
         // Platform preparation can block without extending the old engine horizon.
         let Ok(mut prepared) = platform.prepare(&projection, horizon, &bound).await else {
             continue;
@@ -459,6 +518,12 @@ fn listener_observations(
         .listening
         .into_iter()
         .map(|listener| (listener.generation, IngressRuntimeState::Listening))
+        .chain(
+            report
+                .hostnames
+                .into_iter()
+                .map(|(listener, state)| (listener.generation, state)),
+        )
         .collect();
     for (listener, reason) in report.refused {
         let state = match reason {
@@ -494,6 +559,19 @@ mod catch_up_tests;
 mod tests {
     use super::*;
     use std::{future::Future, pin::Pin};
+
+    #[test]
+    fn ingress_raises_a_low_descriptor_limit_as_far_as_it_may() {
+        let largest = |limit| canaverald::ingress::descriptor_budget_allows(limit, 512, u16::MAX);
+        assert_eq!(raised(Some(1024), Some(524_288)), Some(DESCRIPTORS));
+        assert!(largest(Some(DESCRIPTORS)));
+        assert_eq!(raised(Some(1024), None), Some(DESCRIPTORS));
+        assert_eq!(raised(Some(1024), Some(4096)), Some(4096));
+        // Never lower than it is.
+        assert_eq!(raised(Some(4096), Some(4096)), None);
+        assert_eq!(raised(Some(524_288), Some(524_288)), None);
+        assert_eq!(raised(None, None), None);
+    }
 
     #[test]
     fn ingress_renews_only_after_the_snapshot_covers_the_mesh_grant() {
@@ -573,6 +651,7 @@ mod tests {
                 .collect(),
             bound: Vec::new(),
             refused: Vec::new(),
+            hostnames: Vec::new(),
         };
         let request = super::super::Request::IngressV1 {
             request: Request::Snapshot {
@@ -947,6 +1026,65 @@ mod tests {
         tokio::select! {
             _ = driving => panic!("ingress driver exited"),
             _ = verify => {},
+        }
+    }
+
+    #[tokio::test]
+    async fn ingress_refreshes_in_time_after_slow_work() {
+        const WORK: Duration = Duration::from_millis(1_500);
+        let directory = tempfile::tempdir().unwrap();
+        let recipient = SubjectId {
+            installation_id: Uuid::from_u128(1),
+            node_id: Uuid::from_u128(2),
+            incarnation: 1,
+        };
+        let asked = std::sync::Mutex::new(Vec::new());
+        let driving = drive_platform(
+            directory.path(),
+            recipient,
+            Arc::new(TestPlatform::default()),
+            || Some(Arc::new(FixedClock((Uuid::from_u128(8), 10_000_000_000)))),
+            || Some(20_000),
+            |_| async {
+                tokio::time::sleep(WORK).await;
+                None
+            },
+            |request: Request| {
+                let mut asked = asked.lock().unwrap();
+                asked.push(std::time::Instant::now());
+                let revision = asked.len() as u64;
+                std::future::ready(Ok(Reply {
+                    nonce: request.nonce(),
+                    recipient,
+                    controller: recipient.actor(),
+                    certificate: None,
+                    mesh_revision: Some(12),
+                    projection: Some(Box::new(IngressProjection {
+                        version: INGRESS_PROJECTION_VERSION,
+                        node: recipient.actor(),
+                        revision,
+                        clock: 10,
+                        certificate_clock: None,
+                        grant_deadline: 45,
+                        limits: IngressLimits::default(),
+                        preparations: Vec::new(),
+                        publications: Vec::new(),
+                        withdrawals: Vec::new(),
+                        hostname_challenges: Vec::new(),
+                        hostname_http: Vec::new(),
+                        hostname_https: Vec::new(),
+                        hostname_upstreams: Vec::new(),
+                    })),
+                }))
+            },
+        );
+        let _ = tokio::time::timeout(Duration::from_secs(5), driving).await;
+        let asked = asked.into_inner().unwrap();
+        assert!(asked.len() >= 3, "{} refreshes", asked.len());
+        for pair in asked.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!(gap >= WORK, "{gap:?}");
+            assert!(gap < WORK + Duration::from_millis(600), "{gap:?}");
         }
     }
 

@@ -1,0 +1,528 @@
+//! A new service from the canvas: where the form opens, and where the block
+//! of the service goes.
+
+use std::thread;
+
+use canaveral_console::screens::new_service::NewServiceScreen;
+use gpui_kit::{
+    point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollEvent,
+};
+use serde_json::json;
+
+use super::{
+    common::{found_image, retype, value},
+    *,
+};
+
+fn form(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) -> Entity<NewServiceScreen> {
+    let form = cx.update(|cx| screen.read(cx).form().cloned());
+    form.expect("the form was opened")
+}
+
+/// Names an image that the registry has.
+fn name_image(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    window: AnyWindowHandle,
+    form: &Entity<NewServiceScreen>,
+) {
+    let version = json!([{
+        "architecture": "x86_64", "available": true, "downloadBytes": 1024,
+        "command": ["nginx"], "args": [], "ports": [8080], "problems": [],
+    }]);
+    let answer = FakeResponse::new(200, found_image(version));
+    fixture.api.reply("lookupImage", answer);
+    let field = cx.update(|cx| form.read(cx).image().clone());
+    retype(cx, window, &field, "nginx:1.29");
+    press(cx, window, &["enter"]);
+}
+
+/// Clicks a control, and does not wait for what is asked of the API.
+fn tap(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Creates the service of the form, and shows the canvas with it.
+fn create(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, shop: &mut Shop) {
+    let answer = fixture.api.reply_later("createService");
+    tap(cx, window, "create");
+    shop.create(fixture, answer);
+    // The form leaves when it is drawn again, and then all is read.
+    for _ in 0..2 {
+        settle(cx);
+        spoken(cx, window);
+    }
+    settle(cx);
+}
+
+/// Whether the keyboard works on the canvas.
+fn keys_on_canvas(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    screen: &Entity<ProjectCanvas>,
+) -> bool {
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().expect("a canvas is on screen");
+        view.focus_handle(cx).is_focused(window)
+    })
+    .unwrap()
+}
+
+/// How far apart two places are, along the axis where that is most.
+fn apart(one: BlockPosition, other: BlockPosition) -> f32 {
+    (one.x - other.x).abs().max((one.y - other.y).abs())
+}
+
+fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    cx.update_window(window, |_, window, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Right,
+            position: at,
+            click_count: 1,
+            ..Default::default()
+        };
+        let up = MouseUpEvent {
+            button: MouseButton::Right,
+            position: at,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+        window.render_frame(cx);
+        window.dispatch_event(up.to_platform_input(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    spoken(cx, window);
+    let before = positions(cx, &screen);
+    // An empty spot below the first block, and which place that is.
+    let (at, place) = cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        let bounds = view.block_bounds(BlockId(0)).unwrap();
+        let zoom = f32::from(bounds.size.width) / 240.;
+        let at = point(bounds.left(), bounds.bottom() + px(100.));
+        let down = f32::from(at.y - bounds.top()) / zoom;
+        let y = before[0].y + down;
+        (at, BlockPosition { x: before[0].x, y })
+    });
+    right_click(cx, window, at);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("New service"), "{tree}");
+    press(cx, window, &["down", "enter"]);
+    // Its block is there before anything is typed, and says what it is.
+    assert!(spoken(cx, window).contains("New service, Service, Not created yet"));
+    let coming = positions(cx, &screen);
+    assert_eq!(coming.len(), 4);
+    assert!(apart(coming[3], place) < 1., "{coming:?} lacks {place:?}");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let name = cx.update(|cx| form.read(cx).fields()[0].clone());
+    retype(cx, window, &name, "blog");
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("On the canvas"), "drawn twice: {tree}");
+    // The block follows what is typed. A screen reader heard it when it was
+    // selected, and hears the field now.
+    let coming = cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        view.canvas().view(BlockId(3), Zoom::Normal)
+    });
+    let Some(BlockView::Known(coming)) = coming else {
+        panic!("the coming block is not known: {coming:?}");
+    };
+    assert_eq!(coming.label, "blog");
+    assert_eq!(coming.detail.as_deref(), Some("nginx:1.29"));
+    assert_eq!(coming.state.unwrap().text, "Not created yet");
+    assert!(coming.draft);
+
+    create(cx, window, &fixture, &mut shop);
+
+    // The person stays on the canvas, with the new service selected.
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), canvas_route());
+    let after = positions(cx, &screen);
+    assert_eq!(after[..3], before, "nothing else moves");
+    let [_, _, _, new] = after[..] else {
+        panic!("one block is new: {after:?}");
+    };
+    assert!(apart(new, place) < 1., "{new:?} is not at {place:?}");
+    let selected: Vec<_> = cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        view.selection().collect()
+    });
+    // The block of the form was the fourth, and is gone.
+    assert_eq!(selected, [BlockId(4)]);
+    let tree = spoken(cx, window);
+    for text in ["blog", "nginx:1.29"] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+    assert!(!tree.contains("Not created yet"), "{tree}");
+    assert!(!tree.contains("Look up"), "the form is closed: {tree}");
+    assert_eq!(
+        cx.update(|cx| form.read(cx).fields()[0].value(cx)),
+        "",
+        "the form is empty for the next one"
+    );
+}
+
+#[gpui_kit::test]
+async fn closing_the_form_keeps_what_was_typed_and_the_canvas(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    spoken(cx, window);
+    let before = positions(cx, &screen);
+    // The block of the service is on the canvas for as long as its form is.
+    let open = |cx: &mut TestAppContext| {
+        let open = spoken(cx, window).contains("Look up");
+        let blocks = before.len() + usize::from(open);
+        assert_eq!(positions(cx, &screen).len(), blocks);
+        open
+    };
+    click(cx, window, "add-service");
+    assert!(open(cx));
+    let form = form(cx, &screen);
+    let field = cx.update(|cx| form.read(cx).image().clone());
+    retype(cx, window, &field, "nginx");
+    press(cx, window, &["escape"]);
+    assert!(!open(cx));
+    assert!(keys_on_canvas(cx, window, &screen));
+
+    // A button of the form that leads elsewhere only closes it here.
+    click(cx, window, "add-service");
+    assert_eq!(value(cx, &field), "nginx");
+    click(cx, window, "cancel");
+    assert!(!open(cx));
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), canvas_route());
+
+    // The list has no room for it.
+    click(cx, window, "add-service");
+    click(cx, window, "List");
+    assert!(!open(cx));
+    click(cx, window, "Canvas");
+    assert!(!open(cx));
+    assert_eq!(positions(cx, &screen), before);
+}
+
+#[gpui_kit::test]
+async fn the_coming_block_can_be_moved_before_its_service_is_made(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let start = positions(cx, &screen);
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    press(cx, window, &["alt-shift-down", "alt-shift-down"]);
+    let moved = positions(cx, &screen);
+    assert_eq!(moved[..3], start[..3]);
+    assert!(moved[3].y > start[3].y, "{moved:?} was {start:?}");
+    // What is typed after that does not take it back.
+    let name = cx.update(|cx| form.read(cx).fields()[0].clone());
+    retype(cx, window, &name, "blog");
+    spoken(cx, window);
+    assert_eq!(positions(cx, &screen), moved);
+    stop_moving(cx);
+    assert_eq!(saves(&fixture), Vec::<Value>::new(), "it is not made yet");
+
+    create(cx, window, &fixture, &mut shop);
+    assert_eq!(positions(cx, &screen), moved);
+}
+
+/// Whoever opens the project next sees the service where it was made, and
+/// everything else where it was then.
+#[gpui_kit::test]
+async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    stop_moving(cx);
+    assert_eq!(saves(&fixture), Vec::<Value>::new(), "it is not made yet");
+    let shown = positions(cx, &screen);
+
+    create(cx, window, &fixture, &mut shop);
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    // The places are read again before and after a save, here both times from
+    // before it.
+    answer_places(&fixture, &json!([]));
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
+    let [saved] = &saves(&fixture)[..] else {
+        panic!("one service is one save: {:?}", saves(&fixture));
+    };
+    let saved = saved["places"].as_array().unwrap();
+    let place = |place: &Value| [place["x"].as_i64().unwrap(), place["y"].as_i64().unwrap()];
+    let mut all: Vec<_> = saved.iter().map(place).collect();
+    let whole = |at: &BlockPosition| [at.x.round() as i64, at.y.round() as i64];
+    let mut expected: Vec<_> = shown.iter().map(whole).collect();
+    all.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(all, expected);
+    let made = &shop.services.last().unwrap()["id"];
+    let made = saved.iter().find(|place| place["id"] == *made);
+    let made = made.expect("the service has its place");
+    assert_eq!(made["kind"], "service");
+    assert_eq!(place(made), whole(&shown[3]));
+    assert_eq!(positions(cx, &screen), shown, "nothing jumps");
+}
+
+/// The answers of the project come late, and nobody waits for them.
+#[gpui_kit::test]
+async fn the_next_service_waits_until_the_last_one_has_its_spot(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+
+    let routes = fixture.api.reply_later("listRoutes");
+    let answer = fixture.api.reply_later("createService");
+    tap(cx, window, "create");
+    shop.create(&fixture, answer);
+    let closed = (0..5_000).any(|_| {
+        thread::sleep(Duration::from_millis(1));
+        cx.run_until_parked();
+        !spoken(cx, window).contains("Look up")
+    });
+    assert!(closed, "the form is still open");
+    tap(cx, window, "add-service");
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is open again: {tree}");
+    assert_eq!(positions(cx, &screen), shown, "its block still stands");
+
+    let page = json!({ "items": shop.routes, "nextCursor": null, "watchCursor": "c1" });
+    routes.send(FakeResponse::new(200, page));
+    for _ in 0..2 {
+        settle(cx);
+        spoken(cx, window);
+    }
+    assert_eq!(positions(cx, &screen), shown, "it has its spot");
+    click(cx, window, "add-service");
+    assert!(spoken(cx, window).contains("Look up"), "now it opens");
+}
+
+#[gpui_kit::test]
+async fn a_service_made_while_nobody_looks_gets_its_spot(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+    let answer = fixture.api.reply_later("createService");
+    tap(cx, window, "create");
+    // They go elsewhere before the answer, and stay there after it.
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(Route::Account, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    shop.create(&fixture, answer);
+    settle(cx);
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Account);
+
+    shop.answer(&fixture);
+    fixture
+        .api
+        .reply("getProject", FakeResponse::new(200, project()));
+    fixture.api.reply("listProjectMembers", admin());
+    visit(cx, window, &shell, canvas_route());
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is still open: {tree}");
+    assert!(!tree.contains("Not created yet"), "{tree}");
+    assert_eq!(positions(cx, &screen), shown);
+    let selected = cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        view.selection().count()
+    });
+    assert_eq!(selected, 0, "nobody asked for its details");
+}
+
+/// Closes the form while its service is on its way.
+fn close_unanswered(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    tap(cx, window, "create");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(!spoken(cx, window).contains("Look up"), "the form is open");
+}
+
+#[gpui_kit::test]
+async fn a_service_on_its_way_keeps_its_spot_after_the_form_closed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+    let answer = fixture.api.reply_later("createService");
+    close_unanswered(cx, window);
+    assert_eq!(positions(cx, &screen), shown, "its block still stands");
+    shop.create(&fixture, answer);
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is open: {tree}");
+    assert!(!tree.contains("Not created yet"), "{tree}");
+    assert_eq!(positions(cx, &screen), shown);
+}
+
+#[gpui_kit::test]
+async fn a_service_that_was_refused_after_the_form_closed_leaves_no_block(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(3), admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let answer = fixture.api.reply_later("createService");
+    close_unanswered(cx, window);
+    answer.send(FakeResponse::problem(403, "forbidden"));
+    settle(cx);
+    spoken(cx, window);
+    assert_eq!(positions(cx, &screen).len(), 3);
+    // The form still has what was typed, and why it did not work.
+    click(cx, window, "add-service");
+    let field = cx.update(|cx| form.read(cx).image().clone());
+    assert_eq!(value(cx, &field), "nginx:1.29");
+    assert_eq!(positions(cx, &screen).len(), 4);
+}
+
+/// The answer is there, and the form was not drawn since.
+#[gpui_kit::test]
+async fn a_service_made_in_the_moment_someone_leaves_gets_its_spot(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+    let answer = fixture.api.reply_later("createService");
+    tap(cx, window, "create");
+    shop.create(&fixture, answer);
+    settle(cx);
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.leave(cx)));
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is open: {tree}");
+    assert_eq!(positions(cx, &screen), shown);
+}
+
+#[gpui_kit::test]
+async fn the_coming_block_is_brought_into_sight_beside_the_form(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(3), admin()).await;
+    let bounds = |cx: &mut TestAppContext, block| {
+        cx.update(|cx| {
+            let view = screen.read(cx).view().unwrap().read(cx);
+            view.block_bounds(BlockId(block)).unwrap()
+        })
+    };
+    // Someone looks at another part of the canvas, without any block.
+    let width = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let width = window.viewport_size().width;
+            let away = ScrollEvent {
+                position: point(width / 2., px(400.)),
+                delta: ScrollDelta::Pixels(point(width * 2., px(0.))),
+                ..Default::default()
+            };
+            window.dispatch_event(away.to_platform_input(), cx);
+            window.render_frame(cx);
+            width
+        })
+        .unwrap();
+    assert!(bounds(cx, 0).left() > width, "the blocks are out of sight");
+
+    click(cx, window, "add-service");
+    // The canvas glides there.
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        spoken(cx, window);
+    }
+    let coming = bounds(cx, 3);
+    assert!(coming.left() > px(0.), "{coming:?}");
+    let form = px(360.);
+    assert!(coming.right() < width - form, "{coming:?} of {width:?}");
+}
+
+#[gpui_kit::test]
+async fn a_service_that_is_gone_right_after_it_was_made_leaves_no_block(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let made = FakeResponse::new(201, shop.services[0].clone());
+    fixture.api.reply("createService", made);
+    // The project is read again, and someone was faster.
+    shop.answer(&fixture);
+    shop.answer_lists(&fixture);
+    click(cx, window, "create");
+    for _ in 0..2 {
+        spoken(cx, window);
+        settle(cx);
+    }
+    assert_eq!(positions(cx, &screen).len(), 3);
+}
+
+#[gpui_kit::test]
+async fn the_first_service_of_a_project_has_the_canvas_to_itself(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::default(), admin()).await;
+    click(cx, window, "add-service");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Not created yet"), "{tree}");
+    assert!(!tree.contains("This project is empty."), "{tree}");
+    // Without it the project is as empty as it was.
+    press(cx, window, &["escape"]);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("This project is empty."), "{tree}");
+    assert!(cx.update(|cx| screen.read(cx).view().is_none()));
+
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    create(cx, window, &fixture, &mut Shop::default());
+    assert_eq!(positions(cx, &screen).len(), 1);
+    assert!(keys_on_canvas(cx, window, &screen));
+}
+
+#[gpui_kit::test]
+async fn only_an_admin_can_add_a_service_here(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let refused = FakeResponse::problem(403, "forbidden");
+    let (window, _, _) = on_canvas(cx, &fixture, &Shop::default(), refused).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains("This project is empty."), "{tree}");
+    assert!(!tree.contains("New service"), "{tree}");
+}

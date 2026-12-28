@@ -23,7 +23,7 @@ pub(super) struct ComposedEndpoints<'r, R: Reader> {
     pub(super) reader: &'r R,
 }
 
-fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
+pub(super) fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
     obj(
         Collection::Permanent {
             project,
@@ -230,13 +230,14 @@ pub(super) fn consumer_project(
 }
 
 /// The ready service replicas and virtual machines behind `assignments` of
-/// `project`'s network, in assignment order. Each assignment must be a reservation of exactly that
-/// node and assignment in `collection`, or the read is `Corrupt`. A replica
-/// that is not ready at `clock`, runs on another node or generation, or
-/// whose host may no longer serve the project is skipped.
+/// `project`'s network, in assignment order. Each assignment must be a
+/// reservation of exactly that node and assignment by one of those two kinds
+/// in `project`, or the read is `Corrupt`. A replica that is not ready at
+/// `clock`, runs on another node or generation, or whose host may no longer
+/// serve the project is skipped.
 pub(super) fn project_candidates(
     reader: &impl Reader,
-    collection: Collection,
+    project: ProjectScope,
     assignments: &[(NodeActor, Uuid)],
     clock: Timestamp,
 ) -> Decision<Vec<EndpointCandidate>> {
@@ -247,8 +248,15 @@ pub(super) fn project_candidates(
         else {
             return Err(StoreError::Corrupt.into());
         };
+        let named = matches!(
+            held.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
+                project: held,
+            } if held == project
+        );
         if held.node != node
-            || held.object.collection != collection
+            || !named
             || permanent_assignment(held.object, held.replica) != assignment
         {
             return Err(StoreError::Corrupt.into());
@@ -276,8 +284,10 @@ pub(super) fn project_candidates(
 
 /// Only publish names that are unique among the project's declared services
 /// and virtual machines. One that is not ready still blocks an ambiguous
-/// label. Bound the read of each kind by the endpoint budget and omit aliases
-/// if uniqueness cannot be determined within that budget.
+/// label, but one that is being deleted has given its name up: its host may
+/// stay away, and its replacement must not wait for that. Bound the read of
+/// each kind by the endpoint budget and omit aliases if uniqueness cannot be
+/// determined within that budget.
 pub(crate) fn project_endpoint_aliases(
     reader: &impl Reader,
     snapshot: &ProjectEndpointSnapshot,
@@ -297,7 +307,8 @@ pub(crate) fn project_endpoint_aliases(
             project: snapshot.project,
             resource_kind,
         };
-        let complete = every_row(reader, collection, |object, record| {
+        let mut budget = MAX_PROJECT_ENDPOINTS;
+        let complete = every_row(reader, collection, &mut budget, |object, record| {
             let Record::Resource(Resource::Permanent(value)) = record else {
                 return Err(StoreError::Corrupt);
             };
@@ -307,7 +318,7 @@ pub(crate) fn project_endpoint_aliases(
             {
                 return Err(StoreError::Corrupt);
             }
-            if valid_alias(&value.spec.name) {
+            if value.state == PermanentState::Desired && valid_alias(&value.spec.name) {
                 names
                     .entry(value.spec.name)
                     .and_modify(|id| *id = None)
@@ -346,7 +357,8 @@ pub(crate) fn project_label(
         return Ok(None);
     };
     let mut unique = true;
-    let complete = every_row(reader, collection, |object, record| {
+    let mut budget = MAX_PROJECT_ENDPOINTS;
+    let complete = every_row(reader, collection, &mut budget, |object, record| {
         match record {
             Record::Resource(Resource::Project(value)) => {
                 unique &=
@@ -366,27 +378,27 @@ fn label_of(name: &str) -> Option<String> {
         .then_some(label)
 }
 
-/// Visit the rows of `collection` within the endpoint budget, and return
-/// whether that was all of them.
-fn every_row(
+/// Visit the rows of `collection` within the `remaining` budget, which each
+/// row takes one of, and return whether that was all of them.
+pub(super) fn every_row(
     reader: &impl Reader,
     collection: Collection,
+    remaining: &mut usize,
     mut visit: impl FnMut(Object, Record) -> StorageResult<()>,
 ) -> StorageResult<bool> {
     let mut after = None;
-    let mut remaining = MAX_PROJECT_ENDPOINTS;
-    while remaining > 0 {
-        let limit = remaining.min(MAX_PAGE_SIZE.into());
+    while *remaining > 0 {
+        let limit = (*remaining).min(MAX_PAGE_SIZE.into());
         let rows = reader.objects(collection, after, limit)?;
         let count = rows.len();
         for (object, record) in rows {
             after = Some(object.id);
             visit(object, record)?;
         }
+        *remaining -= count;
         if count < limit {
             return Ok(true);
         }
-        remaining -= count;
     }
     Ok(reader.next_object_id(collection, after)?.is_none())
 }
@@ -432,7 +444,6 @@ mod tests {
                         architecture: "aarch64".into(),
                         containers: Vec::new(),
                         replicas: 1,
-                        engine: None,
                         stopped: false,
                     }),
                 },
@@ -495,6 +506,29 @@ mod tests {
         };
         let expected = BTreeMap::from([
             ("svc-friendly".into(), Uuid::from_u128(18)),
+            ("web".into(), Uuid::from_u128(11)),
+        ]);
+        assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);
+
+        // A service being deleted holds no name, ready or not.
+        let delete = |tx: &mut MemoryTransaction, id| {
+            let collection = Collection::PermanentLive {
+                project,
+                resource_kind: PermanentKind::Service,
+            };
+            let key = RecordKey::Subject(Subject::Object(obj(collection, Uuid::from_u128(id))));
+            let Some(Record::Resource(Resource::Permanent(mut value))) = tx.get(&key).unwrap()
+            else {
+                panic!("the service exists");
+            };
+            value.state = PermanentState::Deleting;
+            tx.put(key, Record::Resource(Resource::Permanent(value)))
+                .unwrap();
+        };
+        delete(&mut tx, 13);
+        delete(&mut tx, 18);
+        let expected = BTreeMap::from([
+            ("duplicate".into(), Uuid::from_u128(12)),
             ("web".into(), Uuid::from_u128(11)),
         ]);
         assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);
@@ -733,26 +767,21 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            project_candidates(&tx, service().collection, &[(HOST, assignment)], 50),
+            project_candidates(&tx, project(), &[(HOST, assignment)], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
-        // So is a reservation of another collection or replica.
-        let vm = Collection::Permanent {
-            project: project(),
-            resource_kind: PermanentKind::Vm,
+        // So is a reservation in another project.
+        let elsewhere = ProjectScope {
+            project_id: Uuid::from_u128(98),
+            ..project()
         };
         assert!(matches!(
-            project_candidates(&tx, vm, &[(other, assignment)], 50),
+            project_candidates(&tx, elsewhere, &[(other, assignment)], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
         // An assignment without any reservation is corrupt too.
         assert!(matches!(
-            project_candidates(
-                &tx,
-                service().collection,
-                &[(HOST, Uuid::from_u128(99))],
-                50
-            ),
+            project_candidates(&tx, project(), &[(HOST, Uuid::from_u128(99))], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
     }
