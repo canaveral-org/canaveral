@@ -686,6 +686,15 @@ impl CanvasView {
         }
     }
 
+    /// Why no line can start at any port of this, if its provider says why.
+    pub(super) fn refusal_to_start(&self, node: &Node) -> Option<Refusal> {
+        node.dots.iter().find_map(|dot| {
+            let block = self.canvas.offered(dot.block, Action::ConnectFrom)?;
+            let port = || self.canvas.starts_at(dot.block, &dot.port)?.err();
+            block.err().or_else(port)
+        })
+    }
+
     /// Why no line may start at this port.
     pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
         let dot = self.scene.dot(port);
