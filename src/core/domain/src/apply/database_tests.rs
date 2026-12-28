@@ -30,7 +30,7 @@ impl Fixture {
             &mut tx,
             project,
             &[
-                (owner_id, OrganisationRole::Owner, ProjectRole::Owner),
+                (owner_id, OrganisationRole::Owner, ProjectRole::Admin),
                 (member_id, OrganisationRole::Member, ProjectRole::Member),
                 (viewer_id, OrganisationRole::Member, ProjectRole::Viewer),
             ],
@@ -38,7 +38,7 @@ impl Fixture {
         put_tenant(
             &mut tx,
             foreign_project,
-            &[(other_id, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(other_id, OrganisationRole::Owner, ProjectRole::Admin)],
         );
         Self {
             tx,

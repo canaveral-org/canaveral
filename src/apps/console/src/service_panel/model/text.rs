@@ -1,0 +1,182 @@
+//! What the panel of a service says, beside the words that it shares with
+//! the list of services.
+
+use canaveral_sdk::types::{Id, Node, PermanentRouteConfigAudience};
+
+use super::facts::{Glance, NameUse, Reach, Shown, Volume, VolumeHealth, Where};
+use crate::model::{
+    format,
+    ingress::Open,
+    services::{CopyState, Rest},
+    text::services as words,
+};
+
+pub const CLOSE: &str = "Close";
+pub const OWN_SCREEN: &str = "Open on its own screen";
+pub const LIMITS: &str = "Each copy may use";
+pub const PROCESSOR: &str = "Processor";
+pub const MEMORY: &str = "Memory";
+pub const COPIES: &str = "Copies";
+pub const ADDRESSES: &str = "Addresses";
+pub const VOLUMES: &str = "Volumes";
+pub const TECHNICAL: &str = "Technical details";
+pub const ACTIONS: &str = "What you can do";
+pub const CHANGE: &str = "Change";
+pub const CHANGES: &str = "What do you want to change?";
+pub const COPIES_CHANGE: &str = "Number of copies";
+pub const COPY: &str = "Copy";
+pub const COPIED: &str = "Copied";
+pub const NO_ADDRESS: &str = "Nothing can reach it: it has no port.";
+pub const ADDRESSES_LOADING: &str = "Reading where it is reached…";
+pub const ROUTES_UNREAD: &str = "Its addresses from outside the project could not be read.";
+pub const NAME_UNREAD: &str = "Whether other services can use its name could not be read.";
+pub const VOLUMES_UNREAD: &str = "Their size and state could not be read.";
+pub const LAST_WORDS: &str = "It wrote last:";
+
+pub fn copies_now(count: u64) -> String {
+    match count {
+        1 => "Now 1".into(),
+        count => format!("Now {count}"),
+    }
+}
+
+/// The change of a container, by its name when there are several.
+pub fn container_change(name: &str, several: bool) -> String {
+    if several {
+        format!("{name}: limits, ports and health check")
+    } else {
+        "Limits, ports and health check".into()
+    }
+}
+
+pub fn restarts(count: u64) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("Restarted once".into()),
+        count => Some(format!("Restarted {count} times")),
+    }
+}
+
+/// How the service does, in a word or two.
+pub fn glance(glance: &Glance) -> String {
+    match glance {
+        Glance::Removing => "Being removed".into(),
+        Glance::Rest(Rest::Stopping) => words::STOPPING.into(),
+        Glance::Rest(Rest::Stopped(_)) => words::STOPPED.into(),
+        Glance::Partly(state) => match state {
+            CopyState::Starting | CopyState::Waiting | CopyState::Replacing => {
+                "Working, more copies on the way".into()
+            }
+            CopyState::Unreported | CopyState::Other(_) => "Working".into(),
+            _ => "Working, but not all copies".into(),
+        },
+        Glance::All(state) => match state {
+            CopyState::Blocked(_) => "Waiting for a node".into(),
+            CopyState::Broken => "Broken".into(),
+            state => words::copy_state(state),
+        },
+    }
+}
+
+/// Since when the service is stopped, where the API says so.
+pub fn since(rest: Rest) -> Option<String> {
+    match rest {
+        Rest::Stopping => None,
+        Rest::Stopped(since) => since.map(|since| format!("Since {}", format::moment(since))),
+    }
+}
+
+/// The start of an ID, where there is no name to show.
+fn short(id: Id) -> String {
+    id.to_string().chars().take(8).collect()
+}
+
+pub fn place(place: Where, nodes: &[Node]) -> String {
+    match place {
+        Where::Node(id) => nodes
+            .iter()
+            .find(|node| node.id == id)
+            .map_or_else(|| format!("Node {}", short(id)), |node| node.name.clone()),
+        Where::Nowhere => "Without a node".into(),
+        Where::Unsaid => "Node not known".into(),
+    }
+}
+
+/// Why other services cannot use the name of this one.
+pub fn no_name(name: NameUse) -> Option<&'static str> {
+    match name {
+        NameUse::Works | NameUse::Unknown => None,
+        NameUse::Shared => {
+            Some("Other services cannot use its name: another service of this project has it too.")
+        }
+        NameUse::Unfit => Some(
+            "Other services cannot use its name. That takes a name of small letters, digits and hyphens that starts with a letter.",
+        ),
+        NameUse::Reserved => {
+            Some("Other services cannot use its name: Canaveral keeps it for itself.")
+        }
+    }
+}
+
+pub fn address(shown: &Shown) -> String {
+    match shown {
+        Shown::Whole(address) => address.clone(),
+        Shown::Port(port) => format!("TCP port {port}"),
+    }
+}
+
+/// What copying an address puts on the clipboard.
+pub fn copied(shown: &Shown) -> String {
+    match shown {
+        Shown::Whole(address) => address.clone(),
+        Shown::Port(port) => port.to_string(),
+    }
+}
+
+pub fn copy_address(shown: &Shown) -> String {
+    format!("{COPY} {}", address(shown))
+}
+
+pub fn reach(reach: &Reach, open: Option<Open>) -> String {
+    let who = match reach {
+        Reach::Project(None) => "For this project".into(),
+        Reach::Project(Some(port)) => format!("For this project, {port}"),
+        Reach::Route(PermanentRouteConfigAudience::Public) => "For everyone".into(),
+        Reach::Route(PermanentRouteConfigAudience::ProjectMembers) => {
+            "For members of the project".into()
+        }
+        Reach::Route(PermanentRouteConfigAudience::MeshOnly) => {
+            "For the cluster's own network".into()
+        }
+        Reach::Route(PermanentRouteConfigAudience::Unknown(other)) => format!("For {other}"),
+    };
+    match open {
+        Some(Open::No) => format!("{who}. Not open now"),
+        Some(Open::Full) => format!("{who}. Full, new visitors are refused"),
+        Some(Open::Yes) | None => who,
+    }
+}
+
+pub fn volume(volume: &Volume) -> String {
+    match &volume.folder {
+        Some(folder) => folder.clone(),
+        None => format!("Volume {}", short(volume.id)),
+    }
+}
+
+pub fn volume_health(health: VolumeHealth) -> &'static str {
+    match health {
+        VolumeHealth::InUse => "In use",
+        VolumeHealth::Unattached => "Not attached",
+        VolumeHealth::Preparing => "Being prepared",
+        VolumeHealth::Growing => "Growing",
+        VolumeHealth::Removing => "Being removed",
+        VolumeHealth::Held => "Its old node still holds it",
+        VolumeHealth::Unavailable => "Not available",
+        VolumeHealth::Gone => "No longer exists",
+    }
+}
+
+pub fn volume_size(bytes: u64) -> String {
+    format::exact_bytes(bytes)
+}

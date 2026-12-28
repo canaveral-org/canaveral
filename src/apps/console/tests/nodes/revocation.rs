@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::common::private_folder;
 use canaveral_console::{
     api::{self, Session},
     model::{live::LiveState, session},
@@ -104,7 +105,7 @@ impl Daemon {
 
 #[gpui_kit::test]
 async fn a_real_session_revocation_clears_the_nodes_screen(cx: &mut TestAppContext) {
-    let work = tempfile::tempdir().unwrap();
+    let work = private_folder();
     let (daemon, address) = Daemon::start(work.path());
     let api_url = format!("http://{address}");
     let session_file = work.path().join("session.json");

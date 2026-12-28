@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    component::{Theme, ThemeConfig, ThemeConfigColors, ThemeMode},
+    component::{ActiveTheme as _, Theme, ThemeConfig, ThemeConfigColors, ThemeMode},
     App, SharedString, Subscription, Window, WindowAppearance,
 };
 
@@ -30,6 +30,20 @@ pub fn follow_system(window: &mut Window, cx: &mut App) -> Subscription {
 /// Shows every window in this appearance.
 pub fn apply(appearance: Appearance, cx: &mut App) {
     Theme::change(mode(appearance), None, cx);
+}
+
+/// The appearance in use.
+pub fn shown(cx: &App) -> Appearance {
+    if cx.theme().is_dark() {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    }
+}
+
+/// The font for what programs write.
+pub fn mono(cx: &App) -> SharedString {
+    cx.theme().mono_font_family.clone()
 }
 
 fn appearance(system: WindowAppearance) -> Appearance {
@@ -107,7 +121,7 @@ fn colors(palette: &Palette) -> ThemeConfigColors {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{component::ActiveTheme as _, Hsla, TestAppContext};
+    use gpui_kit::{Hsla, TestAppContext};
 
     use super::*;
 

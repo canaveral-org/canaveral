@@ -7,6 +7,11 @@ pub(crate) struct Link {
     pub(crate) ifalias: Option<String>,
     pub(crate) master: Option<String>,
     pub(crate) flags: Vec<String>,
+    #[serde(default)]
+    pub(crate) ifindex: u32,
+    pub(crate) link_type: Option<String>,
+    /// The device below a VLAN. Absent when that is in another namespace.
+    pub(crate) link: Option<String>,
     linkinfo: Option<LinkKind>,
 }
 
@@ -16,11 +21,15 @@ struct LinkKind {
 }
 
 impl Link {
-    pub(crate) fn is_kind(&self, kind: &str) -> bool {
+    /// The kind of a virtual link. A network card has none.
+    pub(crate) fn kind(&self) -> Option<&str> {
         self.linkinfo
             .as_ref()
             .and_then(|link| link.info_kind.as_deref())
-            == Some(kind)
+    }
+
+    pub(crate) fn is_kind(&self, kind: &str) -> bool {
+        self.kind() == Some(kind)
     }
 
     pub(crate) fn is_up(&self) -> bool {

@@ -128,9 +128,8 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     );
     let tree = spoken(cx, window);
     for expected in [
-        r#""label": "Organisation""#,
-        r#""label": "Project""#,
-        r#""label": "Example Website""#,
+        r#""label": "Organisation, Example Lab""#,
+        r#""label": "Project, Example Website""#,
         "Example Builder, Desired, x86-64, reported ready",
         // A block reason is worded, not given as a code.
         "Example Mac, Desired, ARM64 (aarch64), placement blocked, no node has its architecture",
@@ -154,7 +153,7 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
             json!({ "items": [], "nextCursor": null, "watchCursor": "v" }),
         ),
     );
-    click(cx, window, format!("project-{DOCS}"));
+    common::choose(cx, window, "project-choice", "Example Docs");
     settle(cx);
     assert!(request(&fixture, "listVms").path.contains(DOCS));
     let vms = cx.update(|cx| {
@@ -517,15 +516,16 @@ async fn a_refused_deletion_is_worded_and_a_deletion_goes_back(cx: &mut TestAppC
 async fn the_project_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = on_vms(cx, &fixture).await;
-    // The choice of the project is one Tab stop, entered on the project
+    // The choice of the project is one Tab stop, which names the project
     // chosen.
+    let chosen = "Project, Example Website";
     for _ in 0..12 {
-        if common::focused(cx, window) == "Example Website" {
+        if common::focused(cx, window) == chosen {
             break;
         }
         press(cx, window, &["tab"]);
     }
-    assert_eq!(common::focused(cx, window), "Example Website");
+    assert_eq!(common::focused(cx, window), chosen);
     fixture.api.reply(
         "listVms",
         FakeResponse::new(
@@ -534,8 +534,9 @@ async fn the_project_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
                                        "watchCursor": "v" }),
         ),
     );
-    press(cx, window, &["down"]);
-    assert_eq!(common::focused(cx, window), "Example Docs");
+    press(cx, window, &["enter"]);
+    press(cx, window, &["down", "down", "enter"]);
+    assert_eq!(common::focused(cx, window), "Project, Example Docs");
     assert!(request(&fixture, "listVms").path.contains(DOCS));
     assert!(spoken(cx, window).contains("Open virtual machine Example Mac"));
 }

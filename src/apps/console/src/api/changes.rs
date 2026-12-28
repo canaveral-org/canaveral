@@ -157,39 +157,44 @@ pub fn rename_installation(
     }))
 }
 
-/// Creates an organisation with its first owner: `createOrganisation`, with a
-/// new organisation ID. Then, or after a lost answer that cannot be tried
-/// again, the organisations are read again.
+/// Creates an organisation, for an operator: `createOrganisation`, with a new
+/// organisation ID and a new member ID for its first owner. With `invite`,
+/// the owner is whoever redeems the new setup credential, which this returns
+/// to be shown once. Otherwise the API makes the operator who asks the owner.
+/// Then, or after a lost answer that cannot be tried again, the organisations
+/// are read again, and with them the operator's own memberships.
 pub fn create_organisation(
     name: &str,
-    first_owner: &str,
+    invite: bool,
     cx: &mut App,
-) -> Result<MutationId, Wording> {
+) -> Result<(MutationId, Option<Secret>), Wording> {
     let name = forms::name(name)?;
-    let first_owner_id = forms::first_owner(first_owner)?;
     let client = client(cx)?;
+    let setup = invite
+        .then(|| credential(CredentialKind::Setup))
+        .transpose()?;
     let call = client.create_organisation(
         Uuid::new_v4(),
         OrganisationPut {
-            first_owner_id,
+            // The ID of the new membership, not of an account.
+            first_owner_id: Uuid::new_v4(),
             name,
-            setup: None,
+            setup: setup.as_ref().map(|setup| {
+                Some(SetupGrant {
+                    id: Uuid::new_v4(),
+                    token: setup.expose().to_owned(),
+                    ttl_seconds: None,
+                })
+            }),
         },
     );
-    Ok(Mutations::global(cx).update(cx, |mutations, cx| {
-        mutations.send_then(
-            call,
-            |state, cx| {
-                if let MutationState::Failed(error) = state {
-                    report(error, cx);
-                }
-                if reads_again(state, false) {
-                    live::reload_organisations(cx);
-                }
-            },
-            cx,
-        )
-    }))
+    let reload = move |cx: &mut App| {
+        live::reload_organisations(cx);
+        if !invite {
+            Session::global(cx).update(cx, |session, cx| session.refresh_me(cx));
+        }
+    };
+    Ok((send(call, false, reload, cx), setup))
 }
 
 /// Sends `call`, then calls `reload` once it is done, after a lost answer

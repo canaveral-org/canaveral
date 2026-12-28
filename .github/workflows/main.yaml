@@ -59,4 +59,4 @@ jobs:
       contents: read
     uses: ./.github/workflows/core.yaml
     with:
-      jobs: '{"foundation":true,"foundation-store":true,"vm-driver":true,"installer-no-default":true,"console":true}'
+      jobs: '{"foundation":true,"foundation-store":true,"vm-driver":true,"installer-no-default":true,"console":true,"console-daemon":true}'

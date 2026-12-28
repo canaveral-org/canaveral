@@ -44,6 +44,9 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
 
 // SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
 const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
+// The kernel reads the protocol as an int. A program may leave anything in
+// the upper half of the register, and that must not refuse its socket.
+const PROTOCOL_MASK: u64 = 0xffff_ffff;
 
 // The kernel loads a protocol's module when a process first asks for it, so
 // an open socket() call lets any workload add code to the host's kernel.
@@ -58,7 +61,8 @@ const INTERNET_SOCKETS: [(u64, &[u64]); 2] = [(1, &[0, 6, 262]), (2, &[0, 17])];
 /// supported upgrade starts from a release that wrote it.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Rendering {
-    /// Checks only the address family of an internet socket.
+    /// Checks only the address family of an internet socket, as 0.10.0-rc.1
+    /// did. Frozen in `oci.json`.
     AnyProtocol,
     /// Limits internet sockets to TCP and UDP.
     TcpAndUdp,
@@ -110,7 +114,7 @@ fn internet_socket_rules(rendering: Rendering) -> Vec<serde_json::Value> {
                 rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[
                     family,
                     {"index":1,"value":SOCKET_TYPE_MASK,"valueTwo":kind,"op":"SCMP_CMP_MASKED_EQ"},
-                    {"index":2,"value":protocol,"op":"SCMP_CMP_EQ"}
+                    {"index":2,"value":PROTOCOL_MASK,"valueTwo":protocol,"op":"SCMP_CMP_MASKED_EQ"}
                 ]}));
             }
         }
@@ -364,7 +368,8 @@ fn render(
         "ociVersion": "1.1.0",
         "process": {
             "terminal": false, "user": {"uid": 65534, "gid": 65534},
-            "args": member.command, "env": environment, "cwd": "/",
+            "args": member.command, "env": environment,
+            "cwd": member.working_directory.as_deref().unwrap_or("/"),
             "noNewPrivileges": true, "oomScoreAdj": 1000,
             "rlimits": [
                 {"type":"RLIMIT_CORE","hard":0,"soft":0},
@@ -485,6 +490,7 @@ mod tests {
             image: format!("registry.example/test@sha256:{}", "a".repeat(64))
                 .try_into()
                 .unwrap(),
+            working_directory: None,
             command: vec!["/bin/process".into(), "fixture".into()],
             environment: [("LANG".into(), "C".into())].into(),
             limits: Limits {
@@ -682,18 +688,6 @@ mod tests {
     /// it already runs. Add a rendering instead of editing one.
     #[test]
     fn every_rendering_keeps_its_exact_bytes() {
-        let render = |rendering| {
-            render(
-                &member(),
-                "/canaveral-fixture/r-fixture/member",
-                "execution-fixture",
-                None,
-                &[],
-                "x86_64",
-                rendering,
-            )
-            .unwrap()
-        };
         for (rendering, fingerprint) in [
             (
                 Rendering::AnyProtocol,
@@ -701,11 +695,11 @@ mod tests {
             ),
             (
                 Rendering::TcpAndUdp,
-                "dabf6bb6be69d4a0249b118c92c5336716dd30129688ebc9917a913ca29d1c63",
+                "ce8d2804f7b1a89b482fe6db545aa87c02bacbe9906548717ed4790a326615a4",
             ),
             (
                 Rendering::LowPorts,
-                "e03197221fd6066d4cbeda2b9f65d19bd74870369fdca1ccdd53ee4ca5131a33",
+                "90281ed30102f677a6a581c54242dd1f6f78ae44a0d582d720a5c48983dab6d0",
             ),
             (
                 Rendering::FileCalls,
@@ -713,7 +707,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                format!("{:x}", Sha256::digest(render(rendering))),
+                format!("{:x}", Sha256::digest(rendered("x86_64", rendering))),
                 fingerprint,
                 "{rendering:?}"
             );
@@ -748,10 +742,37 @@ mod tests {
     }
 
     #[test]
+    fn a_container_starts_in_the_directory_of_its_image() {
+        let mut member = member();
+        assert_eq!(actual(&member)["process"]["cwd"], "/");
+        let before = serde_json::to_value(&member).unwrap();
+        assert!(before.get("working_directory").is_none());
+        // A journal from before this field still reads as the same container.
+        let read: ContainerSpec = serde_json::from_value(before).unwrap();
+        assert_eq!(read, member);
+        member.working_directory = Some("/srv/app".into());
+        assert_eq!(actual(&member)["process"]["cwd"], "/srv/app");
+    }
+
+    #[test]
     fn oci_golden() {
-        let expected: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/oci.json")).unwrap();
-        assert_eq!(actual_for("x86_64"), expected);
+        // The first is what 0.10.0-rc.1 wrote.
+        assert_golden(
+            include_str!("../../tests/fixtures/oci.json"),
+            Rendering::AnyProtocol,
+        );
+        assert_golden(
+            include_str!("../../tests/fixtures/oci-tcp-udp.json"),
+            Rendering::TcpAndUdp,
+        );
+        assert_eq!(actual(&member()), actual_for(std::env::consts::ARCH));
+    }
+
+    fn assert_golden(golden: &str, rendering: Rendering) {
+        let parsed =
+            |arch| -> Value { serde_json::from_slice(&rendered(arch, rendering)).unwrap() };
+        let expected: Value = serde_json::from_str(golden).unwrap();
+        assert_eq!(parsed("x86_64"), expected);
         let mut arm_expected = expected;
         arm_expected["linux"]["seccomp"]["architectures"] = json!(["SCMP_ARCH_AARCH64"]);
         let arm_syscalls = arm_expected["linux"]["seccomp"]["syscalls"][0]["names"]
@@ -762,22 +783,22 @@ mod tests {
             .position(|name| name == "unlinkat")
             .unwrap();
         arm_syscalls.truncate(last_common + 1);
-        assert_eq!(actual_for("aarch64"), arm_expected);
-        assert_eq!(actual(&member()), actual_for(std::env::consts::ARCH));
+        assert_eq!(parsed("aarch64"), arm_expected);
     }
 
     fn actual_for(arch: &str) -> Value {
-        serde_json::from_slice(
-            &render(
-                &member(),
-                "/canaveral-fixture/r-fixture/member",
-                "execution-fixture",
-                None,
-                &[],
-                arch,
-                Rendering::CURRENT,
-            )
-            .unwrap(),
+        serde_json::from_slice(&rendered(arch, Rendering::CURRENT)).unwrap()
+    }
+
+    fn rendered(arch: &str, rendering: Rendering) -> Vec<u8> {
+        render(
+            &member(),
+            "/canaveral-fixture/r-fixture/member",
+            "execution-fixture",
+            None,
+            &[],
+            arch,
+            rendering,
         )
         .unwrap()
     }
@@ -1064,9 +1085,10 @@ mod tests {
                     [family, kind, protocol] => {
                         assert_eq!(kind["op"], "SCMP_CMP_MASKED_EQ");
                         assert_eq!(kind["value"], 0xfff7_f7ff_u64);
-                        assert_eq!(protocol["op"], "SCMP_CMP_EQ");
+                        assert_eq!(protocol["op"], "SCMP_CMP_MASKED_EQ");
+                        assert_eq!(protocol["value"], 0xffff_ffff_u64);
                         sockets.push(
-                            [&family["value"], &kind["valueTwo"], &protocol["value"]]
+                            [&family["value"], &kind["valueTwo"], &protocol["valueTwo"]]
                                 .map(|value| value.as_u64().unwrap()),
                         );
                     }

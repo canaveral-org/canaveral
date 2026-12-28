@@ -6,7 +6,7 @@ paths:
       summary: List ephemeral requests
       x-authorization:
         - action: read_ephemeral
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -45,7 +45,7 @@ paths:
       summary: Read an ephemeral request
       x-authorization:
         - action: read_ephemeral
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -90,7 +90,7 @@ paths:
       description: After 128 refused submissions in one logical minute, a project receives rate_limited with Retry-After for additional refusals. Retry the same intent with the same operation ID.
       x-authorization:
         - action: use_ephemeral
-          actors: [project_owner, member, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -142,7 +142,7 @@ paths:
       description: Before the queue deadline the request becomes cancelled. At or after the deadline, compared with the committed logical clock at apply, it becomes deadline_passed instead. Either way it stops charging waiting quota.
       x-authorization:
         - action: use_ephemeral
-          actors: [project_owner, member, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -194,7 +194,7 @@ paths:
       description: ttlSeconds is the remaining time from the committed logical clock at apply. A lease whose deadline has been reached cannot be renewed.
       x-authorization:
         - action: use_ephemeral
-          actors: [project_owner, member, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -246,7 +246,7 @@ paths:
       description: Before the lease deadline the lease becomes released. At or after the deadline, compared with the committed logical clock at apply, it becomes expired instead. Quota and capacity return when the host confirms destruction.
       x-authorization:
         - action: use_ephemeral
-          actors: [project_owner, member, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -297,7 +297,7 @@ paths:
       summary: Explain placement for an ephemeral request
       x-authorization:
         - action: read_ephemeral
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -404,7 +404,7 @@ paths:
       summary: Get project ephemeral policy
       x-authorization:
         - action: manage_project_ephemeral
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -437,7 +437,7 @@ paths:
       summary: Set project ephemeral policy
       x-authorization:
         - action: manage_project_ephemeral
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []

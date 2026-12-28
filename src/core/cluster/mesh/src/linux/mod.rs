@@ -8,12 +8,19 @@ mod wire;
 #[cfg(target_os = "linux")]
 mod gate;
 #[cfg(target_os = "linux")]
+mod host_link;
+#[cfg(target_os = "linux")]
 mod native;
 #[cfg(target_os = "linux")]
 mod netlink;
 
 #[cfg(target_os = "linux")]
-pub use native::{check_namespace_routes, host_route, LinuxAdapter, LinuxClock, LinuxConfig};
+pub use host_link::{prepare_host_link, remove_host_link};
+#[cfg(target_os = "linux")]
+pub use native::{
+    check_namespace_routes, host_route, ownership_marker, LinuxAdapter, LinuxClock, LinuxConfig,
+    Transport,
+};
 #[cfg(target_os = "linux")]
 pub use netlink::RouteChanges;
 #[cfg(target_os = "linux")]

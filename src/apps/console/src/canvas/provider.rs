@@ -1,9 +1,9 @@
 use std::{collections::BTreeMap, num::NonZeroUsize};
 
-use super::SubmissionId;
+use super::{RemovalSubmissionId, Rgb, SubmissionId};
 
 /// A canvas-local identity supplied by the code that populates the canvas.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BlockId(pub u64);
 
 /// Shared vocabulary for connections. Providers using the same name must
@@ -17,9 +17,19 @@ pub enum Direction {
     Output,
 }
 
+/// The edge of its block that a port sits on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Port {
     pub name: &'static str,
+    pub side: Side,
     pub kind: PortType,
     pub direction: Direction,
     /// None means unlimited. Drafts and busy connections reserve capacity.
@@ -29,7 +39,19 @@ pub struct Port {
 /// Names identify kinds across all providers, and ports within a kind.
 pub struct BlockKind {
     pub name: &'static str,
+    /// The path of an image in the application's assets, such as
+    /// `icons/box.svg`. It is drawn in one colour.
+    pub icon: &'static str,
+    pub color: BlockColor,
     pub ports: &'static [Port],
+}
+
+/// What sets a kind apart: its icon, meters, charts and copies have this
+/// colour. It never means a state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockColor {
+    pub light: Rgb,
+    pub dark: Rgb,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,7 +62,20 @@ pub enum Action {
     Change,
     ConnectFrom,
     ConnectTo,
+    /// Remove a line of this block. Both of its ends are asked.
+    Disconnect,
+    /// Remove the block itself.
     Remove,
+}
+
+/// An entry of a menu that the engine only passes on when it is chosen.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Command {
+    /// What the application knows it by.
+    pub name: &'static str,
+    pub label: String,
+    /// A refusal shows the entry with its reason, but it cannot be chosen.
+    pub answer: Result<(), Refusal>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,10 +84,82 @@ pub enum Zoom {
     Overview,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+/// What a block shows. The engine lays it out and draws it, so every kind
+/// zooms, dims and follows the appearance in the same way.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockVisual {
     pub label: String,
     pub detail: Option<String>,
+    /// Shown below the detail, in this order.
+    pub rows: Vec<BlockRow>,
+    pub state: Option<BlockState>,
+    /// How each copy does, as squares beside the state. One that is active
+    /// or has a warning runs, and is filled; the others are open. More than
+    /// [`Self::MOST_COPIES`] are not drawn, so the state should count them.
+    pub copies: Vec<Tone>,
+    /// Not real yet: the block gets a dashed edge.
+    pub draft: bool,
+}
+
+impl BlockVisual {
+    pub const MOST_COPIES: usize = 8;
+}
+
+#[derive(Clone, Debug)]
+pub enum BlockRow {
+    Text {
+        name: String,
+        value: String,
+    },
+    /// A share of a whole, from 0 to 1.
+    Meter {
+        name: String,
+        value: String,
+        share: f32,
+    },
+    /// Recent values, oldest first. The highest and lowest set the scale. A
+    /// value that is not a number was not measured and leaves a gap.
+    Chart(Vec<f32>),
+}
+
+/// A gap in a chart equals a gap, so a block that did not change is equal.
+impl PartialEq for BlockRow {
+    fn eq(&self, other: &Self) -> bool {
+        let same = |a: &f32, b: &f32| a.to_bits() == b.to_bits();
+        match (self, other) {
+            (Self::Text { name: a, value: b }, Self::Text { name: c, value: d }) => {
+                (a, b) == (c, d)
+            }
+            (
+                Self::Meter { name, value, share },
+                Self::Meter {
+                    name: other_name,
+                    value: other_value,
+                    share: other_share,
+                },
+            ) => (name, value) == (other_name, other_value) && same(share, other_share),
+            (Self::Chart(a), Self::Chart(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The live state, in words and with a mark.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockState {
+    pub tone: Tone,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tone {
+    Idle,
+    Active,
+    Busy,
+    Warning,
+    Danger,
 }
 
 /// A displayable explanation for a disabled action or failed change.
@@ -89,6 +196,12 @@ pub trait Provider {
         None
     }
 
+    /// What else can be done with this block, for its menu. An action that is
+    /// offered is in the menu already.
+    fn commands(&self, _block: BlockId) -> Vec<Command> {
+        Vec::new()
+    }
+
     fn connection(
         &self,
         _block: BlockId,
@@ -101,6 +214,18 @@ pub trait Provider {
     /// An accepted request is busy until the provider reports its outcome.
     fn submit_connection(&self, _request: ConnectionRequest<'_>) -> Result<(), Refusal> {
         Err(Refusal::new("This provider cannot submit a connection."))
+    }
+
+    /// Ask the provider to remove a connection, described as when it was
+    /// submitted. Only the provider's confirmation can remove it from the
+    /// canvas: report it with `id` through `Canvas::finish_removal`. The ID in
+    /// `line` tells which connection it is and takes no reply.
+    fn submit_removal(
+        &self,
+        _id: RemovalSubmissionId,
+        _line: ConnectionRequest<'_>,
+    ) -> Result<(), Refusal> {
+        Err(Refusal::new("This provider cannot remove a connection."))
     }
 }
 

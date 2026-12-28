@@ -947,6 +947,7 @@ pub(in crate::node_enrolment) fn plan_node(
         created_at: 1,
         version: 1,
         inventory: NodeInventory {
+            features: Default::default(),
             platform: HostPlatform::Linux,
             architecture: "aarch64".into(),
             logical_cpus: 1,
@@ -1588,11 +1589,12 @@ async fn fetches(script: &[Answer]) -> Vec<(Duration, Option<u64>)> {
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let endpoint: SocketAddr = "192.0.2.2:51820".parse().unwrap();
     let config = Config {
-        advertise: Some(endpoint),
+        advertise: Some(Advertise::Fixed(endpoint)),
         listen_port: 51820,
         interface: "cvlg0".into(),
         socket,
     };
+    let locator = address::Locator::new(Advertise::Fixed(endpoint), 51820, Vec::new);
     let (sent, mut observed) = tokio::sync::mpsc::unbounded_channel();
     let start = tokio::time::Instant::now();
     let mut answers = script.iter();
@@ -1616,7 +1618,7 @@ async fn fetches(script: &[Answer]) -> Vec<(Duration, Option<u64>)> {
     };
     let mut fetches = Vec::new();
     tokio::select! {
-        () = contact(config, endpoint, state.path(), state.path(), (local, AuthorityEpoch::BOOTSTRAP), None, control) => {
+        () = contact(config, locator, state.path(), state.path(), (local, AuthorityEpoch::BOOTSTRAP), None, control) => {
             panic!("the daemon stopped contacting control")
         }
         () = serve_worker(listener, &mut machine) => panic!("the daemon left the worker"),

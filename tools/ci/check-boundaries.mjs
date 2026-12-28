@@ -47,7 +47,7 @@ const staticAssetCrates = new Set([
 ]);
 const localCommands = new Set([
   'Serve', 'Join', 'ControlRequest', 'Install', 'Uninstall', 'SetupCredential',
-  'MeshWorker', 'HostExecutor', 'HostExecutorClearNamespace', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
+  'MeshWorker', 'MeshLink', 'HostExecutor', 'HostExecutorClearNamespace', 'HostExecutorTrustControl', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
 ]);
 
 export function coreDependencyViolations(metadata, sources = []) {
@@ -1010,7 +1010,7 @@ const networkPorts = `${networkDomain}apply/network/ports.rs`;
 const endpointComposition = `${networkDomain}apply/endpoint_projection.rs`;
 const containerInternals = /\b(?:permanent\s*::\s*service|container\s*::\s*(?:readiness|placement)|remote_service\s*::|mutation\s*::\s*cluster)\b/;
 const readinessPath = /\b(?:readiness|permanent\s*::\s*service)\s*::\s*(?:ready|ready_set|ReadyReplica)\b/;
-const identityKey = /\bRecordKey\s*::\s*(?:OrganisationGrant|ProjectGrant|Password|AccountMemberships|MembershipRevision|OrganisationWatchRevision|ProjectWatchRevision|OrganisationRevision|Session|JoinVerifier|JoinBinding)\b/;
+const identityKey = /\bRecordKey\s*::\s*(?:OrganisationGrant|ProjectGrant|Password|AccountMemberships|MembershipRevision|OrganisationWatchRevision|ProjectWatchRevision|OrganisationRevision|Session|SessionCutoff|JoinVerifier|JoinBinding)\b/;
 const clusterKey = /\bRecordKey\s*::\s*(?:CapacityLedger|AssignmentNode|AssignmentRevision|PermanentUsage|PermanentPermit|PermanentPermitSequence|PermanentFence|PermanentDrain|PermanentExecutionFence|PermanentReservation|NodeDefaults|HostContact|LeaseAdmission|LeasePermit)\b/;
 const clusterHelper = /(?<![\w])(?:current_node|node_ledger|write_ledger)\b/;
 const networkName = /\b(?:EndpointCandidate|ProjectEndpointSnapshot|endpoint_snapshot|IngressBackend|committed_project_network)\b/;

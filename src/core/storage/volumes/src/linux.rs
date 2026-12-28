@@ -1,5 +1,5 @@
 use crate::{disk::Root, Error};
-use linux_raw_sys::loop_device as loopdev;
+use linux_raw_sys::{ioctl, loop_device as loopdev};
 use rustix::fs::{self, Mode, OFlags};
 use std::{
     fs::File,
@@ -41,4 +41,43 @@ pub fn loop_device(disk: BorrowedFd<'_>) -> io::Result<File> {
         }
     }
     Err(io::Error::from_raw_os_error(libc::EBUSY))
+}
+
+/// Complete the filesystem mounted at `directory` on its disk and hold back
+/// every write to it. It stays that way until [`thaw`], also when this
+/// process ends.
+pub fn freeze(directory: BorrowedFd<'_>) -> io::Result<()> {
+    freeze_request(directory, ioctl::FIFREEZE)
+}
+
+/// Let writes continue. `InvalidInput` when they were not held back.
+pub fn thaw(directory: BorrowedFd<'_>) -> io::Result<()> {
+    freeze_request(directory, ioctl::FITHAW)
+}
+
+fn freeze_request(directory: BorrowedFd<'_>, request: u32) -> io::Result<()> {
+    // SAFETY: Neither request reads or writes its argument.
+    if unsafe { libc::ioctl(directory.as_raw_fd(), request as _, 0) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// The device and inode of the file behind a loop device.
+pub fn loop_backing(device: BorrowedFd<'_>) -> io::Result<(u64, u64)> {
+    // SAFETY: The kernel ABI struct contains only integers and byte arrays.
+    let mut info: loopdev::loop_info64 = unsafe { std::mem::zeroed() };
+    // SAFETY: LOOP_GET_STATUS64 writes one loop_info64 for this FD.
+    if unsafe {
+        libc::ioctl(
+            device.as_raw_fd(),
+            loopdev::LOOP_GET_STATUS64 as _,
+            &mut info,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((info.lo_device, info.lo_inode))
 }

@@ -2,6 +2,12 @@
 //! the same lifecycle controller as the containerd adapter.
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
+// `println!` and `eprintln!` panic once nobody reads the stream any more, which
+// would end the daemon or a task in it.
+#![cfg_attr(
+    not(any(test, feature = "native-fixture")),
+    deny(clippy::print_stdout, clippy::print_stderr)
+)]
 
 #[cfg(any(target_os = "linux", test))]
 mod attached_network;
@@ -24,6 +30,7 @@ mod stop_proof;
 #[cfg(any(target_os = "linux", test))]
 mod stop_task;
 mod unpack;
+mod usage;
 
 #[cfg(target_os = "linux")]
 pub use attached_network::AttachedNetwork;
@@ -41,6 +48,9 @@ pub use output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
 pub use runtime::{ImagePreparer, Runtime};
 pub use spec::*;
 pub use stop_proof::{StopChallenge, SupervisorStopProof};
+pub use usage::{interface_totals, NetworkTotals};
+#[cfg(target_os = "linux")]
+pub use usage::{ReplicaUsage, UsageReader};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

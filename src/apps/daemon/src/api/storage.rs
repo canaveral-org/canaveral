@@ -1,19 +1,21 @@
 //! Storage's HTTP adapter: the operations of `src/core/storage/domain/api/storage.yaml`.
 //!
-//! Public database and volume operations. The shared code in `api.rs` keeps the
+//! Public database and volume operations, and the look-up of a published model. The shared code in `api.rs` keeps the
 //! order of the checks, paging, timing headers and response shaping; this
 //! module decodes Storage's reads and commands. The internal volume
 //! protocols (allocation, reports, planning, copies and engine floors) are
 //! not part of the contract and are not served here.
 
-use super::{body, input::Decoded, Binding, Endpoint, Ids, Read};
-use crate::ApiResult;
-use axum::{extract::Request, http::Method};
+use super::{body, input::Decoded, Binding, Endpoint, Ids, Read, State};
+use crate::{diagnostics, ApiResult};
+use axum::{extract::Request, http::Method, response::IntoResponse, Json};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
+use canaveral_image_cache::models::hub::{Listing, LookupError, ModelName};
 use uuid::Uuid;
 
 pub(super) const BINDINGS: &[Binding] = &[
+    (OperationId::LookUpModel, Endpoint::ModelLookup),
     (OperationId::ListDatabases, Endpoint::Databases),
     (OperationId::GetDatabase, Endpoint::Database),
     (OperationId::CreateDatabase, Endpoint::Database),
@@ -27,6 +29,10 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ClearVolumeHold, Endpoint::ClearVolumeHold),
     (OperationId::DiscardVolumeCopy, Endpoint::DiscardVolumeCopy),
 ];
+
+/// Endpoints whose unreadable credentials are answered with 404, so only an
+/// operator learns that the control plane answers them.
+pub(super) const HIDES_AUTHENTICATION_FAILURE: &[Endpoint] = &[Endpoint::ModelLookup];
 
 /// Endpoints served outside `query` and `mutation`: none.
 #[cfg(test)]
@@ -47,8 +53,17 @@ input!(VolumeRecoveryInput {
 });
 
 /// Storage's reads. `None` for an endpoint Storage does not read.
-pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
+pub(super) async fn query<S: Store>(
+    state: &State<S>,
+    endpoint: Endpoint,
+    ids: &Ids,
+    actor: Actor,
+    query: Option<&str>,
+) -> ApiResult<Option<Read>> {
     Ok(Some(match endpoint {
+        Endpoint::ModelLookup => {
+            Read::Response(Json(look_up_model(state, actor, query).await?).into_response())
+        }
         Endpoint::Databases | Endpoint::Volumes => Read::List,
         Endpoint::Database | Endpoint::Volume => {
             Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?)))
@@ -58,6 +73,75 @@ pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
         }),
         _ => return Ok(None),
     }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelParameters {
+    repository: String,
+    revision: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelListing {
+    repository: String,
+    revision: String,
+    license: Option<String>,
+    needs_account: bool,
+    files: Vec<ModelFile>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelFile {
+    path: String,
+    size_bytes: u64,
+    sha256: String,
+}
+
+impl From<Listing> for ModelListing {
+    fn from(listing: Listing) -> Self {
+        Self {
+            repository: listing.name.repository().into(),
+            revision: listing.name.revision().into(),
+            license: listing.license,
+            needs_account: listing.needs_account,
+            files: listing
+                .files
+                .into_iter()
+                .map(|file| ModelFile {
+                    path: file.path,
+                    size_bytes: file.size,
+                    sha256: file.sha256.to_string(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The caller's right is checked first: only an operator may make this node
+/// contact a publisher.
+async fn look_up_model<S: Store>(
+    state: &State<S>,
+    actor: Actor,
+    query: Option<&str>,
+) -> ApiResult<ModelListing> {
+    diagnostics::require_operator(state, actor, Action::ManageCluster).await?;
+    let asked: ModelParameters = serde_urlencoded::from_str(query.unwrap_or_default())
+        .map_err(|_| ErrorCode::InvalidRequest)?;
+    let refused = |error| match error {
+        LookupError::Invalid => ErrorCode::InvalidRequest,
+        LookupError::NotFound => ErrorCode::ModelNotFound,
+        LookupError::Unavailable => ErrorCode::ModelPublisherUnavailable,
+    };
+    let name = ModelName::new(&asked.repository, &asked.revision).map_err(refused)?;
+    let hub = state
+        .diagnostics
+        .as_ref()
+        .and_then(|config| config.models.as_ref())
+        .ok_or(ErrorCode::ModelPublisherUnavailable)?;
+    Ok(hub.look_up(name).await.map_err(refused)?.into())
 }
 
 /// Storage's commands. The request comes back for an endpoint Storage does

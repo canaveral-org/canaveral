@@ -9,11 +9,16 @@ use gpui_kit::{
 use crate::{
     api::{self, live, Live, Session},
     kit::{self, ListRow},
-    model::{route::Route, text, text::organisations as words},
+    model::{
+        errors,
+        route::Route,
+        text,
+        text::{members, organisations as words},
+    },
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    change_dialog::{self, Change, ChangeDialog, ChoiceSpec, FieldSpec, Form},
     Navigate,
 };
 
@@ -51,31 +56,38 @@ impl OrganisationsScreen {
     }
 
     /// Opens the dialog that creates an organisation. The API lets only an
-    /// operator create one.
+    /// operator create one. The setup credential of an owner who is someone
+    /// else is shown once, when the organisation is there.
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let change = Change {
-            title: words::NEW,
-            intro: words::NEW_INTRO,
-            fields: vec![
-                FieldSpec {
-                    id: "organisation-name",
-                    label: text::NAME,
-                    secret: false,
-                    value: String::new(),
-                },
-                FieldSpec {
-                    id: "first-owner",
-                    label: words::FIRST_OWNER,
-                    secret: false,
-                    value: String::new(),
-                },
-            ],
-            submit: words::CREATE,
-            send: Box::new(|values, cx| api::create_organisation(&values[0], &values[1], cx)),
-            describe: change_dialog::describe,
-            clear_on_refusal: false,
+        let (send, shown) = change_dialog::revealing(members::SETUP_CREDENTIAL, |values, cx| {
+            let owner = values.choices[0].ok_or(errors::CHOICE_MISSING)?;
+            api::create_organisation(&values.text[0], owner == words::INVITED, cx)
+        });
+        let change = Change::new(
+            words::NEW,
+            words::NEW_INTRO,
+            vec![FieldSpec {
+                id: "organisation-name",
+                label: text::NAME,
+                secret: false,
+                value: String::new(),
+            }],
+            words::CREATE,
+            send,
+        );
+        let form = Form {
+            choices: vec![ChoiceSpec {
+                id: "first-owner",
+                name: words::OWNER_SETUP,
+                options: words::FIRST_OWNERS
+                    .map(|(id, owner)| (id.into(), owner.into()))
+                    .into(),
+                selected: None,
+            }],
+            ..Form::default()
         };
-        self.dialog = Some(change_dialog::open(change, window, cx).downgrade());
+        let dialog = change_dialog::open_form(change, form, Some(shown), window, cx);
+        self.dialog = Some(dialog.downgrade());
     }
 }
 

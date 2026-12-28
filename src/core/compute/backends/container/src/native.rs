@@ -27,7 +27,7 @@ use prost::Message;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{self, Seek};
+use std::io::{self, Seek, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -149,6 +149,12 @@ impl Runtime {
         Self::open_with_output(path, config, floors, |_| {}).map(|(runtime, _)| runtime)
     }
 
+    /// Reads what this runtime's replicas use, without the runtime.
+    /// `parent` is the group that `ContainerdConfig::cgroups` named.
+    pub fn usage_reader(&self, parent: PathBuf) -> crate::UsageReader {
+        crate::UsageReader::new(parent, self.root())
+    }
+
     pub fn open_with_output(
         path: &Path,
         config: ContainerdConfig,
@@ -200,7 +206,10 @@ impl Runtime {
                 reader
             }
             Err(error) => {
-                eprintln!("host_executor_output_capture_unavailable: {error}");
+                let _ = writeln!(
+                    io::stderr(),
+                    "host_executor_output_capture_unavailable: {error}"
+                );
                 OutputReader::default()
             }
         };

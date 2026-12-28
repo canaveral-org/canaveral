@@ -147,6 +147,8 @@ impl<'a> Session<'a> {
         match response.status() {
             StatusCode::OK => Ok(response),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(PullError::Authentication),
+            StatusCode::NOT_FOUND => Err(PullError::NotFound),
+            StatusCode::TOO_MANY_REQUESTS => Err(PullError::RateLimited),
             _ => Err(PullError::Status),
         }
     }

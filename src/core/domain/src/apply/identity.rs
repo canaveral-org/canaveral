@@ -5,6 +5,7 @@ use super::*;
 
 pub(super) mod grant;
 pub(in crate::apply) mod lease_key;
+pub(super) mod operator;
 mod prune;
 mod records;
 #[cfg(any(test, feature = "testing"))]
@@ -13,8 +14,8 @@ pub(super) mod testing;
 use records::{
     BootstrapRow, BootstrapSetupKey, GrantRow, MembershipRevisionKey, MembershipsKey,
     OrganisationGrantKey, OrganisationRevisionKey, OrganisationWatchRevisionKey, PasswordKey,
-    PendingSetupKey, ProjectGrantKey, ProjectKeyKey, ProjectWatchRevisionKey, SessionIdKey,
-    SessionKey, SessionRow, SetupKey,
+    PendingSetupKey, ProjectGrantKey, ProjectKeyKey, ProjectWatchRevisionKey, SessionCutoffKey,
+    SessionIdKey, SessionKey, SessionRow, SetupKey,
 };
 // The queries other owners use instead of reading Identity's records.
 // Pruning Identity's expired records, for the receipt sweep and the
@@ -123,6 +124,9 @@ pub(super) fn setup_usable(
             records::get(reader, BootstrapSetupKey)? == Some(BootstrapRow::Pending(verifier))
         );
     };
+    if member.collection == Collection::Operators {
+        return operator::invitation_open(reader, member, verifier);
+    }
     let Some(Resource::OrganisationMember(value)) = object_resource(reader, member)? else {
         return Ok(false);
     };
@@ -139,7 +143,7 @@ pub(super) fn identify(
     actor: Actor,
     at: Timestamp,
 ) -> StorageResult<Identity> {
-    identify_under(reader, actor, at, ProjectRules::OwnersBuild)
+    identify_under(reader, actor, at, ProjectRules::CURRENT)
 }
 
 /// [`identify`] for a command logged under `rules`.
@@ -165,7 +169,10 @@ pub(super) fn identify_under(
             Some(SessionRow {
                 session,
                 revoked: false,
-            }) if at < session.expires_at => {
+                generation,
+            }) if at < session.expires_at
+                && session::survives(reader, session.account_id, verifier, generation)? =>
+            {
                 match resource(reader, Subject::Account(session.account_id))? {
                     Some(Resource::Account(account)) => Identity::Person {
                         account: account.id,
@@ -247,6 +254,12 @@ pub(super) fn project_member_name(reader: &impl Reader, value: &mut Resource) ->
             let account = project_member_account(reader, member)?.ok_or(ErrorCode::NotFound)?;
             member.display_name = Some(account_name(reader, account)?);
         }
+        Resource::Operator(operator) if operator.display_name.is_none() => {
+            operator.display_name = operator
+                .account_id
+                .map(|id| account_name(reader, id))
+                .transpose()?;
+        }
         _ => {}
     }
     Ok(())
@@ -271,6 +284,8 @@ pub(super) fn me(reader: &impl Reader, account_id: Uuid) -> Decision<Me> {
     Ok(Me {
         account,
         memberships,
+        password_change: records::get(reader, SessionCutoffKey::new(account_id))?
+            .map(|cutoff| cutoff.change),
     })
 }
 

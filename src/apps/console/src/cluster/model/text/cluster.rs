@@ -245,6 +245,9 @@ pub fn revoke(token: &JoinToken) -> String {
 }
 
 // Placement.
+/// The button below the map that shows and hides everything but the map.
+pub const SETTINGS: &str = "Cluster settings";
+pub const HIDE_SETTINGS: &str = "Hide cluster settings";
 pub const EXPLAIN_PLACEMENT: &str = "Explain placement";
 pub const ARCHITECTURE: &str = "Architecture, such as x86_64 or aarch64";
 pub const ROLE: &str = "Host role, such as vm or container";

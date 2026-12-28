@@ -10,6 +10,9 @@ mod flows;
 mod forwarder;
 #[cfg(any(target_os = "linux", test))]
 mod ingress_deadline;
+#[cfg(any(target_os = "linux", test))]
+#[path = "linux/internet_rules.rs"]
+mod internet_rules;
 mod journal;
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/link.rs"]
@@ -17,7 +20,11 @@ mod link;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{DnsServer, Linux, LinuxConfig, NetNamespace, Tool};
+pub use internet_rules::InternetBlock;
+#[cfg(target_os = "linux")]
+pub use linux::{
+    DnsServer, Internet, InternetPath, InternetTools, Linux, LinuxConfig, NetNamespace, Tool,
+};
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/policy.rs"]
 mod policy;
@@ -596,6 +603,19 @@ impl<E: Engine> ProjectNetworks<E> {
         floors: &AuthorityFloors,
         engine: E,
     ) -> Result<Self, Error> {
+        Self::open_with_live(path, None, range, floors, engine)
+    }
+
+    /// Like [`Self::open`], with a file for lease renewals. Each attachment
+    /// renews its deadline every few seconds, so `live` must be in a private
+    /// directory in memory. Every other change stays in the durable journal.
+    pub fn open_with_live(
+        path: &Path,
+        live: Option<&Path>,
+        range: Range,
+        floors: &AuthorityFloors,
+        engine: E,
+    ) -> Result<Self, Error> {
         if !range.valid() || PROJECT_ROUTING_POOL.contains(range.base) {
             return Err(Error::InvalidRange);
         }
@@ -605,6 +625,7 @@ impl<E: Engine> ProjectNetworks<E> {
         }
         let (journal, state) = journal::Journal::open(
             path,
+            live,
             State {
                 root: Uuid::new_v4(),
                 range,
@@ -1111,7 +1132,7 @@ impl<E: Engine> ProjectNetworks<E> {
                 success: Outcome::Updated,
             },
         );
-        self.save()?;
+        self.save_renewal()?;
         self.dispatch()?;
         if !matches!(
             self.engine
@@ -1251,6 +1272,12 @@ impl<E: Engine> ProjectNetworks<E> {
 
     fn save(&mut self) -> Result<(), Error> {
         let result = self.journal.save(&self.state);
+        self.publish();
+        result
+    }
+
+    fn save_renewal(&mut self) -> Result<(), Error> {
+        let result = self.journal.save_renewal(&self.state);
         self.publish();
         result
     }
@@ -1959,7 +1986,11 @@ impl<E: Engine> ProjectNetworks<E> {
                 .ok_or(Error::Journal)?
                 .outcome = pending.success.clone();
         }
-        self.save()?;
+        if matches!(pending.effect, Effect::RenewDeadline(..)) {
+            self.save_renewal()?;
+        } else {
+            self.save()?;
+        }
         Ok(pending.success)
     }
 
@@ -2099,7 +2130,6 @@ impl<E: Engine> ProjectNetworks<E> {
                     Command::AttachRouted(_, address) => {
                         if !project.subnet.routed()
                             || !project.subnet.usable(*address)
-                            || spec.egress != Egress::None
                             || spec.deadline.is_none()
                             || project
                                 .endpoints

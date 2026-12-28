@@ -1,5 +1,6 @@
 use super::*;
 use canaveral_domain_cluster::{PermanentObservation, PermanentObservationState};
+use canaveral_domain_foundation::ImageRef;
 
 fn service() -> ServiceSpec {
     ServiceSpec {
@@ -9,7 +10,8 @@ fn service() -> ServiceSpec {
             name: "web".into(),
             image: ImageRef {
                 id: Uuid::from_u128(1),
-            },
+            }
+            .into(),
             resources: Resources {
                 cpu_millicores: 100,
                 ..Resources::default()
@@ -30,7 +32,9 @@ fn service() -> ServiceSpec {
             secrets: Vec::new(),
             command: None,
             args: None,
+            environment: None,
         }],
+        stopped: false,
     }
 }
 
@@ -89,4 +93,278 @@ fn a_remote_replica_restart_accounts_for_each_member_policy() {
         service.exit_restarts(2, false, true),
         Err(ErrorCode::InvalidRequest)
     );
+}
+
+fn registry_image() -> RegistryImageRef {
+    RegistryImageRef {
+        registry: "docker.io".into(),
+        repository: "library/nginx".into(),
+        digest: format!("sha256:{}", "a".repeat(64)),
+        tag: Some("1.29".into()),
+    }
+}
+
+fn accepts(change: impl FnOnce(&mut ServiceContainer)) -> bool {
+    let mut service = service();
+    change(&mut service.containers[0]);
+    service.valid_workload() == Ok(true)
+}
+
+#[test]
+fn a_registry_image_is_pinned_by_digest_on_a_public_dns_name() {
+    let with = |change: fn(&mut RegistryImageRef)| {
+        let mut image = registry_image();
+        change(&mut image);
+        accepts(|container| container.image = ServiceImage::Registry(image))
+    };
+    let valid: [fn(&mut RegistryImageRef); 5] = [
+        |_| {},
+        |image| image.tag = None,
+        |image| image.registry = "registry.example:5000".into(),
+        |image| image.registry = "ghcr.io".into(),
+        |image| image.repository = "a/b__c/d.e/f--g_h".into(),
+    ];
+    for (index, change) in valid.into_iter().enumerate() {
+        assert!(with(change), "valid image {index}");
+    }
+    let invalid: [fn(&mut RegistryImageRef); 21] = [
+        |image| image.registry = "localhost".into(),
+        |image| image.registry = "127.0.0.1".into(),
+        |image| image.registry = "[::1]".into(),
+        |image| image.registry = "192.0.2.1:5000".into(),
+        |image| image.registry = "registry.0x7f".into(),
+        |image| image.registry = "Registry.example".into(),
+        |image| image.registry = "https://registry.example".into(),
+        |image| image.registry = "user@registry.example".into(),
+        |image| image.registry = "registry.example:0".into(),
+        |image| image.registry = "registry.example.".into(),
+        |image| image.registry = format!("{}.example", "a".repeat(250)),
+        |image| image.repository = String::new(),
+        |image| image.repository = "../nginx".into(),
+        |image| image.repository = "library/nginx:1.29".into(),
+        |image| image.repository = "library//nginx".into(),
+        |image| image.repository = "a..b".into(),
+        |image| image.digest = "1.29".into(),
+        |image| image.digest = format!("sha256:{}", "A".repeat(64)),
+        |image| image.digest = format!("sha512:{}", "a".repeat(64)),
+        |image| image.tag = Some(String::new()),
+        |image| image.tag = Some("-1".into()),
+    ];
+    for (index, change) in invalid.into_iter().enumerate() {
+        assert!(!with(change), "invalid image {index}");
+    }
+}
+
+#[test]
+fn a_registry_image_keys_and_checks_its_own_pin() {
+    let image = registry_image();
+    let service_image = ServiceImage::Registry(image.clone());
+    // The key is stored with every pin, so it never changes.
+    assert_eq!(
+        service_image.key(),
+        ServiceImage::Registry(RegistryImageRef {
+            tag: None,
+            ..image.clone()
+        })
+        .key()
+    );
+    assert_eq!(service_image.key().get_version_num(), 8);
+    let other = RegistryImageRef {
+        digest: format!("sha256:{}", "b".repeat(64)),
+        ..image.clone()
+    };
+    assert_ne!(ServiceImage::Registry(other).key(), service_image.key());
+
+    let blob = |digest: &str| RegistryBlob {
+        digest: digest.into(),
+        size: 1,
+        media_type: "application/vnd.oci.image.index.v1+json".into(),
+    };
+    let pin = RegistryImageDescriptor {
+        name: RegistryRepository {
+            registry: "registry-1.docker.io".into(),
+            repository: image.repository.clone(),
+        },
+        root: blob(&image.digest),
+        manifest: blob(&format!("sha256:{}", "c".repeat(64))),
+        platform: RegistryPlatform::Arm64,
+    };
+    assert!(service_image.is_pinned_by(&pin));
+    let changes: [fn(&mut RegistryImageDescriptor); 3] = [
+        |pin| pin.name.registry = "registry.example".into(),
+        |pin| pin.name.repository = "library/other".into(),
+        |pin| pin.root.digest = pin.manifest.digest.clone(),
+    ];
+    for change in changes {
+        let mut wrong = pin.clone();
+        change(&mut wrong);
+        assert!(!service_image.is_pinned_by(&wrong));
+    }
+}
+
+#[test]
+fn an_image_is_named_in_exactly_one_way() {
+    let read = |image: serde_json::Value| serde_json::from_value::<ServiceImage>(image);
+    let id = Uuid::from_u128(1);
+    let digest = registry_image().digest;
+    assert_eq!(
+        read(serde_json::json!({"id": id})).unwrap(),
+        ImageRef { id }.into()
+    );
+    assert_eq!(
+        read(serde_json::json!({
+            "registry": "docker.io", "repository": "library/nginx",
+            "digest": digest, "tag": "1.29",
+        }))
+        .unwrap(),
+        ServiceImage::Registry(registry_image())
+    );
+    for refused in [
+        serde_json::json!({"registry": "docker.io", "repository": "library/nginx", "tag": "1.29"}),
+        serde_json::json!("docker.io/library/nginx:1.29"),
+        serde_json::json!({}),
+    ] {
+        assert!(read(refused.clone()).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn environment_variables_are_unique_and_bounded() {
+    let variable = |name: &str, value: &str| EnvironmentVariable {
+        name: name.into(),
+        value: value.into(),
+    };
+    let with = |variables: Vec<EnvironmentVariable>| {
+        accepts(|container| container.environment = Some(variables))
+    };
+    assert!(with(Vec::new()));
+    assert!(with(vec![
+        variable("_LOG_LEVEL2", "info"),
+        variable("empty", ""),
+        variable("TEXT", "two lines\nand = signs"),
+    ]));
+    let numbered = |count: usize, value: &str| {
+        (0..count)
+            .map(|index| variable(&format!("NAME_{index:02}"), value))
+            .collect::<Vec<_>>()
+    };
+    assert!(with(numbered(MAX_ENVIRONMENT_VARIABLES, "")));
+    assert!(!with(numbered(MAX_ENVIRONMENT_VARIABLES + 1, "")));
+    // Seven bytes of name and 4089 of value: four fill the budget exactly.
+    assert!(with(numbered(4, &"v".repeat(4089))));
+    assert!(!with(numbered(4, &"v".repeat(4090))));
+    for refused in [
+        vec![variable("", "x")],
+        vec![variable("1ST", "x")],
+        vec![variable("WITH-DASH", "x")],
+        vec![variable("A=B", "x")],
+        vec![variable(&"N".repeat(129), "x")],
+        vec![variable("NUL", "a\0b")],
+        vec![variable("LONG", &"v".repeat(4097))],
+        vec![variable("TWICE", "1"), variable("TWICE", "2")],
+    ] {
+        assert!(!with(refused.clone()), "{refused:?}");
+    }
+}
+
+#[test]
+fn only_the_new_inputs_need_a_newer_host() {
+    let none = BTreeSet::new();
+    let feature = |name: &str| BTreeSet::from([name.to_owned()]);
+    let plain = service();
+    assert!(plain.required_features().is_empty() && plain.supported_by(&none));
+
+    let mut named = service();
+    named.containers[0].image = ServiceImage::Registry(registry_image());
+    assert!(named.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
+    assert!(!named.supported_by(&none) && !named.supported_by(&feature("other")));
+
+    // An earlier host drops even an empty list, and its launch then differs.
+    let mut configured = service();
+    configured.containers[0].environment = Some(Vec::new());
+    assert!(configured.supported_by(&feature(SERVICE_ENVIRONMENT_FEATURE)));
+    assert!(!configured.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
+
+    named.containers[0].environment = configured.containers[0].environment.clone();
+    assert!(!named.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
+    assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+    let earlier = named.for_earlier_host();
+    assert!(earlier.supported_by(&none));
+    assert_eq!(
+        earlier.containers[0].image,
+        ImageRef {
+            id: named.containers[0].image.key()
+        }
+        .into()
+    );
+}
+
+#[test]
+fn image_names_read_as_people_type_them() {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let pinned = format!("ghcr.io/acme/app@{digest}");
+    let both = format!("nginx:1.29@{digest}");
+    for (text, registry, repository, tag, reference) in [
+        (
+            "nginx",
+            "docker.io",
+            "library/nginx",
+            Some("latest"),
+            "registry-1.docker.io/library/nginx:latest".to_owned(),
+        ),
+        (
+            " grafana/grafana:12.1 ",
+            "docker.io",
+            "grafana/grafana",
+            Some("12.1"),
+            "registry-1.docker.io/grafana/grafana:12.1".into(),
+        ),
+        (
+            "registry.example:5000/a/b/c",
+            "registry.example:5000",
+            "a/b/c",
+            Some("latest"),
+            "registry.example:5000/a/b/c:latest".into(),
+        ),
+        (&pinned, "ghcr.io", "acme/app", None, pinned.clone()),
+        (
+            &both,
+            "docker.io",
+            "library/nginx",
+            Some("1.29"),
+            format!("registry-1.docker.io/library/nginx@{digest}"),
+        ),
+    ] {
+        let name = ImageName::parse(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(
+            (&*name.registry, &*name.repository, name.tag.as_deref()),
+            (registry, repository, tag),
+            "{text}"
+        );
+        assert_eq!(name.reference(), reference);
+        assert!(ServiceImage::Registry(name.pinned(digest.clone())).valid());
+    }
+    let long = "a".repeat(600);
+    for text in [
+        "",
+        ":",
+        "@",
+        "/",
+        "Nginx",
+        "nginx:",
+        "nginx@sha256:12",
+        "nginx:a b",
+        "localhost/app",
+        "127.0.0.1/app",
+        "[::1]:5000/app",
+        "2130706433.1/app",
+        "https://ghcr.io/acme/app",
+        "user:pass@ghcr.io/acme/app",
+        "ghcr.io/../app",
+        "ghcr.io/acme/app?x=1",
+        "ghcr.io/",
+        &long,
+    ] {
+        assert_eq!(ImageName::parse(text), None, "{text}");
+    }
 }

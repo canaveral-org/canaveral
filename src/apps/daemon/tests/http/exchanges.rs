@@ -43,6 +43,7 @@ async fn installation(store: &MemoryStore) -> String {
             installation_name: "Canaveral".into(),
             node_name: "node-1".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "x86_64".into(),
                 logical_cpus: 4,

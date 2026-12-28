@@ -204,7 +204,7 @@ impl RouteScreen {
             Kind::Route,
             words::EDIT_JSON_TITLE,
             self.place(),
-            read.resource.version,
+            permanent::fixed(read.resource.version),
             api::spec_text(&read.spec),
             self.reload(),
         );
@@ -219,7 +219,7 @@ impl RouteScreen {
         let (change, form) = permanent::manage(
             Kind::Route,
             self.place(),
-            read.resource.version,
+            permanent::fixed(read.resource.version),
             self.reload(),
         );
         self.open(change, form, None, window, cx);
@@ -234,7 +234,7 @@ impl RouteScreen {
             Kind::Route,
             (words::DELETE_TITLE, words::DELETE_INTRO),
             self.place(),
-            read.resource.version,
+            permanent::fixed(read.resource.version),
             self.reload(),
             (self.navigate.clone(), Route::Routes),
         );

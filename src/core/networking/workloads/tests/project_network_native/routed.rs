@@ -4,8 +4,8 @@ use std::net::{TcpListener, TcpStream};
 
 const FIRST: &str = "cvl-host-a";
 const SECOND: &str = "cvl-host-b";
-const LINK: &str = "mesh-fixture";
-const TRANSIT: &str = "mesh-transit";
+pub(super) const LINK: &str = "mesh-fixture";
+pub(super) const TRANSIT: &str = "mesh-transit";
 /// A service name in the shape control issues, with no evidence here.
 const SERVICE: &str = "svc-01234567-0123-4567-89ab-0123456789ab";
 
@@ -455,7 +455,7 @@ pub(super) fn assert_ipv4_only(namespace: Option<&str>) {
     }
 }
 
-fn host(name: &'static str) -> Guest {
+pub(super) fn host(name: &'static str) -> Guest {
     let host = Guest::new(name);
     let output = host
         .command(Path::new("/usr/sbin/sysctl"))
@@ -471,7 +471,7 @@ fn host(name: &'static str) -> Guest {
     host
 }
 
-fn connect_transit(host: &Guest, suffix: &str, address: &str) {
+pub(super) fn connect_transit(host: &Guest, suffix: &str, address: &str) {
     let peer = format!("transit-{suffix}");
     ip(&[
         "link", "add", &peer, "type", "veth", "peer", "name", LINK, "netns", host.0,
@@ -482,7 +482,7 @@ fn connect_transit(host: &Guest, suffix: &str, address: &str) {
     ip(&["-n", host.0, "link", "set", LINK, "up"]);
 }
 
-fn nft(host: &Guest, args: &[&str]) -> Vec<u8> {
+pub(super) fn nft(host: &Guest, args: &[&str]) -> Vec<u8> {
     let output = host
         .command(Path::new("/usr/sbin/nft"))
         .args(args)
@@ -601,6 +601,27 @@ fn verify_mesh_ingress(second: &Guest, server: &Guest, destination: Ipv4Addr) {
     ip(&["link", "del", "transit-inject"]);
 }
 
+/// Neither host tracks the connection a member just made to `destination` on
+/// the other host. Every project on a host shares one connection table, so a
+/// tracked mesh path would let one project use up the entries of the others.
+fn assert_untracked(hosts: &[&Guest], destination: Ipv4Addr) {
+    for host in hosts {
+        let output = host
+            .command(Path::new("/usr/sbin/conntrack"))
+            .args(["-L", "-f", "ipv4"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let table = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            !table.contains(&format!("dst={destination} ")),
+            "{} tracks a mesh connection: {table}",
+            host.0
+        );
+    }
+    println!("native packet proof: connections between hosts use no connection table entries");
+}
+
 /// Counters on both sides of the production forward guard for one TCP flow.
 fn forward_counters(host: &Guest, chain: &str) -> u64 {
     let output = nft(
@@ -702,14 +723,14 @@ fn assert_no_project_routes(guest: &Guest) {
         guest.0
     );
 }
-fn controller(host: &Guest) -> (tempfile::TempDir, Lab) {
+pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
     let engine = Linux::new_routed_fixture(
         LinuxConfig {
             ip: tool("/usr/sbin/ip"),
             nft: tool("/usr/sbin/nft"),
             nsenter: tool("/usr/bin/nsenter"),
             conntrack: tool("/usr/sbin/conntrack"),
-            uplink: None,
+            uplink: uplink.map(str::to_owned),
             denied: vec![],
             upstream: None,
             dns_port: DNS,
@@ -752,15 +773,17 @@ fn controller(host: &Guest) -> (tempfile::TempDir, Lab) {
     )
 }
 
-fn attach(
+pub(super) fn attach(
     lab: &mut Lab,
     network: Network,
     guest: &Guest,
     identity: u128,
     address: Ipv4Addr,
+    egress: Egress,
 ) -> AttachmentHandle {
     lab.id += 1;
-    let mut spec = attachment(network, identity, "routed", Egress::None);
+    let mut spec = attachment(network, identity, "routed", egress);
+    spec.replica = format!("routed-{identity}").try_into().unwrap();
     let clock = lab.driver.clock().unwrap();
     spec.deadline = Some(Deadline {
         millis: n(clock.millis.get() + 60_000),
@@ -790,8 +813,8 @@ pub(super) fn run() {
     connect_transit(&first, "a", "198.18.1.1/29");
     connect_transit(&second, "b", "198.18.1.2/29");
 
-    let (_journal_a, mut a) = controller(&first);
-    let (_journal_b, mut b) = controller(&second);
+    let (_journal_a, mut a) = controller(&first, None);
+    let (_journal_b, mut b) = controller(&second, None);
     let project = network(50);
     let other = network(51);
     let a_slice = Subnet {
@@ -843,9 +866,9 @@ pub(super) fn run() {
     let a_address = Ipv4Addr::new(10, 128, 0, 2);
     let b_address = Ipv4Addr::new(10, 128, 0, 66);
     let q_address = Ipv4Addr::new(10, 128, 16, 2);
-    let a_handle = attach(&mut a, project, &client, 201, a_address);
-    let b_handle = attach(&mut b, project, &server, 202, b_address);
-    let q_handle = attach(&mut b, other, &foreign, 203, q_address);
+    let a_handle = attach(&mut a, project, &client, 201, a_address, Egress::None);
+    let b_handle = attach(&mut b, project, &server, 202, b_address, Egress::None);
+    let q_handle = attach(&mut b, other, &foreign, 203, q_address, Egress::None);
     // With Egress::None a routed workload still routes its project's /20
     // through its gateway, or a connection to another host's replica fails
     // in its own namespace before a packet leaves it.
@@ -915,6 +938,7 @@ pub(super) fn run() {
     let mut endpoint = listener(Some(&server), "--listen-routed-tcp", b_address.into());
     assert!(connect(b_address));
     assert!(endpoint.wait().unwrap().success());
+    assert_untracked(&[&first, &second], b_address);
     let mut other_endpoint = listener(Some(&foreign), "--listen-routed-tcp", q_address.into());
     assert!(!connect(q_address));
     verify_cross_project_forward(
@@ -1038,7 +1062,7 @@ pub(super) fn run() {
         a.run(Command::EnsureRouted(again, a_slice)),
         Outcome::Ensured(a_slice)
     );
-    let again_handle = attach(&mut a, again, &client, 204, a_address);
+    let again_handle = attach(&mut a, again, &client, 204, a_address, Egress::None);
     routed_project_answers(
         &resolver,
         &client,

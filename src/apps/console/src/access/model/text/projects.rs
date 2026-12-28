@@ -2,14 +2,11 @@
 //! access to one, and its keys.
 
 use canaveral_sdk::types::{
-    GrantCandidate, KeyAction, Project, ProjectKey, ProjectMember, ProjectRole,
+    GrantCandidate, KeyAction, Project, ProjectKey, ProjectMember, ProjectRole, ProjectRoleChange,
 };
 
 use crate::model::format;
 
-pub const ORGANISATION: &str = "Organisation";
-pub const NO_ORGANISATION: &str =
-    "You are not a member of any organisation, so there is no project to show.";
 pub const LIST: &str = "Projects";
 pub const LOADING: &str = "Loading projects…";
 pub const EMPTY: &str = "This organisation has no project that you can see.";
@@ -35,17 +32,23 @@ pub const GRANTS_SECTION: &str = "Access";
 pub const GRANTS_LIST: &str = "People with access";
 pub const GRANTS_LOADING: &str = "Loading who has access…";
 pub const GRANTS_EMPTY: &str = "Nobody has access to this project.";
+pub const ROLE_HISTORY: &str = "Role history";
+pub const ROLE_HISTORY_LOADING: &str = "Loading role history…";
+pub const ROLE_HISTORY_EMPTY: &str = "No role changes have been recorded.";
 pub const GRANT: &str = "Grant access";
 pub const MEMBER: &str = "Member";
 pub const CANDIDATES_LOADING: &str = "Loading the members who can get access…";
 pub const CANDIDATES_EMPTY: &str = "Every member of the organisation has access already.";
 pub const ROLE: &str = "Role";
 pub const CHANGE_ROLE: &str = "Change role";
-pub const ROLE_INTRO: &str = "Members can use project apps and borrow environments within the project's limits. Admins can also build, read logs, and manage project access and keys.";
+pub const ROLE_INTRO: &str = "The role applies at once, and in this project only.";
+/// What someone with the role chosen can do.
+pub const ADMIN_ALLOWS: &str = "As an admin they can build in this project, read its logs, and manage its people and keys, including who may publish addresses. They can also use its apps and borrow environments.";
+pub const MEMBER_ALLOWS: &str = "As a member they can use this project's apps, borrow environments within its limits, and see what runs in it. They cannot build, read its logs, or manage its people and keys. Project keys keep working until someone revokes them.";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove access";
 pub const REMOVE_INTRO: &str =
-    "They can no longer use this project. They stay a member of the organisation.";
+    "They can no longer use this project. They stay a member of the organisation. Project keys keep working until someone revokes them.";
 pub const REMOVE_SUBMIT: &str = "Remove access";
 
 pub const KEYS_SECTION: &str = "Keys";
@@ -70,7 +73,7 @@ pub const REVOKE_INTRO: &str = "Programs that use this key stop working. This ca
 pub const REVOKE_SUBMIT: &str = "Revoke key";
 
 /// Roles that can be assigned from the Console, in picker order.
-pub const ASSIGNABLE_ROLES: [ProjectRole; 2] = [ProjectRole::Owner, ProjectRole::Member];
+pub const ASSIGNABLE_ROLES: [ProjectRole; 2] = [ProjectRole::Admin, ProjectRole::Member];
 
 /// What a key may be allowed to do, in order.
 pub const ACTIONS: [KeyAction; 3] = [
@@ -81,11 +84,19 @@ pub const ACTIONS: [KeyAction; 3] = [
 
 pub fn role(role: &ProjectRole) -> &'static str {
     match role {
-        ProjectRole::Owner => "Admin",
+        ProjectRole::Admin => "Admin",
         ProjectRole::Member => "Member",
-        ProjectRole::Viewer => "Viewer",
         // A role that this version does not know.
         ProjectRole::Unknown(_) => "Unknown role",
+    }
+}
+
+/// What the role lets someone do, for a role that can be assigned.
+pub fn role_allows(role: &ProjectRole) -> Option<&'static str> {
+    match role {
+        ProjectRole::Admin => Some(ADMIN_ALLOWS),
+        ProjectRole::Member => Some(MEMBER_ALLOWS),
+        ProjectRole::Unknown(_) => None,
     }
 }
 
@@ -120,6 +131,22 @@ pub fn open(project: &Project) -> String {
 
 pub fn grant_row(member: &ProjectMember) -> String {
     format!("{}, {}", member.display_name, role(&member.role))
+}
+
+pub fn role_change(change: &ProjectRoleChange) -> String {
+    let actor = change
+        .changed_by
+        .display_name
+        .clone()
+        .unwrap_or_else(|| change.changed_by.organisation_member_id.to_string());
+    let member = change
+        .display_name
+        .clone()
+        .unwrap_or_else(|| change.organisation_member_id.to_string());
+    let describe = |value: Option<&ProjectRole>| value.map_or("No access", role);
+    let from = describe(change.from.as_ref());
+    let to = describe(change.to.as_ref());
+    format!("{actor} changed {member} from {from} to {to}")
 }
 
 pub fn change_role_name(member: &ProjectMember) -> String {
@@ -160,9 +187,8 @@ mod tests {
 
     #[test]
     fn roles_and_actions_read_well() {
-        assert_eq!(role(&ProjectRole::Owner), "Admin");
+        assert_eq!(role(&ProjectRole::Admin), "Admin");
         assert_eq!(role(&ProjectRole::Member), "Member");
-        assert_eq!(role(&ProjectRole::Viewer), "Viewer");
         assert_eq!(
             role(&ProjectRole::Unknown("auditor".into())),
             "Unknown role"

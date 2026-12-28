@@ -486,3 +486,49 @@ test('mesh provisioning checks numeric route ownership and reports drift', () =>
   assert.match(wrongGateway.stderr, /expected: .*gateway 192\.0\.2\.2/);
   assert.match(wrongGateway.stderr, /observed: .*"gateway":"192\.0\.2\.6"/);
 });
+
+test('mesh provisioning accepts only the owned internet link beside its own', () => {
+  const text = readFileSync(new URL('../lab/mesh/provision-linux.sh', import.meta.url), 'utf8');
+  const start = text.indexOf('owned_link() {');
+  const checks = text.slice(start, text.indexOf('absent_route() {', start));
+  const verify = (extra) => {
+    const links = [
+      { ifname: 'lo' },
+      ...['mesh-lan', 'mesh-wan'].map((ifname) => ({ ifname, ifalias: 'own', linkinfo: { info_kind: 'bridge' } })),
+      ...['g-in', 'g-out', 'uplink'].map((ifname) => ({ ifname, ifalias: 'own', linkinfo: { info_kind: 'veth' } })),
+      extra,
+    ];
+    return spawnSync('bash', ['-c', `
+      set -euo pipefail
+      owner=own namespace=mesh host_link=uplink
+      fail() { echo "$*" >&2; exit 1; }
+      namespace_exists() { :; }
+      ip() {
+        if [[ $* == *' dev '* ]]; then
+          jq --arg name "\${*: -1}" 'map(select(.ifname == $name))' <<<"$LINKS"
+        else printf '%s' "$LINKS"; fi
+      }
+      ${checks}
+      verify_links
+    `], { encoding: 'utf8', env: { ...process.env, LINKS: JSON.stringify(links) }, timeout: 5000 });
+  };
+  const owned = {
+    ifname: 'cvl-wan',
+    ifalias: 'canaveral-internet:00000000-0000-4000-8000-000000000001',
+    linkinfo: { info_kind: 'veth' },
+  };
+  const accepted = verify(owned);
+  assert.ifError(accepted.error);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  for (const foreign of [
+    { ...owned, ifname: 'wan0' },
+    { ...owned, ifalias: undefined },
+    { ...owned, ifalias: 'canaveral-internet:other' },
+    { ...owned, linkinfo: { info_kind: 'macvlan' } },
+  ]) {
+    const refused = verify(foreign);
+    assert.ifError(refused.error);
+    assert.equal(refused.status, 1, JSON.stringify(foreign));
+    assert.match(refused.stderr, /namespace contains an unowned interface/);
+  }
+});

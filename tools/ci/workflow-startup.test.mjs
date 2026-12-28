@@ -164,29 +164,38 @@ function assertCargoCachePolicy(action) {
       id: 'downloads',
       input: 'download-key',
       path: '~/.cargo/registry/cache\n~/.cargo/git/db\n',
-      prefix: 'cargo-downloads-v2-' + expression('runner.os') + '-' + expression('runner.arch') + '-',
+      env: { CACHE_PREFIX: 'cargo-downloads-v2-' + expression('runner.os') + '-' + expression('runner.arch') + '-' },
+      prefix: expression('env.CACHE_PREFIX'),
+      restore: expression('env.CACHE_PREFIX'),
     },
     {
       id: 'build',
       input: 'build-key',
       path: ['target/debug/.fingerprint', 'target/debug/build',
         ...['rlib', 'rmeta', 'dylib', 'so', 'dll', 'd'].map(ext => 'target/debug/deps/*.' + ext), ''].join('\n'),
-      prefix: ['cargo-build-v1', expression('inputs.platform'), expression('runner.arch'), expression('inputs.build'),
-        'dev-test', expression("env.CARGO_PROFILE_DEV_DEBUG || 'default'"),
-        expression("env.CARGO_PROFILE_TEST_DEBUG || 'default'"),
-        expression("hashFiles('rust-toolchain.toml', 'Cargo.toml', 'src/core/**/Cargo.toml', 'src/apps/daemon/**/Cargo.toml', 'src/apps/cli/Cargo.toml', 'src/sdk/**/Cargo.toml', 'tools/build/**/Cargo.toml', '.cargo/config', '.cargo/config.toml')"), ''].join('-'),
+      env: {
+        CACHE_BASE: ['cargo-build-v1', expression('inputs.platform'), expression('runner.arch'), expression('inputs.build'),
+          'dev-test', expression("env.CARGO_PROFILE_DEV_DEBUG || 'default'"),
+          expression("env.CARGO_PROFILE_TEST_DEBUG || 'default'"), ''].join('-'),
+        CACHE_MANIFESTS: expression("hashFiles('rust-toolchain.toml', 'Cargo.toml', 'src/core/**/Cargo.toml', 'src/apps/daemon/**/Cargo.toml', 'src/apps/cli/Cargo.toml', 'src/sdk/**/Cargo.toml', 'tools/build/**/Cargo.toml', '.cargo/config', '.cargo/config.toml')") + '-',
+      },
+      prefix: expression('env.CACHE_BASE') + expression('env.CACHE_MANIFESTS'),
+      // Only checks fall back to a cache of other manifests. A run on main saves
+      // what it restored, so it starts from matching manifests or from nothing.
+      restore: expression('env.CACHE_BASE') + expression('env.CACHE_MANIFESTS') + '\n'
+        + expression("github.ref != 'refs/heads/main' && env.CACHE_BASE || ''") + '\n',
     },
   ];
   assert.deepEqual(steps.map(({ name, ...step }) => step), [
-    ...caches.map(({ id, path, prefix }) => ({
+    ...caches.map(({ id, path, env, prefix, restore }) => ({
       id,
       if: "inputs.mode == 'restore'" + (id === 'build' ? " && inputs.build != ''" : ''),
       uses: 'actions/cache/restore@' + cacheCommit,
-      env: { CACHE_PREFIX: prefix },
+      env,
       with: {
         path,
-        key: expression('env.CACHE_PREFIX') + expression("hashFiles('Cargo.lock')"),
-        'restore-keys': expression('env.CACHE_PREFIX'),
+        key: prefix + expression("hashFiles('Cargo.lock')"),
+        'restore-keys': restore,
       },
     })),
     ...caches.map(({ input, path }) => ({
@@ -215,7 +224,10 @@ for (const [name, mutate] of [
     for (const index of [1, 3]) action.runs.steps[index].with.path = 'target/debug/deps\n';
   }],
   ['a key without debuginfo', action => {
-    action.runs.steps[1].env.CACHE_PREFIX = action.runs.steps[1].env.CACHE_PREFIX.replace(/-\$\{\{ env\.CARGO_PROFILE_(DEV|TEST)_DEBUG.*? \}\}/g, '');
+    action.runs.steps[1].env.CACHE_BASE = action.runs.steps[1].env.CACHE_BASE.replace(/-\$\{\{ env\.CARGO_PROFILE_(DEV|TEST)_DEBUG.*? \}\}/g, '');
+  }],
+  ['a fallback to other manifests on main', action => {
+    action.runs.steps[1].with['restore-keys'] = expression('env.CACHE_BASE');
   }],
   ['a non-main save', action => { action.runs.steps[2].if = "inputs.mode == 'save'"; }],
   ['an extra output', action => { action.outputs.extra = { value: 'extra' }; }],
@@ -484,6 +496,7 @@ test('hosted validation, image builds and dispatches never execute development s
     ['foundation', 'npm run check:generated'],
     ['foundation-store', 'cargo deny --locked check advisories licenses sources bans'],
     ['console', 'cargo deny --locked check'],
+    ['console-daemon', 'cargo build --locked -p canaverald --bin canaverald'],
     ['installer-windows', 'cargo check -p canaverald --bin canaverald --test install_commands --locked'],
     ['installer-windows', 'cargo check -p canaverald --bin canaverald --test install_commands --no-default-features --locked'],
     ['tools', 'node tools/release/goldens.mjs check --against-tag v0.10.0-rc.1'],
@@ -531,4 +544,65 @@ test('release workflows keep write access in the publish job', () => {
   assert.deepEqual(release.on.push, { tags: ['v*'] });
   assert.deepEqual(postcheck.permissions, {});
   assert.equal(release.concurrency['cancel-in-progress'], false);
+});
+
+// A pull request runs its own copy of a workflow, so a key in one would be a key for anyone.
+test('nothing that a pull request starts can reach a signing key', () => {
+  const allowed = new Set(['push', 'workflow_dispatch']);
+  const guarded = [];
+  for (const file of readdirSync(directory).filter(file => /\.ya?ml$/.test(file))) {
+    const text = readFileSync(new URL(file, directory), 'utf8'), workflow = parse(text);
+    const jobs = Object.entries(workflow.jobs).filter(([, job]) => job.environment !== undefined);
+    const secrets = [...text.matchAll(/secrets(?:\.|\[)\s*['"]?(\w+)/g)].map(match => match[1]).filter(name => name !== 'GITHUB_TOKEN');
+    if (!jobs.length && !secrets.length) continue;
+    guarded.push(file);
+    for (const event of typeof workflow.on === 'string' ? [workflow.on] : Array.isArray(workflow.on) ? workflow.on : Object.keys(workflow.on)) {
+      assert.ok(allowed.has(event), `${file} holds keys and starts on ${event}`);
+    }
+    // Outside its environment a job has no key to read.
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      if (JSON.stringify(job).includes('secrets')) assert.ok(job.environment, `${file} job ${name} reads a secret outside an environment`);
+    }
+  }
+  assert.deepEqual(guarded.sort(), ['console-release.yaml', 'release-candidate.yaml']);
+});
+
+test('the console release stays off, builds without keys and publishes without them', () => {
+  const { on: events, permissions, concurrency, jobs } = parse(readFileSync(new URL('console-release.yaml', directory), 'utf8'));
+  assert.deepEqual(events.push.branches, ['main']);
+  assert.deepEqual(permissions, {});
+  assert.equal(concurrency['cancel-in-progress'], false);
+  assert.equal(jobs.guard.if, "vars.CANAVERAL_CONSOLE_SIGNING == 'enabled' && github.ref == 'refs/heads/main'");
+  // Every other job needs the guard, or a job that needs it.
+  const needs = name => [jobs[name].needs ?? []].flat();
+  const guarded = name => name === 'guard' || needs(name).length > 0 && needs(name).every(guarded);
+  assert.deepEqual(Object.keys(jobs).filter(name => !guarded(name)), []);
+  const writes = Object.entries(jobs).filter(([, job]) => Object.values(job.permissions).includes('write')).map(([name]) => name);
+  assert.deepEqual(writes, ['publish']);
+  for (const name of ['guard', 'build', 'check', 'check-promoted', 'publish']) {
+    assert.equal(jobs[name].environment, undefined, name);
+    assert.doesNotMatch(JSON.stringify(jobs[name]), /secrets/, name);
+  }
+  // What an app starts can outlive its step and read the key of a later one, so
+  // the app runs only where there is none, and nothing is published before that.
+  for (const [name, job] of Object.entries(jobs)) {
+    const commands = job.steps.flatMap(step => (step.run ?? '').split('\n'));
+    const runs = commands.filter(line => /console-app\.mjs (?:build|check)|Contents\/MacOS|\bopen\b/.test(line) && !line.includes('--without-running'));
+    assert.deepEqual(job.environment ? runs : [], [], `${name} has a key and runs the app`);
+    if (name.startsWith('check')) assert.equal(runs.length, 1);
+  }
+  // Each build is published after its own check only, so an old build that fails
+  // cannot hold up a new one.
+  const downloads = name => jobs[name].steps.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => [step.with.name, step.if]);
+  assert.deepEqual([needs('check'), downloads('check')], [['sign'], [['console-update-dev', undefined]]]);
+  assert.deepEqual([needs('check-promoted'), downloads('check-promoted')], [['promote'], [['console-update-promoted', undefined]]]);
+  assert.deepEqual(downloads('publish'), [['console-update-dev', "needs.check.result == 'success'"], ['console-update-promoted', "needs.check-promoted.result == 'success'"]]);
+  assert.equal(jobs.publish.if, "${{ !cancelled() && (needs.check.result == 'success' || needs.check-promoted.result == 'success') }}");
+  assert.ok(['check', 'check-promoted'].every(name => needs('publish').includes(name)));
+  // The bundle of an older commit is checked by the script of that commit.
+  assert.equal(jobs['check-promoted'].steps[0].with.ref, '${{ needs.promote.outputs.commit }}');
+  // A stable build waits for the reviewer of release-signing.
+  assert.equal(jobs.promote.environment, "${{ inputs.track == 'stable' && 'release-signing' || 'console-signing' }}");
+  assert.equal(jobs.sign.environment, 'console-signing');
+  assert.doesNotMatch(JSON.stringify(jobs.sign), /STABLE_UPDATE_KEY/);
 });

@@ -1101,7 +1101,7 @@ impl Replication {
         let Prepared::Command { command, rules, .. } = &prepared else {
             return Err(refused());
         };
-        if *rules != canaveral_domain::CommandRules::current(command) {
+        if *rules != canaveral_domain::CommandRules::CURRENT {
             return Err(refused());
         }
         if self.requires_leader_proof(command) {

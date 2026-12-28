@@ -207,6 +207,13 @@ core/storage-local:
     - run: cargo test -p canaveral-volume --locked
     - run: node tools/ci/check-coverage.mjs --job core/storage-local
 
+core/storage-native:
+  platforms: [ubuntu-24.04]
+  requires: Disposable Linux guest with loop devices, xfsprogs, btrfs-progs and jq.
+  steps:
+    - run: bash tools/ci/volume-fixture.sh
+    - run: node tools/ci/check-coverage.mjs --job core/storage-native
+
 core/storage-image:
   platforms: [ubuntu-24.04, macos-15]
   steps:
@@ -244,7 +251,7 @@ core/project-network:
 
 core/project-network-native:
   platforms: [ubuntu-24.04]
-  requires: Disposable Linux guest with iproute2, nftables, iputils-ping, iputils-arping, tcpdump and conntrack.
+  requires: Disposable Linux guest with iproute2, nftables, iptables, iputils-ping, iputils-arping, tcpdump and conntrack.
   steps:
     - env:
         CNV_NETWORK_FIXTURE: "1"
@@ -297,7 +304,8 @@ core/linux-agent:
     - run: node tools/ci/check-coverage.mjs --job core/linux-agent
 
 core/console:
-  platforms: [macos-26]
+  platforms: [ubuntu-24.04, macos-26]
+  requires: On Linux, install libfontconfig-dev, libxcb1-dev, libxkbcommon-x11-dev, a font and a Vulkan driver. The software driver of mesa-vulkan-drivers is enough.
   steps:
     - run: cargo build --locked -p canaverald --bin canaverald
     - env:
@@ -305,3 +313,8 @@ core/console:
       working-directory: src/apps/console
       run: cargo test --locked --features daemon-integration
     - run: node tools/ci/check-coverage.mjs --job core/console
+
+core/console-app:
+  platforms: [macos-26]
+  steps:
+    - run: node tools/ci/check-coverage.mjs --job core/console-app

@@ -149,15 +149,30 @@ async fn the_routes_of_a_project_are_listed(cx: &mut TestAppContext) {
     assert!(list.path.contains(LAB) && list.path.contains(PROJECT));
     let tree = spoken(cx, window);
     for expected in [
+        &format!("Example Web, HTTPS app.example.com, to service {SERVICE}, port http, Desired"),
         &format!(
-            "Example Web, HTTPS app.example.com, to service {SERVICE}, port http, Desired, not published"
-        ),
-        &format!(
-            "Example Database, TCP port 5432, to ephemeral request {LEASED}, port 5432, Desired, serving"
+            "Example Database, TCP port 5432, to ephemeral request {LEASED}, port 5432, Desired"
         ),
         "Open route Example Web",
         words::NEW,
         shared::NEW_JSON,
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    // The API does not say it in a list, so the list does not guess.
+    assert!(!tree.contains("not published"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_route_with_all_its_connections_is_full(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut full = common::publication();
+    full["reason"] = json!("node_connection_limit_exhausted");
+    let (window, _) = on_database(cx, &fixture, full).await;
+    let tree = spoken(cx, window);
+    for expected in [
+        "Full, new visitors are refused",
+        "the node's connections are used up",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -174,6 +189,7 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
     // An HTTPS route has no TCP publication to read.
     assert_eq!(count(&fixture, "getIngressPublication"), 0);
     let tree = spoken(cx, window);
+    assert!(!tree.contains("not published"), "{tree}");
     for expected in [
         r#""label": "Route""#,
         "Anyone",

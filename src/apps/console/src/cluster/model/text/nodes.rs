@@ -8,12 +8,8 @@ use canaveral_sdk::types::{
 
 use super::{super::format, NO, YES};
 
-pub const LIST: &str = "Nodes";
-pub const LOADING: &str = "Loading nodes…";
-pub const EMPTY: &str = "No node has joined the installation yet.";
 pub const LOADING_NODE: &str = "Loading the node…";
 pub const LOADING_USAGE: &str = "Loading the capacity…";
-pub const OPEN: &str = "Open";
 pub const DETAILS_SECTION: &str = "Details";
 pub const CAPACITY_SECTION: &str = "Capacity";
 pub const CAPACITY_INTRO: &str =
@@ -26,11 +22,6 @@ pub fn operator_only() -> Vec<String> {
         "Only an operator of the installation can see its nodes.".into(),
         "Ask the operator for what you need.".into(),
     ]
-}
-
-/// The name of the button that opens one node, for a screen reader.
-pub fn open(name: &str) -> String {
-    format!("Open node {name}")
 }
 
 pub fn state(state: &NodeState) -> &str {
@@ -51,21 +42,6 @@ pub fn roles(roles: &NodeRoles) -> String {
     } else {
         entry
     }
-}
-
-/// What a row of the list says below the node's name.
-pub fn row_detail(node: &Node) -> String {
-    format!(
-        "{} · {} · {}",
-        state(&node.cluster.state),
-        roles(&node.cluster.roles),
-        node.inventory.architecture
-    )
-}
-
-/// What a screen reader reads for a row of the list.
-pub fn row_name(node: &Node) -> String {
-    format!("{}, {}", node.name, row_detail(node))
 }
 
 fn yes_no(value: bool) -> String {

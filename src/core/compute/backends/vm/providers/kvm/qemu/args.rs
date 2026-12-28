@@ -1,5 +1,5 @@
-use super::{AGENT_CHANNEL, FIRMWARE_VARS, OVERLAY, QMP_SOCKET};
-use crate::{Architecture, Boot, Network, VmSpec, WindowsPhase};
+use super::{lasting, AGENT_CHANNEL, FIRMWARE_VARS, OVERLAY, QMP_SOCKET, SCREEN_SOCKET};
+use crate::{first_boot::mac_text, Architecture, Boot, Network, VmSpec, WindowsPhase};
 use serde_json::json;
 use std::{
     io,
@@ -46,11 +46,26 @@ pub(super) fn validate(spec: &VmSpec, directory: &Path) -> io::Result<()> {
     if spec.disk.base.starts_with(directory) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    for name in [super::AGENT_SOCKET, QMP_SOCKET, super::WATCH_SOCKET] {
+    // The screen has the longest name. Only a guest that has one may be
+    // refused for it.
+    let screen = matches!(spec.boot, Boot::Lasting(_)).then_some(SCREEN_SOCKET);
+    for name in [super::AGENT_SOCKET, QMP_SOCKET, super::WATCH_SOCKET]
+        .into_iter()
+        .chain(screen)
+    {
         rustix::net::SocketAddrUnix::new(directory.join(name))?;
     }
-    if let Network::NamedAttachment(name) = &spec.network {
-        validate_tap(name)?;
+    match &spec.network {
+        Network::NamedAttachment(name) => validate_tap(name)?,
+        Network::Namespace(link) => {
+            clean_path(&link.namespace)?;
+            validate_tap(&link.tap)?;
+            // A group address or all zeroes cannot name a sender.
+            if link.mac[0] & 1 != 0 || link.mac == [0; 6] {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+        }
+        Network::None | Network::Isolated => {}
     }
     match &spec.boot {
         Boot::Kernel {
@@ -67,6 +82,12 @@ pub(super) fn validate(spec: &VmSpec, directory: &Path) -> io::Result<()> {
             }
         }
         Boot::Efi => {}
+        Boot::Lasting(boot) => {
+            clean_path(&boot.directory)?;
+            if boot.directory.starts_with(directory) || directory.starts_with(&boot.directory) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+        }
         Boot::Windows(_) => super::windows::validate(spec, directory)?,
         Boot::MacOs | Boot::MacOsRestore { .. } => return Err(io::ErrorKind::Unsupported.into()),
     }
@@ -134,10 +155,20 @@ pub(super) fn build(
         })
         .to_string(),
         "-blockdev".into(),
-        json!({
-            "driver": "qcow2", "node-name": "boot", "backing": "base",
-            "file": { "driver": "file", "filename": clean_path(&directory.join(OVERLAY))? }
-        })
+        match &spec.boot {
+            // The lock stops a second QEMU from writing the same disk.
+            Boot::Lasting(boot) => json!({
+                "driver": "raw", "node-name": "boot",
+                "file": {
+                    "driver": "file", "locking": "on",
+                    "filename": clean_path(&boot.directory.join(lasting::DISK))?
+                }
+            }),
+            _ => json!({
+                "driver": "qcow2", "node-name": "boot", "backing": "base",
+                "file": { "driver": "file", "filename": clean_path(&directory.join(OVERLAY))? }
+            }),
+        }
         .to_string(),
         "-device".into(),
         match &spec.boot {
@@ -169,17 +200,26 @@ pub(super) fn build(
         ]);
     }
     arguments.extend(["-nic".into(), "none".into()]);
-    if let Network::NamedAttachment(name) = &spec.network {
+    let link = match &spec.network {
+        Network::NamedAttachment(name) => Some((name, None)),
+        Network::Namespace(link) => Some((&link.tap, Some(link.mac))),
+        Network::None | Network::Isolated => None,
+    };
+    if let Some((name, mac)) = link {
+        let mut device = if spec.boot.is_windows() {
+            "e1000e,netdev=link"
+        } else {
+            "virtio-net-pci,netdev=link"
+        }
+        .to_owned();
+        if let Some(mac) = mac {
+            device.push_str(&format!(",mac={}", mac_text(mac)));
+        }
         arguments.extend([
             "-netdev".into(),
             format!("tap,id=link,ifname={name},script=no,downscript=no"),
             "-device".into(),
-            if spec.boot.is_windows() {
-                "e1000e,netdev=link"
-            } else {
-                "virtio-net-pci,netdev=link"
-            }
-            .into(),
+            device,
         ]);
     }
     match &spec.boot {
@@ -196,8 +236,12 @@ pub(super) fn build(
                 arguments.extend(["-append".into(), command_line.clone()]);
             }
         }
-        Boot::Efi => {
+        Boot::Efi | Boot::Lasting(_) => {
             let code = firmware.ok_or(io::ErrorKind::InvalidInput)?;
+            let variables = match &spec.boot {
+                Boot::Lasting(boot) => boot.directory.join(FIRMWARE_VARS),
+                _ => directory.join(FIRMWARE_VARS),
+            };
             arguments.extend([
                 "-drive".into(),
                 format!(
@@ -207,9 +251,12 @@ pub(super) fn build(
                 "-drive".into(),
                 format!(
                     "if=pflash,unit=1,format=raw,file={}",
-                    clean_path(&directory.join(FIRMWARE_VARS))?
+                    clean_path(&variables)?
                 ),
             ]);
+            if matches!(spec.boot, Boot::Lasting(_)) {
+                lasting_devices(&mut arguments, spec.architecture, directory)?;
+            }
         }
         Boot::Windows(request) => {
             let (phase, id) = windows.ok_or(io::ErrorKind::InvalidInput)?;
@@ -220,10 +267,42 @@ pub(super) fn build(
     Ok(arguments)
 }
 
+/// The settings disk, a screen with keyboard and pointer that works from the
+/// firmware on, and QEMU's own system-call filter. Only the host user can
+/// open the screen socket.
+fn lasting_devices(
+    arguments: &mut Vec<String>,
+    architecture: Architecture,
+    directory: &Path,
+) -> io::Result<()> {
+    let display = match architecture {
+        Architecture::X86_64 => "VGA",
+        Architecture::Aarch64 => "virtio-gpu-pci",
+    };
+    for device in [
+        "virtio-blk-pci,drive=base",
+        "virtio-rng-pci",
+        display,
+        "qemu-xhci",
+        "usb-kbd",
+        "usb-tablet",
+    ] {
+        arguments.extend(["-device".into(), device.into()]);
+    }
+    arguments.extend([
+        "-vnc".into(),
+        format!("unix:{}", clean_path(&directory.join(SCREEN_SOCKET))?),
+        "-sandbox".into(),
+        "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny".into(),
+    ]);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::BootDisk;
+    use std::path::PathBuf;
 
     fn spec() -> VmSpec {
         VmSpec {
@@ -281,6 +360,75 @@ mod tests {
         )
         .unwrap();
         assert_eq!(actual.join("\n") + "\n", include_str!("firmware-tcg.txt"));
+    }
+
+    fn lasting_spec() -> VmSpec {
+        let mut spec = spec();
+        spec.boot = Boot::Lasting(crate::LastingBoot {
+            directory: "/volumes/web".into(),
+        });
+        spec.network = Network::Namespace(crate::NamespaceLink {
+            namespace: "/run/netns/web".into(),
+            tap: "tap0".into(),
+            mac: [2, 0, 0, 0, 7, 0x1f],
+        });
+        spec
+    }
+
+    #[test]
+    fn lasting_kvm_arguments() {
+        let actual = build(
+            &lasting_spec(),
+            Path::new("/private/vm"),
+            false,
+            Some(Path::new("/images/uefi.fd")),
+            3,
+            None,
+        )
+        .unwrap();
+        assert_eq!(actual.join("\n") + "\n", include_str!("lasting-kvm.txt"));
+    }
+
+    #[test]
+    fn a_lasting_guest_needs_its_own_directory_and_a_sender_address() {
+        let refused = |change: fn(&mut VmSpec)| {
+            let mut spec = lasting_spec();
+            change(&mut spec);
+            assert!(validate(&spec, Path::new("/private/vm")).is_err());
+        };
+        fn boot(directory: &str) -> Boot {
+            Boot::Lasting(crate::LastingBoot {
+                directory: directory.into(),
+            })
+        }
+        fn link(spec: &mut VmSpec) -> &mut crate::NamespaceLink {
+            let Network::Namespace(link) = &mut spec.network else {
+                unreachable!()
+            };
+            link
+        }
+        assert!(validate(&lasting_spec(), Path::new("/private/vm")).is_ok());
+        // Destroying the instance would remove the disk.
+        refused(|spec| spec.boot = boot("/private/vm/disk"));
+        refused(|spec| spec.boot = boot("/private/vm"));
+        refused(|spec| spec.boot = boot("/private"));
+        refused(|spec| spec.boot = boot("relative"));
+        refused(|spec| link(spec).mac = [1, 0, 0, 0, 0, 1]);
+        refused(|spec| link(spec).mac = [0; 6]);
+        refused(|spec| link(spec).tap = "tap0,script=/bad".into());
+        refused(|spec| link(spec).namespace = "../netns".into());
+    }
+
+    #[test]
+    fn only_a_guest_with_a_screen_needs_room_for_its_socket() {
+        // A socket path holds 108 bytes.
+        let longest = 108 - "/watch.sock".len();
+        let directory = PathBuf::from(format!("/{}", "s".repeat(longest - 1)));
+        assert!(validate(&spec(), &directory).is_ok());
+        assert!(validate(&lasting_spec(), &directory).is_err());
+        assert!(validate(&spec(), &directory.with_extension("s")).is_err());
+        let shorter = PathBuf::from(format!("/{}", "s".repeat(longest - 2)));
+        assert!(validate(&lasting_spec(), &shorter).is_ok());
     }
 
     #[test]

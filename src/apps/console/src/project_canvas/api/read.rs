@@ -1,0 +1,152 @@
+//! Everything that a project's canvas shows, read as one: a canvas with only
+//! half of its answers would show lines and blocks as gone that are not.
+
+use canaveral_sdk::types::{PermanentRouteConfigListener, VolumeResource};
+use tokio::task::JoinSet;
+
+use super::*;
+
+/// How many things are read at the same time.
+const AT_ONCE: usize = 6;
+
+/// The things of a project.
+#[derive(Clone, Debug, Default)]
+pub struct ProjectThings {
+    /// Each as a read of that service alone gives it. The list leaves out
+    /// where the copies are and which addresses are published.
+    pub services: Vec<ServiceResource>,
+    pub volumes: Vec<VolumeResource>,
+    pub routes: Vec<RouteResource>,
+    /// The claims of the hostnames that the routes listen on. A route whose
+    /// claim is not here has none.
+    pub hostnames: Vec<HostnameStatus>,
+}
+
+impl ProjectThings {
+    pub fn is_empty(&self) -> bool {
+        self.services.is_empty() && self.volumes.is_empty() && self.routes.is_empty()
+    }
+}
+
+/// The things of a project: its routes, then its services, then its volumes,
+/// so whatever one of them names was there to be read after it.
+pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<ProjectThings>> {
+    let read: Read<ProjectThings> = Arc::new(move |client| {
+        let client = client.clone();
+        Box::pin(async move {
+            let routes = items(&client, move |client, page| {
+                client.list_routes(organisation, project, page)
+            })
+            .await?;
+            let routes: Vec<RouteResource> = decoded(routes)?;
+            let hostnames = hostnames(&client, organisation, project, &routes).await?;
+            let services = services(&client, organisation, project).await?;
+            let volumes = items(&client, move |client, page| {
+                client.list_volumes(organisation, project, page)
+            })
+            .await?;
+            Ok(ProjectThings {
+                services,
+                volumes: decoded(volumes)?,
+                routes,
+                hostnames,
+            })
+        })
+    });
+    cx.new(|cx| Live::new(read, |_| false, cx).described(errors::describe_services))
+}
+
+async fn items<R: 'static>(
+    client: &CanaveralClient,
+    page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
+) -> Result<Vec<Value>, Error> {
+    let client = client.clone();
+    let pages = collect_pages(move |cursor| {
+        let limit = None;
+        page(&client, ListOptions { cursor, limit })
+    });
+    Ok(pages.await?.items)
+}
+
+fn decoded<T: Decode>(items: Vec<Value>) -> Result<Vec<T>, Error> {
+    let items = items.into_iter();
+    items
+        .map(|item| T::decode(item).ok_or_else(|| invalid(200)))
+        .collect()
+}
+
+async fn services(
+    client: &CanaveralClient,
+    organisation: Id,
+    project: Id,
+) -> Result<Vec<ServiceResource>, Error> {
+    let listed = items(client, move |client, page| {
+        client.list_services(organisation, project, page)
+    })
+    .await?;
+    let ids: Result<Vec<Id>, _> = listed
+        .iter()
+        .map(|item| {
+            let id = item.get("id").and_then(Value::as_str);
+            id.and_then(|id| id.parse().ok()).ok_or(invalid(200))
+        })
+        .collect();
+    each(ids?, |id| {
+        client.get_service(organisation, project, id, GetServiceOptions::default())
+    })
+    .await
+}
+
+/// The claims of the routes that listen on a hostname.
+async fn hostnames(
+    client: &CanaveralClient,
+    organisation: Id,
+    project: Id,
+    routes: &[RouteResource],
+) -> Result<Vec<HostnameStatus>, Error> {
+    let claimed: Vec<Id> = routes
+        .iter()
+        .filter(|route| {
+            let listener = &route.spec.workload.config.listener;
+            matches!(listener, PermanentRouteConfigListener::Https(_))
+        })
+        .map(|route| route.id)
+        .collect();
+    each(claimed, |id| client.get_hostname(organisation, project, id)).await
+}
+
+/// Reads each of `ids` by itself. What does not exist, or no longer, is left
+/// out.
+async fn each<R: 'static, T: Decode + Send + 'static>(
+    ids: Vec<Id>,
+    read: impl Fn(Id) -> Call<R>,
+) -> Result<Vec<T>, Error> {
+    let mut waiting = ids.into_iter();
+    // Dropping the set stops the reads that are still on their way.
+    let mut reads = JoinSet::new();
+    let mut found = Vec::new();
+    loop {
+        while reads.len() < AT_ONCE {
+            let Some(id) = waiting.next() else {
+                break;
+            };
+            let call = read(id);
+            reads.spawn(async move {
+                match call.await {
+                    Ok(response) => {
+                        let thing = T::decode(response.data);
+                        thing.map(Some).ok_or_else(|| invalid(response.status))
+                    }
+                    Err(error) if error.code() == Some(&ErrorCode::NotFound) => Ok(None),
+                    Err(error) => Err(error),
+                }
+            });
+        }
+        let Some(read) = reads.join_next().await else {
+            break;
+        };
+        let read = read.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+        found.extend(read?);
+    }
+    Ok(found)
+}

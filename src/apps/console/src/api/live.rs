@@ -13,7 +13,8 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, RouteResource, ServiceResource, SetupAudit, VmResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceResource, SetupAudit,
+        VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
@@ -26,15 +27,20 @@ use super::{expired, Session};
 use crate::{
     bridge,
     model::{
-        databases::ServiceName,
+        databases::{ServiceName, UsedVolume},
         errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
         live::LiveState,
     },
 };
 
-type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
-type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
+#[path = "../project_canvas/api/read.rs"]
+mod project_canvas;
+
+pub use project_canvas::{project_things, ProjectThings};
+
+pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
+pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
 
 /// Wait between successful reads, or before the first retry.
 pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
@@ -92,6 +98,15 @@ mod tests {
     }
 }
 
+/// Whether a screen drew the data since its last answer. See
+/// [`Live::while_seen`].
+#[derive(Default)]
+struct Sight {
+    seen: bool,
+    /// The next read is held back until a screen draws the data.
+    held: bool,
+}
+
 /// One piece of data that a screen shows, and where its read stands.
 pub struct Live<T> {
     session: Entity<Session>,
@@ -100,18 +115,21 @@ pub struct Live<T> {
     /// The words for a failed read.
     describe: fn(&Error) -> Wording,
     state: LiveState<T>,
+    /// See [`Live::refused`].
+    refused: bool,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
     epoch: Option<u64>,
     /// The pending read or the wait before the next one.
     reading: Option<Task<()>>,
     refresh: Refresh,
+    sight: Option<Sight>,
     _session: Subscription,
 }
 
 impl<T: Send + 'static> Live<T> {
     /// Reads with `read` whenever someone signs in. `is_empty` says when an
     /// answer has nothing to show.
-    fn new(read: Read<T>, is_empty: fn(&T) -> bool, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(read: Read<T>, is_empty: fn(&T) -> bool, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let observing = cx.observe(&session, |this, _, cx| this.session_changed(cx));
         let mut this = Self {
@@ -120,9 +138,11 @@ impl<T: Send + 'static> Live<T> {
             is_empty,
             describe: errors::describe,
             state: LiveState::SignedOut,
+            refused: false,
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
+            sight: None,
             _session: observing,
         };
         this.session_changed(cx);
@@ -154,8 +174,34 @@ impl<T: Send + 'static> Live<T> {
         self
     }
 
+    /// Refreshes only while a screen draws the data, for a read that costs many
+    /// requests. That screen calls [`Live::seen`] each time it is drawn. An
+    /// answer that nobody saw is the last one until then.
+    pub(super) fn while_seen(mut self) -> Self {
+        self.sight = Some(Sight::default());
+        self
+    }
+
+    /// Says that the data is on screen now, and does a read that was held back.
+    /// The answer from before is gone then: it may be hours old.
+    pub fn seen(&mut self, cx: &mut Context<Self>) {
+        if let Some(sight) = &mut self.sight {
+            sight.seen = true;
+            if std::mem::take(&mut sight.held) {
+                self.read(true, cx);
+            }
+        }
+    }
+
     pub fn state(&self) -> &LiveState<T> {
         &self.state
+    }
+
+    /// Whether the last answer was that this person may not read it, or that it
+    /// does not exist. What was read before is then no longer theirs to see. A
+    /// read that failed in another way says nothing about that.
+    pub fn refused(&self) -> bool {
+        self.refused
     }
 
     /// Reads again, for Try again or after a change. Nothing happens while
@@ -172,6 +218,7 @@ impl<T: Send + 'static> Live<T> {
             return;
         }
         self.epoch = epoch;
+        self.refused = false;
         self.refresh = Refresh::default();
         if epoch.is_some() {
             self.read(true, cx);
@@ -189,6 +236,9 @@ impl<T: Send + 'static> Live<T> {
         };
         let client = session.client.as_ref().expect("a signed-in client");
         let answer = bridge::run(cx, (self.read)(client));
+        if let Some(sight) = &mut self.sight {
+            sight.held = false;
+        }
         if foreground {
             self.state = LiveState::Loading;
             cx.notify();
@@ -206,6 +256,11 @@ impl<T: Send + 'static> Live<T> {
                     return None;
                 }
                 let delay = this.refresh.next(&answer);
+                if let Some(sight) = &mut this.sight {
+                    sight.seen = false;
+                }
+                let status = answer.as_ref().err().and_then(Error::status);
+                this.refused = matches!(status, Some(403 | 404));
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
@@ -217,15 +272,16 @@ impl<T: Send + 'static> Live<T> {
                 return;
             };
             cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |this, cx| {
-                this.read(false, cx);
+            let _ = this.update(cx, |this, cx| match &mut this.sight {
+                Some(sight) if !sight.seen => sight.held = true,
+                _ => this.read(false, cx),
             });
         }));
     }
 }
 
 /// An answer that does not match the contract.
-fn invalid(status: u16) -> Error {
+pub(super) fn invalid(status: u16) -> Error {
     Error::InvalidResponse(InvalidResponseError {
         status,
         retry_after: None,
@@ -496,6 +552,7 @@ decode!(
     SetupAudit,
     Project,
     ProjectMember,
+    ProjectRoleChange,
     GrantCandidate,
     ProjectKey,
     VmResource,
@@ -505,18 +562,40 @@ decode!(
     EphemeralPlacement,
     EphemeralPolicy,
     EphemeralQueue,
+    HostnameStatus,
     IngressStatus,
-    DatabaseResource
+    DatabaseResource,
+    VolumeResource
 );
 
-/// A service of a project, by its ID and name only. A service whose spec this
-/// version cannot read in full is still one that a database can be connected
-/// to, so the rest of it is not decoded.
+/// A service of a project, by its ID, its name and its volumes. A service whose
+/// spec this version cannot read in full is still one that a database can be
+/// connected to, so the rest of it is not decoded.
 impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
-        Some(Self { id, name })
+        let containers = value.pointer("/spec/workload/config/containers");
+        let containers = containers.and_then(Value::as_array).into_iter().flatten();
+        let volumes = containers
+            .filter_map(|container| container.get("volumes")?.as_array())
+            .flatten()
+            .filter_map(|used| {
+                Some(UsedVolume {
+                    id: used.get("id")?.as_str()?.parse().ok()?,
+                    folder: used
+                        .get("destination")
+                        .and_then(Value::as_str)
+                        .map(Into::into),
+                })
+            })
+            .collect();
+        Some(Self {
+            id,
+            name,
+            leaving: false,
+            volumes,
+        })
     }
 }
 
@@ -623,6 +702,18 @@ pub fn project_members(
 ) -> Entity<Live<Vec<ProjectMember>>> {
     list(
         move |client, page| client.list_project_members(organisation, project, page),
+        cx,
+    )
+}
+
+/// Changes to project access, newest first, across every page.
+pub fn project_role_changes(
+    organisation: Id,
+    project: Id,
+    cx: &mut App,
+) -> Entity<Live<Vec<ProjectRoleChange>>> {
+    list(
+        move |client, page| client.list_project_role_changes(organisation, project, page),
         cx,
     )
 }
@@ -855,6 +946,16 @@ pub fn routes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<Ro
     )
 }
 
+/// The volumes of a project: `listVolumes`, every page, shared.
+pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VolumeResource>>> {
+    project_list(
+        organisation,
+        project,
+        move |client, page| client.list_volumes(organisation, project, page),
+        cx,
+    )
+}
+
 /// One route: `getRoute`.
 pub fn route(
     organisation: Id,
@@ -1019,8 +1120,8 @@ pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
     reload_project_list::<DatabaseResource>(organisation, project, cx);
 }
 
-/// The services of a project, by name, that a database can be connected to:
-/// `listServices`, every page, shared.
+/// The services of a project, by name, with those that are being removed, which
+/// still hold their volumes: `listServices`, every page, shared.
 pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<ServiceName>>> {
     shared_project_list(
         organisation,
@@ -1046,7 +1147,9 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
                             match item.get("state").and_then(Value::as_str) {
                                 Some("desired") => services
                                     .push(ServiceName::decode(item).ok_or_else(|| invalid(200))?),
-                                Some("deleting") => continue,
+                                // One that cannot be read must not hide the rest.
+                                Some("deleting") => services
+                                    .extend(ServiceName::decode(item).map(ServiceName::leave)),
                                 _ => return Err(invalid(200)),
                             }
                         }
@@ -1062,7 +1165,8 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
     )
 }
 
-/// Reads the services of a project again.
+/// Reads the services of a project again, for every screen that lists them.
 pub fn reload_services(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<ServiceResource>(organisation, project, cx);
     reload_project_list::<ServiceName>(organisation, project, cx);
 }

@@ -13,7 +13,7 @@ mod acl;
 mod files;
 mod profiles;
 
-pub use profiles::{Profile, ProfileName, ProfileStore};
+pub use profiles::{Connected, Profile, ProfileName, ProfileStore};
 
 use crate::{ApiOrigin, CredentialKind, Credentials, Secret};
 use files::{read_private, write_private, Checked, Lock};
@@ -55,6 +55,13 @@ pub enum StoreError {
     /// The profile record is unreadable or invalid.
     UnreadableProfile,
     UnwritableProfile,
+    /// A cluster's name is 1 to 64 visible characters.
+    InvalidClusterName,
+    /// Another saved cluster has this name.
+    ClusterNameTaken,
+    /// A link gives a saved cluster another address or certificate, and the
+    /// person has not agreed to that.
+    ClusterChanged,
 }
 
 impl fmt::Display for StoreError {
@@ -142,27 +149,30 @@ impl SessionStore {
     /// Keep the token that `sign_in` returned with `delivery: "bearer"`. It
     /// replaces any session in the file.
     pub fn save(&self, origin: &ApiOrigin, token: &str) -> Result<(), StoreError> {
-        CredentialKind::Session
-            .check(token)
-            .map_err(|_| StoreError::InvalidSession)?;
+        check_session(token)?;
+        let _lock = self.lock(true)?;
+        if let Some((profiles, name)) = &self.profile {
+            profiles.ensure(name, origin)?;
+        }
+        self.write(origin, token)?;
+        self.changed()
+    }
+
+    /// The caller checked the token and holds the exclusive lock.
+    fn write(&self, origin: &ApiOrigin, token: &str) -> Result<(), StoreError> {
         let session = serde_json::to_vec(&StoredSession {
             origin: origin.to_string().into(),
             token: token.into(),
         })
         .map(Zeroizing::new)
         .map_err(|_| StoreError::UnwritableSession)?;
-        let _lock = self.lock(true)?;
-        if let Some((profiles, name)) = &self.profile {
-            profiles.ensure(name, origin)?;
-        }
         write_private(&self.path, &session).map_err(|error| {
             if files::unsafe_directory(&error) {
                 StoreError::UnsafeDirectory
             } else {
                 StoreError::UnwritableSession
             }
-        })?;
-        self.changed()
+        })
     }
 
     /// Forget the session after signing it out, but only if the file still
@@ -195,6 +205,12 @@ impl SessionStore {
             None => Ok(()),
         }
     }
+}
+
+fn check_session(token: &str) -> Result<(), StoreError> {
+    CredentialKind::Session
+        .check(token)
+        .map_err(|_| StoreError::InvalidSession)
 }
 
 fn parent(path: &Path) -> &Path {

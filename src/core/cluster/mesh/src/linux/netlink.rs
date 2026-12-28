@@ -210,6 +210,7 @@ impl Socket {
             (libc::NETLINK_ROUTE, wire::GET_LINK | wire::NEW_LINK) => wire::NEW_LINK,
             (libc::NETLINK_ROUTE, wire::GET_ADDR) => wire::NEW_ADDR,
             (libc::NETLINK_ROUTE, wire::GET_ROUTE) => wire::NEW_ROUTE,
+            (libc::NETLINK_ROUTE, wire::GET_RULE) => wire::NEW_RULE,
             _ => kind,
         };
         self.write(&frame, until)?;

@@ -49,9 +49,11 @@ during setup. Move it offline and keep it secret.
 | `join` | Enrol this machine with a join string from stdin or `--offer-file`. |
 | `control-request` | Create a control learner request for this enrolled node. |
 | `mesh-worker` | Run the WireGuard mesh worker (Linux). |
+| `mesh-link` | Create or remove the WireGuard link for `mesh-worker --host-socket`, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
+| `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
 
 `--output json` works with every command. `--version` prints the version,
@@ -82,7 +84,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `replication_bind` | Creates a replica. Fixed at creation (off) |
 | `node_certificate_seconds` | 60 to 86400 (12 hours) |
 | `node_renew_before_seconds` | 15 to 86400 (2 hours) |
-| `mesh_advertise` | WireGuard address. Unset disables the mesh |
+| `mesh_advertise` | WireGuard address, or `auto` for the node's address on its path to control. Unset disables the mesh |
 | `mesh_listen_port`, `mesh_interface` | `51820`, `cnvwg0` |
 | `mesh_socket` | `mesh.sock` in the runtime directory |
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
@@ -106,7 +108,8 @@ Other variables:
 | Variable | Meaning |
 | --- | --- |
 | `CANAVERAL_CORE_DIAGNOSTIC_LOG` | `service-names` adds DEBUG lines about service names |
-| `CANAVERAL_HOST_EXECUTOR_QUEUE` | Queue directory of `host-executor` |
+| `CANAVERAL_HOST_EXECUTOR_QUEUE` | Queue directory of `host-executor`, when it runs under the daemon's account |
+| `CANAVERAL_HOST_EXECUTOR_SOCKET` | Socket of `host-executor`, when it runs under an account of its own |
 
 Logs are JSON lines on stderr.
 
@@ -145,7 +148,7 @@ Do not:
 - run two daemons on one state directory;
 - change `replication_bind` after the replica is created;
 - upgrade a replicated cluster node by node across a replication protocol
-  change (database schema 57 to 58 is one). Old and new voters cannot
+  change (database schema 59 to 60 is one). Old and new voters cannot
   replicate. Plan for loss of quorum.
 
 ## Joining more machines (preview)

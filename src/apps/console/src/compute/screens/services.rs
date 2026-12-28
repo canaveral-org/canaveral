@@ -2,22 +2,30 @@
 //! The screen first offers the organisations and their projects, then lists
 //! the services of the project chosen with how their copies do.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    div, AnyElement, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window,
+    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
-    api::{live, Live, Session},
-    kit::{self, ListRow},
+    api::{live, Kind, Live, Session},
+    kit::{self, MainAction, OnSelect, Symbol},
     model::{
+        errors, look,
         route::Route,
         text::{permanent as shared, services as words},
     },
 };
 
-use super::{scope::ProjectChoice, Navigate};
+use super::{
+    change_dialog::{self, ChangeDialog},
+    permanent,
+    scope::ProjectChoice,
+    Navigate,
+};
 
 /// The project chosen, and its services.
 struct Chosen {
@@ -31,13 +39,14 @@ pub struct ServicesScreen {
     choice: Entity<ProjectChoice>,
     chosen: Option<Chosen>,
     navigate: Navigate,
+    dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: [Subscription; 2],
 }
 
 impl ServicesScreen {
     pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let choice = cx.new(ProjectChoice::new);
+        let choice = ProjectChoice::shared(cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),
@@ -47,6 +56,7 @@ impl ServicesScreen {
             choice,
             chosen: None,
             navigate,
+            dialog: None,
         };
         this.follow(cx);
         this
@@ -59,6 +69,53 @@ impl ServicesScreen {
     /// The services of the project chosen.
     pub fn services(&self) -> Option<&Entity<Live<Vec<ServiceResource>>>> {
         self.chosen.as_ref().map(|chosen| &chosen.services)
+    }
+
+    /// The dialog that creates a service, while it is open.
+    pub fn dialog(&self) -> Option<Entity<ChangeDialog>> {
+        self.dialog.as_ref()?.upgrade()
+    }
+
+    /// "New service", once a project is chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        let screen = this.read(cx);
+        let (organisation, project) = screen.chosen.as_ref()?.key;
+        let navigate = screen.navigate.clone();
+        Some(MainAction {
+            id: "new-service",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                navigate(Route::NewService(organisation, project), window, cx);
+            }),
+        })
+    }
+
+    /// Opens the dialog that creates a service from JSON.
+    pub fn create_from_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.chosen.as_ref().map(|chosen| chosen.key) else {
+            return;
+        };
+        let mut change = permanent::create_from_json(Kind::Service, words::NEW_JSON_TITLE, key);
+        change.describe = errors::describe_service_change;
+        let dialog = change_dialog::open(change, window, cx);
+        self.dialog = Some(dialog.downgrade());
+    }
+
+    /// "New from JSON" for the bar above, once a project is chosen. The form for
+    /// a new service is the main action.
+    pub fn tools(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        this.read(cx).chosen.as_ref()?;
+        let this = this.clone();
+        let from_json = kit::Tool {
+            id: "new-service-json",
+            symbol: kit::Symbol::Json,
+            label: shared::NEW_JSON,
+            on_press: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create_from_json(window, cx));
+            }),
+        };
+        Some(from_json.into_any_element())
     }
 
     /// Reads the services of the project chosen, once it changes.
@@ -83,44 +140,69 @@ impl ServicesScreen {
         let (organisation, project) = *key;
         let reload = services.clone();
         let navigate = self.navigate.clone();
-        Some(
-            kit::live(
-                "services-data",
-                services.read(cx).state(),
-                kit::LiveText {
-                    loading: words::LOADING,
-                    empty: vec![words::EMPTY.into(), words::EMPTY_THEN.into()],
-                },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-                |services| {
-                    let rows = services
-                        .iter()
-                        .map(|service| {
-                            let navigate = navigate.clone();
-                            let to = Route::Service(organisation, project, service.id);
-                            ListRow {
-                                main: service.spec.name.clone(),
-                                beside: words::status(service),
-                                name: words::row_name(service),
-                                current: false,
-                                actions: vec![kit::action(
-                                    ElementId::Name(format!("open-{}", service.id).into()),
-                                    shared::OPEN,
-                                    Some(words::open(service)),
-                                    true,
-                                    move |_, window, cx| navigate(to, window, cx),
-                                )
-                                .into_any_element()],
-                            }
-                        })
-                        .collect();
-                    kit::rows("services", words::LIST, rows, cx).into_any_element()
-                },
+        let list = kit::live(
+            "services-data",
+            services.read(cx).state(),
+            kit::LiveText {
+                loading: words::LOADING,
+                empty: vec![words::EMPTY.into(), words::EMPTY_THEN.into()],
+            },
+            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            |services| {
+                let cards = services
+                    .iter()
+                    .map(|service| {
+                        let navigate = navigate.clone();
+                        let to = Route::Service(organisation, project, service.id);
+                        card(
+                            service,
+                            Rc::new(move |window, cx| navigate(to, window, cx)),
+                            cx,
+                        )
+                    })
+                    .collect();
+                kit::cards("services", words::LIST, cards).into_any_element()
+            },
+            cx,
+        );
+        Some(list.into_any_element())
+    }
+}
+
+/// A service by its name, how it does, and a square for each of its copies.
+fn card(service: &ServiceResource, open: OnSelect, cx: &App) -> AnyElement {
+    let (tone, state, copies) = words::standing(service);
+    let id = |part: &str| ElementId::Name(format!("{part}-{}", service.id).into());
+    let ports = words::ports_of(service).unwrap_or_else(|| look::Kind::Service.word().into());
+    kit::card(
+        id("open"),
+        format!("{}, {}", words::open(service), words::status(service)),
+        Some(open),
+        vec![
+            kit::card_head(
+                Symbol::Kind(look::Kind::Service),
+                service.spec.name.clone(),
+                ports,
                 cx,
             )
             .into_any_element(),
-        )
-    }
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(kit::status(id("state"), tone, state, cx))
+                .child(kit::copies(
+                    id("copies"),
+                    words::status(service),
+                    &copies,
+                    look::Kind::Service,
+                    cx,
+                ))
+                .into_any_element(),
+        ],
+    )
+    .into_any_element()
 }
 
 impl Render for ServicesScreen {
@@ -133,8 +215,7 @@ impl Render for ServicesScreen {
             .flex()
             .flex_col()
             .gap_6()
-            .max_w_128()
-            .child(self.choice.clone())
+            .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .into_any_element()
     }

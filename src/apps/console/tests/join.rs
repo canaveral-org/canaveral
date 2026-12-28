@@ -23,6 +23,7 @@ async fn on_nodes(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandl
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, Route::Nodes);
+    click_far(cx, window, "cluster-settings");
     (window, shell)
 }
 

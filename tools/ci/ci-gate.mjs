@@ -270,9 +270,10 @@ export async function readFreshness({ api, token, repository, sha, pr, ref, requ
 // That run skips every job, and its gate reports the `ci-required`
 // conclusion of the newest full run of the same pull request for the same
 // head commit and base branch, waiting while that run is still in progress.
-// carryTitle only labels the run for people; carryVerdict reads it in one
-// case only, where selecting on it can only fail closed.
+// carryTitle only labels the run for people; carryVerdict and replacedBy read
+// it only where selecting on it can only fail closed.
 export const carryTitle = 'Unchanged validation inputs';
+const carryTitles = [carryTitle, 'Carry forward ci-required (unchanged input)'];
 
 // Every full ready pull request run's gate records whose run it is, success
 // or failure, in an artifact named for the run attempt. GitHub's own record of
@@ -301,6 +302,15 @@ export function carryCandidates(runs, { self, head, repo, branch }) {
     .sort((a, b) => b.id - a.id);
 }
 
+// The newer carried run that replaces this one, if any. Both share a
+// concurrency group: the newer run stays pending until this one ends. This
+// gate runs even when its run is cancelled before it starts, so waiting for
+// the newer run would hold both until the timeout. The newer run reports
+// instead. This one fails, so a full run titled like a carried run never passes.
+export function replacedBy(candidates, self) {
+  return candidates.find(run => run.id > self && run.status !== 'completed' && carryTitles.includes(run.display_title));
+}
+
 // What one candidate run's jobs say. Any run still in progress is waited for,
 // a full run and another carried run alike: a newer carried run cancels an
 // older one, which then finishes and is judged here. A finished run is judged
@@ -314,7 +324,7 @@ export function carryVerdict(run, jobs) {
   if (run?.status !== 'completed') return { state: 'wait', message: `Waiting for run ${run?.id} to finish.` };
   if (!Array.isArray(jobs)) return { state: 'fail', message: `Could not read the jobs of run ${run.id}.` };
   if (!jobs.length) {
-    return [carryTitle, 'Carry forward ci-required (unchanged input)'].includes(run.display_title) ? { state: 'skip' }
+    return carryTitles.includes(run.display_title) ? { state: 'skip' }
       : { state: 'fail', message: `Run ${run.id} for this head was cancelled before any job started. Push a commit or add the ci:full label.` };
   }
   const validate = jobs.filter(job => job?.name === 'validate');
@@ -412,8 +422,11 @@ export async function carryForward({ api, token, repository, run, pr, request = 
       const query = new URLSearchParams({ head_sha: head, event: 'pull_request', per_page: '100' });
       const list = await get(`actions/workflows/${own.workflow_id}/runs?${query}`);
       if (!Array.isArray(list?.workflow_runs)) return ['Could not list the runs for this head.'];
+      const candidates = carryCandidates(list.workflow_runs, { self, head, repo: own.head_repository.id, branch: own.head_branch });
+      const newer = replacedBy(candidates, self);
+      if (newer) return [`Run ${newer.id} for a later edit replaces this run and reports ci-required.`];
       let verdict = { state: 'skip' };
-      for (const candidate of carryCandidates(list.workflow_runs, { self, head, repo: own.head_repository.id, branch: own.head_branch })) {
+      for (const candidate of candidates) {
         // A run still in progress is not read job by job; its jobs can still change.
         verdict = carryVerdict(candidate, candidate.status === 'completed' ? await jobs(candidate.id) : undefined);
         if (verdict.state === 'proof') {

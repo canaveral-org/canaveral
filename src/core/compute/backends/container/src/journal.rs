@@ -280,6 +280,10 @@ impl Journal {
         }
     }
 
+    /// Makes `data` durable. An image the anchor already vouches for was
+    /// published and flushed by an earlier store or load, so it is not
+    /// written again: the caller observes each running replica several times
+    /// a second, and almost every observation leaves the state as it was.
     pub(crate) fn store(&mut self, data: &impl Serialize) -> Result<(), Error> {
         self.healthy()?;
         let result = self.publish(data);
@@ -291,6 +295,15 @@ impl Journal {
         let payload = serde_json::to_vec(data).map_err(|_| Error::Journal)?;
         if payload.len() + MAGIC.len() + 32 > LIMIT || !private(&self.directory, 0o700)? {
             return Err(Error::Journal);
+        }
+        let bytes = frame(MAGIC, payload);
+        let digest = digest(&bytes);
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| !anchor.initializing && anchor.digest == digest)
+        {
+            return Ok(());
         }
         let flags = OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
         let mut staged = match fs::openat(
@@ -311,7 +324,6 @@ impl Journal {
         if !private_file(&staged)? {
             return Err(Error::Journal);
         }
-        let bytes = frame(MAGIC, payload);
         staged.set_len(0)?;
         staged.write_all(&bytes)?;
         self.sync_file(&staged)?;
@@ -326,7 +338,7 @@ impl Journal {
             root,
             device: attributes.dev(),
             inode: attributes.ino(),
-            digest: digest(&bytes),
+            digest,
             initializing,
         });
         self.pin()?;

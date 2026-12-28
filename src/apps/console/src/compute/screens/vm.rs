@@ -145,7 +145,7 @@ impl VmScreen {
             Kind::Vm,
             words::EDIT_JSON_TITLE,
             self.place(),
-            read.resource.version,
+            permanent::fixed(read.resource.version),
             api::spec_text(&read.spec),
             self.reload(),
         );
@@ -157,8 +157,12 @@ impl VmScreen {
         let Some(read) = self.loaded(cx) else {
             return;
         };
-        let (change, form) =
-            permanent::manage(Kind::Vm, self.place(), read.resource.version, self.reload());
+        let (change, form) = permanent::manage(
+            Kind::Vm,
+            self.place(),
+            permanent::fixed(read.resource.version),
+            self.reload(),
+        );
         self.open(change, form, None, window, cx);
     }
 
@@ -172,7 +176,7 @@ impl VmScreen {
             Kind::Vm,
             (words::DELETE_TITLE, words::DELETE_INTRO),
             self.place(),
-            read.resource.version,
+            permanent::fixed(read.resource.version),
             self.reload(),
             (self.navigate.clone(), Route::VirtualMachines),
         );
