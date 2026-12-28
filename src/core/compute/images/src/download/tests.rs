@@ -261,6 +261,28 @@ async fn a_server_cannot_keep_a_download_going_for_ever() {
 }
 
 #[tokio::test]
+async fn an_unreliable_server_gets_as_many_tries_after_a_fresh_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let content = content().repeat(24);
+    let mut request = request("", &content);
+    request.max_bytes = 1 << 24;
+    let path = folder.path().join(request.checksum.file_name());
+    std::fs::write(&path, vec![0; content.len() - 100_000]).unwrap();
+
+    // After the damaged bytes, every connection brings a bit over 1 MiB.
+    let step = PROGRESS as usize + 100_000;
+    let whole = content.clone();
+    let server = Server::start(vec![Box::new(move |offset| {
+        let until = offset.unwrap_or(0) as usize + step;
+        serve(&whole, until.min(whole.len()))(offset)
+    })])
+    .await;
+    request.url = server.url.clone();
+    assert_eq!(read(fetch(&request, &folder).await.unwrap()), content);
+    assert!(server.offsets().len() > 1 + ATTEMPTS as usize);
+}
+
+#[tokio::test]
 async fn a_trickle_is_given_up() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/disk.img", listener.local_addr().unwrap());
@@ -492,6 +514,89 @@ async fn a_token_never_leaves_over_plain_http() {
         ));
         assert!(!format!("{request:?}").contains("synthetic"));
     }
+}
+
+async fn fetch_with(options: Options, request: &Request) -> (Downloader, Option<DownloadError>) {
+    let folder = tempfile::tempdir().unwrap();
+    let limited = Downloader::with(options).unwrap();
+    let (progress, cancellation) = (watch::Sender::default(), Cancellation::default());
+    let result = limited
+        .fetch(request, folder.path(), &progress, &cancellation)
+        .await;
+    (limited, result.err())
+}
+
+#[tokio::test]
+async fn a_redirect_to_an_unlisted_host_is_refused_and_named() {
+    let content = content();
+    let target = Server::start(vec![serve(&content, content.len())]).await;
+    let elsewhere = target.url.replace("127.0.0.1", "localhost");
+    let server = Server::start(vec![Box::new(move |_| {
+        format!("HTTP/1.1 302 Found\r\nLocation: {elsewhere}\r\nContent-Length: 0\r\n\r\n").into()
+    })])
+    .await;
+    let request = request(&server.url, &content);
+    let only = |hosts: &[&str]| Options {
+        hosts: Some(hosts.iter().map(|&host| host.into()).collect()),
+        ..Options::default()
+    };
+
+    let (limited, error) = fetch_with(only(&["127.0.0.1"]), &request).await;
+    assert_eq!(error, Some(DownloadError::HostNotAllowed));
+    assert_eq!(limited.refused_hosts(), ["localhost"]);
+    assert_eq!(server.offsets().len(), 1, "a refusal is final");
+    assert!(target.offsets().is_empty(), "the host was never contacted");
+
+    let (_, error) = fetch_with(only(&["localhost"]), &request).await;
+    assert_eq!(error, Some(DownloadError::HostNotAllowed));
+    assert_eq!(server.offsets().len(), 1, "the first address counts too");
+
+    let (_, error) = fetch_with(only(&["127.0.0.1", "localhost"]), &request).await;
+    assert_eq!(error, None);
+}
+
+#[tokio::test]
+async fn local_addresses_are_refused_before_any_connection() {
+    let content = content();
+    let server = Server::start(vec![serve(&content, content.len())]).await;
+    let options = Options {
+        public_only: true,
+        ..Options::default()
+    };
+    // One is a literal address, the other a name that resolves to it.
+    for url in [
+        server.url.clone(),
+        server.url.replace("127.0.0.1", "localhost"),
+    ] {
+        let (_, error) = fetch_with(options.clone(), &request(&url, &content)).await;
+        assert_eq!(error, Some(DownloadError::AddressNotAllowed), "{url}");
+    }
+    assert!(server.offsets().is_empty());
+}
+
+#[tokio::test]
+async fn a_download_keeps_to_the_rate() {
+    let content = content();
+    let server = Server::start(vec![serve(&content, content.len())]).await;
+    let options = Options {
+        bytes_per_second: std::num::NonZeroU64::new(400_000),
+        ..Options::default()
+    };
+    // The whole download takes longer than a slow server gets.
+    let limited = Downloader {
+        patience: Duration::from_millis(400),
+        ..Downloader::with(options).unwrap()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let (progress, never) = (watch::Sender::default(), Cancellation::default());
+    let request = request(&server.url, &content);
+    let start = std::time::Instant::now();
+    limited
+        .fetch(&request, folder.path(), &progress, &never)
+        .await
+        .unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(900));
+    assert_eq!(server.offsets().len(), 1);
 }
 
 #[test]

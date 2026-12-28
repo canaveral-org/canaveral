@@ -1339,6 +1339,10 @@ mod linux {
         assert_eq!(lab.dns(&client, a_net.gateway(), "web.cvl"), "rcode 3");
         println!("native packet proof: port-53 EDNS and detach after guest namespace disappears");
 
+        let caller = Guest::new("fixture-caller");
+        let (caller_handle, _) = lab.attach(attachment(a, 33, "caller", Egress::None), &caller);
+        assert!(caller.ping(client_addr));
+        let (_, client_mac) = client.interface();
         assert!(client.ping(PUBLIC));
         assert!(tracked_source(client_addr), "positive conntrack control");
         lab.detach(client_handle);
@@ -1356,7 +1360,13 @@ mod linux {
             !tracked_source(reused),
             "address reuse inherited conntrack state"
         );
-        for handle in [timed_handle, replacement_handle, b_handle] {
+        assert_eq!(replacement.interface().1, client_mac);
+        assert!(
+            caller.ping(reused),
+            "a caller's ARP entry must stay good for the next container"
+        );
+        println!("native packet proof: the next container at an address answers at once");
+        for handle in [timed_handle, replacement_handle, caller_handle, b_handle] {
             lab.detach(handle);
         }
         println!("native packet proof: conntrack drained before address reuse");
