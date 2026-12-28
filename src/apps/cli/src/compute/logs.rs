@@ -307,6 +307,7 @@ fn utc(millis: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::context::{self, Place};
     use super::*;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
     use clap::Parser;
@@ -332,6 +333,17 @@ mod tests {
         } = args.command
         else {
             panic!("expected service logs");
+        };
+        let Place {
+            organisation: Some(context::Reference::Id(organisation)),
+            project: Some(context::Reference::Id(project)),
+        } = scope
+        else {
+            panic!("expected both IDs");
+        };
+        let scope = Scope {
+            organisation,
+            project,
         };
         (scope, logs)
     }
@@ -512,7 +524,7 @@ mod tests {
         let (scope, mut logs) = parse(&["--follow"]);
         logs.id = "web".parse().unwrap();
         let (mut out, mut notices) = (Vec::new(), Vec::new());
-        let result = logs.run(&api, scope.clone(), Output::Text, &mut out, &mut notices);
+        let result = logs.run(&api, scope, Output::Text, &mut out, &mut notices);
         assert_eq!(result.await.unwrap_err().exit_code(), 3);
         let paths: Vec<_> = fake
             .requests()
