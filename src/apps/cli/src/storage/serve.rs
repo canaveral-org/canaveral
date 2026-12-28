@@ -21,7 +21,8 @@ const ENGINE: (&str, &str, &str) = (
     "sha256:f4f011fbe563d864a1cac994d9f12962c58ce6b2cc62eaf75da758a85e2fb6b2",
 );
 const PORT: u16 = 8080;
-/// The words one conversation can hold, in the model's own units.
+/// How much text the running conversations can hold together, in the model's
+/// own units. One of them may use it all.
 const CONTEXT: u32 = 8192;
 const GIB: u64 = 1 << 30;
 
