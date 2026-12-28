@@ -218,7 +218,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
-            // The workloads of Example Website, for whichever screen is drawn.
+            // The workloads of Example Website, for whichever screen is drawn. Two
+            // screens read the services, each with other made-up ones.
+            if snapshot.route == Route::Databases {
+                fixture.answer_databases();
+            }
             fixture.answer_services();
             for answer in snapshot.service.answers() {
                 fixture

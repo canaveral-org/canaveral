@@ -8,14 +8,10 @@ use crate::model::databases::ServiceName;
 
 pub const LIST: &str = "Databases";
 pub const LOADING: &str = "Loading databases…";
-pub const EMPTY: &str = "This project has no database.";
-pub const EMPTY_THEN: &str = "Choose New database to create a PostgreSQL or SQLite database.";
-pub const REFRESH: &str = "Refresh";
-pub const REFRESH_NAME: &str = "Read the databases and services again";
-
-/// What a connection is, and what this screen does not know.
-pub const INTENT: &str = "A connection is saved intent: it records which service of this project the database is meant for.";
-pub const INTENT_THEN: &str = "The installation acts on it when it provisions the database and runs the service. This screen shows what is saved, not whether the database runs or the service has connected to it, and it never shows credentials.";
+/// Said while the project has no volume either.
+pub const EMPTY: &str = "Nothing is stored here yet";
+pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
+pub const REFRESH_NAME: &str = "Read the databases, volumes and services again";
 
 pub const SERVICES_LOADING: &str = "Loading the project's services…";
 pub const NO_SERVICE: &str = "This project has no service to connect a database to.";
@@ -72,7 +68,7 @@ fn service_name(id: Id, services: Option<&[ServiceName]>) -> Option<&str> {
 /// names the ID.
 pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>) -> String {
     match database.service_id {
-        None => "Not connected".into(),
+        None => NOT_CONNECTED.into(),
         Some(id) => match (service_name(id, services), services) {
             (Some(name), _) => format!("Connected to {name}"),
             (None, Some(_)) => {
@@ -80,6 +76,24 @@ pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>)
             }
             (None, None) => format!("Connected to service {id}"),
         },
+    }
+}
+
+pub const NOT_CONNECTED: &str = "Not connected";
+pub const NOT_LISTED: &str = "Its service is not listed";
+
+/// The service that the database is connected to, for its card, or what to say
+/// where that service would stand.
+pub fn service(
+    database: &DatabaseResource,
+    services: Option<&[ServiceName]>,
+) -> Result<String, &'static str> {
+    let id = database.service_id.ok_or(NOT_CONNECTED)?;
+    match (service_name(id, services), services) {
+        (Some(name), _) => Ok(name.into()),
+        (None, Some(_)) => Err(NOT_LISTED),
+        // The services are not read, so only its ID is known.
+        (None, None) => Ok(format!("Service {id}")),
     }
 }
 
@@ -132,6 +146,8 @@ mod tests {
         let services = [ServiceName {
             id: SERVICE_ID.parse().unwrap(),
             name: "Example API".into(),
+            leaving: false,
+            volumes: Vec::new(),
         }];
         assert_eq!(
             row_name(&database(Some(SERVICE_ID)), Some(&services)),
@@ -151,6 +167,17 @@ mod tests {
             connection(&database(Some(SERVICE_ID)), Some(&[])),
             format!("Connected to service {SERVICE_ID}, which this project does not list")
         );
+        let shown = |id, services| service(&database(id), services);
+        assert_eq!(
+            shown(Some(SERVICE_ID), Some(&services)),
+            Ok("Example API".into())
+        );
+        assert_eq!(shown(Some(SERVICE_ID), Some(&[])), Err(NOT_LISTED));
+        assert_eq!(
+            shown(Some(SERVICE_ID), None),
+            Ok(format!("Service {SERVICE_ID}"))
+        );
+        assert_eq!(shown(None, None), Err(NOT_CONNECTED));
         assert_eq!(engine(&DatabaseEngine::Sqlite), "SQLite");
         assert_eq!(
             engine(&DatabaseEngine::Unknown("valkey".into())),

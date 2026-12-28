@@ -7903,6 +7903,7 @@ coverage:
           - start::keys_still_work_when_a_sign_in_hides_the_tab_with_the_focus
           - start::keys_still_work_when_a_sign_in_hides_the_place_with_the_focus
           - start::an_operator_is_offered_the_cluster
+          - start::the_menu_leaves_out_what_a_person_is_not_offered
           - window::a_screen_reader_gets_every_screen
           - window::the_profile_and_setup_forms_work_from_the_keyboard
           - window::a_screen_reader_gets_every_control_of_the_connection_screen
@@ -8289,6 +8290,7 @@ coverage:
       - job: core/console
         tests:
           - services::the_services_of_a_project_are_listed_with_how_their_copies_do
+          - services::the_bar_above_the_services_stays_on_one_line_in_a_small_window
           - services::someone_who_is_not_an_admin_learns_who_sees_the_services
           - services::a_service_shows_each_copy_and_the_last_error
           - services::an_operator_reads_the_names_of_the_nodes
@@ -8333,6 +8335,9 @@ coverage:
           - canaveral_console::service_panel::model::facts::tests::a_port_is_open_only_when_it_takes_visitors
           - canaveral_console::service_panel::model::facts::tests::a_volume_does_as_the_worst_that_is_said_of_it
           - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
+          - canaveral_console::model::text::services::tests::a_card_says_how_a_service_does_by_its_worst_copy
+          - canaveral_console::model::text::services::tests::a_card_says_that_images_are_not_resolved_yet
+          - canaveral_console::model::text::services::tests::a_card_says_that_someone_stopped_the_service
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
           - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error
           - new_service::a_service_is_created_from_an_image_and_watched
@@ -8399,6 +8404,12 @@ coverage:
       - job: core/console
         tests:
           - databases::the_databases_of_a_project_are_listed_with_their_service_by_name
+          - databases::the_volumes_of_a_project_show_who_uses_them_and_how_they_do
+          - databases::the_bar_above_stays_on_one_line_in_a_small_window
+          - databases::the_long_name_of_the_only_project_is_cut_off_in_a_small_window
+          - databases::a_service_that_is_being_removed_keeps_its_volume_and_is_not_offered
+          - databases::a_volume_that_no_service_holds_may_belong_to_a_virtual_machine
+          - databases::volumes_show_without_a_database_and_when_the_services_are_refused
           - databases::same_named_services_on_different_pages_include_their_ids
           - databases::loading_empty_and_failed_reads_say_so_and_refresh_reads_again
           - databases::a_failed_read_of_the_databases_is_worded_and_tried_again
@@ -8406,8 +8417,13 @@ coverage:
           - databases::a_database_is_connected_to_a_chosen_service
           - databases::a_binding_conflict_requires_reopening_on_the_refreshed_version
           - databases::a_database_is_disconnected_with_an_explicit_null
+          - canaveral_console::model::volumes::tests::a_volume_goes_by_its_folder_and_names_who_uses_it
+          - canaveral_console::model::volumes::tests::a_volume_that_goes_or_has_trouble_says_so
+          - canaveral_console::model::volumes::tests::a_volume_that_something_else_holds_is_not_called_unused
+          - canaveral_console::model::volumes::tests::a_volume_does_not_claim_to_be_unused_before_the_services_are_read
           - canaveral_console::model::databases::tests::a_database_name_is_a_dns_label
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
+          - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
   - capabilities:
       - feature:console-app-bundle
