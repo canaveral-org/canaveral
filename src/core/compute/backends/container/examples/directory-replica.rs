@@ -257,7 +257,7 @@ mod pilot {
         let pulled = fetch(project, &image)?;
         let (command, mut environment) = if watchlist {
             let process = pulled
-                .process_for_mounts(&volumes, &[])
+                .process_for_mounts(&volumes)
                 .map_err(|why| why.field())?;
             (
                 vec!["/usr/local/bin/node".into(), "/media/app.mjs".into()],
@@ -267,7 +267,7 @@ mod pilot {
             let process = pulled
                 // The guest owner probes /health on the task loopback before
                 // opening its socket. Never run an image's shell command here.
-                .process_for_mounts(&volumes, &[])
+                .process_for_mounts(&volumes)
                 .map_err(|why| why.field())?;
             if process
                 .environment
@@ -294,7 +294,6 @@ mod pilot {
                 name: member.clone(),
                 image,
                 working_directory: None,
-                temporary_folders: Vec::new(),
                 command,
                 environment,
                 limits: LIMITS,
@@ -304,7 +303,6 @@ mod pilot {
                 }],
                 volumes: volumes.clone(),
                 secrets: Vec::new(),
-                profile: canaveral_container::Profile::Standard,
             }],
         };
         if cancel.try_exists()? {

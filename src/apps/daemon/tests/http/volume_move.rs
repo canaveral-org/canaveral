@@ -4,6 +4,14 @@ use super::*;
 
 const SIZE: u64 = 4096;
 
+/// The operations that these tests check, in the order of `requests` below.
+pub(super) const OPERATIONS: &[&str] = &[
+    "previewVolumeMove",
+    "startVolumeMove",
+    "removeVolumeMoveCopy",
+    "cancelVolumeMove",
+];
+
 fn boot(elapsed_nanos: u64) -> PlacementTime {
     PlacementTime {
         boot: id(9070),
@@ -38,7 +46,6 @@ impl Pair {
             session_actor(f.auth("project_admin")),
             Mutation::CreateVolume {
                 manager: PermanentManager::Direct,
-                snapshot_id: None,
                 object,
                 spec: VolumeSpec {
                     name: "moving".into(),
@@ -384,10 +391,18 @@ async fn a_volume_moves_and_its_previous_copy_is_removed_over_http() {
 async fn a_volume_move_is_for_those_who_may_change_the_volume() {
     let mut f = Fixture::build().await;
     let pair = Pair::build(&f).await;
-    let admin = session_actor(f.auth("project_admin"));
-    let token = key(&f.s, admin, f.project, 995, vec![KeyAction::PermanentWrite]).await;
-    f.auth.insert("permanent_key", Auth::key(&token));
+    access_table::add_callers(&mut f).await;
     let server = f.serve().await;
+    let mut answers = access_table::Answers::new();
+    let operations: Vec<_> = OPERATIONS
+        .iter()
+        .map(|name| {
+            let (_, _, operation) = operations()
+                .find(|(_, _, operation)| operation["operationId"] == *name)
+                .unwrap();
+            (operation, &operation["x-authorization"][0])
+        })
+        .collect();
     let base = format!("{}/volumes", f.project_path());
     let requests = |volume: Uuid, number: u128| {
         let volume = format!("{base}/{volume}");
@@ -416,10 +431,12 @@ async fn a_volume_move_is_for_those_who_may_change_the_volume() {
     let allowed = ["project_admin", "permanent_key"];
     let before = version().await;
     for actor in actors.iter().filter(|actor| !allowed.contains(actor)) {
-        for (known, unknown) in
-            std::iter::zip(requests(pair.volume.id, 9075), requests(id(9999), 9075))
+        let unknown = requests(id(9999), 9075);
+        for ((known, unknown), (operation, policy)) in
+            std::iter::zip(requests(pair.volume.id, 9075), unknown).zip(&operations)
         {
             let reply = send(actor, known.0.clone(), &known.1, before).await;
+            answers.check(operation, policy, actor, reply.status);
             assert!(
                 matches!(reply.status, 401 | 403 | 404),
                 "{actor} {} {}",
@@ -436,7 +453,10 @@ async fn a_volume_move_is_for_those_who_may_change_the_volume() {
     for (number, actor) in (9076..).zip(allowed) {
         pair.reachable(&f).await;
         let now = version().await;
-        for (method, path) in requests(pair.volume.id, number) {
+        for ((method, path), (operation, policy)) in requests(pair.volume.id, number)
+            .into_iter()
+            .zip(&operations)
+        {
             let waits = path.ends_with("previous-copy");
             let previews = method == Method::GET;
             let reply = send(actor, method, &path, now).await;
@@ -452,8 +472,11 @@ async fn a_volume_move_is_for_those_who_may_change_the_volume() {
             } else {
                 reply.assert_status(200);
             }
+            // Both answers come after the question who may ask.
+            answers.check(operation, policy, actor, 200);
         }
     }
+    answers.finish();
     server.stop().await;
 }
 
@@ -528,7 +551,6 @@ fn every_volume_move_state_is_in_the_contract() {
         names("VolumeMoveBlock"),
         json!([
             MoveInProgress,
-            SnapshotInProgress,
             VolumeNotReady,
             PlacementUnsupported,
             SameNode,

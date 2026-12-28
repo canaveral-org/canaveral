@@ -1,7 +1,13 @@
 //! How the application meets the desktop it runs on: its name there, and what
 //! a person learns when it cannot show a window.
 
-use std::{io::IsTerminal as _, panic, process, time::Duration};
+use std::{
+    env,
+    io::IsTerminal as _,
+    panic,
+    process::{self, Command},
+    time::Duration,
+};
 
 use gpui_kit::{px, size, App, AsyncApp, Bounds, Pixels, Size, SystemNotification, WindowBounds};
 
@@ -58,6 +64,10 @@ fn window_size(screens: impl Iterator<Item = Size<Pixels>>) -> Size<Pixels> {
     })
 }
 
+/// The argument that starts the application only to show the notification that
+/// follows it.
+pub const NOTIFY: &str = "--notify";
+
 /// Says why there is no window, and ends the application. It was perhaps
 /// started from the list of applications, where nobody sees the terminal's
 /// text, so then the desktop shows it.
@@ -65,17 +75,31 @@ pub(crate) async fn give_up(error: &str, cx: &mut AsyncApp) -> ! {
     let advice = text::no_window(error);
     eprintln!("{advice}\n{error}");
     if !std::io::stderr().is_terminal() {
-        cx.update(|cx| {
-            cx.show_system_notification(SystemNotification {
-                tag: "no-window".into(),
-                title: text::APP_NAME.into(),
-                body: advice.into(),
-                actions: Vec::new(),
-            });
-        });
-        cx.background_executor().timer(NOTICE).await;
+        // GPUI leaves a window without a name behind on Wayland. GNOME would
+        // take the notification for that one's, from "Unknown", so a process
+        // without a window shows it.
+        let shown = cfg!(target_os = "linux")
+            && env::current_exe()
+                .and_then(|program| Command::new(program).args([NOTIFY, advice]).spawn())
+                .is_ok();
+        if !shown {
+            notify(advice.into(), cx).await;
+        }
     }
     process::exit(1);
+}
+
+/// Shows a notification for as long as it may take to read.
+pub(crate) async fn notify(body: String, cx: &mut AsyncApp) {
+    cx.update(|cx| {
+        cx.show_system_notification(SystemNotification {
+            tag: "no-window".into(),
+            title: text::APP_NAME.into(),
+            body: body.into(),
+            actions: Vec::new(),
+        });
+    });
+    cx.background_executor().timer(NOTICE).await;
 }
 
 #[cfg(test)]

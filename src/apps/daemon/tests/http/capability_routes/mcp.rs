@@ -166,7 +166,7 @@ fn write_args(scope: &Value, mutation: u64, fields: Value) -> Value {
     )
 }
 
-const FILE_COMMAND_OPS: [cap::Operation; 8] = {
+const FILE_COMMAND_OPS: [cap::Operation; 10] = {
     use cap::Operation::*;
     [
         FilesList,
@@ -174,6 +174,8 @@ const FILE_COMMAND_OPS: [cap::Operation; 8] = {
         FilesRead,
         FilesWrite,
         FilesDelete,
+        FilesUpload,
+        FilesDownload,
         CommandsRun,
         CommandsInspect,
         CommandsCancel,
@@ -183,6 +185,64 @@ const FILE_COMMAND_OPS: [cap::Operation; 8] = {
 #[derive(Default)]
 struct FilesCommands {
     file: Mutex<Option<Vec<u8>>>,
+    incoming: Mutex<Option<(cap::Verifier, Vec<u8>)>>,
+    /// The steps of every file transfer, with their number.
+    steps: Mutex<Vec<(u64, String)>>,
+}
+
+impl FilesCommands {
+    fn upload(&self, number: u64, step: cap::Upload) -> Result<Value, cap::Error> {
+        let mut incoming = self.incoming.lock().unwrap();
+        let (transfer, offset) = match step {
+            cap::Upload::Begin(begin) => {
+                *incoming = Some((cap::Verifier::new(begin.manifest, 1 << 20)?, Vec::new()));
+                (number, 0)
+            }
+            cap::Upload::Chunk(chunk) => {
+                let (check, data) = incoming.as_mut().ok_or(cap::Error::NotFound)?;
+                check.chunk(chunk.offset, &chunk.data)?;
+                if chunk.data.as_slice().contains(&b'!') {
+                    return Err(cap::Error::LimitExceeded);
+                }
+                data.extend_from_slice(chunk.data.as_slice());
+                (chunk.transfer, check.offset())
+            }
+            cap::Upload::Finish(end) => {
+                let (check, data) = incoming.take().ok_or(cap::Error::NotFound)?;
+                check.finish()?;
+                *self.file.lock().unwrap() = Some(data);
+                (end.transfer, check.offset())
+            }
+            _ => {
+                incoming.take().ok_or(cap::Error::NotFound)?;
+                return Ok(json!({}));
+            }
+        };
+        Ok(json!({"transfer":transfer,"offset":offset}))
+    }
+
+    fn download(&self, number: u64, step: cap::Download) -> Result<Value, cap::Error> {
+        let file = self.file.lock().unwrap();
+        let file = file.as_ref().ok_or(cap::Error::NotFound)?;
+        Ok(match step {
+            cap::Download::Open(open) => {
+                let mut manifest = cap::Manifest::of(file);
+                if open.path == "spoiled" {
+                    manifest.sha256 = cap::Manifest::of(b"other").sha256;
+                }
+                if open.path == "endless" {
+                    manifest.bytes = cap::MAX_MANAGED_TRANSFER_BYTES + 1;
+                }
+                json!({"transfer":number,"manifest":manifest})
+            }
+            cap::Download::Read(read) => {
+                let from = read.offset as usize;
+                let to = file.len().min(from + read.limit as usize);
+                json!({"offset":from,"eof":to == file.len(),"data":STANDARD.encode(&file[from..to])})
+            }
+            _ => json!({}),
+        })
+    }
 }
 
 impl HostCapabilityProvider for FilesCommands {
@@ -203,7 +263,21 @@ impl HostCapabilityProvider for FilesCommands {
     ) -> CapabilityFuture<'_, cap::Reply> {
         Box::pin(async move {
             use cap::Operation::*;
+            let number = request.mutation.unwrap_or(0);
+            if matches!(request.operation, FilesUpload | FilesDownload) {
+                let step = request.arguments["step"].as_str().unwrap();
+                let step = format!("{} {step}", request.operation.wire_name().unwrap());
+                self.steps.lock().unwrap().push((number, step));
+            }
             let value = match request.operation {
+                FilesUpload => match self.upload(number, request.args().unwrap()) {
+                    Ok(value) => value,
+                    Err(error) => return Ok(cap::Reply::Error(error)),
+                },
+                FilesDownload => match self.download(number, request.args().unwrap()) {
+                    Ok(value) => value,
+                    Err(error) => return Ok(cap::Reply::Error(error)),
+                },
                 FilesList => json!({"entries":[],"skipped":0,"cursor":null}),
                 FilesStat if request.args::<cap::Path>().unwrap().path == "unsupported" => {
                     return Ok(cap::Reply::Error(cap::Error::CapabilityUnsupported));
@@ -592,6 +666,236 @@ async fn mcp_tool_success_and_target_output() {
     );
     assert_eq!(refused["structuredContent"]["value"]["state"], "refused");
     fresh_peer.finish(&[&f.key]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn mcp_copies_whole_files_to_and_from_the_target() {
+    let f = Fixture::build().await;
+    let (request, lease) = (id(6400), id(6401));
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    reserve(&f, 6400, 6401, 1).await;
+    let screen = Scripted::new(2, 2);
+    let root = tempfile::tempdir().unwrap();
+    let screen = &screen.path;
+    let connector = mcp_connector(f.project, f.node, request, lease, root.path(), screen).await;
+    let target = Arc::clone(&connector.files);
+    let steps = || std::mem::take(&mut *target.steps.lock().unwrap());
+    let server = start(f.s.clone(), f.node, connector, ChangeSignal::default()).await;
+    let mut agent = Peer::new(&server.base, f.project, &f.key);
+    let lease = json!({"requestId":request,"leaseId":lease});
+    let found = agent.success("capabilities_list", lease.clone()).await;
+    let channel = &found["structuredContent"]["value"]["channel"];
+    let scope = args(lease, json!({"channel":channel}));
+    let step = |number: u64, name: &str| (number, name.to_owned());
+
+    let folder = tempfile::tempdir().unwrap();
+    let (here, copy) = (folder.path().join("data"), folder.path().join("copy"));
+    // Three parts. What looks like a key arrives as it is.
+    let mut data = b"cnv_key_example\0\xff".to_vec();
+    data.extend((0..70_000u32).map(|byte| (byte % 31) as u8));
+    std::fs::write(&here, &data).unwrap();
+    let to = |file: &std::path::Path| json!({"file":file,"path":"data","replace":true,"mode":420});
+    let sent = agent
+        .success("files_upload", write_args(&scope, 1, to(&here)))
+        .await;
+    let sum = cap::Manifest::of(&data);
+    let answer = json!({"bytes":data.len(),"sha256":sum.sha256,"nextMutation":7});
+    assert_eq!(sent["structuredContent"]["value"], answer);
+    assert_eq!(target.file.lock().unwrap().as_ref(), Some(&data));
+    let mut uploaded = vec![step(1, "files.upload begin")];
+    uploaded.extend((2..5).map(|number| step(number, "files.upload chunk")));
+    uploaded.push(step(5, "files.upload finish"));
+    assert_eq!(steps(), uploaded);
+
+    let from = |path: &str, replace| json!({"path":path,"file":copy,"replace":replace});
+    let saved = agent
+        .success("files_download", write_args(&scope, 7, from("data", false)))
+        .await;
+    let answer = json!({"bytes":data.len(),"sha256":sum.sha256,"nextMutation":9});
+    assert_eq!(saved["structuredContent"]["value"], answer);
+    assert_eq!(std::fs::read(&copy).unwrap(), data);
+    let mut downloaded = vec![step(7, "files.download open")];
+    downloaded.extend(vec![step(0, "files.download read"); 3]);
+    downloaded.push(step(8, "files.download close"));
+    assert_eq!(steps(), downloaded);
+
+    // What this computer refuses never reaches the target.
+    for (tool, fields, code) in [
+        ("files_download", from("data", false), "file_exists"),
+        ("files_upload", to(folder.path()), "not_a_file"),
+        (
+            "files_upload",
+            to(&folder.path().join("absent")),
+            "file_not_readable",
+        ),
+    ] {
+        let refused = agent.call(tool, write_args(&scope, 9, fields)).await;
+        assert_eq!(refused["structuredContent"]["code"], code);
+        assert!(steps().is_empty());
+    }
+
+    // A copy that is not right leaves the file here as it was.
+    let spoiled = write_args(&scope, 9, from("spoiled", true));
+    let spoiled = agent.call("files_download", spoiled).await;
+    assert_eq!(spoiled["isError"], true);
+    let details = json!({"code":"integrity_mismatch","nextMutation":11});
+    assert_eq!(spoiled["structuredContent"], details);
+    assert_eq!(std::fs::read(&copy).unwrap(), data);
+    assert_eq!(steps().last(), Some(&step(10, "files.download close")));
+
+    // A target cannot fill the disk here.
+    let endless = write_args(&scope, 11, from("endless", true));
+    let endless = agent.call("files_download", endless).await;
+    let details = json!({"code":"limit_exceeded","nextMutation":13});
+    assert_eq!(endless["structuredContent"], details);
+    let closed = [
+        step(11, "files.download open"),
+        step(12, "files.download close"),
+    ];
+    assert_eq!(steps(), closed);
+
+    // An upload that the target refuses is given up.
+    std::fs::write(&here, "too much!").unwrap();
+    let full = agent
+        .call("files_upload", write_args(&scope, 13, to(&here)))
+        .await;
+    assert_eq!(full["structuredContent"]["code"], "limit_exceeded");
+    assert_eq!(full["structuredContent"]["nextMutation"], 17);
+    assert_eq!(steps().last(), Some(&step(16, "files.upload abort")));
+    assert_eq!(target.file.lock().unwrap().as_ref(), Some(&data));
+
+    // The numbers go on, also with a file that has no parts.
+    std::fs::write(&here, "").unwrap();
+    let empty = agent
+        .success("files_upload", write_args(&scope, 17, to(&here)))
+        .await;
+    assert_eq!(empty["structuredContent"]["value"]["nextMutation"], 20);
+    agent
+        .success("files_download", write_args(&scope, 20, from("data", true)))
+        .await;
+    assert_eq!(std::fs::read(&copy).unwrap(), b"");
+    *target.file.lock().unwrap() = None;
+    let missing = agent
+        .call("files_download", write_args(&scope, 22, from("data", true)))
+        .await;
+    assert_eq!(missing["structuredContent"]["code"], "capability_not_found");
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
+    agent.finish(&[&f.key]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn mcp_opens_a_port_of_the_target_on_this_computer() {
+    let f = Fixture::build().await;
+    let (request, lease) = (id(6500), id(6501));
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    reserve(&f, 6500, 6501, 1).await;
+    let folder = tempfile::tempdir().unwrap();
+    let (guest, _exits) = connector(folder.path());
+    let server = start(f.s.clone(), f.node, guest, ChangeSignal::default()).await;
+    let mut agent = Peer::new(&server.base, f.project, &f.key);
+    let lease = json!({"requestId":request,"leaseId":lease});
+    let found = agent.success("capabilities_list", lease.clone()).await;
+    let channel = &found["structuredContent"]["value"]["channel"];
+    let scope = args(lease.clone(), json!({"channel":channel}));
+
+    // The program on the target answers with what it gets.
+    let program = loopback().await;
+    let port = program.local_addr().unwrap().port();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut peer, _) = program.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (mut read, mut write) = peer.split();
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        }
+    });
+    let ask = args(scope.clone(), json!({"port":port}));
+    let opened = agent.success("ports_open", ask.clone()).await;
+    let opened = &opened["structuredContent"]["value"];
+    assert_eq!(opened["waiting"], false, "{opened}");
+    let address = opened["address"].as_str().unwrap();
+    assert!(address.starts_with("127.0.0.1:"), "{address}");
+    let hello = || async move {
+        let mut local = tokio::net::TcpStream::connect(address).await.unwrap();
+        local.write_all(b"hello").await.unwrap();
+        let mut answer = [0; 5];
+        let read = tokio::io::AsyncReadExt::read_exact(&mut local, &mut answer);
+        timeout(RPC_WAIT, read).await.unwrap().unwrap();
+        assert_eq!(&answer, b"hello");
+        local
+    };
+    // A browser keeps connections that it does not use now, and opens more.
+    let mut open = Vec::new();
+    for _ in 0..10 {
+        open.push(hello().await);
+    }
+    // One more waits for its turn.
+    let late = tokio::spawn({
+        let address = address.to_owned();
+        async move {
+            let mut local = tokio::net::TcpStream::connect(address).await.unwrap();
+            local.write_all(b"late").await.unwrap();
+            let mut answer = [0; 4];
+            tokio::io::AsyncReadExt::read_exact(&mut local, &mut answer)
+                .await
+                .unwrap();
+            answer
+        }
+    });
+    // They leave room for other work on the target.
+    agent
+        .success(
+            "files_list",
+            args(scope.clone(), json!({"path":"","limit":1})),
+        )
+        .await;
+    assert!(!late.is_finished());
+    drop(open.remove(0));
+    assert_eq!(&timeout(RPC_WAIT, late).await.unwrap().unwrap(), b"late");
+    drop(open);
+    hello().await;
+    // The same port keeps its address.
+    let again = agent.success("ports_open", ask).await;
+    assert_eq!(&again["structuredContent"]["value"], opened);
+
+    // A program that does not run yet, and a port here that is taken.
+    let free = loopback().await.local_addr().unwrap().port();
+    let early = args(scope.clone(), json!({"port":free}));
+    let early = agent.success("ports_open", early).await;
+    assert_eq!(early["structuredContent"]["value"]["waiting"], true);
+    let taken = args(scope.clone(), json!({"port":free,"localPort":port}));
+    let taken = agent.call("ports_open", taken).await;
+    assert_eq!(taken["structuredContent"]["code"], "local_port_taken");
+
+    let close = args(lease.clone(), json!({"port":port}));
+    for closed in [true, false] {
+        let answer = agent.success("ports_close", close.clone()).await;
+        assert_eq!(answer["structuredContent"]["value"]["closed"], closed);
+    }
+    let gone = || async move { tokio::net::TcpStream::connect(address).await.is_err() };
+    assert!(gone().await);
+
+    // What is still open closes with the lease.
+    let local: u16 = address.rsplit(':').next().unwrap().parse().unwrap();
+    let ask = args(scope.clone(), json!({"port":port,"localPort":local}));
+    agent.success("ports_open", ask).await;
+    hello().await;
+    let status = agent
+        .success("environment_status", json!({"requestId":request}))
+        .await;
+    let generation = &status["structuredContent"]["value"]["generation"];
+    agent
+        .success(
+            "environment_release",
+            json!({"requestId":request,"operationId":id(6502),"generation":generation}),
+        )
+        .await;
+    assert!(gone().await);
+    agent.finish(&[&f.key]).await;
+    serving.abort();
     server.stop().await;
 }
 

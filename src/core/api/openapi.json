@@ -246,8 +246,7 @@
                         "recovery_key_signature_invalid",
                         "permission_denied",
                         "ingress_port_not_delegated",
-                        "client_port_closed",
-                        "priority_level_not_allowed"
+                        "client_port_closed"
                       ]
                     },
                     "status": {
@@ -438,12 +437,7 @@
                         "hostname_order_transition",
                         "shared_web_listener_required",
                         "shared_web_listener_in_use",
-                        "recovery_key_nonce_used",
-                        "no_eligible_node",
-                        "volume_snapshot_in_progress",
-                        "volume_snapshot_in_use",
-                        "volume_snapshot_not_ready",
-                        "volume_snapshot_unsupported"
+                        "recovery_key_nonce_used"
                       ]
                     },
                     "status": {
@@ -1016,6 +1010,79 @@
         ],
         "type": "object"
       },
+      "AppCrash": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "crash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "crash",
+          "app",
+          "at"
+        ],
+        "type": "object"
+      },
+      "AppCrashPage": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "Null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AppCrash"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "cursor",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "AppCrashRead": {
+        "additionalProperties": false,
+        "description": "Read a part of a crash report, which is JSON text without anything about the machine that ran the device.",
+        "properties": {
+          "crash": {
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum bytes to return, up to the advertised chunk_bytes.",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "$ref": "#/components/schemas/CapabilityOffset"
+          }
+        },
+        "required": [
+          "crash",
+          "offset",
+          "limit"
+        ],
+        "type": "object"
+      },
       "AppId": {
         "additionalProperties": false,
         "properties": {
@@ -1041,6 +1108,19 @@
         ],
         "type": "object"
       },
+      "AppLink": {
+        "additionalProperties": false,
+        "properties": {
+          "link": {
+            "description": "A web address or a link of an installed app, with its scheme.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link"
+        ],
+        "type": "object"
+      },
       "AppList": {
         "additionalProperties": false,
         "properties": {
@@ -1053,6 +1133,94 @@
         },
         "required": [
           "limit"
+        ],
+        "type": "object"
+      },
+      "AppLog": {
+        "additionalProperties": false,
+        "description": "Read what an app wrote to the system's log, from the oldest line to the newest. Without a cursor, the newest lines are read.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/CapabilityPageCursor"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/CapabilityPageLimit"
+          }
+        },
+        "required": [
+          "app",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "AppLogLine": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "level",
+          "text"
+        ],
+        "type": "object"
+      },
+      "AppLogPage": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "Reads the lines that come after these. Null before the first line.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AppLogLine"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Lines between the cursor and the first line here that no longer fit.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "cursor",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "AppMessage": {
+        "additionalProperties": false,
+        "description": "Deliver a push message to an app, as Apple's service would.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "payload": {
+            "description": "The message as JSON text with an aps object.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "payload"
         ],
         "type": "object"
       },
@@ -1523,6 +1691,19 @@
               {
                 "properties": {
                   "arguments": {
+                    "$ref": "#/components/schemas/DisplayRecordingChange"
+                  },
+                  "operation": {
+                    "const": "display.record"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
                     "$ref": "#/components/schemas/InputPointer"
                   },
                   "operation": {
@@ -1623,6 +1804,71 @@
                 "required": [
                   "arguments"
                 ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppId"
+                  },
+                  "operation": {
+                    "const": "apps.remove"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppLink"
+                  },
+                  "operation": {
+                    "const": "apps.open"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppMessage"
+                  },
+                  "operation": {
+                    "const": "apps.notify"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/DevicePress"
+                  },
+                  "operation": {
+                    "const": "device.press"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/DeviceSetting"
+                  },
+                  "operation": {
+                    "const": "device.set"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
               }
             ]
           }
@@ -1657,6 +1903,7 @@
           "display.open",
           "display.frames",
           "display.close",
+          "display.record",
           "input.pointer",
           "input.keys",
           "input.text",
@@ -1668,13 +1915,22 @@
           "apps.launch",
           "apps.terminate",
           "apps.list",
+          "apps.remove",
+          "apps.open",
+          "apps.notify",
+          "apps.log",
+          "apps.crashes",
+          "apps.crash",
           "network.tunnel",
           "network.forward",
           "lifecycle.start",
           "lifecycle.stop",
           "lifecycle.restart",
           "lifecycle.snapshot",
-          "lifecycle.restore"
+          "lifecycle.restore",
+          "device.controls",
+          "device.press",
+          "device.set"
         ],
         "type": "string"
       },
@@ -1840,6 +2096,19 @@
               {
                 "properties": {
                   "arguments": {
+                    "$ref": "#/components/schemas/DisplayRecordingRead"
+                  },
+                  "operation": {
+                    "const": "display.record"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
                     "$ref": "#/components/schemas/AccessibilityTree"
                   },
                   "operation": {
@@ -1870,6 +2139,45 @@
                   },
                   "operation": {
                     "const": "apps.list"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppLog"
+                  },
+                  "operation": {
+                    "const": "apps.log"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppList"
+                  },
+                  "operation": {
+                    "const": "apps.crashes"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppCrashRead"
+                  },
+                  "operation": {
+                    "const": "apps.crash"
                   }
                 },
                 "required": [
@@ -1961,6 +2269,19 @@
                   },
                   "operation": {
                     "const": "lifecycle.restore"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/CapabilityEmpty"
+                  },
+                  "operation": {
+                    "const": "device.controls"
                   }
                 },
                 "required": [
@@ -2671,6 +2992,24 @@
                     "unknown_progress",
                     "enrolment_not_applied",
                     "behind_leader",
+                    "slow_writes",
+                    null
+                  ]
+                },
+                "writeMillis": {
+                  "description": "How long the node usually takes to store a change and answer the leader. Nine of ten recent changes took no longer. Null when the answering node does not lead, for that node itself, and until it has seen enough changes.",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "writeSpeed": {
+                  "description": "What writeMillis means. From slow on, changes take clearly longer once this node votes. A node that is too_slow cannot be made a voter.",
+                  "enum": [
+                    "good",
+                    "slow",
+                    "too_slow",
                     null
                   ]
                 }
@@ -2775,9 +3114,6 @@
           "project": {
             "$ref": "#/components/schemas/ProjectScope"
           },
-          "runtime": {
-            "$ref": "#/components/schemas/DatabaseRuntime"
-          },
           "serviceId": {
             "anyOf": [
               {
@@ -2790,9 +3126,6 @@
           },
           "spec": {
             "$ref": "#/components/schemas/DatabaseSpec"
-          },
-          "status": {
-            "$ref": "#/components/schemas/DatabaseStatus"
           },
           "version": {
             "$ref": "#/components/schemas/Version"
@@ -2807,83 +3140,6 @@
         ],
         "type": "object"
       },
-      "DatabaseRunning": {
-        "additionalProperties": false,
-        "properties": {
-          "running": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "running"
-        ],
-        "type": "object"
-      },
-      "DatabaseRuntime": {
-        "additionalProperties": false,
-        "description": "The server behind the database. Absent when the database was only declared.",
-        "properties": {
-          "engineVersion": {
-            "maxLength": 32,
-            "minLength": 1,
-            "type": "string"
-          },
-          "nodeId": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "serviceId": {
-            "$ref": "#/components/schemas/Id",
-            "description": "The service that runs the server."
-          },
-          "state": {
-            "description": "What was last asked for.",
-            "enum": [
-              "running",
-              "stopped",
-              "deleting"
-            ]
-          }
-        },
-        "required": [
-          "state",
-          "nodeId",
-          "serviceId",
-          "engineVersion"
-        ],
-        "type": "object"
-      },
-      "DatabaseServer": {
-        "additionalProperties": false,
-        "description": "What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.",
-        "properties": {
-          "cpuMillicores": {
-            "maximum": 9007199254740991,
-            "minimum": 100,
-            "type": "integer"
-          },
-          "memoryBytes": {
-            "maximum": 9007199254740991,
-            "minimum": 268435456,
-            "type": "integer"
-          },
-          "nodeId": {
-            "$ref": "#/components/schemas/Id",
-            "description": "The node that must hold the data. The data does not move to another node by itself."
-          },
-          "sizeBytes": {
-            "maximum": 1099511627776,
-            "minimum": 536870912,
-            "multipleOf": 4096,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "sizeBytes",
-          "cpuMillicores",
-          "memoryBytes"
-        ],
-        "type": "object"
-      },
       "DatabaseSpec": {
         "additionalProperties": false,
         "properties": {
@@ -2895,9 +3151,6 @@
             "minLength": 1,
             "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
             "type": "string"
-          },
-          "server": {
-            "$ref": "#/components/schemas/DatabaseServer"
           }
         },
         "required": [
@@ -2906,38 +3159,214 @@
         ],
         "type": "object"
       },
-      "DatabaseStatus": {
+      "DeviceAppearance": {
         "additionalProperties": false,
-        "description": "What the database does now. Present on reads, absent from write responses and watch events.",
         "properties": {
-          "address": {
-            "description": "The name that services of the same project connect to, on port 5432.",
-            "maxLength": 67,
-            "minLength": 1,
-            "type": "string"
+          "setting": {
+            "const": "appearance"
           },
-          "phase": {
+          "value": {
             "enum": [
-              "declared",
-              "starting",
-              "running",
-              "not_ready",
-              "stopping",
-              "stopped",
-              "deleting"
-            ]
-          },
-          "reason": {
-            "description": "Why the database is not running yet, in the terms of its service.",
-            "maxLength": 128,
-            "minLength": 1,
+              "light",
+              "dark"
+            ],
             "type": "string"
           }
         },
         "required": [
-          "phase"
+          "setting",
+          "value"
         ],
         "type": "object"
+      },
+      "DeviceButton": {
+        "enum": [
+          "home",
+          "lock",
+          "siri",
+          "volume_up",
+          "volume_down"
+        ],
+        "type": "string"
+      },
+      "DeviceControls": {
+        "additionalProperties": false,
+        "description": "What this device has. Anything else returns capability_unsupported.",
+        "properties": {
+          "buttons": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceButton"
+            },
+            "type": "array"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/DevicePermission"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "enum": [
+                "rotation",
+                "appearance",
+                "language",
+                "location",
+                "permission"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "buttons",
+          "settings",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "DeviceLanguage": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "setting": {
+            "const": "language"
+          }
+        },
+        "required": [
+          "setting",
+          "language"
+        ],
+        "type": "object"
+      },
+      "DeviceLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "latitude": {
+            "maximum": 90,
+            "minimum": -90,
+            "type": "number"
+          },
+          "longitude": {
+            "maximum": 180,
+            "minimum": -180,
+            "type": "number"
+          },
+          "setting": {
+            "const": "location"
+          }
+        },
+        "required": [
+          "setting",
+          "latitude",
+          "longitude"
+        ],
+        "type": "object"
+      },
+      "DevicePermission": {
+        "enum": [
+          "camera",
+          "contacts",
+          "location",
+          "microphone",
+          "notifications",
+          "photos"
+        ],
+        "type": "string"
+      },
+      "DevicePermit": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "app": {
+            "type": "string"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/DevicePermission"
+          },
+          "setting": {
+            "const": "permission"
+          }
+        },
+        "required": [
+          "setting",
+          "app",
+          "permission",
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "DevicePress": {
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "$ref": "#/components/schemas/DeviceButton"
+          },
+          "hold_ms": {
+            "description": "How long to hold it. The adapter limits this.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "button",
+          "hold_ms"
+        ],
+        "type": "object"
+      },
+      "DeviceRotation": {
+        "additionalProperties": false,
+        "properties": {
+          "setting": {
+            "const": "rotation"
+          },
+          "value": {
+            "enum": [
+              "portrait",
+              "portrait_upside_down",
+              "landscape_left",
+              "landscape_right"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "value"
+        ],
+        "type": "object"
+      },
+      "DeviceSetting": {
+        "description": "Set up the device for a test. A language counts for apps that are opened after it, as a\nBCP 47 tag such as nl and a region such as NL.\n",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DeviceRotation"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceAppearance"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceLanguage"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceLocation"
+          },
+          {
+            "$ref": "#/components/schemas/DevicePermit"
+          }
+        ]
       },
       "DisplayControl": {
         "oneOf": [
@@ -3140,6 +3569,95 @@
         ],
         "type": "object"
       },
+      "DisplayRecordingChange": {
+        "description": "Start a recording of the screen, or stop it. A device keeps one, until the next starts.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "const": "start"
+              }
+            },
+            "required": [
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "recording": {
+                "$ref": "#/components/schemas/CapabilityHandle"
+              },
+              "step": {
+                "const": "stop"
+              }
+            },
+            "required": [
+              "step",
+              "recording"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DisplayRecordingId": {
+        "additionalProperties": false,
+        "properties": {
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          }
+        },
+        "required": [
+          "recording"
+        ],
+        "type": "object"
+      },
+      "DisplayRecordingRead": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum bytes to return, up to the advertised chunk_bytes.",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "$ref": "#/components/schemas/CapabilityOffset"
+          },
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          },
+          "step": {
+            "const": "read"
+          }
+        },
+        "required": [
+          "step",
+          "recording",
+          "offset",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "DisplayRecordingReady": {
+        "additionalProperties": false,
+        "description": "A finished recording, as an MP4 file with H.264 video.",
+        "properties": {
+          "manifest": {
+            "$ref": "#/components/schemas/TransferManifest"
+          },
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          }
+        },
+        "required": [
+          "recording",
+          "manifest"
+        ],
+        "type": "object"
+      },
       "DisplaySubscribe": {
         "additionalProperties": false,
         "properties": {
@@ -3239,6 +3757,64 @@
         "required": [
           "count",
           "resources"
+        ],
+        "type": "object"
+      },
+      "EphemeralChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/EphemeralNetworkAccess",
+            "description": "The network access that this image always has. A request has to name exactly this."
+          },
+          "architecture": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "image": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EphemeralKind"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/ResourceAmounts",
+            "description": "The least resources that a request for this image may ask for."
+          },
+          "workloadKind": {
+            "enum": [
+              "general",
+              "macos_guest",
+              "ios_simulator"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "workloadKind",
+          "image",
+          "architecture",
+          "access",
+          "minimum"
+        ],
+        "type": "object"
+      },
+      "EphemeralChoices": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "What machines offer to this project now, such as an iPhone model with an iOS version. A machine without room still counts: a request for its images waits.",
+            "items": {
+              "$ref": "#/components/schemas/EphemeralChoice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -3566,17 +4142,10 @@
           "kind": {
             "$ref": "#/components/schemas/EphemeralKind"
           },
-          "level": {
-            "description": "The chosen priority level, or 0 for the default level of its kind.",
-            "maximum": 10000,
-            "minimum": 0,
-            "type": "integer"
-          },
           "preemptible": {
             "type": "boolean"
           },
           "priority": {
-            "description": "A number from before there were levels. It counts when level is absent.",
             "maximum": 7,
             "minimum": 0,
             "type": "integer"
@@ -3652,18 +4221,10 @@
           "kind": {
             "$ref": "#/components/schemas/EphemeralKind"
           },
-          "level": {
-            "description": "A priority level the project may choose. Without it, the default level of its kind counts. Not together with priority.",
-            "maximum": 10000,
-            "minimum": 1,
-            "type": "integer"
-          },
           "preemptible": {
             "type": "boolean"
           },
           "priority": {
-            "deprecated": true,
-            "description": "Use level. 0 and 1 count as Low, 2 to 5 as Normal, and 6 and 7 as High.",
             "maximum": 7,
             "minimum": 0,
             "type": "integer"
@@ -3694,6 +4255,7 @@
           "resources",
           "durationSeconds",
           "access",
+          "priority",
           "preemptible"
         ],
         "type": "object"
@@ -3752,10 +4314,6 @@
           "volume_move_finished",
           "volume_report_stale",
           "volume_report_authority",
-          "volume_snapshot_in_progress",
-          "volume_snapshot_in_use",
-          "volume_snapshot_not_ready",
-          "volume_snapshot_unsupported",
           "secret_quota",
           "secret_in_use",
           "secret_unresolved",
@@ -3861,7 +4419,6 @@
           "ephemeral_clock_unavailable",
           "service_clock_unavailable",
           "hostname_wrapping_key_unavailable",
-          "priority_level_not_allowed",
           "client_port_closed",
           "client_no_healthy_copy",
           "client_host_unreachable",
@@ -4237,15 +4794,6 @@
           "token"
         ],
         "type": "object"
-      },
-      "GivesWay": {
-        "description": "The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.",
-        "enum": [
-          "nothing",
-          "unload",
-          "pause",
-          "stop"
-        ]
       },
       "GrantCandidate": {
         "additionalProperties": false,
@@ -4670,7 +5218,6 @@
           "code": {
             "enum": [
               "runs_as_root",
-              "privileged_port",
               "working_directory",
               "image_volumes",
               "health_check",
@@ -6345,6 +6892,138 @@
         ],
         "type": "object"
       },
+      "NodeDisk": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "removable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "bytes",
+          "removable"
+        ],
+        "type": "object"
+      },
+      "NodeGoBackRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          },
+          "version": {
+            "description": "The previousVersion that getNodeSystem returned. A machine that has another one by now does nothing.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "bootId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "NodeHardware": {
+        "additionalProperties": false,
+        "properties": {
+          "hardware": {
+            "$ref": "#/components/schemas/NodeHardwareReport"
+          },
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "NodeHardwareReport": {
+        "additionalProperties": false,
+        "properties": {
+          "disks": {
+            "items": {
+              "$ref": "#/components/schemas/NodeDisk"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "firmware": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "freeBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memoryBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "networks": {
+            "description": "Empty when the machine could not read them. Its log says why then.",
+            "items": {
+              "$ref": "#/components/schemas/NodeNetworkPort"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "processor": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "spaceBytes": {
+            "description": "The room for everything that the machine keeps, used and free.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "threads": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threads",
+          "memoryBytes",
+          "spaceBytes",
+          "freeBytes",
+          "disks",
+          "networks"
+        ],
+        "type": "object"
+      },
       "NodeIdentityPatch": {
         "additionalProperties": false,
         "properties": {
@@ -6485,6 +7164,72 @@
         ],
         "type": "object"
       },
+      "NodeLog": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "description": "The oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/NodeLogLine"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "NodeLogLine": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "from": {
+            "description": "The service, or the program when it is none.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "level": {
+            "description": "From 0 for an emergency to 7 for a detail.",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "NodeLookOutcome": {
+        "description": "answered means that the machine answered. unsupported means that its system cannot do this. refused means that it could not look. undelivered means that it did not get the question, because it is silent or did not collect it. unknown means that it got the question and did not answer in time.",
+        "enum": [
+          "answered",
+          "unsupported",
+          "refused",
+          "undelivered",
+          "unknown"
+        ]
+      },
       "NodeMetrics": {
         "additionalProperties": false,
         "properties": {
@@ -6556,6 +7301,84 @@
         },
         "required": [
           "nodes"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkPort": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "description": "With the length of the prefix.",
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "gateways": {
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "hardwareAddress": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "kind": {
+            "description": "The word of systemd-networkd, for example ether or wlan.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "nameServers": {
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "state": {
+            "description": "The word of systemd-networkd, for example routable, carrier or no-carrier.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "state",
+          "addresses",
+          "gateways",
+          "nameServers"
+        ],
+        "type": "object"
+      },
+      "NodeNightHours": {
+        "additionalProperties": false,
+        "description": "Full hours in UTC. They can cross midnight, and must differ.",
+        "properties": {
+          "from": {
+            "maximum": 23,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "maximum": 23,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -6650,6 +7473,95 @@
         ],
         "type": "object"
       },
+      "NodeService": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it failed, in the word of systemd, for example exit-code.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "restartable": {
+            "description": "Whether restartNodeService takes it.",
+            "type": "boolean"
+          },
+          "startId": {
+            "description": "Names the last start of the service.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "startedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "state": {
+            "description": "The word of systemd, for example active, inactive or failed.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "state",
+          "restartable"
+        ],
+        "type": "object"
+      },
+      "NodeServiceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "The name that listNodeServices returned, for example canaveral-core.service.",
+            "maxLength": 128,
+            "minLength": 9,
+            "type": "string"
+          },
+          "startId": {
+            "description": "The startId that listNodeServices returned, so that a late or repeated request does nothing. Leave it out for a service without one.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "NodeServices": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/NodeService"
+            },
+            "maxItems": 256,
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
       "NodeState": {
         "enum": [
           "joining",
@@ -6657,6 +7569,194 @@
           "removed"
         ],
         "type": "string"
+      },
+      "NodeSystem": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "What a person should know when state is not current.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "now": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "reportedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "state": {
+            "description": "current was reported at most 60 seconds ago, outdated is older, and none means that this control node heard nothing.",
+            "enum": [
+              "current",
+              "outdated",
+              "none"
+            ]
+          },
+          "system": {
+            "$ref": "#/components/schemas/NodeSystemReport"
+          }
+        },
+        "required": [
+          "nodeId",
+          "now",
+          "state"
+        ],
+        "type": "object"
+      },
+      "NodeSystemReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "The outcome in plain words.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
+            "enum": [
+              "accepted",
+              "changed",
+              "unsupported",
+              "busy",
+              "refused",
+              "undelivered",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "message"
+        ],
+        "type": "object"
+      },
+      "NodeSystemReport": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "description": "What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, restart-service, services, log or hardware. More can be added.",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "Names the present start of the machine. A restart or update names it, so that a late or repeated request does nothing."
+          },
+          "health": {
+            "additionalProperties": false,
+            "properties": {
+              "message": {
+                "maxLength": 512,
+                "type": "string"
+              },
+              "state": {
+                "description": "What the check after the last start of the machine found. checking means that it has not finished.",
+                "enum": [
+                  "checking",
+                  "healthy",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "description": "The operating system.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "restarting": {
+            "description": "True when the machine is about to restart or to shut down.",
+            "type": "boolean"
+          },
+          "updates": {
+            "$ref": "#/components/schemas/NodeSystemUpdates",
+            "description": "Absent when this version of the system cannot update itself."
+          },
+          "version": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "bootId",
+          "health",
+          "restarting",
+          "actions"
+        ],
+        "type": "object"
+      },
+      "NodeSystemRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          }
+        },
+        "required": [
+          "bootId"
+        ],
+        "type": "object"
+      },
+      "NodeSystemUpdates": {
+        "additionalProperties": false,
+        "properties": {
+          "checkedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "install": {
+            "description": "When a new version is installed, for example at-once, night or approval.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "message": {
+            "description": "The last result in plain words.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "nightHours": {
+            "$ref": "#/components/schemas/NodeNightHours"
+          },
+          "onTrial": {
+            "description": "True until the present version has proved that it works.",
+            "type": "boolean"
+          },
+          "pendingVersion": {
+            "description": "The version that waits to be installed or started.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "previousVersion": {
+            "description": "The version that the machine can return to.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "state": {
+            "description": "What the updater does now, for example idle, checking, downloading, waiting, restart-needed or failed. More states can be added.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "track": {
+            "description": "Where new versions come from, for example dev, nightly or stable.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
       },
       "NodeTenancy": {
         "oneOf": [
@@ -6689,6 +7789,45 @@
             "type": "object"
           }
         ]
+      },
+      "NodeUpdateSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          },
+          "install": {
+            "description": "When a new version is installed. approval waits for updateNodeSystem. Without this, the track decides. Not allowed with the track none.",
+            "enum": [
+              "at-once",
+              "night",
+              "approval"
+            ]
+          },
+          "nightHours": {
+            "$ref": "#/components/schemas/NodeNightHours",
+            "description": "Only with the install rule night. Without this, the machine uses its own hours."
+          },
+          "takeOlder": {
+            "description": "Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. It counts for nothing when the track is not behind. Not allowed with the track none.",
+            "type": "boolean"
+          },
+          "track": {
+            "description": "Where new versions come from. With none, the machine looks for no new version.",
+            "enum": [
+              "none",
+              "dev",
+              "nightly",
+              "stable"
+            ]
+          }
+        },
+        "required": [
+          "bootId",
+          "track"
+        ],
+        "type": "object"
       },
       "NodeUsage": {
         "additionalProperties": false,
@@ -7236,7 +8375,7 @@
         "type": "object"
       },
       "PermanentCondition": {
-        "description": "Only stopping and stopped carry since. It is when the stop was requested, or when the last replica was confirmed gone.",
+        "description": "Only stopping, stopped and the reason execution_unreported carry since. It is when the stop was requested, when the last replica was confirmed gone, or when the replica's node last reported it ready. execution_unreported is worked out when a service is read. A watch sends the replica as it is stored, ready.",
         "properties": {
           "choices": {
             "items": {
@@ -7284,7 +8423,7 @@
       "PermanentContainer": {
         "properties": {
           "args": {
-            "description": "Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Its first item is a program, as for command.",
+            "description": "Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Without command, its first item may also be a name that is found along PATH in the container, or a path from the image's working directory without '..'.",
             "items": {
               "description": "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.",
               "maxLength": 4096,
@@ -7295,7 +8434,7 @@
             "type": "array"
           },
           "command": {
-            "description": "Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item names the program, by its full, normalized path of at most 256 bytes or by a name that the container finds along its PATH. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.",
+            "description": "Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item is the absolute, normalized executable path of at most 256 bytes. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.",
             "items": {
               "description": "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.",
               "maxLength": 4096,
@@ -7351,18 +8490,6 @@
             "description": "Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.",
             "items": {
               "$ref": "#/components/schemas/SecretRef"
-            },
-            "maxItems": 8,
-            "minItems": 0,
-            "type": "array"
-          },
-          "temporaryFolders": {
-            "description": "Folders in memory, for an image that writes outside its volumes, such as /var/cache/nginx. Each holds at most 64 MiB, counts against the memory limit and starts with the image's own files. What is written there is lost when the container stops. The same paths are allowed as for a volume.",
-            "items": {
-              "maxLength": 256,
-              "minLength": 2,
-              "pattern": "^(?:/[A-Za-z0-9._-]{1,63})+$",
-              "type": "string"
             },
             "maxItems": 8,
             "minItems": 0,
@@ -7754,12 +8881,9 @@
             "minItems": 1,
             "type": "array"
           },
-          "engine": {
-            "description": "Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.",
-            "enum": [
-              "postgresql"
-            ],
-            "readOnly": true
+          "internetAccess": {
+            "description": "While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.",
+            "type": "boolean"
           },
           "replicas": {
             "description": "Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.",
@@ -7964,7 +9088,7 @@
         "type": "object"
       },
       "PlacementBlockReason": {
-        "description": "Why no host can take a service replica.",
+        "description": "Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.",
         "enum": [
           "no_eligible_host",
           "tenancy_not_dedicated",
@@ -7977,6 +9101,7 @@
           "host_not_enrolled",
           "host_outdated",
           "mesh_admission_missing",
+          "internet_access_unavailable",
           "project_network_pool_exhausted",
           "project_host_slices_exhausted",
           "project_host_addresses_exhausted",
@@ -8150,232 +9275,6 @@
           }
         ],
         "description": "Internal scheduler admission refusal. This schema is not returned by public routes."
-      },
-      "PriorityDefaults": {
-        "additionalProperties": false,
-        "description": "The level of each kind of work that did not choose one.",
-        "properties": {
-          "app": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "browser": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "database": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "desktop": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "model": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "sandbox": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "simulator": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "vm": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          }
-        },
-        "required": [
-          "database",
-          "app",
-          "vm",
-          "model",
-          "sandbox",
-          "desktop",
-          "browser",
-          "simulator"
-        ],
-        "type": "object"
-      },
-      "PriorityLevel": {
-        "additionalProperties": false,
-        "properties": {
-          "givesWay": {
-            "$ref": "#/components/schemas/GivesWay"
-          },
-          "id": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "name": {
-            "$ref": "#/components/schemas/PriorityLevelName"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "givesWay"
-        ],
-        "type": "object"
-      },
-      "PriorityLevelId": {
-        "description": "Stays the same when a level is renamed or moved.",
-        "maximum": 10000,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "PriorityLevelName": {
-        "maxLength": 64,
-        "minLength": 1,
-        "type": "string"
-      },
-      "PriorityLevelOption": {
-        "additionalProperties": false,
-        "properties": {
-          "allowed": {
-            "description": "Whether the project may choose it.",
-            "type": "boolean"
-          },
-          "givesWay": {
-            "$ref": "#/components/schemas/GivesWay"
-          },
-          "id": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "name": {
-            "$ref": "#/components/schemas/PriorityLevelName"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "givesWay",
-          "allowed"
-        ],
-        "type": "object"
-      },
-      "PriorityLevelPut": {
-        "additionalProperties": false,
-        "properties": {
-          "givesWay": {
-            "$ref": "#/components/schemas/GivesWay"
-          },
-          "id": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PriorityLevelId"
-              }
-            ],
-            "description": "Absent for a new level."
-          },
-          "name": {
-            "$ref": "#/components/schemas/PriorityLevelName"
-          }
-        },
-        "required": [
-          "name",
-          "givesWay"
-        ],
-        "type": "object"
-      },
-      "PriorityLevelReplacement": {
-        "additionalProperties": false,
-        "properties": {
-          "by": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "id": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          }
-        },
-        "required": [
-          "id",
-          "by"
-        ],
-        "type": "object"
-      },
-      "PriorityLevels": {
-        "additionalProperties": false,
-        "properties": {
-          "defaults": {
-            "$ref": "#/components/schemas/PriorityDefaults"
-          },
-          "levels": {
-            "description": "From high to low.",
-            "items": {
-              "$ref": "#/components/schemas/PriorityLevel"
-            },
-            "maxItems": 16,
-            "minItems": 1,
-            "type": "array"
-          },
-          "projectMaximum": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PriorityLevelId"
-              }
-            ],
-            "description": "The highest level a project may choose, unless it has its own."
-          },
-          "version": {
-            "$ref": "#/components/schemas/Version"
-          }
-        },
-        "required": [
-          "levels",
-          "defaults",
-          "projectMaximum",
-          "version"
-        ],
-        "type": "object"
-      },
-      "PriorityLevelsPut": {
-        "additionalProperties": false,
-        "properties": {
-          "defaults": {
-            "$ref": "#/components/schemas/PriorityDefaults"
-          },
-          "levels": {
-            "description": "From high to low.",
-            "items": {
-              "$ref": "#/components/schemas/PriorityLevelPut"
-            },
-            "maxItems": 16,
-            "minItems": 1,
-            "type": "array"
-          },
-          "projectMaximum": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "replace": {
-            "description": "One entry for each removed level, with the level that takes its work over.",
-            "items": {
-              "$ref": "#/components/schemas/PriorityLevelReplacement"
-            },
-            "maxItems": 16,
-            "type": "array"
-          }
-        },
-        "required": [
-          "levels",
-          "defaults",
-          "projectMaximum"
-        ],
-        "type": "object"
-      },
-      "PriorityMaximumPut": {
-        "additionalProperties": false,
-        "properties": {
-          "level": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PriorityLevelId"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Null follows the cluster's maximum."
-          }
-        },
-        "required": [
-          "level"
-        ],
-        "type": "object"
       },
       "Problem": {
         "additionalProperties": false,
@@ -8699,44 +9598,6 @@
           "items",
           "nextCursor",
           "watchCursor"
-        ],
-        "type": "object"
-      },
-      "ProjectPriority": {
-        "additionalProperties": false,
-        "properties": {
-          "defaults": {
-            "$ref": "#/components/schemas/PriorityDefaults"
-          },
-          "levels": {
-            "description": "From high to low.",
-            "items": {
-              "$ref": "#/components/schemas/PriorityLevelOption"
-            },
-            "maxItems": 16,
-            "type": "array"
-          },
-          "maximum": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PriorityLevelId"
-              }
-            ],
-            "description": "The highest level the project may choose."
-          },
-          "work": {
-            "description": "What was given a level of its own.",
-            "items": {
-              "$ref": "#/components/schemas/WorkPriority"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "levels",
-          "defaults",
-          "maximum",
-          "work"
         ],
         "type": "object"
       },
@@ -9501,6 +10362,95 @@
           }
         ]
       },
+      "ServiceLogLine": {
+        "properties": {
+          "atMillis": {
+            "description": "When the node read the line, in Unix milliseconds on the clock of the node.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "container": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          },
+          "partial": {
+            "description": "The line continues in the next line of the same container and stream.",
+            "type": "boolean"
+          },
+          "stream": {
+            "enum": [
+              "stdout",
+              "stderr"
+            ]
+          },
+          "text": {
+            "description": "One line without its line ending. Each terminal control, invisible formatting character and backslash is written as \\u{HEX}.",
+            "maxLength": 24576,
+            "type": "string"
+          }
+        },
+        "required": [
+          "atMillis",
+          "container",
+          "stream",
+          "text",
+          "partial"
+        ],
+        "type": "object"
+      },
+      "ServiceLogRun": {
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceLogLine"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "exited"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "ServiceLogs": {
+        "properties": {
+          "cursor": {
+            "description": "Pass it back to continue after these lines.",
+            "maxLength": 1200,
+            "type": "string"
+          },
+          "more": {
+            "description": "A node already holds more lines. Read again at once.",
+            "type": "boolean"
+          },
+          "replicas": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceReplicaLogs"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": [
+          "replicas",
+          "cursor",
+          "more"
+        ],
+        "type": "object"
+      },
       "ServiceMemberOutput": {
         "additionalProperties": false,
         "properties": {
@@ -9571,6 +10521,48 @@
           "items",
           "nextCursor",
           "watchCursor"
+        ],
+        "type": "object"
+      },
+      "ServiceReplicaLogs": {
+        "description": "nodeId names the node that runs the replica and holds its lines. It is absent while the replica has no node.",
+        "properties": {
+          "dropped": {
+            "description": "Lines after the cursor are gone, or older ones when there was no cursor. The node keeps a limited number.",
+            "type": "boolean"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "replica": {
+            "maximum": 31,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "runs": {
+            "description": "Oldest first. A restart of the replica starts a new run. Empty unless state is available.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceLogRun"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "state": {
+            "description": "available: runs holds the lines after the cursor, if any.\nno_output: the replica has no node, or its node holds no run of it.\nhost_unreachable: the node did not answer, for example because it is off. Its lines are on that node.\noutput_busy: too many reads at once. Read again later.\nhost_outdated: the node must be updated before its lines can be read.\n",
+            "enum": [
+              "available",
+              "no_output",
+              "host_unreachable",
+              "output_busy",
+              "host_outdated"
+            ]
+          }
+        },
+        "required": [
+          "replica",
+          "state",
+          "dropped",
+          "runs"
         ],
         "type": "object"
       },
@@ -9720,13 +10712,6 @@
           "state": {
             "$ref": "#/components/schemas/PermanentState"
           },
-          "unwritableFolders": {
-            "description": "Present with replicaOutput when a container stopped and its last output names a folder it could not write to. Adding that folder to temporaryFolders, or a volume there, may help.",
-            "items": {
-              "$ref": "#/components/schemas/UnwritableFolder"
-            },
-            "type": "array"
-          },
           "version": {
             "$ref": "#/components/schemas/Version"
           }
@@ -9802,10 +10787,10 @@
         "additionalProperties": false,
         "properties": {
           "destination": {
-            "description": "A directory inside this container, such as /data or /var/lib/mysql. Each name in it is at most 63 letters, digits, dots, dashes and underscores. A system directory such as /var or /usr is refused as a whole, and /dev, /proc, /run, /sys and /tmp also below it. No volume or temporary folder is inside another one. Omitting it records only the volume ID and selects no default path.",
-            "maxLength": 256,
+            "description": "A top-level directory inside this container, such as /data. System directories are reserved. Each destination must be unique within the container. Omitting it records only the volume ID and selects no default path.",
+            "maxLength": 64,
             "minLength": 2,
-            "pattern": "^(?:/[A-Za-z0-9._-]{1,63})+$",
+            "pattern": "^/[a-z][a-z0-9-]{0,62}$",
             "type": "string"
           },
           "id": {
@@ -10127,6 +11112,128 @@
         "required": [
           "addresses",
           "ports"
+        ],
+        "type": "object"
+      },
+      "SystemImage": {
+        "additionalProperties": false,
+        "description": "One exact image. A VM names it by its ID.",
+        "properties": {
+          "architecture": {
+            "enum": [
+              "aarch64",
+              "x86_64"
+            ]
+          },
+          "build": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The publisher's own name for this build, or null when it has none."
+          },
+          "checksum": {
+            "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+            "type": "string"
+          },
+          "downloadBytes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The size of the download, or null when it is not known yet."
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The address a node downloads it from, or null when it has none."
+          },
+          "superseded": {
+            "description": "A newer build of the same system is listed.",
+            "type": "boolean"
+          },
+          "system": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "usedBy": {
+            "description": "The VMs of this project that start from it. A VM whose image is not in the list appears nowhere here.",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version of the system, or null when it is not known."
+          }
+        },
+        "required": [
+          "id",
+          "system",
+          "version",
+          "name",
+          "build",
+          "architecture",
+          "downloadBytes",
+          "source",
+          "checksum",
+          "superseded",
+          "usedBy"
+        ],
+        "type": "object"
+      },
+      "SystemImageList": {
+        "additionalProperties": false,
+        "properties": {
+          "images": {
+            "description": "The whole list, the newest build of each system first.",
+            "items": {
+              "$ref": "#/components/schemas/SystemImage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "images"
         ],
         "type": "object"
       },
@@ -10461,31 +11568,6 @@
         ],
         "type": "object"
       },
-      "UnwritableFolder": {
-        "properties": {
-          "folder": {
-            "maxLength": 256,
-            "minLength": 2,
-            "type": "string"
-          },
-          "member": {
-            "maxLength": 63,
-            "minLength": 1,
-            "type": "string"
-          },
-          "replica": {
-            "maximum": 31,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "replica",
-          "member",
-          "folder"
-        ],
-        "type": "object"
-      },
       "Version": {
         "maximum": 9007199254740991,
         "minimum": 1,
@@ -10562,6 +11644,15 @@
           },
           "project": {
             "$ref": "#/components/schemas/PermanentProjectScope"
+          },
+          "replicaSteps": {
+            "description": "The node that the virtual machine is placed on, or why it has none yet. Present on a single read while the virtual machine is desired and not stopped. A virtual machine that moves between nodes, or with a macOS guest, has it only while it is placed. Absent from pages, watch events and write responses.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceReplicaSteps"
+            },
+            "maxItems": 1,
+            "minItems": 1,
+            "type": "array"
           },
           "spec": {
             "$ref": "#/components/schemas/VmSpec"
@@ -10643,7 +11734,7 @@
         "type": "integer"
       },
       "VolumeCondition": {
-        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet.",
+        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free.",
         "enum": [
           "allocation_pending",
           "provision_pending",
@@ -10655,8 +11746,7 @@
           "engine_refused",
           "stale_copy",
           "management_drift",
-          "nearly_full",
-          "restore_pending"
+          "nearly_full"
         ],
         "type": "string"
       },
@@ -10674,10 +11764,6 @@
           },
           "sizeBytes": {
             "$ref": "#/components/schemas/VolumeBytes"
-          },
-          "snapshotId": {
-            "$ref": "#/components/schemas/Id",
-            "description": "Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node. The data of a database becomes an ordinary volume, which every service of the project can use."
           }
         },
         "required": [
@@ -10797,7 +11883,6 @@
         "description": "Why the volume cannot move to the node, or why its services were not stopped for it yet.",
         "enum": [
           "move_in_progress",
-          "snapshot_in_progress",
           "volume_not_ready",
           "placement_unsupported",
           "same_node",
@@ -10854,66 +11939,6 @@
           "ended"
         ],
         "type": "string"
-      },
-      "VolumeMovePreview": {
-        "additionalProperties": false,
-        "properties": {
-          "block": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VolumeMoveBlock"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "copySeconds": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "downtimeSeconds": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "services": {
-            "description": "The services that stop for the move. A key that cannot read the project gets neither these nor sizeBytes.",
-            "items": {
-              "$ref": "#/components/schemas/Id"
-            },
-            "type": "array"
-          },
-          "sizeBytes": {
-            "$ref": "#/components/schemas/VolumeBytes"
-          }
-        },
-        "required": [
-          "block",
-          "copySeconds",
-          "downtimeSeconds"
-        ],
-        "type": "object"
-      },
-      "VolumeMoveRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "keepSeconds": {
-            "default": 604800,
-            "description": "How long the previous copy is kept after the move. Seven days by default.",
-            "maximum": 31536000,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "nodeId": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        "required": [
-          "nodeId"
-        ],
-        "type": "object"
       },
       "VolumeName": {
         "description": "Unique among the volumes of the project, including one that is being deleted.",
@@ -11132,17 +12157,6 @@
           "project": {
             "$ref": "#/components/schemas/ProjectScope"
           },
-          "restoredFrom": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Id"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The snapshot the volume was filled from."
-          },
           "spec": {
             "$ref": "#/components/schemas/VolumeSpec"
           },
@@ -11174,288 +12188,9 @@
           "drift",
           "observed",
           "usage",
-          "restoredFrom",
           "conditions"
         ],
         "type": "object"
-      },
-      "VolumeSnapshotBlock": {
-        "description": "Volume unused means that nothing has used the volume yet. Node outdated means that the software on the node cannot take snapshots.",
-        "enum": [
-          "volume_not_ready",
-          "volume_unused",
-          "snapshot_in_progress",
-          "move_in_progress",
-          "node_unavailable",
-          "node_outdated",
-          "node_full",
-          "over_quota"
-        ],
-        "type": "string"
-      },
-      "VolumeSnapshotCreate": {
-        "additionalProperties": false,
-        "properties": {
-          "volumeId": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        "required": [
-          "volumeId"
-        ],
-        "type": "object"
-      },
-      "VolumeSnapshotFailure": {
-        "description": "Pause too long means that writes to the volume would have waited longer than allowed. Volume changed means that another writer or a new size came during the copy. Node lost means that the node and its data are gone.",
-        "enum": [
-          "no_room",
-          "pause_too_long",
-          "volume_unused",
-          "volume_changed",
-          "node_failed",
-          "node_lost"
-        ],
-        "type": "string"
-      },
-      "VolumeSnapshotPage": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/VolumeSnapshotResource"
-            },
-            "type": "array"
-          },
-          "nextCursor": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Cursor"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "watchCursor": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Cursor"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "items",
-          "nextCursor",
-          "watchCursor"
-        ],
-        "type": "object"
-      },
-      "VolumeSnapshotPreview": {
-        "additionalProperties": false,
-        "properties": {
-          "block": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VolumeSnapshotBlock"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Why the volume cannot get a snapshot now."
-          },
-          "copySeconds": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "maxPauseSeconds": {
-            "description": "A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.",
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "measured": {
-            "description": "The times come from an earlier snapshot on that node and not from a careful assumption.",
-            "type": "boolean"
-          },
-          "neededBytes": {
-            "description": "What the copy can take.",
-            "maximum": 1099511627776,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "pauseSeconds": {
-            "anyOf": [
-              {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How long writes would wait. Null when nothing uses the volume."
-          },
-          "reservedBytes": {
-            "description": "What it counts for until it is ready. There has to be room for this.",
-            "maximum": 1099511627776,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "block",
-          "neededBytes",
-          "reservedBytes",
-          "copySeconds",
-          "pauseSeconds",
-          "maxPauseSeconds",
-          "measured"
-        ],
-        "type": "object"
-      },
-      "VolumeSnapshotResource": {
-        "additionalProperties": false,
-        "properties": {
-          "createdAt": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "failure": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VolumeSnapshotFailure"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "id": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "nodeId": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "project": {
-            "$ref": "#/components/schemas/ProjectScope"
-          },
-          "result": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VolumeSnapshotResult"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "sizeBytes": {
-            "$ref": "#/components/schemas/VolumeBytes"
-          },
-          "state": {
-            "$ref": "#/components/schemas/VolumeSnapshotState"
-          },
-          "version": {
-            "$ref": "#/components/schemas/Version"
-          },
-          "volume": {
-            "$ref": "#/components/schemas/VolumeSnapshotSource"
-          }
-        },
-        "required": [
-          "id",
-          "project",
-          "version",
-          "volume",
-          "nodeId",
-          "sizeBytes",
-          "state",
-          "createdAt",
-          "result",
-          "failure"
-        ],
-        "type": "object"
-      },
-      "VolumeSnapshotResult": {
-        "additionalProperties": false,
-        "properties": {
-          "pausedMilliseconds": {
-            "anyOf": [
-              {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How long writes waited. Null when nothing used the volume."
-          },
-          "sharesData": {
-            "description": "It shares its blocks with the volume until either one changes.",
-            "type": "boolean"
-          },
-          "storedBytes": {
-            "description": "The room it counts for.",
-            "maximum": 1099511627776,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "takenAt": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "tookSeconds": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "takenAt",
-          "storedBytes",
-          "sharesData",
-          "pausedMilliseconds",
-          "tookSeconds"
-        ],
-        "type": "object"
-      },
-      "VolumeSnapshotSource": {
-        "additionalProperties": false,
-        "description": "The volume, with the name it had then. It may no longer exist.",
-        "properties": {
-          "database": {
-            "description": "It held the data of a database. Restoring it needs the right to change databases, also after the database is gone.",
-            "type": "boolean"
-          },
-          "id": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "name": {
-            "$ref": "#/components/schemas/VolumeName"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "database"
-        ],
-        "type": "object"
-      },
-      "VolumeSnapshotState": {
-        "enum": [
-          "creating",
-          "ready",
-          "failed",
-          "deleting"
-        ],
-        "type": "string"
       },
       "VolumeSpec": {
         "additionalProperties": false,
@@ -11515,7 +12250,7 @@
         "additionalProperties": false,
         "properties": {
           "position": {
-            "description": "The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.",
+            "description": "The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.",
             "maximum": 4294967295,
             "minimum": 1,
             "type": "integer"
@@ -11545,7 +12280,7 @@
                 "$ref": "#/components/schemas/Timestamp"
               }
             ],
-            "description": "When it was requested. For an app or virtual machine, since when it has no room, once that was noticed."
+            "description": "When it was requested. Absent for apps and virtual machines."
           },
           "work": {
             "$ref": "#/components/schemas/WorkRef"
@@ -11734,7 +12469,6 @@
               "service",
               "route",
               "volume",
-              "volume_snapshot",
               "database",
               "secret"
             ],
@@ -11801,9 +12535,6 @@
                 "$ref": "#/components/schemas/VolumeResource"
               },
               {
-                "$ref": "#/components/schemas/VolumeSnapshotResource"
-              },
-              {
                 "$ref": "#/components/schemas/DatabaseResource"
               },
               {
@@ -11835,79 +12566,6 @@
         ],
         "type": "object"
       },
-      "WorkLevel": {
-        "additionalProperties": false,
-        "description": "The priority level that counts for this work.",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          },
-          "name": {
-            "$ref": "#/components/schemas/PriorityLevelName"
-          }
-        },
-        "required": [
-          "id",
-          "name"
-        ],
-        "type": "object"
-      },
-      "WorkPriority": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "kind": {
-            "enum": [
-              "app",
-              "vm",
-              "database"
-            ]
-          },
-          "level": {
-            "$ref": "#/components/schemas/PriorityLevelId"
-          }
-        },
-        "required": [
-          "kind",
-          "id",
-          "level"
-        ],
-        "type": "object"
-      },
-      "WorkPriorityPut": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "kind": {
-            "enum": [
-              "app",
-              "vm",
-              "database"
-            ]
-          },
-          "level": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PriorityLevelId"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Null takes the default of its kind again."
-          }
-        },
-        "required": [
-          "kind",
-          "id",
-          "level"
-        ],
-        "type": "object"
-      },
       "WorkQueue": {
         "additionalProperties": false,
         "properties": {
@@ -11923,7 +12581,7 @@
             "type": "boolean"
           },
           "waiting": {
-            "description": "Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.",
+            "description": "Apps and virtual machines, then borrowed environments in the order their turn comes.",
             "items": {
               "$ref": "#/components/schemas/WaitingWork"
             },
@@ -11955,9 +12613,6 @@
               "simulator"
             ]
           },
-          "level": {
-            "$ref": "#/components/schemas/WorkLevel"
-          },
           "name": {
             "type": "string"
           },
@@ -11981,7 +12636,6 @@
           "kind",
           "organisationId",
           "replica",
-          "level",
           "resources"
         ],
         "type": "object"
@@ -12421,6 +13075,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -12914,6 +13571,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -13270,6 +13930,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -13752,6 +14415,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -14594,6 +15260,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -14745,6 +15414,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -15022,6 +15694,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -15477,6 +16152,772 @@
         "x-domain-binding": "Mutation::SetSharedWebListeners"
       }
     },
+    "/nodes/{nodeId}/system": {
+      "get": {
+        "description": "The version, health and updates of a machine that runs Canaveral OS, as it last reported them. The answering control node keeps this in memory only. A machine whose operating system Canaveral does not manage reports nothing.",
+        "operationId": "getNodeSystem",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystem"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the operating system of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/go-back": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Restarts a machine that runs Canaveral OS into the version it had before. It does not install the present version again by itself. Work on it stops and is not moved away first; drain the machine for that.",
+        "operationId": "goBackNodeSystem",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeGoBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Start the previous version of one machine again",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/hardware": {
+      "get": {
+        "description": "What the operating system of a machine that runs Canaveral OS found in it, asked from the machine now.",
+        "operationId": "getNodeHardware",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeHardware"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the hardware, disks and network ports of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/log": {
+      "get": {
+        "description": "The log of the operating system since its last start, asked from the machine now. Control does not keep it. Long logs are cut to the newest lines.",
+        "operationId": "readNodeLog",
+        "parameters": [
+          {
+            "description": "Only the lines of this service, for example canaveral-core.service.",
+            "in": "query",
+            "name": "service",
+            "schema": {
+              "maxLength": 128,
+              "minLength": 9,
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many lines at most, 100 when absent.",
+            "in": "query",
+            "name": "lines",
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeLog"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the newest lines of the system log of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/restart": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Restarts a machine that runs Canaveral OS. Work on it stops and is not moved away first; drain the machine for that. Send the same Operation-Id and the same bootId again to repeat a request without a second restart.",
+        "operationId": "restartNode",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeSystemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Restart one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/restart-service": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Restarts a service that listNodeServices marks as restartable. Containers, databases and virtual machines keep running when canaveral-core.service restarts, but the API of that machine is away for a moment.",
+        "operationId": "restartNodeService",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeServiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Restart one system service of one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/services": {
+      "get": {
+        "description": "The services of the operating system of a machine that runs Canaveral OS, asked from the machine now. Containers and databases are not among them.",
+        "operationId": "listNodeServices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeServices"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the system services of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/shut-down": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Turns off a machine that runs Canaveral OS. Canaveral cannot turn it on again. Work on it stops and is not moved away first; drain the machine for that.",
+        "operationId": "shutDownNode",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeSystemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Shut down one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/update": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Lets a machine that runs Canaveral OS look for a newer version of its track and install it now, whatever its install rule says. It restarts when there is one, and returns to the present version by itself when the new one does not work.",
+        "operationId": "updateNodeSystem",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeSystemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Install the newest version on one machine now",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/update-settings": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "put": {
+        "description": "Replaces the track, the install rule and the night hours of a machine that runs Canaveral OS. The machine keeps them, also without its cluster. It then looks for a new version, and may restart when the rule allows that. An update that is being installed at that moment starts only when the new settings allow it too. A version that was installed before still starts at the next restart.",
+        "operationId": "setNodeUpdateSettings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeUpdateSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Choose which versions one machine installs and when",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
     "/nodes/{nodeId}/usage": {
       "get": {
         "operationId": "getNodeUsage",
@@ -15569,6 +17010,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -15649,6 +17093,9 @@
           },
           "410": {
             "$ref": "#/components/responses/Problem410"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -15790,6 +17237,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -15971,6 +17421,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -16043,6 +17496,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -16792,6 +18248,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -16936,6 +18395,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -17222,6 +18684,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -17368,6 +18833,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -17640,6 +19108,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -17862,112 +19333,6 @@
       ]
     },
     "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}": {
-      "delete": {
-        "description": "Stops the server, then removes the data for good. Refused while a service is connected.",
-        "operationId": "deleteDatabase",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          },
-          {
-            "$ref": "#/components/parameters/IfMatch"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/DatabaseResource"
-                    },
-                    {
-                      "$ref": "#/components/schemas/PermanentWriteReceipt"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Deletion recorded. The database remains visible until its data is removed.",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "The database had no data on a node and is gone."
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "412": {
-            "$ref": "#/components/responses/Problem412"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "428": {
-            "$ref": "#/components/responses/Problem428"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Delete a database and its data",
-        "x-authorization": [
-          {
-            "action": "write_database",
-            "actors": [
-              "project_admin"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "Mutation::DeleteDatabase"
-      },
       "get": {
         "operationId": "getDatabase",
         "responses": {
@@ -18185,7 +19550,7 @@
         "x-domain-binding": "Mutation::BindDatabase"
       },
       "put": {
-        "description": "Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.",
+        "description": "Records the desired database name and engine. The database starts without a service binding.",
         "operationId": "createDatabase",
         "parameters": [
           {
@@ -18289,74 +19654,37 @@
         "x-domain-binding": "Mutation::CreateDatabase"
       }
     },
-    "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/organisationId"
-        },
-        {
-          "in": "path",
-          "name": "projectId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        {
-          "in": "path",
-          "name": "resourceId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        }
-      ],
-      "put": {
-        "description": "A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.",
-        "operationId": "setDatabaseRunning",
+    "/organisations/{organisationId}/projects/{projectId}/ephemeral-choices": {
+      "get": {
+        "operationId": "listEphemeralChoices",
         "parameters": [
           {
-            "$ref": "#/components/parameters/OperationId"
-          },
-          {
-            "$ref": "#/components/parameters/IfMatch"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DatabaseRunning"
-              }
+            "in": "path",
+            "name": "organisationId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
             }
           },
-          "required": true
-        },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/DatabaseResource"
-                    },
-                    {
-                      "$ref": "#/components/schemas/PermanentWriteReceipt"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/EphemeralChoices"
                 }
               }
             },
-            "description": "Success",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Success"
           },
           "400": {
             "$ref": "#/components/responses/Problem400"
@@ -18382,17 +19710,11 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
-          "412": {
-            "$ref": "#/components/responses/Problem412"
-          },
           "413": {
             "$ref": "#/components/responses/Problem413"
           },
           "415": {
             "$ref": "#/components/responses/Problem415"
-          },
-          "428": {
-            "$ref": "#/components/responses/Problem428"
           },
           "429": {
             "$ref": "#/components/responses/Problem429"
@@ -18410,19 +19732,24 @@
           },
           {
             "sessionBearer": []
+          },
+          {
+            "projectKey": []
           }
         ],
-        "summary": "Start or stop a database",
+        "summary": "List what an ephemeral request can name",
         "x-authorization": [
           {
-            "action": "write_database",
+            "action": "read_ephemeral",
             "actors": [
-              "project_admin"
+              "project_admin",
+              "member",
+              "project_key"
             ],
             "scope": "project"
           }
         ],
-        "x-domain-binding": "Mutation::SetDatabaseRunning"
+        "x-domain-binding": "QueryKind::EphemeralChoices"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/ephemeral-policy": {
@@ -19283,6 +20610,7 @@
                 "display.open",
                 "display.frames",
                 "display.close",
+                "display.record",
                 "input.pointer",
                 "input.keys",
                 "input.text",
@@ -19294,13 +20622,22 @@
                 "apps.launch",
                 "apps.terminate",
                 "apps.list",
+                "apps.remove",
+                "apps.open",
+                "apps.notify",
+                "apps.log",
+                "apps.crashes",
+                "apps.crash",
                 "network.tunnel",
                 "network.forward",
                 "lifecycle.start",
                 "lifecycle.stop",
                 "lifecycle.restart",
                 "lifecycle.snapshot",
-                "lifecycle.restore"
+                "lifecycle.restore",
+                "device.controls",
+                "device.press",
+                "device.set"
               ],
               "type": "string"
             }
@@ -19408,6 +20745,12 @@
           "accessibility.tree": {
             "$ref": "#/components/schemas/AccessibilityPage"
           },
+          "apps.crash": {
+            "$ref": "#/components/schemas/CapabilityByteRange"
+          },
+          "apps.crashes": {
+            "$ref": "#/components/schemas/AppCrashPage"
+          },
           "apps.install": {
             "$ref": "#/components/schemas/AppId"
           },
@@ -19416,6 +20759,18 @@
           },
           "apps.list": {
             "$ref": "#/components/schemas/AppPage"
+          },
+          "apps.log": {
+            "$ref": "#/components/schemas/AppLogPage"
+          },
+          "apps.notify": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "apps.open": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "apps.remove": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
           },
           "apps.terminate": {
             "$ref": "#/components/schemas/CapabilityEmpty"
@@ -19429,6 +20784,15 @@
           "commands.run": {
             "$ref": "#/components/schemas/CommandId"
           },
+          "device.controls": {
+            "$ref": "#/components/schemas/DeviceControls"
+          },
+          "device.press": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "device.set": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
           "display.close": {
             "$ref": "#/components/schemas/CapabilityEmpty"
           },
@@ -19437,6 +20801,19 @@
           },
           "display.open": {
             "$ref": "#/components/schemas/DisplayViewId"
+          },
+          "display.record": {
+            "steps": {
+              "read": {
+                "$ref": "#/components/schemas/CapabilityByteRange"
+              },
+              "start": {
+                "$ref": "#/components/schemas/DisplayRecordingId"
+              },
+              "stop": {
+                "$ref": "#/components/schemas/DisplayRecordingReady"
+              }
+            }
           },
           "files.delete": {
             "$ref": "#/components/schemas/CapabilityEmpty"
@@ -19545,7 +20922,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capability-stream": {
       "get": {
-        "description": "Negotiate canaveral.capability.v1. Send one CapabilityCall JSON text frame at a time\nand wait for its CapabilityFrame response before sending another. Use the last\nacknowledged cursor when reconnecting on the same channel. A disconnected in-flight\nmutation may have completed. Retry it with its original channel and mutation number.\nOnly text requests refresh the five-minute idle deadline. The daemon accepts at most\nfour sockets per lease and 32 in total. Remote targets are refused before upgrading.\nServer-initiated ends send a problem frame and then Close. Code 4400 means correct the\nrequest or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop\nusing the ended or revoked credential. Code 4412 means rediscover the channel before\nsending new work. Code 1013 means retry with backoff.\nFor TCP negotiate canaveral.network.v1 and send one NetworkOpen frame within five\nseconds. network.tunnel dials a guest port and network.forward opens a guest listener.\nBoth are pinned to 127.0.0.1. Open a new WebSocket with accept and its opaque ticket to\nattach an incoming connection. The listener can reject the ticket. An open event\nconfirms readiness. Binary frames contain between 1 and 32768 bytes and must fit\nwithin available send credit. A half_close event ends only its sender's direction.\nA clean close follows delivery to both local sockets. Close on a listener invalidates\nits tickets and waits for the guest to close the listener and its connections.\nClose on a data stream cancels it. Problem frames precede abnormal closes, including\ncancellation and channel loss. Tickets are single use and scoped to their live lease and channel.\nNetwork shares the same socket admission and live lease checks. Network streams\nhave no Operation-Id, resume cursor, or replay.\nFor Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame\nwithin five seconds. Wait for open and grant 4194304 bytes to receive one current\nimage. Buffer the binary chunks after frame and present the PNG only after frame_end\nand successful verification of the bytes and SHA-256 manifest. Resize precedes\nthe first image with new dimensions. Send close to end the subscription. Send\ndisplay.close on the capability PUT route to release the view.\n",
+        "description": "Negotiate canaveral.capability.v1. Send one CapabilityCall JSON text frame at a time\nand wait for its CapabilityFrame response before sending another. Use the last\nacknowledged cursor when reconnecting on the same channel. A disconnected in-flight\nmutation may have completed. Retry it with its original channel and mutation number.\nOnly text requests refresh the five-minute idle deadline. The daemon accepts at most\nfour sockets per lease, 16 per organisation and 32 in total. Remote targets are\nrefused before upgrading.\nServer-initiated ends send a problem frame and then Close. Code 4400 means correct the\nrequest or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop\nusing the ended or revoked credential. Code 4412 means rediscover the channel before\nsending new work. Code 1013 means retry with backoff.\nFor TCP negotiate canaveral.network.v1 and send one NetworkOpen frame within five\nseconds. network.tunnel dials a guest port and network.forward opens a guest listener.\nBoth are pinned to 127.0.0.1. Open a new WebSocket with accept and its opaque ticket to\nattach an incoming connection. The listener can reject the ticket. An open event\nconfirms readiness. Binary frames contain between 1 and 32768 bytes and must fit\nwithin available send credit. A half_close event ends only its sender's direction.\nA clean close follows delivery to both local sockets. Close on a listener invalidates\nits tickets and waits for the guest to close the listener and its connections.\nClose on a data stream cancels it. Problem frames precede abnormal closes, including\ncancellation and channel loss. Tickets are single use and scoped to their live lease and channel.\nNetwork has the same live lease checks and socket limits of its own: twelve sockets\nper lease, 32 per organisation and 128 in total. Network streams have no\nOperation-Id, resume cursor, or replay.\nFor Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame\nwithin five seconds. Wait for open and grant 4194304 bytes to receive one current\nimage. Buffer the binary chunks after frame and present the PNG only after frame_end\nand successful verification of the bytes and SHA-256 manifest. Resize precedes\nthe first image with new dimensions. Send close to end the subscription. Send\ndisplay.close on the capability PUT route to release the view.\n",
         "operationId": "streamCapabilities",
         "parameters": [
           {
@@ -20334,6 +21711,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -20501,6 +21881,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -20648,6 +22031,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -20825,6 +22211,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -20972,6 +22361,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -21241,6 +22633,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -21373,286 +22768,6 @@
         "x-domain-binding": "Mutation::SetIngressPermission"
       }
     },
-    "/organisations/{organisationId}/projects/{projectId}/priority": {
-      "get": {
-        "operationId": "getProjectPriority",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "organisationId",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Id"
-            }
-          },
-          {
-            "in": "path",
-            "name": "projectId",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectPriority"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "Read the priority levels a project may choose",
-        "x-authorization": [
-          {
-            "action": "read_permanent",
-            "actors": [
-              "project_admin",
-              "member",
-              "project_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "QueryKind::ProjectPriority"
-      }
-    },
-    "/organisations/{organisationId}/projects/{projectId}/priority/maximum": {
-      "put": {
-        "description": "A lower maximum also holds for what the project chose before. Defaults of a kind of work are not limited.",
-        "operationId": "setProjectPriorityMaximum",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "organisationId",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Id"
-            }
-          },
-          {
-            "in": "path",
-            "name": "projectId",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Id"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/OperationId"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PriorityMaximumPut"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Set"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Set the highest priority level a project may choose",
-        "x-authorization": [
-          {
-            "action": "manage_cluster",
-            "actors": [
-              "operator"
-            ],
-            "scope": "installation"
-          }
-        ],
-        "x-domain-binding": "Mutation::SetProjectPriorityMaximum"
-      }
-    },
-    "/organisations/{organisationId}/projects/{projectId}/priority/work": {
-      "put": {
-        "description": "The level decides who gets room first. It takes effect at once and does not restart anything. A service that runs a database takes the level of the database, so set it there. A level above the project's maximum returns priority_level_not_allowed.",
-        "operationId": "setWorkPriority",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "organisationId",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Id"
-            }
-          },
-          {
-            "in": "path",
-            "name": "projectId",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Id"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/OperationId"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkPriorityPut"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Set"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Set the priority level of an app, virtual machine or database",
-        "x-authorization": [
-          {
-            "action": "manage_permanent",
-            "actors": [
-              "project_admin"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "Mutation::SetWorkPriority"
-      }
-    },
     "/organisations/{organisationId}/projects/{projectId}/role-changes": {
       "get": {
         "description": "History starts with this version and has no retention limit. Entries appear in reverse commit order. Each ID is unique within its project.",
@@ -21696,6 +22811,9 @@
           },
           "410": {
             "$ref": "#/components/responses/Problem410"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -22920,6 +24038,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -24143,6 +25264,129 @@
         "x-domain-binding": "Mutation::CreatePermanent"
       }
     },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs": {
+      "get": {
+        "description": "Returns the lines that the nodes of a service hold in memory, oldest first. A node keeps\nthe last 128 KiB or so of each container and the last exited run of each replica, and\nloses both when its Canaveral service restarts.\nOmit cursor to start at the oldest line. Pass the cursor of a response to continue after\nit: no line is repeated, and dropped says when lines are missing. Read again at once\nwhile more is true, and otherwise about every two seconds to follow new lines. A cursor\nstays usable while a node is unreachable, and for reads with another replica filter.\nTo search, filter the lines after reading them. They are few enough to hold.\n",
+        "operationId": "getServiceLogs",
+        "parameters": [
+          {
+            "description": "Read only this replica.",
+            "in": "query",
+            "name": "replica",
+            "schema": {
+              "maximum": 31,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The cursor of the previous response, omitted for the first read.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "maxLength": 1200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceLogs"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read recent output lines of a service",
+        "x-authorization": [
+          {
+            "action": "read_service_output",
+            "actors": [
+              "project_admin",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ServiceOutput"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
     "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management": {
       "parameters": [
         {
@@ -24323,6 +25567,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -24518,6 +25765,214 @@
             "minLength": 1,
             "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
             "type": "string"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "post": {
+        "description": "Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. A caller that has not enough changes left for both steps is refused with receipt_quota_exceeded before the service is stopped. If a restart fails halfway, the service stays stopped. If it was cut off, the same request with the same operation ID finishes it. If the start itself was refused, start the service with an ordinary change.",
+        "operationId": "restartService",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermanentWriteReceipt"
+                }
+              }
+            },
+            "description": "The restart is recorded. The new copies start when the old ones have ended.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Replace every copy of a service",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::EditPermanent"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/system-images": {
+      "get": {
+        "description": "Every image is one exact build with its publisher's checksum. A newer build gets an ID of its own, and the older one stays for the VMs that started from it.",
+        "operationId": "listSystemImages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemImageList"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List the systems a VM can start from",
+        "x-authorization": [
+          {
+            "action": "read_permanent",
+            "actors": [
+              "project_admin",
+              "member",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(Permanent)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
           }
         }
       ]
@@ -25189,423 +26644,6 @@
           }
         ],
         "x-domain-binding": "Mutation::ManagePermanent"
-      }
-    },
-    "/organisations/{organisationId}/projects/{projectId}/volume-snapshots": {
-      "get": {
-        "operationId": "listVolumeSnapshots",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ListCursor"
-          },
-          {
-            "$ref": "#/components/parameters/Limit"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VolumeSnapshotPage"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "List volume snapshots",
-        "x-authorization": [
-          {
-            "action": "read_volume",
-            "actors": [
-              "project_admin",
-              "member",
-              "project_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "QueryKind::List(VolumeSnapshots)"
-      },
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/organisationId"
-        },
-        {
-          "in": "path",
-          "name": "projectId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        }
-      ]
-    },
-    "/organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}": {
-      "delete": {
-        "description": "Volumes that were restored from it keep their data. A project key cannot delete a snapshot.",
-        "operationId": "deleteVolumeSnapshot",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          },
-          {
-            "$ref": "#/components/parameters/IfMatch"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VolumeSnapshotResource"
-                }
-              }
-            },
-            "description": "Deletion recorded. The snapshot remains visible until its node has removed the data.",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "The snapshot had failed or lost its node and was deleted."
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "412": {
-            "$ref": "#/components/responses/Problem412"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "428": {
-            "$ref": "#/components/responses/Problem428"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Delete a volume snapshot",
-        "x-authorization": [
-          {
-            "action": "manage_permanent",
-            "actors": [
-              "project_admin"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "Mutation::DeleteVolumeSnapshot"
-      },
-      "get": {
-        "operationId": "getVolumeSnapshot",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VolumeSnapshotResource"
-                }
-              }
-            },
-            "description": "Success",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "Read a volume snapshot",
-        "x-authorization": [
-          {
-            "action": "read_volume",
-            "actors": [
-              "project_admin",
-              "member",
-              "project_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "QueryKind::Get(VolumeSnapshots)"
-      },
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/organisationId"
-        },
-        {
-          "in": "path",
-          "name": "projectId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        {
-          "in": "path",
-          "name": "resourceId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        }
-      ],
-      "put": {
-        "description": "Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume. The volume of a database also needs the right to change databases.",
-        "operationId": "createVolumeSnapshot",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VolumeSnapshotCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/VolumeSnapshotResource"
-                    },
-                    {
-                      "$ref": "#/components/schemas/PermanentWriteReceipt"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Success",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "Take a snapshot of a volume",
-        "x-authorization": [
-          {
-            "action": "write_volume",
-            "actors": [
-              "project_admin",
-              "permanent_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "Mutation::CreateVolumeSnapshot"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/volumes": {
@@ -26487,501 +27525,6 @@
         "x-domain-binding": "Mutation::ManageVolume"
       }
     },
-    "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview": {
-      "get": {
-        "description": "Says whether the volume can move to a node now, which services stop for it and for how long. The times are estimates from the size of the volume.",
-        "operationId": "previewVolumeMove",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "nodeId",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VolumeMovePreview"
-                }
-              }
-            },
-            "description": "What the move would do"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "Preview a volume move",
-        "x-authorization": [
-          {
-            "action": "write_volume",
-            "actors": [
-              "project_admin",
-              "permanent_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "QueryKind::VolumeMovePreview"
-      },
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/organisationId"
-        },
-        {
-          "in": "path",
-          "name": "projectId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        {
-          "in": "path",
-          "name": "resourceId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        }
-      ]
-    },
-    "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}": {
-      "delete": {
-        "description": "Keeps the volume where it is and removes the unfinished copy. Repeating it changes nothing. Returns volume_move_finished once the volume has switched.",
-        "operationId": "cancelVolumeMove",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/VolumeResource"
-                    },
-                    {
-                      "$ref": "#/components/schemas/PermanentWriteReceipt"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The move was cancelled",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "Cancel a volume move",
-        "x-authorization": [
-          {
-            "action": "write_volume",
-            "actors": [
-              "project_admin",
-              "permanent_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "Mutation::CancelVolumeMove"
-      },
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/organisationId"
-        },
-        {
-          "in": "path",
-          "name": "projectId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        {
-          "in": "path",
-          "name": "resourceId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        {
-          "in": "path",
-          "name": "moveId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        }
-      ],
-      "put": {
-        "description": "Copies the volume while its services run, stops them for the last changes and starts them on the new node. The caller chooses the ID of the move. Until the volume has switched, every failure leaves it where it was. Read the volume to follow the move.",
-        "operationId": "startVolumeMove",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          },
-          {
-            "$ref": "#/components/parameters/IfMatch"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VolumeMoveRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/VolumeResource"
-                    },
-                    {
-                      "$ref": "#/components/schemas/PermanentWriteReceipt"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The move was recorded",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "412": {
-            "$ref": "#/components/responses/Problem412"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "428": {
-            "$ref": "#/components/responses/Problem428"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "Move a volume to another node",
-        "x-authorization": [
-          {
-            "action": "write_volume",
-            "actors": [
-              "project_admin",
-              "permanent_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "Mutation::StartVolumeMove"
-      }
-    },
-    "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy": {
-      "delete": {
-        "description": "Removes the second copy before its time, also one that a cancelled move could not remove yet. Returns volume_not_ready while the node with the volume itself is away or lost, because this copy may then be all that is left. Set evenIfLast to give it up anyway.",
-        "operationId": "removeVolumeMoveCopy",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          },
-          {
-            "description": "Remove the copy even when it may hold the only data that is left.",
-            "in": "query",
-            "name": "evenIfLast",
-            "schema": {
-              "default": false,
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/VolumeResource"
-                    },
-                    {
-                      "$ref": "#/components/schemas/PermanentWriteReceipt"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "The removal was recorded",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "Remove the copy a move left behind",
-        "x-authorization": [
-          {
-            "action": "write_volume",
-            "actors": [
-              "project_admin",
-              "permanent_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "Mutation::RemoveVolumeMoveCopy"
-      },
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/organisationId"
-        },
-        {
-          "in": "path",
-          "name": "projectId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        {
-          "in": "path",
-          "name": "resourceId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        {
-          "in": "path",
-          "name": "moveId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        }
-      ]
-    },
     "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery": {
       "get": {
         "operationId": "getVolumeRecovery",
@@ -27052,106 +27595,6 @@
           }
         ],
         "x-domain-binding": "QueryKind::VolumeRecovery"
-      },
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/organisationId"
-        },
-        {
-          "in": "path",
-          "name": "projectId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        },
-        {
-          "in": "path",
-          "name": "resourceId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        }
-      ]
-    },
-    "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview": {
-      "get": {
-        "operationId": "previewVolumeSnapshot",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VolumeSnapshotPreview"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          },
-          {
-            "projectKey": []
-          }
-        ],
-        "summary": "Say what a snapshot of a volume would take",
-        "x-authorization": [
-          {
-            "action": "write_volume",
-            "actors": [
-              "project_admin",
-              "permanent_key"
-            ],
-            "scope": "project"
-          }
-        ],
-        "x-domain-binding": "QueryKind::VolumeSnapshotPreview"
       },
       "parameters": [
         {
@@ -27310,6 +27753,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -27392,6 +27838,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -27710,181 +28159,6 @@
           }
         ],
         "x-domain-binding": "QueryKind::ExplainPlacement"
-      }
-    },
-    "/priority-levels": {
-      "get": {
-        "description": "Lists the levels from high to low, the default level of each kind of work, and the highest level a project may choose.",
-        "operationId": "getPriorityLevels",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PriorityLevels"
-                }
-              }
-            },
-            "description": "Success",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Read the priority levels",
-        "x-authorization": [
-          {
-            "action": "read_node",
-            "actors": [
-              "operator"
-            ],
-            "scope": "installation"
-          }
-        ],
-        "x-domain-binding": "QueryKind::PriorityLevels"
-      },
-      "put": {
-        "description": "Renames, reorders, adds and removes levels. A level keeps its ID. Every removed level names the one that takes its work over. Work that runs keeps running.",
-        "operationId": "setPriorityLevels",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          },
-          {
-            "$ref": "#/components/parameters/IfMatch"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PriorityLevelsPut"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PriorityLevels"
-                }
-              }
-            },
-            "description": "Success",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "412": {
-            "$ref": "#/components/responses/Problem412"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "428": {
-            "$ref": "#/components/responses/Problem428"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Replace the priority levels",
-        "x-authorization": [
-          {
-            "action": "manage_cluster",
-            "actors": [
-              "operator"
-            ],
-            "scope": "installation"
-          }
-        ],
-        "x-domain-binding": "Mutation::SetPriorityLevels"
       }
     },
     "/projects/{projectId}/grant-candidates": {

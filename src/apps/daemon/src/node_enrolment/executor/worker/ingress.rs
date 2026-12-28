@@ -236,6 +236,8 @@ struct State {
     journal: Journal,
     live: BTreeMap<Key, Live>,
     next: usize,
+    /// The source slice to prepare next.
+    preparation: usize,
     cleanup_after: Option<Key>,
 }
 
@@ -481,6 +483,7 @@ impl LinuxPlatform {
                 journal,
                 live: BTreeMap::new(),
                 next: 0,
+                preparation: 0,
                 cleanup_after: None,
             })),
         })
@@ -507,7 +510,7 @@ impl LinuxPlatform {
                     .preparations
                     .iter()
                     .any(|preparation| preparation.listener == row.retirement)
-                    && !projection.publications.iter().any(|publication| {
+                    && !projection.backend_routes().any(|publication| {
                         publication.route == row.retirement.route
                             && publication.generation == row.retirement.generation
                     })
@@ -519,7 +522,11 @@ impl LinuxPlatform {
             // Clean one old row per refresh without waiting on other projects.
             let _ = self.remove_attachment(&mut state, row);
         }
-        if let Some(preparation) = projection.preparations.first() {
+        // One per refresh, in turn: a slice that cannot be prepared must not
+        // hold back the next one.
+        let turn = state.preparation % projection.preparations.len().max(1);
+        state.preparation = turn + 1;
+        if let Some(preparation) = projection.preparations.get(turn) {
             let row = Row::new(
                 preparation.listener,
                 preparation.assignment_id,
@@ -530,7 +537,8 @@ impl LinuxPlatform {
                 tracing::debug!(kind = ?error.kind(), "ingress source slice preparation deferred");
             }
         }
-        let count = projection.publications.len();
+        let routes: Vec<_> = projection.backend_routes().collect();
+        let count = routes.len();
         let mut ports = Vec::new();
         let mut gates = BTreeMap::new();
         let mut address_in_use = BTreeSet::new();
@@ -542,7 +550,7 @@ impl LinuxPlatform {
         let mut visited = 0;
         for offset in 0..count {
             let index = (state.next + offset) % count;
-            let publication = &projection.publications[index];
+            let publication = routes[index];
             let may_update = offset == visited
                 && visited < batch
                 && self.host.queue().sample().is_some_and(|(boot, now)| {
@@ -734,8 +742,10 @@ impl LinuxPlatform {
         let through = eligible
             .iter()
             .map(|backend| {
-                let lifetime = backend.valid_until.saturating_sub(clock);
-                (horizon.sent_nanos / 1_000_000).saturating_add(lifetime.saturating_mul(1_000))
+                gate_millis(
+                    horizon.sent_nanos,
+                    backend.valid_until.saturating_sub(clock),
+                )
             })
             .min()
             .unwrap_or_default()
@@ -1142,6 +1152,12 @@ impl LinuxPlatform {
     }
 }
 
+/// Until when the packet gate lets traffic reach a replica that stays valid
+/// for `seconds` of the committed clock. The reactor ends it at the same time.
+fn gate_millis(sent_nanos: u64, seconds: u64) -> u64 {
+    (sent_nanos / 1_000_000).saturating_add(committed_seconds(seconds).as_millis() as u64)
+}
+
 fn deadlines(
     projection: &IngressProjection,
     horizon: Horizon,
@@ -1150,7 +1166,7 @@ fn deadlines(
         .grant_deadline
         .checked_sub(projection.clock)?
         .checked_sub(INGRESS_ACTIVATION_MARGIN_SECONDS)?;
-    let duration = Duration::from_secs(lifetime);
+    let duration = committed_seconds(lifetime);
     let cutoff = |duration: Duration| {
         Some(network::Deadline {
             clock: horizon.boot,
@@ -1260,7 +1276,11 @@ impl Connector for Dialer {
                 .map_err(|_| unavailable())?
                 .get(&((publication.route, publication.generation), backend.permit))
                 .cloned()
-                .filter(|target| target.backend == backend && target.source == publication.source)
+                .filter(|target| {
+                    // A refresh extends the validity here just before it
+                    // reaches the reactor, which checks it for itself.
+                    same_backend(&target.backend, &backend) && target.source == publication.source
+                })
                 .ok_or_else(unavailable)?;
             let (reply, result) = oneshot::channel();
             self.sockets
@@ -1299,6 +1319,17 @@ mod native;
 #[cfg(all(test, feature = "native-host-fixture"))]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "run by the Linux executor fixture job"]
+    fn packet_gate_closes_no_later_than_the_reactor() {
+        let sent = 5_000_000_123;
+        for seconds in [0, 1, 14, 25] {
+            let reactor = sent + committed_seconds(seconds).as_nanos() as u64;
+            assert!(gate_millis(sent, seconds) * 1_000_000 <= reactor);
+        }
+        assert_eq!(gate_millis(sent, 14), 5_000 + 14 * 998);
+    }
 
     #[tokio::test(start_paused = true)]
     #[ignore = "run by the Linux executor fixture job"]

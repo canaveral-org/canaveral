@@ -66,8 +66,6 @@ pub(super) fn other_row(
 ) -> Decision<Volume> {
     let mut row = row.clone();
     row.spec.size_bytes = copy.reserved_bytes;
-    // This copy is filled by the move, not from the snapshot.
-    row.restored_from = None;
     row.spec.placement = VolumePlacement::Local {
         node_id: copy.node.node_id,
     };
@@ -279,13 +277,6 @@ fn start_obstacle(
     if other(reader, object)?.is_some() {
         return Ok(Some(VolumeMoveBlock::MoveInProgress));
     }
-    // Its record names the node that its server runs on.
-    if database::of_data(reader, value.project, value.id)?.is_some() {
-        return Ok(Some(VolumeMoveBlock::PlacementUnsupported));
-    }
-    if snapshots::in_progress(reader, object)? {
-        return Ok(Some(VolumeMoveBlock::SnapshotInProgress));
-    }
     if let Some(block) = obstacle(reader, value, current, target)? {
         return Ok(Some(block));
     }
@@ -328,9 +319,6 @@ pub(super) fn start(
     match start_obstacle(reader, object, &value, current, target)? {
         None => {}
         Some(VolumeMoveBlock::MoveInProgress) => return Err(ErrorCode::VolumeMoving.into()),
-        Some(VolumeMoveBlock::SnapshotInProgress) => {
-            return Err(ErrorCode::VolumeSnapshotInProgress.into())
-        }
         Some(_) => return Err(ErrorCode::VolumeMoveRefused.into()),
     }
     let from = current.ok_or(StoreError::Corrupt)?.node;

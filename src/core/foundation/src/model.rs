@@ -1,5 +1,6 @@
 use crate::{NodeActor, PermanentKind};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use uuid::Uuid;
 
 pub type Timestamp = u64;
@@ -14,6 +15,14 @@ pub const fn issuer_deadline(at: Timestamp, duration: u64) -> Option<Timestamp> 
         Some(nominal) => nominal.checked_add(2 * CLOCK_TICK_CAP as u64),
         None => None,
     }
+}
+
+/// The shortest that `seconds` of the committed clock last on the clock of
+/// another machine. The control leader counts them on its own clock, and
+/// either clock may be off by 0.1%. A machine that holds something until a
+/// moment on the committed clock waits this long, so it never outlasts it.
+pub const fn committed_seconds(seconds: u64) -> Duration {
+    Duration::from_millis(seconds.saturating_mul(998))
 }
 pub type Version = u64;
 
@@ -60,17 +69,6 @@ pub enum Collection {
     },
     /// Moves that still hold a second copy, by the volume's engine ID.
     VolumeMoves,
-    VolumeSnapshots {
-        project: ProjectScope,
-    },
-    /// The snapshots of a project that are not deleted yet.
-    LiveVolumeSnapshots {
-        project: ProjectScope,
-    },
-    /// The snapshots that a node still has to make or remove.
-    VolumeSnapshotWork {
-        node_id: Uuid,
-    },
     PermanentReconcile,
     HostnameReconcile,
     PermanentRuns {
@@ -98,7 +96,7 @@ pub enum Collection {
     },
     EphemeralPriority {
         project: ProjectScope,
-        priority: u16,
+        priority: u8,
     },
     /// The accounts that run the installation, one row per invitation.
     Operators,
@@ -136,7 +134,6 @@ impl Collection {
             Self::Nodes
             | Self::VolumeEngineFloors { .. }
             | Self::VolumeMoves
-            | Self::VolumeSnapshotWork { .. }
             | Self::PermanentReconcile
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
@@ -161,8 +158,6 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
-            | Self::VolumeSnapshots { project }
-            | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
@@ -179,8 +174,6 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
-            | Self::VolumeSnapshots { project }
-            | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
@@ -217,10 +210,6 @@ errors! {
     VolumeMoving => ("volume_moving", 409, "The volume still has a second copy from a move"),
     VolumeMoveRefused => ("volume_move_refused", 409, "The volume cannot move to this node now"),
     VolumeMoveFinished => ("volume_move_finished", 409, "The volume has already moved"),
-    VolumeSnapshotInProgress => ("volume_snapshot_in_progress", 409, "A snapshot of the volume is being made"),
-    VolumeSnapshotNotReady => ("volume_snapshot_not_ready", 409, "The snapshot is not complete"),
-    VolumeSnapshotInUse => ("volume_snapshot_in_use", 409, "Volumes are being filled from the snapshot"),
-    VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
@@ -313,7 +302,6 @@ errors! {
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),
     EphemeralClockUnavailable => ("ephemeral_clock_unavailable", 503, "Ephemeral clock unavailable"),
-    PriorityLevelNotAllowed => ("priority_level_not_allowed", 403, "Project may not choose this priority level"),
     EphemeralPolicyDenied => ("ephemeral_policy_denied", 409, "Request is outside ephemeral policy"),
     EphemeralUnsatisfiable => ("ephemeral_unsatisfiable", 409, "No configured node can fit an empty placement"),
     EphemeralAdmissionChanged => ("ephemeral_admission_changed", 409, "Fair admission candidate or revision changed"),

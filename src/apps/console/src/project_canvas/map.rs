@@ -6,14 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
     HostnameStatus, Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
-    PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, VolumePlacement,
-    VolumeResource, VolumeState,
+    PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, ServiceVolumeRef,
+    VmResource, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::text;
 use crate::{
     canvas::{BlockRow, BlockState, BlockVisual, Tone},
-    model::services,
+    model::services::{self, Rest},
 };
 
 /// One thing of a project, by what it is and its ID.
@@ -21,7 +21,11 @@ use crate::{
 pub enum Thing {
     Route(Id),
     Service(Id),
+    Vm(Id),
     Volume(Id),
+    /// The service that the form beside the canvas is about to make. It is not
+    /// in the project yet.
+    New,
 }
 
 /// A line that exists: what is at its start uses what is at its end.
@@ -31,13 +35,15 @@ pub struct Line {
     pub to: Thing,
 }
 
-/// What the API answered about a project. A service is read after the routes
-/// and before the volumes, so whatever a block names was there to be read.
+/// What the API answered about a project. The services and virtual machines are
+/// read after the routes and before the volumes, so whatever a block names was
+/// there to be read.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Answers<'a> {
     /// Each as a read of that service alone gives it: the list leaves out
     /// where the copies are and which addresses are published.
     pub services: &'a [ServiceResource],
+    pub vms: &'a [VmResource],
     pub volumes: &'a [VolumeResource],
     pub routes: &'a [RouteResource],
     /// The claims of the hostnames that the routes listen on, once they are
@@ -47,6 +53,29 @@ pub struct Answers<'a> {
     pub nodes: &'a [Node],
 }
 
+/// An address as it is read, and as it is used elsewhere.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Address {
+    pub shown: String,
+    pub copied: String,
+}
+
+impl Address {
+    fn of(route: &RouteResource) -> Self {
+        match &route.spec.workload.config.listener {
+            PermanentRouteConfigListener::Https(https) => {
+                let shown = format!("https://{}", https.hostname);
+                let copied = shown.clone();
+                Self { shown, copied }
+            }
+            PermanentRouteConfigListener::Tcp(tcp) => Self {
+                shown: text::tcp_port(tcp.port),
+                copied: tcp.port.to_string(),
+            },
+        }
+    }
+}
+
 /// Something known of a thing: its name and its value.
 pub type Fact = (&'static str, String);
 
@@ -54,10 +83,17 @@ pub type Fact = (&'static str, String);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Map {
     pub blocks: BTreeMap<Thing, BlockVisual>,
-    /// What else is known of an address or a volume, by name. A block has no
-    /// room for it. A service has a panel that reads it by itself.
+    /// What else is known of a thing, by name. A block has no room for it. A
+    /// service has none: its panel reads it by itself.
     pub facts: BTreeMap<Thing, Vec<Fact>>,
     pub lines: BTreeSet<Line>,
+    /// What there is to copy of each public address.
+    pub addresses: BTreeMap<Thing, Address>,
+    /// Whether a new line between a service and a volume may come to each of
+    /// them, or why not.
+    pub joins: BTreeMap<Thing, Result<(), String>>,
+    /// Why the lines of a service to its volumes stay as they are.
+    pub fixed: BTreeMap<Thing, String>,
 }
 
 /// The block of a service that is not made yet: what it will be called, the
@@ -80,10 +116,15 @@ impl Map {
         for service in answers.services {
             map.service(service, &answers);
         }
+        for vm in answers.vms {
+            map.vm(vm, &answers);
+        }
         for volume in answers.volumes {
             map.volume(volume, &answers);
         }
         for route in answers.routes {
+            let address = Address::of(route);
+            map.addresses.insert(Thing::Route(route.id), address);
             map.route(route, &answers);
         }
         map
@@ -94,8 +135,80 @@ impl Map {
         let copies = services::copies(service);
         let nodes: BTreeSet<_> = copies.iter().filter_map(|copy| copy.node).collect();
         let nodes = text::nodes(&nodes, answers.nodes);
+        let containers = &service.spec.workload.config.containers;
+        let image = containers
+            .first()
+            .and_then(|first| text::image(&first.image, containers.len() - 1));
+        let detail = image
+            .or(nodes.map(text::on))
+            .unwrap_or_else(|| text::what(thing).into());
+        let (state, copies) = text::service_state(service, copies);
+        let state = self.keeps(
+            thing,
+            used_by(service).map(|used| used.id),
+            &service.state,
+            state,
+            answers,
+        );
+        let fixed = if service.state == PermanentState::Deleting {
+            Some(text::BEING_REMOVED.into())
+        } else {
+            text::manager(&service.managed_by).map(text::changed_there)
+        };
+        let wanted = service.spec.workload.config.replicas;
+        let many = (wanted > 1).then(|| text::too_many_copies(wanted));
+        let join = fixed.clone().or(many).map_or(Ok(()), Err);
+        self.joins.insert(thing, join);
+        self.fixed.extend(fixed.map(|why| (thing, why)));
+        self.blocks.insert(
+            thing,
+            BlockVisual {
+                label: service.spec.name.clone(),
+                detail: Some(detail),
+                state: Some(state),
+                copies,
+                ..Default::default()
+            },
+        );
+    }
+
+    fn vm(&mut self, vm: &VmResource, answers: &Answers) {
+        let thing = Thing::Vm(vm.id);
+        let config = &vm.spec.workload.config;
+        let state = text::vm_state(vm);
+        let state = self.keeps(
+            thing,
+            config.volumes.iter().map(|used| used.id),
+            &vm.state,
+            state,
+            answers,
+        );
+        self.blocks.insert(
+            thing,
+            BlockVisual {
+                label: vm.spec.name.clone(),
+                detail: Some(text::vm_of(vm)),
+                state: Some(state),
+                ..Default::default()
+            },
+        );
+        let mut facts = text::vm_facts(vm);
+        managed(&vm.managed_by, &mut facts);
+        self.facts.insert(thing, facts);
+    }
+
+    /// Draws a line to each volume that a thing keeps its data in, and gives
+    /// its state: that one of them is gone counts for more than `state`.
+    fn keeps(
+        &mut self,
+        thing: Thing,
+        volumes: impl Iterator<Item = Id>,
+        wanted: &PermanentState,
+        state: BlockState,
+        answers: &Answers,
+    ) -> BlockState {
         let mut missing = false;
-        for volume in used_volumes(service) {
+        for volume in volumes {
             if answers.volumes.iter().any(|known| known.id == volume) {
                 self.lines.insert(Line {
                     from: thing,
@@ -105,38 +218,38 @@ impl Map {
                 missing = true;
             }
         }
-        let mut state = text::service_state(service, &copies);
-        if missing && state.tone != Tone::Danger && service.state == PermanentState::Desired {
-            state = BlockState {
+        if missing && state.tone != Tone::Danger && *wanted == PermanentState::Desired {
+            return BlockState {
                 tone: Tone::Danger,
                 text: text::VOLUME_GONE.into(),
             };
         }
-        self.blocks.insert(
-            thing,
-            BlockVisual {
-                label: service.spec.name.clone(),
-                detail: Some(nodes.map_or_else(|| text::what(thing).into(), text::on)),
-                state: Some(state),
-                copies: text::copies(&copies),
-                ..Default::default()
-            },
-        );
+        state
     }
 
     fn volume(&mut self, volume: &VolumeResource, answers: &Answers) {
         let thing = Thing::Volume(volume.id);
         let mut facts = Vec::new();
-        let users: Vec<_> = answers
-            .services
+        let services = answers.services.iter().flat_map(used_by);
+        let uses: Vec<_> = services.filter(|used| used.id == volume.id).collect();
+        let mut machines = answers.vms.iter();
+        let machine = machines.find(|vm| {
+            let mut volumes = vm.spec.workload.config.volumes.iter();
+            volumes.any(|used| used.id == volume.id)
+        });
+        let mut services = answers.services.iter();
+        let user = services
+            .find(|service| used_by(service).any(|used| used.id == volume.id))
+            .map(|service| &service.spec.name)
+            .or(machine.map(|vm| &vm.spec.name));
+        let join = match user {
+            _ if volume.state == VolumeState::Deleting => Err(text::BEING_REMOVED.into()),
+            Some(user) => Err(text::already_used(user)),
+            None => Ok(()),
+        };
+        self.joins.insert(thing, join);
+        let folders: BTreeSet<_> = uses
             .iter()
-            .filter(|service| used_volumes(service).any(|used| used == volume.id))
-            .collect();
-        let folders: BTreeSet<_> = users
-            .iter()
-            .flat_map(|service| &service.spec.workload.config.containers)
-            .flat_map(|container| &container.volumes)
-            .filter(|used| used.id == volume.id)
             .filter_map(|used| used.destination.as_deref())
             .collect();
         // It has no name in the API, so it goes by what it is used for.
@@ -149,11 +262,7 @@ impl Map {
             let node = BTreeSet::from([local.node_id]);
             facts.extend(text::nodes(&node, answers.nodes).map(|node| (text::NODE, node)));
         }
-        let state = if volume.state == VolumeState::Deleting {
-            text::removing()
-        } else {
-            text::volume_state(volume, !users.is_empty())
-        };
+        let state = text::volume_state(volume, !uses.is_empty() || machine.is_some());
         self.blocks.insert(
             thing,
             BlockVisual {
@@ -180,6 +289,7 @@ impl Map {
         let mut rows = Vec::new();
         let mut facts = vec![(text::AUDIENCE, text::audience(&config.audience))];
         let mut gone = None;
+        let mut stopped = false;
         let mut published: Option<&[IngressStatus]> = None;
         match &config.backend {
             PermanentRouteConfigBackend::Service(backend) => {
@@ -192,6 +302,7 @@ impl Map {
                             from: thing,
                             to: Thing::Service(service.id),
                         });
+                        stopped = matches!(services::rest(service), Some(Rest::Stopped(_)));
                         // A service without published ports answers without a list.
                         published = Some(service.ingress_routes.as_deref().unwrap_or_default());
                     }
@@ -216,10 +327,12 @@ impl Map {
             // Only a TCP port is published. How a hostname does is in its claim.
             _ => match &config.listener {
                 PermanentRouteConfigListener::Tcp(_) => published.map(|published| {
-                    text::port_state(published.iter().find(|status| status.route_id == route.id))
+                    let status = published.iter().find(|status| status.route_id == route.id);
+                    text::port_state(status, stopped)
                 }),
                 PermanentRouteConfigListener::Https(_) => answers.hostnames.map(|claims| {
-                    text::hostname_state(claims.iter().find(|claim| claim.route_id == route.id))
+                    let claim = claims.iter().find(|claim| claim.route_id == route.id);
+                    text::hostname_state(claim, stopped)
                 }),
             },
         };
@@ -244,12 +357,10 @@ fn row(name: &str, value: String) -> BlockRow {
     }
 }
 
-fn used_volumes(service: &ServiceResource) -> impl Iterator<Item = Id> + '_ {
+/// The volumes that a service keeps its data in, and where.
+fn used_by(service: &ServiceResource) -> impl Iterator<Item = &ServiceVolumeRef> {
     let containers = &service.spec.workload.config.containers;
-    containers
-        .iter()
-        .flat_map(|container| &container.volumes)
-        .map(|volume| volume.id)
+    containers.iter().flat_map(|container| &container.volumes)
 }
 
 fn has_port(service: &ServiceResource, name: &str) -> bool {

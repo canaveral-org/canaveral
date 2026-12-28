@@ -273,6 +273,7 @@ impl DatabasesScreen {
         };
         let dialog = change_dialog::open_versioned(change, form, window, cx);
         self.dialog = Some(dialog.downgrade());
+        change_dialog::about(&self.dialog, database.spec.name, cx);
     }
 
     /// Opens the dialog that disconnects database `id` from its service.
@@ -306,6 +307,7 @@ impl DatabasesScreen {
         );
         let dialog = change_dialog::open_versioned(change, Form::default(), window, cx);
         self.dialog = Some(dialog.downgrade());
+        change_dialog::takes_away(&self.dialog, database.spec.name, cx);
     }
 
     fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -482,8 +484,8 @@ fn loaded_services(state: &LiveState<Vec<ServiceName>>) -> Option<Vec<ServiceNam
     }
 }
 
-/// One database, what its server does, and the service it is meant for, joined
-/// by a line. With Connect or Change
+/// One database and the service it is meant for, joined by a line. It says
+/// nothing of whether it runs, which is not known here. With Connect or Change
 /// service, and Disconnect while it is connected.
 fn card(
     database: &DatabaseResource,
@@ -527,32 +529,26 @@ fn card(
     }
     let service = words::service(database, services);
     let nothing = service.as_ref().err().copied().unwrap_or_default();
-    let state = words::server(database).map(|(tone, words)| {
-        let id = ElementId::Name(format!("database-state-{id}").into());
-        kit::status(id, tone, words, cx).into_any_element()
-    });
-    let mut parts = vec![kit::card_head(
-        Symbol::Kind(Kind::Database),
-        database.spec.name.clone(),
-        words::engine(&database.spec.engine),
-        cx,
-    )
-    .into_any_element()];
-    parts.extend(state);
-    parts.extend([
-        kit::joined(Kind::Service, service.ok(), nothing, cx).into_any_element(),
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .children(actions)
-            .into_any_element(),
-    ]);
     kit::card(
         ElementId::Name(format!("database-{id}").into()),
         words::row_name(database, services),
         None,
-        parts,
+        vec![
+            kit::card_head(
+                Symbol::Kind(Kind::Database),
+                database.spec.name.clone(),
+                words::engine(&database.spec.engine),
+                cx,
+            )
+            .into_any_element(),
+            kit::joined(Kind::Service, service.ok(), nothing, cx).into_any_element(),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(actions)
+                .into_any_element(),
+        ],
     )
     .into_any_element()
 }

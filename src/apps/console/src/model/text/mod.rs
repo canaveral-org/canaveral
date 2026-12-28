@@ -7,6 +7,8 @@
 pub mod account;
 #[path = "../../cluster/model/text/cluster.rs"]
 pub mod cluster;
+#[path = "../../update/model/text/compatibility.rs"]
+pub mod compatibility;
 #[path = "../../storage/model/text/databases.rs"]
 pub mod databases;
 pub mod dialogs;
@@ -38,6 +40,8 @@ pub mod start;
 pub mod update;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
+#[path = "../../storage/model/text/volume_use.rs"]
+pub mod volume_use;
 #[path = "../../storage/model/text/volumes.rs"]
 pub mod volumes;
 
@@ -55,8 +59,14 @@ pub const NAVIGATION: &str = "Screens";
 pub const BACK: &str = "Back";
 pub const FORWARD: &str = "Forward";
 pub const GO_MENU: &str = "Go";
+pub const VIEW_MENU: &str = "View";
+pub const LARGER_TEXT: &str = "Larger text";
+pub const SMALLER_TEXT: &str = "Smaller text";
+pub const USUAL_TEXT: &str = "Usual text size";
 pub const QUIT: &str = "Quit Canaveral Console";
 pub const TRY_AGAIN: &str = "Try again";
+/// On a screen that needs someone signed in.
+pub const GO_TO_SIGN_IN: &str = "Go to sign in";
 pub const CONNECTING: &str = "Connecting…";
 pub const LOADING: &str = "Loading…";
 
@@ -85,8 +95,14 @@ pub const ADD_PROFILE: &str = "Add an address by hand";
 pub const SAVE_PROFILE: &str = "Save profile";
 pub const CLOSE: &str = "Close";
 pub const TECHNICAL: &str = "Technical details";
-pub const TECHNICAL_OPEN: &str = "Hide technical details";
-pub const TECHNICAL_CLOSED: &str = "Show technical details";
+/// The button on a card that shows more of it, and then less again.
+pub const DETAILS: &str = "Details";
+pub const HIDE_DETAILS: &str = "Hide details";
+
+/// When something was made, below its name.
+pub fn made(at: u64) -> String {
+    format!("Made on {}", super::format::date(at))
+}
 /// Said for a number that is not known, which is not the same as nothing.
 pub const NO_READING: &str = "No reading";
 pub const CANCEL: &str = "Cancel";
@@ -102,6 +118,11 @@ pub const DISPLAY_NAME: &str = "Your name";
 pub const NEW_PASSWORD: &str = "New password";
 pub const REPEAT_PASSWORD: &str = "New password again";
 pub const SET_UP: &str = "Set up account";
+
+/// Said when the size of the text changed.
+pub fn text_size(percent: u16) -> String {
+    format!("Text size {percent}%.")
+}
 
 /// The profile, if it is worth naming: every profile but `default`.
 fn named(profile: Option<&str>) -> Option<&str> {
@@ -178,6 +199,9 @@ pub fn connection(session: &Session, title: &str, profile: Option<&str>) -> Vec<
         }
     }
 }
+
+/// In place of the address of a saved cluster that cannot be read.
+pub const ADDRESS_LOST: &str = "Its address could not be read";
 
 pub const REPLACE_SAVED: &str = "Replace it and sign in here";
 

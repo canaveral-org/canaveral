@@ -36,11 +36,11 @@ pub(super) struct Options {
     cpu: u32,
     #[arg(long, conflicts_with = "spec", default_value_t = 1)]
     replicas: u32,
-    /// A folder in memory, for an image that writes outside its volumes. Its
-    /// content is lost when the container stops. Repeat for more.
-    #[arg(long = "temporary-folder", conflicts_with = "spec")]
-    temporary_folders: Vec<String>,
-    /// The program to start instead of the image's own.
+    /// Let it open connections to the internet. Without this it reaches only
+    /// its own project.
+    #[arg(long, conflicts_with = "spec")]
+    internet_access: bool,
+    /// The program to start instead of the image's own, with its full path.
     #[arg(long, conflicts_with = "spec")]
     command: Option<String>,
     /// Arguments for the program, after --.
@@ -162,23 +162,24 @@ impl Options {
                 .map(|(name, value)| json!({"name": name, "value": value}))
                 .collect();
         }
-        if !self.temporary_folders.is_empty() {
-            container["temporaryFolders"] = json!(self.temporary_folders);
-        }
         if let Some(command) = &self.command {
             container["command"] = json!([command]);
         }
         if !self.args.is_empty() {
             container["args"] = json!(self.args);
         }
+        let mut config = json!({
+            "architecture": platform.architecture,
+            "replicas": self.replicas,
+            "containers": [container],
+        });
+        if self.internet_access {
+            config["internetAccess"] = json!(true);
+        }
         Ok(json!({
             "schemaVersion": 1,
             "name": name,
-            "workload": {"kind": "service", "config": {
-                "architecture": platform.architecture,
-                "replicas": self.replicas,
-                "containers": [container],
-            }},
+            "workload": {"kind": "service", "config": config},
         }))
     }
 }
@@ -316,8 +317,6 @@ mod tests {
             "GREETING=a=b",
             "--memory",
             "64",
-            "--temporary-folder",
-            "/var/cache/app",
             "--command",
             "/bin/app",
             "--",
@@ -344,7 +343,16 @@ mod tests {
         );
         assert_eq!(container["command"], json!(["/bin/app"]));
         assert_eq!(container["args"], json!(["-v"]));
-        assert_eq!(container["temporaryFolders"], json!(["/var/cache/app"]));
+        // Internet access is only there when it was asked for.
+        let config = &spec["workload"]["config"];
+        assert_eq!(config.get("internetAccess"), None);
+        let open = Options {
+            internet_access: true,
+            ..options
+        };
+        let spec = open.write(&found, platform).unwrap();
+        assert_eq!(spec["workload"]["config"]["internetAccess"], json!(true));
+        assert!(super::super::decode_known::<canaveral_sdk::types::ServiceSpec>(&spec).is_some());
         assert!(pinned(&found, platform).ends_with(&found.image.digest));
         assert_eq!(printable("a\u{1b}[2J\n"), "a?[2J?");
     }
