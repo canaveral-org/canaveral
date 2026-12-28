@@ -11,37 +11,16 @@ use canaveral_image_cache::{
         node::{NodeImages, Source, Sources},
         ImageFiles, ImageProblem, ImageState,
     },
-    Digest, Limits, MediaKind, ProjectLimits,
+    Limits, MediaKind, ProjectLimits,
 };
-use canaveral_vm::{
-    first_boot::FirstBoot,
-    qemu::{Config, Firmware, QemuDriver},
-    Boot, BootDisk, ContinuousInstant, Driver, DriverError, ErrorCode as DriverCode, LastingBoot,
-    NamespaceLink, RunRef, StopOutcome,
-};
-use std::{os::unix::fs::MetadataExt, sync::OnceLock};
+use canaverald::compute::linux_vm::{self, Guest, Hypervisor, Link, Machine, Refusal};
 
-/// How long a guest gets to shut down before it loses its power.
-const SHUTDOWN: Duration = Duration::from_secs(60);
-/// The same after a restart of this executor. It counts from the start of
-/// the executor, so one stubborn guest does not hold up the others for long.
-const RESTART_SHUTDOWN: Duration = Duration::from_secs(20);
-/// What stays of a guest's lease when its shutdown has to end.
-const SHUTDOWN_MARGIN_NS: u64 = 5_000_000_000;
-/// A busy host answers slowly. The guest's own watchdog keeps the deadline
-/// meanwhile, so a slow answer is no reason to end a guest.
-const PATIENCE: Duration = Duration::from_secs(5);
-const PAUSE: Duration = Duration::from_millis(50);
-/// Room in the volume for the firmware settings and the file system.
-const DISK_RESERVE: u64 = 80 << 20;
-const MIB: u64 = 1 << 20;
 /// The images leave this much of the host's disk alone.
 const IMAGES_KEEP_FREE: u64 = 2 << 30;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Settings {
-    /// What the driver keeps about machines that run.
     root: PathBuf,
     image_root: PathBuf,
     image_cache_bytes: u64,
@@ -52,9 +31,8 @@ pub(super) struct Settings {
 
 /// What this host needs to run machines.
 pub(super) struct Machines {
-    driver: QemuDriver,
+    hypervisor: Arc<Hypervisor>,
     images: NodeImages,
-    opened: std::time::Instant,
 }
 
 struct ListedImages;
@@ -92,31 +70,16 @@ impl Settings {
             }
             _ => {}
         }
-        let driver = QemuDriver::new(Config {
+        let hypervisor = Hypervisor::open(linux_vm::Settings {
             installation,
             root: self.root.clone(),
-            qemu_system: self.qemu.path.clone(),
-            // Only a guest without a disk of its own needs the image tool.
-            qemu_img: self.qemu.path.clone(),
+            qemu: self.qemu.path.clone(),
+            firmware_code: self.firmware_code.clone(),
+            firmware_variables: self.firmware_variables.clone(),
             helper: helper().map_err(|error| unavailable("helper")(&error))?,
-            cgroup_subtree: Some(subtree),
-            // Control reserves the room before it sends a machine here.
-            limits: canaveral_vm::Limits {
-                vcpus: u16::MAX,
-                memory_mib: u64::MAX / MIB,
-            },
-            firmware: Some(Firmware {
-                code: self.firmware_code.clone(),
-                variables_template: self.firmware_variables.clone(),
-            }),
+            cgroup: subtree,
         })
-        .map_err(|error| unavailable("driver")(&error))?;
-        let probe = driver
-            .probe()
-            .map_err(|error| unavailable("driver")(&error))?;
-        if !probe.accelerator_present || probe.architectures.is_empty() {
-            return Err(unavailable("hardware")(&"KVM or QEMU is missing"));
-        }
+        .map_err(|error| unavailable("hypervisor")(&error))?;
         let images = NodeImages::open(
             &self.image_root,
             Limits {
@@ -133,13 +96,7 @@ impl Settings {
             io.clone(),
         )
         .map_err(|error| unavailable("images")(&error))?;
-        let machines = Machines {
-            driver,
-            images,
-            opened: std::time::Instant::now(),
-        };
-        machines.ask_left_to_shut_down();
-        Ok(machines)
+        Ok(Machines { hypervisor, images })
     }
 }
 
@@ -155,117 +112,20 @@ fn helper() -> std::io::Result<PathBuf> {
 
 const UNAVAILABLE: &str = "host_executor_machines_unavailable";
 
-/// Repeat what a busy host did not answer. A refusal is an answer.
-fn patient<T>(mut call: impl FnMut() -> canaveral_vm::Result<T>) -> canaveral_vm::Result<T> {
-    let until = std::time::Instant::now() + PATIENCE;
-    loop {
-        match call() {
-            Err(DriverError::OutcomeUnknown(_)) if std::time::Instant::now() < until => {
-                std::thread::sleep(PAUSE);
-            }
-            result => return result,
-        }
-    }
-}
-
-fn state(driver: &QemuDriver, instance: &InstanceHandle) -> canaveral_vm::Result<VmState> {
-    patient(|| match driver.observe(instance) {
-        // QEMU is there and does not answer. Its watchdog still ends it.
-        Err(DriverError::OutcomeUnknown(DriverCode::CannotObserveHypervisorState)) => {
-            Ok(VmState::Running)
-        }
-        // A guest that sleeps still has its memory and its lease.
-        Ok(seen) if seen.state == VmState::Suspended => Ok(VmState::Running),
-        Ok(seen) => Ok(seen.state),
-        Err(error) => Err(error),
-    })
-}
-
-fn halt(driver: &QemuDriver, run: &RunRef) -> canaveral_vm::Result<()> {
-    patient(|| match driver.force_stop(run)? {
-        StopOutcome::Stopped => Ok(()),
-        StopOutcome::ExitedUnverified => driver.acknowledge_exit(run),
-        _ => Err(DriverError::OutcomeUnknown(DriverCode::StopTimedOut)),
-    })
-}
-
-/// Presses the power button and waits. Whether the guest is off by then or
-/// not, the caller still has to halt it.
-fn shut_down(
-    driver: &QemuDriver,
-    run: &RunRef,
-    more_time: impl Fn() -> bool,
-) -> canaveral_vm::Result<()> {
-    if state(driver, &run.instance)? != VmState::Running {
-        return Ok(());
-    }
-    patient(|| driver.system_powerdown(run))?;
-    while more_time() && state(driver, &run.instance)? == VmState::Running {
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    Ok(())
-}
-
 impl Machines {
-    /// The machine of one execution, which the driver knows by its ID.
-    fn left(&self, execution: Uuid) -> canaveral_vm::Result<Option<InstanceHandle>> {
-        Ok(patient(|| self.driver.list())?
-            .into_iter()
-            .map(|prepared| prepared.instance)
-            .find(|instance| instance.id == execution))
-    }
-
-    fn run_of(&self, instance: &InstanceHandle) -> canaveral_vm::Result<Option<RunRef>> {
-        Ok(patient(|| self.driver.observe(instance))?
-            .generation
-            .map(|generation| RunRef {
-                instance: instance.clone(),
-                generation,
-            }))
-    }
-
-    /// No execution outlives its executor. Ask every guest an earlier one
-    /// left behind at once, so that they shut down while recovery visits
-    /// them one by one.
-    fn ask_left_to_shut_down(&self) {
-        for prepared in self.driver.list().unwrap_or_default() {
-            if let Ok(Some(run)) = self.run_of(&prepared.instance) {
-                let _ = self.driver.system_powerdown(&run);
-            }
-        }
-    }
-
     /// Ends an execution that may still run. `recovering` gives a guest that
     /// an earlier executor left the rest of its time to shut down.
     pub(super) fn end(&self, execution: Uuid, recovering: bool) -> Result<(), Failure> {
-        let end = || {
-            let Some(instance) = self.left(execution)? else {
-                return Ok(());
-            };
-            let Some(run) = self.run_of(&instance)? else {
-                return Ok(());
-            };
-            if recovering {
-                let until = self.opened + RESTART_SHUTDOWN;
-                // Whatever this could not confirm, the halt does.
-                let _ = shut_down(&self.driver, &run, || std::time::Instant::now() < until);
-            }
-            halt(&self.driver, &run)
-        };
-        end().map_err(|error| {
+        self.hypervisor.end(execution, recovering).map_err(|error| {
             tracing::warn!(condition = "host_executor_stop_unconfirmed", %execution, %error,
-                "a virtual machine did not confirm its stop");
+                    "a virtual machine did not confirm its stop");
             local("host_executor_stop_unconfirmed")
         })
     }
 
     pub(super) fn remove(&self, execution: Uuid) -> Result<(), Failure> {
         self.end(execution, false)?;
-        let removed = self.left(execution).and_then(|instance| match instance {
-            Some(instance) => patient(|| self.driver.destroy(&instance)),
-            None => Ok(()),
-        });
-        removed.map_err(|error| {
+        self.hypervisor.remove(execution).map_err(|error| {
             tracing::warn!(condition = "host_executor_destroy_unconfirmed", %execution, %error,
                 "a virtual machine could not be removed");
             local("host_executor_destroy_unconfirmed")
@@ -304,7 +164,7 @@ impl Machines {
     /// to be fetched again first.
     fn provision(
         &self,
-        disk: &LastingBoot,
+        machine: &Machine,
         project: Uuid,
         image: Uuid,
         user: Uuid,
@@ -312,11 +172,11 @@ impl Machines {
         const TOO_SMALL: &str = "host_executor_machine_disk_too_small";
         let mut refusal = None;
         let mut gone = false;
-        let bytes = disk_bytes(&disk.directory).map_err(disk_unavailable)?;
+        let bytes = machine.disk_bytes().map_err(disk_unavailable)?;
         if bytes == 0 {
             return Err(local(TOO_SMALL));
         }
-        let result = self.driver.provision(disk, bytes, || {
+        let result = machine.provision(bytes, || {
             let opened = self
                 .images
                 .open(project, image, MediaKind::RawDisk, user)
@@ -366,24 +226,6 @@ fn image_condition(problem: ImageProblem) -> &'static str {
     }
 }
 
-/// The largest disk that fits in the volume of `directory`, in whole MiB. It
-/// is never smaller than the disk that is there.
-fn disk_bytes(directory: &Path) -> std::io::Result<u64> {
-    let volume = rustix::fs::statvfs(directory)?;
-    let free = volume.f_bavail.saturating_mul(volume.f_frsize);
-    let (length, taken) = match directory.join("disk.raw").symlink_metadata() {
-        Ok(disk) => (disk.len(), disk.blocks() * 512),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (0, 0),
-        Err(error) => return Err(error),
-    };
-    Ok(fitting_disk(length, taken, free))
-}
-
-fn fitting_disk(length: u64, taken: u64, free: u64) -> u64 {
-    let room = taken.saturating_add(free).saturating_sub(DISK_RESERVE);
-    (room / MIB * MIB).max(length)
-}
-
 /// A name the guest can use for itself. Any other keeps a plain one.
 fn host_name(name: &str) -> String {
     let name: String = name
@@ -398,77 +240,6 @@ fn host_name(name: &str) -> String {
     match name.trim_matches('-') {
         "" => "machine".into(),
         name => name.into(),
-    }
-}
-
-/// The machine of one execution, once its disk is ready.
-pub(super) struct Machine {
-    machines: Arc<Machines>,
-    disk: LastingBoot,
-    run: OnceLock<RunRef>,
-    instance: OnceLock<InstanceHandle>,
-}
-
-impl Machine {
-    fn missing() -> DriverError {
-        DriverError::Refused(DriverCode::InstanceNotOwned)
-    }
-
-    /// The socket of its screen, once it is prepared.
-    pub(super) fn screen(&self) -> Option<PathBuf> {
-        let instance = self.instance.get()?;
-        Some(self.machines.driver.screen_socket(instance))
-    }
-
-    fn run(&self) -> canaveral_vm::Result<&RunRef> {
-        self.run.get().ok_or(Self::missing())
-    }
-
-    pub(super) fn start_paused(&self) -> canaveral_vm::Result<()> {
-        let instance = self.instance.get().ok_or(Self::missing())?;
-        let run = self
-            .machines
-            .driver
-            .start_paused(instance)
-            .inspect_err(|error| {
-                tracing::warn!(condition = "host_executor_machine_start_failed",
-                    execution = %instance.id, %error, "a virtual machine did not start");
-            })?;
-        self.run.set(run).map_err(|_| Self::missing())
-    }
-
-    pub(super) fn arm(&self, until: ContinuousInstant, epoch: u64) -> canaveral_vm::Result<()> {
-        patient(|| self.machines.driver.arm_deadline(self.run()?, until, epoch))
-    }
-
-    pub(super) fn resume(&self) -> canaveral_vm::Result<()> {
-        patient(|| self.machines.driver.resume(self.run()?))
-    }
-
-    pub(super) fn state(&self) -> canaveral_vm::Result<VmState> {
-        state(&self.machines.driver, &self.run()?.instance)
-    }
-
-    /// Lets the guest shut down on its own, for as long as its lease lasts.
-    pub(super) fn shut_down(&self, armed_until: u64, clock: &BootClock) {
-        let Ok(run) = self.run() else {
-            return;
-        };
-        let until = std::time::Instant::now() + SHUTDOWN;
-        let asked = shut_down(&self.machines.driver, run, || {
-            std::time::Instant::now() < until
-                && clock
-                    .sample_non_decreasing()
-                    .is_some_and(|(_, now)| now.0.saturating_add(SHUTDOWN_MARGIN_NS) < armed_until)
-        });
-        if let Err(error) = asked {
-            tracing::warn!(condition = "host_executor_machine_shutdown_unconfirmed",
-                execution = %run.instance.id, %error, "a virtual machine did not shut down by itself");
-        }
-    }
-
-    pub(super) fn halt(&self) -> canaveral_vm::Result<()> {
-        halt(&self.machines.driver, self.run()?)
     }
 }
 
@@ -500,12 +271,10 @@ impl Host {
             .ok_or(ErrorCode::VolumeNotReady)
             .and_then(|writers| writers.machine_folder(intent.dispatch.work, volume.id))
             .map_err(Failure::Api)?;
-        let disk = LastingBoot { directory };
+        let machine = machines.hypervisor.machine(directory);
         let mut fence_read = std::time::Instant::now();
         loop {
-            while !disk.directory.join("disk.raw").exists()
-                && !machines.image_ready(project.project_id, image)?
-            {
+            while !machine.has_disk() && !machines.image_ready(project.project_id, image)? {
                 if fence_read.elapsed() >= Duration::from_secs(10) {
                     fence_read = std::time::Instant::now();
                     // Without an answer the download goes on.
@@ -521,16 +290,11 @@ impl Host {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            if machines.provision(&disk, project.project_id, image, intent.generation)? {
+            if machines.provision(&machine, project.project_id, image, intent.generation)? {
                 break;
             }
         }
-        Ok(Some(Machine {
-            machines,
-            disk,
-            run: OnceLock::new(),
-            instance: OnceLock::new(),
-        }))
+        Ok(Some(machine))
     }
 
     /// Writes what the guest has to know about its network and prepares it
@@ -551,94 +315,42 @@ impl Host {
             .controller
             .link_guest(handle, namespace)
             .map_err(engine_unavailable)?;
-        let settings = FirstBoot {
-            instance: intent.dispatch.work.object.id,
+        let guest = Guest {
+            id: intent.dispatch.work.object.id,
             host_name: host_name(&intent.dispatch.spec.name),
-            ssh_keys: spec.ssh_keys.clone(),
             mac: link.mac,
             address: link.address,
             prefix: link.prefix,
             gateway: link.gateway,
             routes: link.routes,
             search: network::PROJECT_ZONE.into(),
-        }
-        .disk()
-        .map_err(engine_unavailable)?;
-        let base = private.join("settings.img");
-        private_file::write_durable(&base, &settings, false).map_err(engine_unavailable)?;
-        let host = machine_spec(
-            spec,
-            BootDisk {
-                base,
-                sha256: Digest::of(&settings).0,
-            },
-            machine.disk.clone(),
-            NamespaceLink {
-                namespace: private.join("netns"),
-                tap: link.tap,
-                mac: link.mac,
-            },
-        )?;
-        let prepared = machine
-            .machines
-            .driver
-            .prepare(intent.generation, &host)
-            .map_err(|error| {
-                let condition = "host_executor_machine_refused";
-                tracing::warn!(condition, execution = %intent.generation, %error,
-                    "this host refused a virtual machine");
-                local(condition)
-            })?;
+        };
+        let link = Link {
+            namespace: private.join("netns"),
+            tap: link.tap,
+        };
         machine
-            .instance
-            .set(prepared.instance)
-            .map_err(|_| engine_unavailable("machine prepared twice"))
+            .prepare(intent.generation, spec, guest, link, |settings| {
+                let file = private.join("settings.img");
+                private_file::write_durable(&file, settings, false)?;
+                Ok(file)
+            })
+            .map_err(|refusal| match refusal {
+                Refusal::Unsupported => local("host_executor_workload_unsupported"),
+                Refusal::Guest(error) => engine_unavailable(error),
+                Refusal::Driver(error) => {
+                    let condition = "host_executor_machine_refused";
+                    tracing::warn!(condition, execution = %intent.generation, %error,
+                        "this host refused a virtual machine");
+                    local(condition)
+                }
+            })
     }
-}
-
-fn machine_spec(
-    spec: &VmSpec,
-    disk: BootDisk,
-    boot: LastingBoot,
-    link: NamespaceLink,
-) -> Result<canaveral_vm::VmSpec, Failure> {
-    let unsupported = || local("host_executor_workload_unsupported");
-    let resources = spec.resources;
-    if !spec.secrets.is_empty() || resources.gpu_memory_bytes != 0 {
-        return Err(unsupported());
-    }
-    Ok(canaveral_vm::VmSpec {
-        architecture: canaverald::compute::spec::architecture(&spec.architecture)
-            .map_err(|_| unsupported())?,
-        vcpus: u16::try_from(resources.cpu_millicores.div_ceil(1000).max(1))
-            .map_err(|_| unsupported())?,
-        memory_mib: resources.memory_bytes / MIB,
-        disk,
-        boot: Boot::Lasting(boot),
-        network: canaveral_vm::Network::Namespace(link),
-        serial_log: true,
-        agent_channel: false,
-        additional_devices: Vec::new(),
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_disk_fills_its_volume_and_never_shrinks() {
-        let gib = 1 << 30;
-        assert_eq!(fitting_disk(0, 0, gib), gib - DISK_RESERVE);
-        assert_eq!(fitting_disk(0, 0, gib + 4096), gib - DISK_RESERVE);
-        // The same volume again, and the volume after it grew.
-        let disk = gib - DISK_RESERVE;
-        assert_eq!(fitting_disk(disk, disk, DISK_RESERVE), disk);
-        assert_eq!(fitting_disk(disk, disk, DISK_RESERVE + gib), disk + gib);
-        // Something else took the room that was left.
-        assert_eq!(fitting_disk(disk, disk, 0), disk);
-        assert_eq!(fitting_disk(0, 0, DISK_RESERVE / 2), 0);
-    }
 
     #[test]
     fn a_guest_gets_a_host_name_that_is_valid() {

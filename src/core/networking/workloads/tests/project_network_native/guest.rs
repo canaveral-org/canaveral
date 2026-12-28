@@ -89,6 +89,25 @@ fn boot(workload: &Guest, system: &Guest, link: &GuestLink) {
     }
 }
 
+/// The host's end of the workload's port. A frame that shows up there got out
+/// of the workload's namespace, whatever the host does with it next.
+fn host_side(workload: &Guest) -> String {
+    let links = |data: std::process::Output| -> Vec<serde_json::Value> {
+        serde_json::from_slice(&data.stdout).unwrap()
+    };
+    let inside = links(ip(&["-n", workload.0, "-j", "link", "show"]));
+    let port = inside
+        .iter()
+        .find_map(|link| link["link_index"].as_u64())
+        .unwrap();
+    links(ip(&["-j", "link", "show"]))
+        .iter()
+        .find(|link| link["ifindex"].as_u64() == Some(port))
+        .and_then(|link| link["ifname"].as_str())
+        .unwrap()
+        .into()
+}
+
 fn hardware_address(system: &Guest, mac: [u8; 6]) {
     let mac = mac.map(|byte| format!("{byte:02x}")).join(":");
     ip(&["-n", system.0, "link", "set", LINK, "address", &mac]);
@@ -166,12 +185,16 @@ pub(super) fn run() {
     assert!(![address, web_address, link.gateway].contains(&forged));
     let extra = format!("{forged}/{}", subnet.prefix);
     ip(&["-n", system.0, "addr", "add", &extra, "dev", LINK]);
-    arp_probe(&system, &web, forged, web_address);
+    let port = host_side(&workload);
+    let host = || Process::new("/usr/bin/timeout");
+    assert_unseen(host(), &port, &format!("arp and src host {forged}"), || {
+        arp_query(&system, forged, web_address);
+    });
+    let stranger = "02:00:00:00:00:01";
     hardware_address(&system, [2, 0, 0, 0, 0, 1]);
-    assert!(
-        !system.ping(web_address),
-        "a forged hardware address passed"
-    );
+    assert_unseen(host(), &port, &format!("ether src {stranger}"), || {
+        assert!(!system.ping(web_address));
+    });
     hardware_address(&system, link.mac);
     assert!(
         system.ping(web_address),

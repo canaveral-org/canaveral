@@ -8,6 +8,8 @@
 
 pub mod ios;
 mod journal;
+#[cfg(target_os = "linux")]
+pub mod linux_vm;
 pub mod media;
 #[cfg(any(target_os = "linux", test))]
 pub mod microvm;

@@ -126,8 +126,8 @@ test('platform-specific harnesses select their consuming jobs and enter their in
     ['tools/lab/mesh/test-macos.sh', ['macos-mesh-wire']],
     ['tools/ci/build-firecracker-fixture.sh', ['vm-firecracker']],
     ['tools/ci/run-firecracker-fixture.sh', ['vm-firecracker']],
-    ['tools/ci/container-fixture.sh', ['container-native', 'host-executor-native']],
-    ['src/core/compute/backends/container/runtime-pins.json', ['container-native', 'host-executor-native']],
+    ['tools/ci/container-fixture.sh', ['container-native', 'host-executor-native', 'host-executor-vm']],
+    ['src/core/compute/backends/container/runtime-pins.json', ['container-native', 'host-executor-native', 'host-executor-vm']],
     ['tools/build/macos-image/build-guest-app.sh', ['apple-helper', 'swift-package', 'tools']],
     ['tools/build/linux-guest-builder/install.mjs', ['tools']],
   ]) {
