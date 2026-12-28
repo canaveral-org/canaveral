@@ -39,6 +39,11 @@ use std::{
 };
 use uuid::Uuid;
 
+mod changes;
+
+pub use changes::Writes;
+use changes::{copy_parts, rehash, Changes};
+
 pub(crate) const DIRECTORY: &str = ".snapshots";
 /// The copy whose filesystem this disk holds. Absent on a disk that was
 /// formatted for its own copy.
@@ -84,6 +89,11 @@ pub trait Freeze: Sync {
     fn freeze(&self) -> io::Result<()>;
     /// Let writes continue. An error when they were not held back.
     fn thaw(&self) -> io::Result<()>;
+    /// Prepare to follow what is written to the disk. Without it, or after an
+    /// error, the whole volume is read again while its writes wait.
+    fn follow(&self) -> io::Result<Box<dyn Writes>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 #[derive(Debug)]
@@ -609,8 +619,15 @@ impl Snapshots {
                 None
             }
             Some(freeze) => {
+                let mut followed = None;
                 if !self.clones {
-                    copy(&source.file, Some(&to), &mut digests, |_| going(stop))?;
+                    let (mut changes, begin) = Changes::follow(freeze, limit, source.logical)?;
+                    copy(&source.file, Some(&to), &mut digests, |_| {
+                        changes.read();
+                        going(stop)
+                    })?;
+                    changes.catch_up(&source.file, &to, &mut digests, || going(stop))?;
+                    followed = Some((changes, begin));
                 }
                 self.boundary()?;
                 freeze.flush()?;
@@ -618,19 +635,28 @@ impl Snapshots {
                     if source.file.metadata()?.len() != source.logical {
                         return Err(SnapshotError::Changed);
                     }
-                    if self.clones {
-                        return clone_file(&disk, &source.file);
-                    }
-                    // What changed since the first pass, and nothing else.
-                    copy(&source.file, Some(&to), &mut digests, |_| {
+                    let Some((changes, _)) = &mut followed else {
+                        clone_file(&disk, &source.file)?;
+                        return Ok(None);
+                    };
+                    let in_time = || {
                         if expired.load(Ordering::Relaxed) {
                             return Err(SnapshotError::PauseTooLong);
                         }
                         going(stop)
-                    })
+                    };
+                    // What changed since it was copied, and nothing else.
+                    if let Some(parts) = changes.finish() {
+                        copy_parts(&source.file, &to, &parts, in_time)?;
+                        return Ok(Some(parts));
+                    }
+                    copy(&source.file, Some(&to), &mut digests, |_| in_time())?;
+                    Ok(None)
                 })?;
-                result?;
-                Some(pause)
+                if let Some(parts) = result? {
+                    rehash(&disk, &parts, &mut digests, || going(stop))?;
+                }
+                Some(pause + followed.map_or(Duration::ZERO, |(_, begin)| begin))
             }
         };
         if disk.metadata()?.len() != source.logical {

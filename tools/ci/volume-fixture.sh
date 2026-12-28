@@ -15,7 +15,7 @@ test_bin=$(cargo test -p canaveral-volume --test snapshot_native --locked --no-r
 fixture=$(sudo -n mktemp -d /run/cnv-volume.XXXXXX)
 images=$(mktemp -d "$HOME/cnv-volume.XXXXXX")
 cleanup() {
-  for mount in ext4 xfs btrfs small promised; do
+  for mount in ext4 xfs btrfs small promised traced; do
     if mountpoint -q "${fixture:?}/${mount:?}"; then
       sudo -n umount "${fixture:?}/${mount:?}"
     fi
@@ -43,6 +43,7 @@ image xfs 512M mkfs.xfs -q -m reflink=1
 image btrfs 512M mkfs.btrfs -q
 image small 112M mkfs.ext4 -q -m 0
 image promised 112M mkfs.ext4 -q -m 0
+image traced 128M mkfs.ext4 -q
 
 # Volume mounts of the tests stay in a mount namespace of their own.
 sudo -n env CNV_VOLUME_FIXTURE="$fixture" unshare --mount --propagation private \

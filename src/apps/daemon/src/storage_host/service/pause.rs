@@ -5,7 +5,10 @@
 //! gives up the snapshot instead of the stop.
 use crate::storage_host::local::MountedAt;
 use canaveral_domain::PermanentWork;
-use canaveral_volume::{linux, snapshot::Freeze};
+use canaveral_volume::{
+    linux::{self, DiskWrites},
+    snapshot::{Freeze, Writes},
+};
 use std::{
     fs::File,
     io,
@@ -117,6 +120,13 @@ impl Freeze for Pause {
             // `end` was first, so the copy can hold later writes.
             false => Err(io::ErrorKind::Interrupted.into()),
         }
+    }
+
+    fn follow(&self) -> io::Result<Box<dyn Writes>> {
+        let writes = DiskWrites::new(self.mounted.open()?.as_fd()).inspect_err(|error| {
+            tracing::info!(%error, "a snapshot cannot follow its volume, so the pause takes longer");
+        })?;
+        Ok(Box::new(writes))
     }
 }
 

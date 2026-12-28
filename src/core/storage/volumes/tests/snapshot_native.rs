@@ -5,7 +5,7 @@
 
 use canaveral_volume::{
     linux,
-    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots},
+    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots, Writes},
     Attachment, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes, Outcome,
     Request, VolumeId,
 };
@@ -149,6 +149,12 @@ impl Freeze for Mounted {
     fn thaw(&self) -> io::Result<()> {
         linux::thaw(self.frozen.lock().unwrap().take().unwrap().as_fd())
     }
+    fn follow(&self) -> io::Result<Box<dyn Writes>> {
+        let writes = linux::DiskWrites::new(File::open(&self.path)?.as_fd());
+        Ok(Box::new(
+            writes.expect("the kernel of this guest can trace a disk"),
+        ))
+    }
 }
 
 /// Append numbered records, each flushed in `first` before it goes to
@@ -263,6 +269,111 @@ fn a_busy_volume_is_cloned_where_the_filesystem_can() {
 }
 
 /// Take every block that the filesystem still has.
+/// Write in every way that a service can, for two seconds.
+fn write_in_every_way(path: &Path) {
+    use rustix::mm::{mmap, msync, munmap, MapFlags, MsyncFlags, ProtFlags};
+    const MAPPED: usize = 1 << 20;
+    let open = |name: &str, flags| {
+        let flags = flags | fs::OFlags::CREATE | fs::OFlags::RDWR;
+        File::from(fs::open(path.join(name), flags, fs::Mode::RWXU).unwrap())
+    };
+    let (buffered, mapped) = (
+        open("buffered", fs::OFlags::empty()),
+        open("mapped", fs::OFlags::empty()),
+    );
+    let direct = open("direct", fs::OFlags::DIRECT);
+    mapped.set_len(MAPPED as u64).unwrap();
+    let (protection, null) = (ProtFlags::READ | ProtFlags::WRITE, std::ptr::null_mut());
+    // SAFETY: Only this function uses the mapping, inside its length.
+    let memory = unsafe { mmap(null, MAPPED, protection, MapFlags::SHARED, &mapped, 0) }.unwrap();
+    let mut blocks = vec![0_u8; 3 * 4096];
+    let aligned = blocks.as_ptr().align_offset(4096);
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    for round in 1_u64.. {
+        let (byte, at) = (round as u8 | 1, round * 7919 % 256 * 4096);
+        buffered.write_all_at(&[byte; 5000], at).unwrap();
+        blocks.fill(byte);
+        direct
+            .write_all_at(&blocks[aligned..aligned + 4096], at)
+            .unwrap();
+        // SAFETY: `at` is below the length of the mapping.
+        unsafe { memory.cast::<u8>().add(at as usize).write_volatile(byte) };
+        let gone = path.join("gone");
+        std::fs::write(&gone, &blocks).unwrap();
+        if round.is_multiple_of(16) {
+            // SAFETY: The whole mapping is still there.
+            unsafe { msync(memory, MAPPED, MsyncFlags::SYNC) }.unwrap();
+            buffered.sync_all().unwrap();
+        }
+        std::fs::remove_file(gone).unwrap();
+        if std::time::Instant::now() > until {
+            break;
+        }
+    }
+    // SAFETY: Nothing uses the mapping any more.
+    unsafe { munmap(memory, MAPPED) }.unwrap();
+    // The space of the removed files goes back to the disk.
+    let trim = Command::new("fstrim").arg(path).status().unwrap();
+    assert!(trim.success());
+}
+
+/// A write that is not named would be missing from a snapshot.
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn the_kernel_names_every_write_to_the_disk_of_a_volume() {
+    let root = fixture("traced");
+    let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
+    provision(&engine, 1, 1);
+    let volume = Mounted::new(&engine, 2, 1, true);
+    std::fs::write(volume.path.join("old"), vec![7; 8 << 20]).unwrap();
+    let disk = File::from(volume.writer.disk().unwrap().try_clone_to_owned().unwrap());
+    let content = || {
+        let mut bytes = vec![0; SIZE as usize];
+        disk.read_exact_at(&mut bytes, 0).unwrap();
+        bytes
+    };
+    // As a process that ended while it followed the disk.
+    std::mem::forget(volume.follow().unwrap());
+    let mut writes = volume.follow().unwrap();
+    volume.freeze().unwrap();
+    writes.begin().unwrap();
+    let before = content();
+    volume.thaw().unwrap();
+    let mut named = vec![false; SIZE as usize / 4096];
+    let mut name = |range: std::ops::Range<u64>| {
+        let blocks = range.start as usize / 4096..(range.end as usize).div_ceil(4096);
+        named[blocks].fill(true);
+    };
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| write_in_every_way(&volume.path));
+        while !writer.is_finished() {
+            writes.read(&mut name).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        writer.join().unwrap();
+    });
+    volume.freeze().unwrap();
+    writes.finish(&mut name).unwrap();
+    let after = content();
+    volume.thaw().unwrap();
+    let mut changed = 0;
+    let blocks = before.chunks(4096).zip(after.chunks(4096));
+    for (index, (old, new)) in blocks.enumerate() {
+        if old != new {
+            changed += 1;
+            assert!(named[index], "block {index} changed, and nothing said so");
+        }
+    }
+    let named = named.iter().filter(|named| **named).count();
+    println!("{changed} blocks changed, {named} of {} named", SIZE / 4096);
+    // The trim names all free space, and what the filesystem keeps for itself
+    // was not touched.
+    assert!(
+        changed > 300 && named < SIZE as usize / 4096,
+        "{changed} {named}"
+    );
+}
+
 fn fill_up(path: &Path) {
     let mut fill = File::create(path).unwrap();
     for size in [1 << 16, 4096] {

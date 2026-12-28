@@ -11,6 +11,7 @@ export const rustRuns = [{
   platformJob: true,
   explicitIgnored: [
     'a_busy_ext4_volume_is_copied_with_a_pause',
+    'the_kernel_names_every_write_to_the_disk_of_a_volume',
     'a_busy_volume_is_cloned_where_the_filesystem_can',
     'a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume',
     'data_written_during_the_copy_does_not_use_room_promised_to_a_volume',
