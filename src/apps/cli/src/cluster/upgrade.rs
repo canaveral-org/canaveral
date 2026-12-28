@@ -24,6 +24,7 @@ use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 use uuid::Uuid;
 
 const POLL: Duration = Duration::from_secs(5);
+const SILENT: &str = "The cluster does not answer. Waiting for it.";
 
 /// Update Canaveral on every machine, one at a time. The command empties a
 /// machine, tells you to install the new version there, waits until the
@@ -113,8 +114,17 @@ struct Run {
     current: Option<Uuid>,
     /// When the program on it had started before the installation.
     before: Option<u64>,
-    /// Apps that may stay as they are.
+    /// Apps that may stay as they are. An app of another organisation has no
+    /// name here, so two of them can look the same and are both listed.
     allowed: Vec<WorkRef>,
+    /// Machines where a separate program ran the containers.
+    executors: BTreeSet<Uuid>,
+}
+
+/// Takes one `work` out of `list`.
+fn take(list: &mut Vec<WorkRef>, work: &WorkRef) -> bool {
+    let place = list.iter().position(|other| other == work);
+    place.map(|place| list.remove(place)).is_some()
 }
 
 fn quoted(name: &str) -> String {
@@ -154,6 +164,44 @@ fn away(node: &NodeMaintenance) -> Vec<String> {
 }
 
 impl Run {
+    fn notice_executors(&mut self, report: &NodeMaintenanceReport) {
+        let with = report
+            .items
+            .iter()
+            .filter(|node| node.software.executor.is_some());
+        self.executors.extend(with.map(|node| node.node_id));
+    }
+
+    /// Lets every app that is not ready in `report` stay that way.
+    fn allow_unready(&mut self, report: &NodeMaintenanceReport) {
+        for node in &report.items {
+            // Every machine names most of the same apps again.
+            let mut known = self.allowed.clone();
+            let blocked = node
+                .blockers
+                .iter()
+                .filter(|blocker| blocker.reason == MaintenanceBlockReason::AppNotReady)
+                .filter_map(|blocker| blocker.work.as_ref());
+            for work in blocked.chain(&node.starting) {
+                if !take(&mut known, work) {
+                    self.allowed.push(work.clone());
+                }
+            }
+        }
+    }
+
+    /// Why `node` is not back, in words.
+    fn away(&self, node: &NodeMaintenance) -> Vec<String> {
+        let mut found = away(node);
+        if node.software.executor.is_none() && self.executors.contains(&node.node_id) {
+            found.push(format!(
+                "the program that runs the containers on {} does not report",
+                quoted(&node.name)
+            ));
+        }
+        found
+    }
+
     /// A machine that takes work again is no longer this run's: whoever
     /// drains it later decides when it takes work again.
     fn forget_undrained(&mut self, report: &NodeMaintenanceReport) {
@@ -170,6 +218,10 @@ impl Run {
     /// What stops `node` from going down, in words.
     fn blockers(&self, report: &NodeMaintenanceReport, node: &NodeMaintenance) -> Vec<String> {
         let mut found = Vec::new();
+        let mut allowed = self.allowed.clone();
+        for work in &node.starting {
+            take(&mut allowed, work);
+        }
         for blocker in &node.blockers {
             let other = name_of(report, blocker.node_id);
             let work = blocker.work.as_ref();
@@ -191,7 +243,7 @@ impl Run {
                     "too few control machines would be left to decide anything".into()
                 }
                 MaintenanceBlockReason::AppNotReady => {
-                    if work.is_some_and(|work| self.allowed.contains(work)) {
+                    if work.is_some_and(|work| take(&mut allowed, work)) {
                         continue;
                     }
                     match other {
@@ -231,12 +283,24 @@ impl Run {
                         node.node_id
                     )]);
                 }
-                let away = away(node);
+                let away = self.away(node);
                 return if away.is_empty() {
                     Step::Undrain(index)
                 } else {
                     Step::Return(index, away)
                 };
+            }
+            // Someone may have emptied it for another reason. Installing here
+            // first would break the order.
+            if let Some(first) = nodes[..index].iter().find(|node| !target.runs_on(node)) {
+                return Step::Pause(vec![format!(
+                    "{} is being emptied, but {} comes first. Let {} take work again: cvl node \
+                     undrain {} --version VERSION",
+                    quoted(&node.name),
+                    quoted(&first.name),
+                    quoted(&node.name),
+                    node.node_id
+                )]);
             }
             let blockers = self.blockers(report, node);
             if !node.leaving.is_empty() {
@@ -260,10 +324,11 @@ impl Run {
             };
         }
         let Some(index) = (0..nodes.len()).find(|&index| !target.runs_on(&nodes[index])) else {
-            let mut waits: Vec<_> = nodes.iter().flat_map(away).collect();
+            let mut waits: Vec<_> = nodes.iter().flat_map(|node| self.away(node)).collect();
+            let mut allowed = self.allowed.clone();
             for node in nodes {
                 for work in &node.starting {
-                    if !self.allowed.contains(work) {
+                    if !take(&mut allowed, work) {
                         waits.push(format!(
                             "{} is not ready on {}",
                             copy(work),
@@ -282,6 +347,10 @@ impl Run {
         // A machine that runs no work has nothing to empty, and is away for a
         // moment while its new version is installed.
         let mut waits = if node.host { away(node) } else { Vec::new() };
+        for other in nodes.iter().filter(|other| other.node_id != node.node_id) {
+            // The report has what `away` says of them as a blocker.
+            waits.extend(self.away(other).into_iter().skip(away(other).len()));
+        }
         waits.extend(self.blockers(report, node));
         if waits.is_empty() && !node.host {
             Step::Install(index)
@@ -415,13 +484,9 @@ impl Upgrade {
             say(&line);
         }
         let mut run = Run::default();
+        run.notice_executors(&report);
         if self.allow_unready_apps {
-            let blocked = report.items.iter().flat_map(|node| &node.blockers);
-            run.allowed = blocked
-                .filter(|blocker| blocker.reason == MaintenanceBlockReason::AppNotReady)
-                .filter_map(|blocker| blocker.work.clone())
-                .chain(report.items.iter().flat_map(|node| node.starting.clone()))
-                .collect();
+            run.allow_unready(&report);
         }
         if self.plan {
             if let Step::Pause(waits) = run.next(&report, &target) {
@@ -443,8 +508,11 @@ impl Upgrade {
                     let node = &report.items[*index];
                     run.current = Some(node.node_id);
                     run.before = None;
-                    set_draining(api, node.node_id, true).await?;
-                    format!("Emptying {}.", quoted(&node.name))
+                    if set_draining(api, node.node_id, true).await? {
+                        format!("Emptying {}.", quoted(&node.name))
+                    } else {
+                        SILENT.into()
+                    }
                 }
                 Step::Empty(index, waits) => {
                     let node = &report.items[*index];
@@ -472,8 +540,11 @@ impl Upgrade {
                 Step::Return(_, waits) => format!("Waiting: {}.", waits.join("; ")),
                 Step::Undrain(index) => {
                     let node = &report.items[*index];
-                    set_draining(api, node.node_id, false).await?;
-                    format!("{} is back and takes work again.", quoted(&node.name))
+                    if set_draining(api, node.node_id, false).await? {
+                        format!("{} is back and takes work again.", quoted(&node.name))
+                    } else {
+                        SILENT.into()
+                    }
                 }
             };
             if line != last {
@@ -486,12 +557,13 @@ impl Upgrade {
                     Ok(value) => {
                         report = value;
                         silent = false;
+                        run.notice_executors(&report);
                         run.forget_undrained(&report);
                         break;
                     }
                     Err(failure) if passes(&failure) => {
                         if !std::mem::replace(&mut silent, true) {
-                            say("The cluster does not answer. Waiting for it.");
+                            say(SILENT);
                         }
                     }
                     Err(failure) => return Err(failure),
@@ -523,9 +595,14 @@ async fn read(api: &Api) -> Result<NodeMaintenanceReport, Failure> {
 }
 
 /// Every report of a node gives it a new version, so a change that lost to
-/// one is tried again.
-async fn set_draining(api: &Api, node_id: Uuid, draining: bool) -> Result<(), Failure> {
-    let node = api.send(api.client.get_node(node_id)).await?;
+/// one is tried again. It returns `false` when the cluster does not answer
+/// now: the next look at it leads here again.
+async fn set_draining(api: &Api, node_id: Uuid, draining: bool) -> Result<bool, Failure> {
+    let node = match api.send(api.client.get_node(node_id)).await {
+        Ok(node) => node,
+        Err(failure) if passes(&failure) => return Ok(false),
+        Err(failure) => return Err(failure),
+    };
     let mut version = node["version"].as_u64().ok_or(Failure::Network)?;
     let mut tries = 0;
     loop {
@@ -534,10 +611,11 @@ async fn set_draining(api: &Api, node_id: Uuid, draining: bool) -> Result<(), Fa
             .send(api.client.set_node_placement(node_id, version, body))
             .await
         {
-            Ok(_) => return Ok(()),
+            Ok(_) => return Ok(true),
             Err(Failure::CurrentVersion { version: now, .. }) if tries < 5 => version = now,
             // The next look at the cluster shows whether it happened.
-            Err(Failure::Uncertain { .. } | Failure::Network) => return Ok(()),
+            Err(Failure::Uncertain { .. }) => return Ok(false),
+            Err(failure) if passes(&failure) => return Ok(false),
             Err(failure) => return Err(failure),
         }
         tries += 1;
@@ -679,7 +757,15 @@ mod tests {
     /// Runs the command against these reports, one for each look. The API
     /// accepts every drain and undrain.
     async fn follow(arguments: &[&str], reports: Vec<Vec<Value>>, changes: usize) -> Told {
-        let fake = FakeApi::new();
+        follow_on(FakeApi::new(), arguments, reports, changes).await
+    }
+
+    async fn follow_on(
+        fake: FakeApi,
+        arguments: &[&str],
+        reports: Vec<Vec<Value>>,
+        changes: usize,
+    ) -> Told {
         for report in reports {
             let reply = match &report[..] {
                 [] => FakeResponse::problem(503, "unavailable"),
@@ -926,6 +1012,86 @@ mod tests {
         let report = json!({"items": [updated(1), updated(2)]});
         run.forget_undrained(&serde_json::from_value(report).unwrap());
         assert_eq!(run.current, None);
+    }
+
+    #[test]
+    fn a_machine_that_someone_else_drained_does_not_jump_the_queue() {
+        let run = Run::default();
+        let Step::Pause(waits) = step(&run, vec![node(1), draining(2)]) else {
+            panic!("the worker would go first");
+        };
+        assert!(waits[0].contains("\"node-2\" is being emptied, but \"node-1\" comes first"));
+        // It is taken over when it is its turn.
+        assert_eq!(step(&run, vec![updated(1), draining(2)]), Step::Install(1));
+    }
+
+    #[test]
+    fn a_machine_whose_container_program_went_silent_is_not_done() {
+        let mut silent = updated(2);
+        silent["software"]["executor"] = Value::Null;
+        let nodes = vec![updated(1), silent.clone(), updated(3)];
+        // Some machines never had one.
+        let mut run = Run::default();
+        assert_eq!(step(&run, nodes.clone()), Step::Done);
+        run.current = Some(id(2));
+        run.executors.insert(id(2));
+        let says = |step: Step| match step {
+            Step::Pause(waits) | Step::Return(_, waits) => waits.join("; "),
+            step => panic!("it goes on: {step:?}"),
+        };
+        let reason = "the program that runs the containers on \"node-2\" does not report";
+        assert_eq!(says(step(&run, nodes)), reason);
+        let drained = with(silent.clone(), json!({"draining": true}));
+        assert_eq!(says(step(&run, vec![updated(1), drained])), reason);
+        // The next machine waits for it too.
+        assert_eq!(says(step(&run, vec![updated(1), silent, node(3)])), reason);
+    }
+
+    #[test]
+    fn only_as_many_hidden_apps_as_before_may_stay_unready() {
+        let hidden = json!({
+            "kind": "app", "organisationId": id(90), "replica": 0,
+            "resources": work("shop")["resources"],
+        });
+        let blocked = |number: u8, count: usize| {
+            let blocker = json!({"reason": "app_not_ready", "nodeId": id(3), "work": hidden});
+            with(node(number), json!({"blockers": vec![blocker; count]}))
+        };
+        let on_it =
+            |count: usize| with(updated(3), json!({"starting": vec![hidden.clone(); count]}));
+        let report = |count: usize| vec![blocked(1, count), blocked(2, count), on_it(count)];
+        let mut run = Run::default();
+        let before = json!({"items": report(1)});
+        run.allow_unready(&serde_json::from_value(before).unwrap());
+        assert_eq!(run.allowed.len(), 1, "each machine names the same app");
+        assert_eq!(step(&run, report(1)), Step::Drain(0));
+        assert!(matches!(step(&run, report(2)), Step::Pause(_)));
+        let done = |count| vec![updated(1), updated(2), on_it(count)];
+        assert_eq!(step(&run, done(1)), Step::Done);
+        assert!(matches!(step(&run, done(2)), Step::Pause(_)));
+    }
+
+    #[tokio::test]
+    async fn a_moment_without_an_answer_does_not_end_the_update() {
+        let fake = FakeApi::new();
+        fake.reply("getNode", FakeResponse::problem(503, "unavailable"));
+        let back = || with(updated(1), json!({"draining": true}));
+        let told = follow_on(
+            fake,
+            &[],
+            vec![
+                vec![node(1)],
+                vec![node(1)],
+                vec![draining(1)],
+                vec![back()],
+                vec![updated(1)],
+            ],
+            2,
+        )
+        .await;
+        told.result.as_ref().unwrap();
+        assert_eq!(told.changes, [(placement(1), true), (placement(1), false)]);
+        assert!(position(&told, SILENT) < position(&told, "Emptying"));
     }
 
     #[test]

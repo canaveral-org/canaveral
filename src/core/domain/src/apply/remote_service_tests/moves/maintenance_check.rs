@@ -224,6 +224,58 @@ fn the_report_keeps_a_majority_of_three_control_nodes() {
 }
 
 #[test]
+fn an_extra_copy_that_serves_lets_the_emptied_machine_go_down() {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    cluster.hear(NOW, None);
+    let service = cluster.service();
+    let from = cluster.serving(service)[0].1;
+    let other = if from == HOST { SECOND } else { HOST };
+    // The other machine has room for one copy: the extra one, not a new
+    // place for the app's own.
+    cluster.resize(other, 32);
+    cluster.drain(from, true);
+    cluster.settle(1);
+    let emptied = cluster.of(NOW, from);
+    assert_eq!((reasons(&emptied), &emptied.leaving[..]), (vec![], &[][..]));
+    // The machine with the extra copy is the one that has to stay.
+    let missing = (MaintenanceBlockReason::AppNotReady, None);
+    assert!(reasons(&cluster.of(NOW, other)).contains(&missing));
+    // Once the extra copy is silent, the app is missing everywhere.
+    let clock = maintenance::clock(&cluster.tx).unwrap().at;
+    crate::testing::advance_fixture_clock(&mut cluster.tx, clock + 60).unwrap();
+    assert!(reasons(&cluster.of(NOW, from)).contains(&missing));
+}
+
+#[test]
+fn an_old_contact_from_before_a_change_of_roles_says_nothing() {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    cluster.hear(NOW, None);
+    let (key, record) = crate::cluster_records::protected::stage_host_contact(HostContact {
+        node: SECOND,
+        revision: 1,
+        last_report_at: Some(NOW - 600),
+    })
+    .into_write();
+    cluster.tx.put(key, record).unwrap();
+    // A worker's own clock can be wrong, so its contact decides.
+    assert_eq!(cluster.of(NOW, SECOND).not_back, [NotBackReason::NoContact]);
+    let worker = fixture_node(&cluster.tx, SECOND);
+    for (control, host) in [(true, false), (true, true), (false, false)] {
+        let mut value = worker.clone();
+        value.cluster.roles.control = control;
+        if !host {
+            value.cluster.roles.host.clear();
+        }
+        put_node(&mut cluster.tx, value);
+        assert_eq!(cluster.of(NOW, SECOND).not_back, [], "{control} {host}");
+        assert_eq!(
+            cluster.of(NOW + 46, SECOND).not_back,
+            [NotBackReason::NoContact]
+        );
+    }
+}
+
+#[test]
 fn only_an_operator_reads_the_report() {
     let cluster = Cluster::new(&[HOST], 1);
     for actor in [cluster.owner, Actor::Node(HOST)] {

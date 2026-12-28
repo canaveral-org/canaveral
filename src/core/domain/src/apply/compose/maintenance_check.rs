@@ -20,6 +20,9 @@ const SETTLE_SECONDS: Timestamp = SERVICE_OBSERVATION_STALE_SECONDS + 5;
 /// A copy of an app that should serve and does not.
 struct NotReady {
     node: Option<Uuid>,
+    /// Where an extra copy serves in its place. It concerns only that
+    /// machine: everywhere else nothing is missing.
+    extra: Option<Uuid>,
     work: WorkRef,
 }
 
@@ -90,9 +93,17 @@ fn presence(reader: &impl Reader, node: &Node, software: &NodeSoftware) -> Decis
         node_id: node.id,
         incarnation: node.cluster.incarnation,
     };
-    // A member's contact carries the time of the control node that heard it.
-    let contact = crate::cluster_records::host_contact::read(&OwnerView::reader(reader), actor)?
-        .and_then(|contact| contact.last_report_at);
+    // A worker's contact carries the time of the control node that heard it.
+    // Only a machine that runs work has a new one with each report, and a
+    // control machine writes its own reports down itself. An old contact from
+    // before a change of roles says nothing about either.
+    let roles = &node.cluster.roles;
+    let contact = if roles.control || roles.host.is_empty() {
+        None
+    } else {
+        crate::cluster_records::host_contact::read(&OwnerView::reader(reader), actor)?
+            .and_then(|contact| contact.last_report_at)
+    };
     Ok(Presence {
         fenced: node.cluster.placement.fenced,
         healthy: node
@@ -133,6 +144,7 @@ fn not_ready<R: Reader>(reader: &R, sight: &mut Sight<'_, R>) -> Decision<Vec<No
                 continue;
             }
             let object = permanent::resource_object(&value);
+            let moves = moves::moves(reader, object)?;
             for replica in 0..value.spec.replica_count() {
                 if permanent::restart_suppressed(reader, object, replica, value.generation)?
                     || moves::slot(reader, object, &value, replica)?.withdrawn
@@ -143,7 +155,23 @@ fn not_ready<R: Reader>(reader: &R, sight: &mut Sight<'_, R>) -> Decision<Vec<No
                 }
                 let workload = permanent_assignment(object, replica);
                 let known = permanent_work(&value, replica, value.spec.replica_resources());
+                let extra = moves
+                    .standins
+                    .iter()
+                    .find(|(_, copy)| copy.home == replica)
+                    .map(|(slot, _)| *slot);
+                let extra = match extra {
+                    Some(slot) if readiness::ready(reader, object, slot, clock)?.is_some() => {
+                        mutation::replacement_reservation(
+                            reader,
+                            permanent_assignment(object, slot),
+                        )?
+                        .map(|held| held.node.node_id)
+                    }
+                    _ => None,
+                };
                 found.push(NotReady {
+                    extra,
                     node: mutation::replacement_reservation(reader, workload)?
                         .map(|held| held.node.node_id),
                     work: sight.shown(&known)?,
@@ -197,6 +225,7 @@ fn blockers(
                 not_ready
                     .iter()
                     .filter(|copy| copy.node != Some(node.node_id))
+                    .filter(|copy| copy.extra.is_none_or(|on| on == node.node_id))
                     .map(|copy| MaintenanceBlocker {
                         reason: MaintenanceBlockReason::AppNotReady,
                         node_id: copy.node,
