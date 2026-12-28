@@ -164,7 +164,8 @@ impl Connect {
                         (Some(port), None) => port,
                         (None, _) => return Err(crate::local(
                             "no port of this service is open to clients; set \"clients\": true \
-                             on a port in the service's spec",
+                             on a port in the service's spec, or list it under clients in its \
+                             stack file",
                         )),
                         (Some(_), Some(_)) => {
                             return Err(crate::local(

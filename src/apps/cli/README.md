@@ -199,7 +199,9 @@ volume that it has now. A new route is reachable once you publish it, and
 `apply` prints the command for that.
 
 A container that has `ports: { http: 8080, admin: 9090 }` and `clients: [admin]`
-opens the port `admin` to `canaveral connect`. Every other port stays closed to it.
+opens the port `admin` to `canaveral connect`: every member of the project can
+reach it from their own computer, and so can a key with `client:connect`, but
+not a viewer. Every other port stays closed to them.
 
 `stack export NAME` writes the file for an app that already runs. Apply it with
 `--adopt KIND/NAME` for everything that no stack manages yet.

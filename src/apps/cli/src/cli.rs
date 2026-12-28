@@ -339,8 +339,9 @@ enum Operation {
     /// Reach one port of a private service from this computer.
     ///
     /// The port has to be open to clients: set "clients": true on it in the
-    /// service's spec. It stays reachable until you stop the command, and
-    /// only for programs on this computer.
+    /// service's spec, or list it under clients in its stack file. It stays
+    /// reachable until you stop the command, and only for programs on this
+    /// computer.
     Connect(client_connect::Connect),
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
