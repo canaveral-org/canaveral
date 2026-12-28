@@ -318,7 +318,7 @@ impl ServiceScreen {
             None => secret_words::GIVE_INTRO,
             Some(_) => secret_words::GIVE_LATER_INTRO,
         };
-        let (place, version, reload) = (self.place, self.version(&read), self.reload());
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
         let send = Box::new(move |values: &Values, cx: &mut App| {
             let mut chosen = values.choices.iter().copied();
             let mut choose = |asked: bool| if asked { chosen.next()? } else { Some(0) };
@@ -357,7 +357,7 @@ impl ServiceScreen {
             None => secret_words::TAKE_INTRO,
             Some(_) => secret_words::TAKE_LATER_INTRO,
         };
-        let (place, version, reload) = (self.place, self.version(&read), self.reload());
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
         let send = Box::new(move |_: &Values, cx: &mut App| -> Result<_, Wording> {
             let (version, reload) = (version(cx)?, reload.clone());
             let taken = (container, secret, false);
