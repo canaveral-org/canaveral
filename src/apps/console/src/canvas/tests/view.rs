@@ -165,6 +165,26 @@ pub(super) fn click(at: Point<Pixels>, modifiers: Modifiers, window: &mut Window
     release(at, window, cx);
 }
 
+/// Presses here, moves there and lets go.
+pub(super) fn drag(from: Point<Pixels>, to: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    press(from, Modifiers::none(), window, cx);
+    glide(from, to, window, cx);
+    release(to, window, cx);
+}
+
+pub(super) fn double_click(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    click(at, Modifiers::none(), window, cx);
+    let event = MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    };
+    window.dispatch_event(PlatformInput::MouseDown(event), cx);
+    release(at, window, cx);
+}
+
 pub(super) fn right_click(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let event = MouseDownEvent {
         button: MouseButton::Right,
@@ -400,7 +420,7 @@ fn answers_that_change_while_drawing_take_effect_at_once(cx: &mut TestAppContext
         let refusal = Refusal::new("Input is locked.");
         for (answer, reason) in [
             (Some(Err(refusal)), "Input is locked."),
-            (None, "The provider gave no connection answer."),
+            (None, "These two cannot be connected."),
         ] {
             stage.readout.rule_override.replace(Some(answer));
             stage.refresh(cx);
@@ -425,7 +445,7 @@ fn answers_that_change_while_drawing_take_effect_at_once(cx: &mut TestAppContext
         // Nor does a new one start. The reason shows at the pointer.
         press(from, Modifiers::none(), window, cx);
         assert!(stage.fits(cx).is_empty());
-        assert!(stage.hint(cx).is_some());
+        assert_eq!(stage.hint(cx).as_deref(), Some("This cannot be done here."));
         release(from, window, cx);
     });
 }

@@ -796,7 +796,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "{schema}: {frame}"
             );
         } else {
-            assert!(matches!(schema, "Account" | "ModelResource" | "Operator"), "{schema}");
+            assert!(
+                matches!(schema, "Account" | "ModelResource" | "Operator"),
+                "{schema}"
+            );
         }
     }
     assert_eq!(
