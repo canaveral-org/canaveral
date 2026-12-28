@@ -129,6 +129,16 @@ mod live {
             lines(&runs, log)
         }
 
+        /// The copies that run now, at most `RETAINED_SLOTS`.
+        pub(in crate::node_enrolment::executor) fn running(&self) -> Vec<(Slot, Execution)> {
+            self.active
+                .lock()
+                .expect("active output")
+                .iter()
+                .map(|(slot, execution)| (*slot, *execution))
+                .collect()
+        }
+
         pub(in crate::node_enrolment::executor) fn retained_slots(&self) -> Vec<Slot> {
             self.retained
                 .lock()

@@ -132,9 +132,9 @@ fn unavailable(service: &PermanentResource) -> Vec<ReplicaOutput> {
         .collect()
 }
 
-type Routes = BTreeMap<u16, (NodeActor, Slot)>;
+pub(super) type Routes = BTreeMap<u16, (NodeActor, Slot)>;
 
-async fn placement_routes<S: Store>(
+pub(super) async fn placement_routes<S: Store>(
     state: &State<S>,
     object: Object,
     service: &PermanentResource,
@@ -459,6 +459,7 @@ mod tests {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
+                        stopped: false,
                     }),
                 },
                 replica_steps: vec![ReplicaSteps {
@@ -492,6 +493,7 @@ mod tests {
                 control_set: None,
                 membership: None,
                 output: Some(relay.clone()),
+                metrics: Arc::default(),
                 images: None,
                 models: None,
             }),

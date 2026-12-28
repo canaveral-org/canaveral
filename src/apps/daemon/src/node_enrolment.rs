@@ -33,6 +33,7 @@ pub(crate) use lab_proof10::{
 };
 mod member;
 pub(crate) mod mesh;
+pub(crate) mod metrics;
 mod output;
 pub(crate) mod placement;
 mod promise;
@@ -44,6 +45,7 @@ pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
 pub(crate) use member::{join, lock_state, run_member, Join, MemberState};
+pub(crate) use mesh::Advertise as MeshAdvertise;
 
 /// Private state refuses group-writable parents, including a scratch
 /// directory created with the default permissions under umask 0002.
@@ -276,6 +278,11 @@ enum Request {
     OutputPollV2 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    MetricsV1 {
+        part: canaverald::metrics::Part,
+        /// The machine's own clock, in Unix seconds.
+        now: u64,
+    },
 }
 
 impl Request {
@@ -291,7 +298,8 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
-            | Self::OutputPollV2 { .. } => Err(crypto_error()),
+            | Self::OutputPollV2 { .. }
+            | Self::MetricsV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -367,6 +375,12 @@ enum Reply {
         expired: Vec<canaverald::container_output::Slot>,
         /// Another offer follows once these reads are answered.
         more: bool,
+    },
+    MetricsOfferV1 {
+        /// Send every measurement after this moment, now.
+        after: u64,
+        /// And call again after this long.
+        seconds: u64,
     },
 }
 
