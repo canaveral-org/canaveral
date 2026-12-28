@@ -1279,11 +1279,13 @@ impl Engine for Linux {
         before: Option<&Inventory>,
         after: &Inventory,
     ) -> Result<Confirmation, Error> {
-        if matches!(
-            self.confirm(root, effect, after),
-            Ok(Confirmation::Confirmed)
-        ) {
-            return Ok(Confirmation::Confirmed);
+        match self.confirm(root, effect, after) {
+            Ok(Confirmation::Confirmed) => return Ok(Confirmation::Confirmed),
+            // A failed read proves nothing. The longer deadline may be in
+            // place, and going back to the old one would cut off a container
+            // that runs. Leave the renewal unfinished until a read works.
+            Err(error) if matches!(effect, Effect::RenewDeadline(..)) => return Err(error),
+            _ => {}
         }
         let names = Names::new(root, after.network);
         match effect {
@@ -1318,10 +1320,29 @@ impl Engine for Linux {
                 }
             }
             // Confirm an already installed certified deadline by read-back.
-            // A restart never dispatches an unresolved deadline extension.
-            Effect::RenewDeadline(..) => {
+            // Recovery never dispatches an unresolved deadline extension. It
+            // goes back to the old deadline instead. A container that ended
+            // during its renewal has no port any more, and a fence since then
+            // left that port out of the rules, so they can match neither side.
+            Effect::RenewDeadline(endpoint, _) => {
                 let before = before.ok_or(Error::Engine)?;
-                if self.verified(&names, before, PortReadBack::All)? {
+                let links = self.links()?;
+                if !self.bridge_ready(&names, &links)?
+                    || !self.ports_match(&names, before, &links, PortReadBack::AllowAbsent)?
+                {
+                    return Ok(Confirmation::Unknown);
+                }
+                // Never shorten a deadline that is in place for a live port.
+                if self.port(&names, &names.port(endpoint), &links)?
+                    && self.rules_match(&names, after)?
+                {
+                    return Ok(Confirmation::Unknown);
+                }
+                if !self.rules_match(&names, before)? {
+                    self.rules(&names, before)?;
+                }
+                if self.verified(&names, before, PortReadBack::AllowAbsent)? {
+                    self.bind_resolver(before)?;
                     Ok(Confirmation::Absent)
                 } else {
                     Ok(Confirmation::Unknown)

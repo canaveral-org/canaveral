@@ -1095,7 +1095,9 @@ impl Render for ProjectCanvas {
         let view = kit::focus_frame(view, &focus, window, cx);
         let view = div()
             .size_full()
-            .when(self.lost, |canvas| canvas.opacity(0.5))
+            .when(self.lost, |canvas| {
+                canvas.opacity(kit::system::faded(0.5, cx))
+            })
             .child(view);
         let details = self.details(low, cx);
         frame.child(kit::beside(view, details, cx))

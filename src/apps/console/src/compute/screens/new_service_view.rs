@@ -19,7 +19,6 @@ use crate::{
     model::{
         errors::{self, Wording},
         look::{Kind, Tone},
-        palette::Appearance,
         route::Route,
         service_create::{Part, Verdict},
         text::{self, new_service as words},
@@ -531,10 +530,9 @@ impl NewServiceScreen {
             .flex_none();
         if !wide {
             let kind = service_kind();
-            let color = match kit::theme::shown(cx) {
-                Appearance::Light => kind.color.light,
-                Appearance::Dark => kind.color.dark,
-            };
+            let color = kind
+                .color
+                .shown(kit::theme::shown(cx), kit::system::contrast(cx));
             let marks = (copies <= MOST_MARKS).then(|| {
                 let tones = vec![Tone::Active; copies];
                 kit::copies("marks", "", &tones, Kind::Service, cx)

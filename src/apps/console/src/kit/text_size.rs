@@ -87,7 +87,7 @@ pub fn kept_in(file: Option<PathBuf>, cx: &mut App) {
         })
     });
     cx.set_global(TextSize { percent, kept });
-    theme::resize(cx);
+    theme::refresh(cx);
 }
 
 /// What the file says, unless it is not one of the sizes.
@@ -116,7 +116,7 @@ pub fn set(percent: u16, cx: &mut App) {
         percent,
         kept: kept.clone(),
     });
-    theme::resize(cx);
+    theme::refresh(cx);
     if let Some(kept) = kept {
         kept.latest.store(percent, Ordering::SeqCst);
         // The size already applies. When it cannot be kept, the next start has

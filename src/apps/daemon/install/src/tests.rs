@@ -11,6 +11,9 @@ use std::{
     path::Path,
 };
 
+#[cfg(test)]
+mod takeover;
+
 const MARKER: &str = "1e1394fc-1558-478a-939c-457a9c5e0cb9";
 const SUPERVISOR_MARKER: &str = "2e1394fc-1558-478a-939c-457a9c5e0cb9";
 const OLD: &[u8] = b"working daemon image";
@@ -57,6 +60,10 @@ struct FakeState {
     /// What an incomplete start or stop of the network left.
     network_left: bool,
     keep_network: bool,
+    /// The executor's records have containers.
+    containers_left: bool,
+    /// The directory for containers is on a disk of its own.
+    own_disk: bool,
     incomplete_import: bool,
     /// useradd committed passwd but not shadow.
     shadow_missing: bool,
@@ -417,6 +424,9 @@ impl Host for Fake {
     }
 
     fn remove_directory(&self, path: &str, recursive: bool) -> Result<()> {
+        if path == layout::CONTAINERS && self.state.borrow().own_disk {
+            return Err(Error::Foreign("canaveral-containers".into()));
+        }
         if self.entry(path)?.is_none() {
             return Ok(());
         }
@@ -473,6 +483,46 @@ impl Host for Fake {
                     state.entries.insert(target, entry);
                 }
                 Kind::Other => continue,
+            }
+            self.failed()?;
+        }
+        Ok(())
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<()> {
+        assert!(self.entry(to)?.is_none());
+        fs::rename(self.path(from), self.path(to))?;
+        let mut state = self.state.borrow_mut();
+        let prefix = format!("{from}/");
+        let moved: Vec<String> = state
+            .entries
+            .keys()
+            .filter(|name| *name == from || name.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for name in moved {
+            let entry = state.entries.remove(&name).unwrap();
+            let target = format!("{to}{}", &name[from.len()..]);
+            state.entries.insert(target, entry);
+        }
+        drop(state);
+        self.failed()
+    }
+
+    // Each entry is a separate effect, as for a copy.
+    fn own_tree(&self, path: &str, owner: (u32, u32)) -> Result<()> {
+        let prefix = format!("{path}/");
+        let names: Vec<String> = self
+            .state
+            .borrow()
+            .entries
+            .keys()
+            .filter(|name| *name == path || name.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for name in names.iter().rev() {
+            if let Some(entry) = self.state.borrow_mut().entries.get_mut(name) {
+                (entry.uid, entry.gid) = owner;
             }
             self.failed()?;
         }
@@ -856,6 +906,15 @@ impl Host for Fake {
                     assert!(state.mesh_running.is_empty());
                     assert!(state.entries.contains_key(self.layout.state));
                     assert!(state.entries.contains_key(self.layout.binary));
+                }
+            }
+            (binary, ["host-runtime", "vacant"]) if *binary == *self.layout.binary => {
+                assert!(state
+                    .mesh_running
+                    .iter()
+                    .all(|name| *name == network.service));
+                if state.containers_left {
+                    return Ok(output(2, ""));
                 }
             }
             (binary, ["host-runtime", "release"]) if *binary == *self.layout.binary => {
@@ -1516,7 +1575,10 @@ fn joining_services_stage_and_recover_at_each_journal_boundary() {
             ));
             expected.state.borrow_mut().image = NEW.into();
             expected.state.borrow_mut().fail_health = NEW.into();
-            assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+            assert!(matches!(
+                installer.install("1.1.0"),
+                Err(Error::RolledBack(_))
+            ));
             assert_eq!(boot_release(&expected), Some(release));
             installer.uninstall(Removal::KeepState).unwrap();
             assert!(boot_release(&expected).is_none());
@@ -1711,6 +1773,16 @@ fn invalid_deployment_settings_are_refused() {
             host_refusal,
         ),
         (
+            "host-join",
+            serde_json::json!({"registry_imports":"/srv/imports.json"}),
+            host_refusal,
+        ),
+        (
+            "bootstrap",
+            serde_json::json!({"registry_imports":"imports.json"}),
+            "registry_imports requires an absolute path",
+        ),
+        (
             "control-join",
             serde_json::json!({}),
             "control-join requires replication_bind",
@@ -1793,6 +1865,7 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
             enrolment_bind: Some("192.0.2.10:8082".parse().unwrap()),
             protected_host_failover: Some(true),
             loss_timing_lab: Some(true),
+            registry_imports: Some("/srv/imports.json".into()),
             ..Network::default()
         },
         ..Deployment::default()
@@ -1808,6 +1881,7 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
     ] {
         assert_eq!(config[key], true);
     }
+    assert_eq!(config["registry_imports"], "/srv/imports.json");
     deployment.mode = InstallMode::ControlJoin;
     assert!(deployment.validate().is_err());
     deployment.network.protected_host_failover = None;
@@ -2057,7 +2131,10 @@ fn upgrade_rolls_back_on_failed_health_check() {
         let snapshot = host.snapshot();
         host.state.borrow_mut().image = NEW.into();
         host.state.borrow_mut().fail_health = NEW.into();
-        assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+        assert!(matches!(
+            installer.install("1.1.0"),
+            Err(Error::RolledBack(_))
+        ));
         assert_eq!(host.snapshot(), snapshot);
         assert!(host.state.borrow().running);
     }
@@ -2512,7 +2589,7 @@ fn interrupted_rollback_retries_to_the_previous_release() {
         let start = baseline.state.borrow().mutations;
         assert!(matches!(
             baseline.installer().install("1.1.0"),
-            Err(Error::RolledBack)
+            Err(Error::RolledBack(_))
         ));
         let steps = baseline.state.borrow().mutations - start;
         for step in 1..=steps {
@@ -2525,7 +2602,7 @@ fn interrupted_rollback_retries_to_the_previous_release() {
             );
             assert_boot_consistent(&host, &releases, &context);
             assert!(
-                matches!(host.installer().install("1.1.0"), Err(Error::RolledBack)),
+                matches!(host.installer().install("1.1.0"), Err(Error::RolledBack(_))),
                 "{context}"
             );
             assert!(
@@ -2565,7 +2642,7 @@ fn interrupted_migrating_upgrade_converges_and_rolls_back_with_its_state() {
                 assert_eq!(result.unwrap().change, InstallChange::Upgraded);
                 assert_eq!(baseline.stored_schema(), Some(2));
             } else {
-                assert!(matches!(result, Err(Error::RolledBack)));
+                assert!(matches!(result, Err(Error::RolledBack(_))));
                 assert!(baseline.snapshot() == old);
                 assert_eq!(baseline.stored_schema(), Some(1));
             }
@@ -2581,7 +2658,7 @@ fn interrupted_migrating_upgrade_converges_and_rolls_back_with_its_state() {
                 if healthy {
                     retry.unwrap_or_else(|error| panic!("{context}: {error}"));
                 } else {
-                    assert!(matches!(retry, Err(Error::RolledBack)), "{context}");
+                    assert!(matches!(retry, Err(Error::RolledBack(_))), "{context}");
                 }
                 assert!(host.state.borrow().running, "{context}");
                 assert!(host.snapshot() == expected, "{context} did not converge");
@@ -2605,7 +2682,7 @@ fn rollback_restores_state_saved_before_a_migrating_upgrade() {
         host.state.borrow_mut().fail_health = NEW.into();
         assert!(matches!(
             installer.install_with_options("1.1.0", allow.clone()),
-            Err(Error::RolledBack)
+            Err(Error::RolledBack(_))
         ));
         // The new release migrated the store before failing its health
         // check. The previous release starts only on the restored copy.
@@ -2705,7 +2782,7 @@ fn keep_state_uninstall_refuses_after_upgrade_definition_is_published() {
             host.state.borrow_mut().fail_health = NEW.into();
             assert!(matches!(
                 installer.install_with_options("1.1.0", allow.clone()),
-                Err(Error::RolledBack)
+                Err(Error::RolledBack(_))
             ));
             assert_eq!(host.stored_schema(), Some(1));
             assert!(host.snapshot() == before);
@@ -2754,7 +2831,7 @@ fn interrupted_rollback_keeps_writes_made_after_the_restore() {
             assert!(matches!(
                 host.installer()
                     .install_with_options("1.1.0", allow.clone()),
-                Err(Error::RolledBack)
+                Err(Error::RolledBack(_))
             ));
             assert_eq!(host.read(&written, 16).unwrap(), b"acknowledged");
             found = true;
@@ -3176,7 +3253,7 @@ fn retry_after_every_effect(
         interrupted(&host);
         match run(&host) {
             Ok(()) => assert!(healthy, "{context}"),
-            Err(Error::RolledBack) => assert!(!healthy, "{context}"),
+            Err(Error::RolledBack(_)) => assert!(!healthy, "{context}"),
             Err(error) => panic!("{context}: {error}"),
         }
         assert_legacy_only(&host, &context);
@@ -3564,6 +3641,11 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
         .iter()
         .any(|command| command[1..] == ["host-runtime", "release"]));
     assert!(host.entry(layout::CONTAINERS).unwrap().is_some());
+    // A disk of the machine stays mounted, and the message says where.
+    host.state.borrow_mut().own_disk = true;
+    let error = installer.uninstall(Removal::DeleteAllState).unwrap_err();
+    assert!(error.to_string().contains("at `canaveral-containers`"));
+    host.state.borrow_mut().own_disk = false;
     installer.uninstall(Removal::DeleteAllState).unwrap();
     assert!(host.entry(layout::CONTAINERS).unwrap().is_none());
 }
@@ -3627,7 +3709,10 @@ fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
     host.state.borrow_mut().commands.clear();
     host.state.borrow_mut().image = NEW.into();
     host.state.borrow_mut().fail_mesh = NEW.into();
-    assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+    let error = installer.install("1.1.0").unwrap_err();
+    assert!(matches!(&error, Error::RolledBack(Some(_))));
+    let cause = Error::Unhealthy.to_string();
+    assert!(error.to_string().ends_with(&cause), "{error}");
     assert_eq!(host.state.borrow().mesh_running, both);
     host.state.borrow_mut().fail_mesh.clear();
     assert_eq!(
@@ -3822,7 +3907,10 @@ fn daemon_upgrade_and_rollback_preserve_the_live_supervisor() {
     host.state.borrow_mut().commands.clear();
     host.state.borrow_mut().image = NEW.into();
     host.state.borrow_mut().fail_health = NEW.into();
-    assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+    assert!(matches!(
+        installer.install("1.1.0"),
+        Err(Error::RolledBack(_))
+    ));
     host.state.borrow_mut().fail_health.clear();
     assert_eq!(
         installer.install("1.1.0").unwrap().change,
