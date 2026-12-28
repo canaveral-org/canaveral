@@ -424,13 +424,14 @@ fn decode_process(
             return Err(Refusal::Environment);
         }
     }
-    crate::spec::environment_valid(&environment)
-        .then_some(ImageProcess {
-            entrypoint,
-            cmd,
-            environment,
-        })
-        .ok_or(Refusal::Environment)
+    (environment.len() <= canaveral_domain::MAX_ENVIRONMENT_VARIABLES
+        && crate::spec::environment_valid(&environment))
+    .then_some(ImageProcess {
+        entrypoint,
+        cmd,
+        environment,
+    })
+    .ok_or(Refusal::Environment)
 }
 
 pub(super) fn check_digest(bytes: &[u8], expected: &str) -> Result<(), PullError> {

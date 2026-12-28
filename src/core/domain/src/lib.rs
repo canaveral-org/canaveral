@@ -99,14 +99,16 @@ pub use cluster_records::{
     ProtectedHostLiveness, ProtectedHostLoss, RelayAuthority,
 };
 pub use container::{
-    absolute_guest_path, container_launch_digest, plan_visit, postgresql_launch,
-    process_arguments_valid, process_items_valid, service_volume_destination_valid,
-    slot_withdrawing, DatabaseLaunch, HealthCheck, RegistryBlob, RegistryImageDescriptor,
-    RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint,
-    ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine, ServiceImages, ServicePort,
+    absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
+    plan_visit, postgresql_launch, process_arguments_valid, process_items_valid,
+    service_volume_destination_valid, slot_withdrawing, DatabaseLaunch, EnvironmentVariable,
+    HealthCheck, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
+    RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
+    ServiceEndpointPage, ServiceEngine, ServiceImage, ServiceImages, ServicePort,
     ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
-    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
-    SERVICE_OBSERVATION_STALE_SECONDS,
+    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
+    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{

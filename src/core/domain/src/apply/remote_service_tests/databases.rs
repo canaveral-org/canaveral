@@ -17,6 +17,7 @@ fn capable(tx: &mut MemoryTransaction, actor: NodeActor, disk: u64) {
     let mut node = fixture_node(tx, actor);
     node.cluster.roles.host.insert(HostRole::Volume);
     node.inventory = inventory([8, 8 * GIB, disk, 0], AT);
+    node.inventory.features = SERVICE_FEATURES.map(String::from).into();
     node.cluster.budgets = NodeBudgets {
         permanent: amounts([4_000, 4 * GIB, 0, 0]),
         volume_bytes: disk / 2,
@@ -275,7 +276,7 @@ impl Served {
         assert_eq!(offered.work, work);
         // The image was pinned with the database, so no catalogue is asked.
         assert_eq!(
-            offered.images[&postgresql_launch().image.id].platform,
+            offered.images[&postgresql_launch().image.key()].platform,
             RegistryPlatform::Arm64
         );
         self.report(work, 1, RemoteResult::Accepted);
@@ -367,6 +368,25 @@ fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
     assert_eq!(f.read().status.unwrap().reason, None);
 }
 
+/// A host on earlier software would run the server as an ordinary service.
+#[test]
+fn a_database_goes_only_to_a_host_that_can_run_one() {
+    let mut f = Served::hosts();
+    let object = f.database;
+    let earlier = [SERVICE_IMAGE_FEATURE, SERVICE_ENVIRONMENT_FEATURE];
+    for host in [HOST, SECOND] {
+        report_features(&mut f.tx, host, &earlier);
+    }
+    assert_eq!(
+        f.send(None, postgresql(object, "orders", small())),
+        Applied::Rejected(ErrorCode::NoEligibleNode)
+    );
+    // `SECOND` holds a volume, so it is chosen only for what it can run.
+    report_features(&mut f.tx, SECOND, &SERVICE_FEATURES);
+    let created = database_reply(f.send(None, postgresql(object, "orders", small())));
+    assert_eq!(created.runtime.unwrap().node_id, SECOND.node_id);
+}
+
 #[test]
 fn a_database_that_fits_nowhere_leaves_nothing_behind() {
     let mut f = Served::hosts();
@@ -395,6 +415,11 @@ fn a_database_that_fits_nowhere_leaves_nothing_behind() {
             "{server:?}"
         );
     }
+    // A pin of another image is no pin of this one.
+    let mut other = postgresql_launch();
+    for pin in &mut other.images {
+        pin.name.repository = "library/other".into();
+    }
     let mut foreign = postgresql_launch();
     foreign
         .images
@@ -402,18 +427,17 @@ fn a_database_that_fits_nowhere_leaves_nothing_behind() {
     let Mutation::CreateDatabase { spec, .. } = postgresql(object, "orders", small()) else {
         unreachable!()
     };
-    let launch = Some(Box::new(foreign));
-    assert_eq!(
-        f.send(
-            None,
-            Mutation::CreateDatabase {
-                object,
-                spec,
-                launch
-            }
-        ),
-        Applied::Rejected(ErrorCode::NoEligibleNode)
-    );
+    for launch in [foreign, other] {
+        let refused = Mutation::CreateDatabase {
+            object,
+            spec: spec.clone(),
+            launch: Some(Box::new(launch)),
+        };
+        assert_eq!(
+            f.send(None, refused),
+            Applied::Rejected(ErrorCode::NoEligibleNode)
+        );
+    }
     for bad in [
         DatabaseServer {
             size_bytes: GIB + 1,

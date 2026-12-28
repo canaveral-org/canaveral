@@ -2698,6 +2698,13 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for a registry image or a variable before schema 61.
+            if !rules.service_inputs()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if !service.required_features().is_empty())
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             validate_spec(kind, &spec, *manager)?;
             for volume in spec.volume_ids() {
                 database::require_not_data(reader, project, volume)?;

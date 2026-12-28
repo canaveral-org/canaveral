@@ -1,0 +1,265 @@
+//! What a service container runs: its image and its environment variables.
+
+use crate::{RegistryImageDescriptor, ServiceEngine, ServiceSpec};
+use canaveral_domain_foundation::{Fingerprint, ImageRef};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use uuid::Uuid;
+
+/// The name people use for Docker Hub, and the host that serves its images.
+const DOCKER_HUB: &str = "docker.io";
+const DOCKER_HUB_ENDPOINT: &str = "registry-1.docker.io";
+
+pub const MAX_ENVIRONMENT_VARIABLES: usize = 64;
+const MAX_ENVIRONMENT_NAME_BYTES: usize = 128;
+const MAX_ENVIRONMENT_VALUE_BYTES: usize = 4096;
+/// Most bytes in all names and values of one container together.
+pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
+
+/// A host with this feature launches a service that names its image by
+/// registry, repository and digest.
+pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
+/// A host with this feature passes a service's own environment variables.
+pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
+/// A host with this feature runs the server of a PostgreSQL database.
+pub const POSTGRESQL_FEATURE: &str = "postgresql";
+/// The spec features this version's host executor carries out in full.
+pub const SERVICE_FEATURES: [&str; 3] = [
+    POSTGRESQL_FEATURE,
+    SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_IMAGE_FEATURE,
+];
+
+/// The image of one service container.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ServiceImage {
+    Registry(RegistryImageRef),
+    /// An ID that the control node's import file binds to a digest.
+    Imported(ImageRef),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryImageRef {
+    pub registry: String,
+    pub repository: String,
+    pub digest: String,
+    /// What a person typed. Shown only, never resolved again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+impl From<ImageRef> for ServiceImage {
+    fn from(image: ImageRef) -> Self {
+        Self::Imported(image)
+    }
+}
+
+impl ServiceImage {
+    /// The key of this image among a generation's pins. A registry image
+    /// has no ID of its own, so its key is derived from what it pins.
+    pub fn key(&self) -> Uuid {
+        match self {
+            Self::Imported(image) => image.id,
+            Self::Registry(image) => {
+                let identity = serde_json::to_vec(&(
+                    "service-image-v1",
+                    &image.registry,
+                    &image.repository,
+                    &image.digest,
+                ))
+                .expect("image identity");
+                let digest = Fingerprint::of(&identity).bytes();
+                uuid::Builder::from_custom_bytes(digest[..16].try_into().expect("digest prefix"))
+                    .into_uuid()
+            }
+        }
+    }
+
+    /// Whether `pin` is this image. The control node's import file vouches
+    /// for an imported one.
+    pub fn is_pinned_by(&self, pin: &RegistryImageDescriptor) -> bool {
+        match self {
+            Self::Imported(_) => true,
+            Self::Registry(image) => {
+                pin.name.registry == image.endpoint()
+                    && pin.name.repository == image.repository
+                    && pin.root.digest == image.digest
+            }
+        }
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        match self {
+            Self::Imported(image) => !image.id.is_nil(),
+            Self::Registry(image) => image.valid(),
+        }
+    }
+}
+
+impl std::fmt::Display for ServiceImage {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Imported(image) => write!(out, "image {}", image.id),
+            Self::Registry(image) => write!(
+                out,
+                "{}/{}@{}",
+                image.registry, image.repository, image.digest
+            ),
+        }
+    }
+}
+
+impl RegistryImageRef {
+    /// The host that serves this image.
+    pub fn endpoint(&self) -> &str {
+        if self.registry == DOCKER_HUB {
+            DOCKER_HUB_ENDPOINT
+        } else {
+            &self.registry
+        }
+    }
+
+    fn valid(&self) -> bool {
+        registry_valid(&self.registry)
+            && self.registry.len() + self.repository.len() < 255
+            && self.repository.split('/').all(repository_component_valid)
+            && self.digest.strip_prefix("sha256:").is_some_and(|digest| {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            })
+            && self.tag.as_deref().is_none_or(tag_valid)
+    }
+}
+
+/// A DNS name with an optional port. A name whose last label is a number is
+/// an address to some parsers, so it is refused with every IP address.
+fn registry_valid(registry: &str) -> bool {
+    let (host, port) = match registry.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (registry, None),
+    };
+    let label = |part: &str| {
+        (1..=63).contains(&part.len())
+            && !part.starts_with('-')
+            && !part.ends_with('-')
+            && part
+                .bytes()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'-')
+    };
+    port.is_none_or(|port| {
+        port.parse::<u16>()
+            .is_ok_and(|number| number != 0 && number.to_string() == port)
+    }) && host.contains('.')
+        && host.split('.').all(label)
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.as_bytes()[0].is_ascii_lowercase())
+}
+
+/// One path component of the OCI distribution grammar: runs of lowercase
+/// letters and digits joined by `.`, `_`, `__` or any number of `-`.
+fn repository_component_valid(component: &str) -> bool {
+    let word = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    let bytes = component.as_bytes();
+    bytes.first().copied().is_some_and(word)
+        && bytes.last().copied().is_some_and(word)
+        && component
+            .split(|ch: char| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+            .all(|separator| {
+                matches!(separator, "" | "." | "_" | "__")
+                    || separator.bytes().all(|byte| byte == b'-')
+            })
+}
+
+fn tag_valid(tag: &str) -> bool {
+    (1..=128).contains(&tag.len())
+        && tag.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphanumeric() || byte == b'_' || (index > 0 && b".-".contains(&byte))
+        })
+}
+
+/// A plain setting. Everyone who may read the service can read its value.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentVariable {
+    pub name: String,
+    pub value: String,
+}
+
+/// A name every shell and runtime accepts.
+pub fn environment_name_valid(name: &str) -> bool {
+    (1..=MAX_ENVIRONMENT_NAME_BYTES).contains(&name.len())
+        && name.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphabetic() || byte == b'_' || (index > 0 && byte.is_ascii_digit())
+        })
+}
+
+pub fn environment_value_valid(value: &str) -> bool {
+    value.len() <= MAX_ENVIRONMENT_VALUE_BYTES && !value.contains('\0')
+}
+
+pub(crate) fn environment_valid(variables: &[EnvironmentVariable]) -> bool {
+    let mut names = BTreeSet::new();
+    variables.len() <= MAX_ENVIRONMENT_VARIABLES
+        && variables.iter().all(|variable| {
+            environment_name_valid(&variable.name)
+                && environment_value_valid(&variable.value)
+                && names.insert(&variable.name)
+        })
+        && variables
+            .iter()
+            .map(|variable| variable.name.len() + variable.value.len())
+            .sum::<usize>()
+            <= MAX_ENVIRONMENT_BYTES
+}
+
+impl ServiceSpec {
+    /// The features a host must have to carry this service out as written.
+    /// An earlier host refuses or silently drops what they stand for.
+    pub fn required_features(&self) -> BTreeSet<&'static str> {
+        self.containers
+            .iter()
+            .flat_map(|container| {
+                let image = matches!(container.image, ServiceImage::Registry(_));
+                [
+                    image.then_some(SERVICE_IMAGE_FEATURE),
+                    container
+                        .environment
+                        .is_some()
+                        .then_some(SERVICE_ENVIRONMENT_FEATURE),
+                ]
+            })
+            .flatten()
+            .chain(self.engine.map(|engine| match engine {
+                ServiceEngine::Postgresql => POSTGRESQL_FEATURE,
+            }))
+            .collect()
+    }
+
+    pub fn supported_by(&self, features: &BTreeSet<String>) -> bool {
+        self.required_features()
+            .into_iter()
+            .all(|feature| features.contains(feature))
+    }
+
+    /// This service without what an earlier host cannot read. Only for a
+    /// cleanup dispatch: its host acts on the execution it already recorded
+    /// and launches nothing from this spec.
+    pub fn for_earlier_host(&self) -> Self {
+        let mut service = self.clone();
+        service.engine = None;
+        for container in &mut service.containers {
+            container.image = ImageRef {
+                id: container.image.key(),
+            }
+            .into();
+            container.environment = None;
+        }
+        service
+    }
+}

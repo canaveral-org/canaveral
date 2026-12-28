@@ -9,9 +9,6 @@ use super::*;
 
 pub const POSTGRESQL_VERSION: &str = "18.7";
 
-/// Names this build of the image. A new version of the image gets a new ID.
-const IMAGE: Uuid = Uuid::from_u128(0x9c0b_6f0e_4a5d_4d5e_8d52_1807_0000_0001);
-
 const INDEX: &str = "sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc";
 const AMD64: &str = "sha256:07315615d76e42127d2030b527f049d8a0af49e64f2b6fe6fcde26f9ce4bf786";
 const ARM64: &str = "sha256:3f8da32bcff266c1338a4b719adafc9d7935e589a8ceb689c68ff3fa550ddc7e";
@@ -55,8 +52,9 @@ exec postgres -D "$data" -c listen_addresses='*' -c port=5432 \
 pub struct DatabaseLaunch {
     pub engine_version: String,
     pub engine: ServiceEngine,
-    pub image: ImageRef,
-    /// One pinned manifest per architecture.
+    pub image: ServiceImage,
+    /// One manifest of that image per architecture, so a start needs no
+    /// lookup first.
     pub images: Vec<RegistryImageDescriptor>,
     /// The process. Apply adds the memory and the volume size in bytes.
     pub command: Vec<String>,
@@ -86,7 +84,12 @@ pub fn postgresql_launch() -> DatabaseLaunch {
     DatabaseLaunch {
         engine_version: POSTGRESQL_VERSION.into(),
         engine: ServiceEngine::Postgresql,
-        image: ImageRef { id: IMAGE },
+        image: ServiceImage::Registry(RegistryImageRef {
+            registry: "docker.io".into(),
+            repository: "library/postgres".into(),
+            digest: INDEX.into(),
+            tag: Some("18.7-trixie".into()),
+        }),
         images: vec![
             manifest(AMD64, 3_251, RegistryPlatform::Amd64),
             manifest(ARM64, 3_253, RegistryPlatform::Arm64),
@@ -103,9 +106,11 @@ pub fn postgresql_launch() -> DatabaseLaunch {
 }
 
 impl DatabaseLaunch {
-    /// The manifest for a host's architecture.
+    /// The manifest of the image for a host's architecture.
     pub fn image_for(&self, architecture: &str) -> Option<&RegistryImageDescriptor> {
-        self.images.iter().find(|image| image.valid(architecture))
+        self.images
+            .iter()
+            .find(|pin| pin.valid(architecture) && self.image.is_pinned_by(pin))
     }
 
     /// The service that runs this server on a host of `architecture`.
@@ -125,7 +130,7 @@ impl DatabaseLaunch {
             engine: Some(self.engine),
             containers: vec![ServiceContainer {
                 name: "server".into(),
-                image: self.image,
+                image: self.image.clone(),
                 resources: Resources {
                     cpu_millicores,
                     memory_bytes,
@@ -147,6 +152,7 @@ impl DatabaseLaunch {
                 secrets: Vec::new(),
                 command: Some(command),
                 args: None,
+                environment: None,
             }],
         }
     }

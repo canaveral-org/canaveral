@@ -19,7 +19,7 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                 .into_iter()
                 .map(|name| ServiceContainer {
                     name: name.into(),
-                    image,
+                    image: image.into(),
                     resources,
                     ports: vec![],
                     health_check: None,
@@ -28,6 +28,7 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 })
                 .collect(),
             engine: None,

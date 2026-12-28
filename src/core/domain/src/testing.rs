@@ -295,6 +295,7 @@ pub async fn store_conformance_at_with_clock<S: Store>(
         installation_name: "Test installation".into(),
         node_name: "Test node".into(),
         inventory: NodeInventory {
+            features: Default::default(),
             platform: HostPlatform::Linux,
             architecture: "aarch64".into(),
             logical_cpus: 1,
@@ -2947,7 +2948,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
             engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
-                image: ImageRef { id: id(1) },
+                image: ImageRef { id: id(1) }.into(),
                 resources: Resources {
                     cpu_millicores: 10,
                     ..Default::default()
@@ -2968,6 +2969,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                 secrets: Vec::new(),
                 command: None,
                 args: None,
+                environment: None,
             }],
         }),
     };

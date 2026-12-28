@@ -16,7 +16,7 @@ use uuid::Uuid;
 pub enum LaunchRefusal {
     /// Attached volume delivery is incomplete, or a member requests secrets or GPU memory.
     AttachedInputs,
-    /// The image a member names is not among the pulled images.
+    /// The image a member names is not among the pulled images, by its key.
     ImageMissing(Uuid),
     /// The pulled image's process configuration is refused.
     ImageProcess(ImageProcessRefusal),
@@ -26,7 +26,7 @@ pub enum LaunchRefusal {
     InvalidMember,
 }
 
-/// The replica for `service` from its pulled `images`, keyed by image ID.
+/// The replica for `service` from its pulled `images`, keyed by [`canaveral_domain::ServiceImage::key`].
 /// Members are checked in order and the first refusal is returned, so a
 /// caller can pull a missing image and translate again.
 pub fn replica_spec(
@@ -73,8 +73,8 @@ pub fn replica_spec_with_volumes(
             })
             .collect::<Result<Vec<_>, _>>()?;
         let image = images
-            .get(&member.image.id)
-            .ok_or(LaunchRefusal::ImageMissing(member.image.id))?;
+            .get(&member.image.key())
+            .ok_or(LaunchRefusal::ImageMissing(member.image.key()))?;
         // An engine has its own command, volume and health check, so what the
         // image declares for them does not apply.
         let process = match service.engine {
@@ -95,6 +95,14 @@ pub fn replica_spec_with_volumes(
         if !canaveral_domain::process_arguments_valid(&command) {
             return Err(LaunchRefusal::ProcessInvalid);
         }
+        let mut environment = launch.environment.clone();
+        environment.extend(
+            member
+                .environment
+                .iter()
+                .flatten()
+                .map(|variable| (variable.name.clone(), variable.value.clone())),
+        );
         containers.push(ContainerSpec {
             name: member
                 .name
@@ -103,7 +111,7 @@ pub fn replica_spec_with_volumes(
                 .map_err(|_| LaunchRefusal::InvalidMember)?,
             image: image.image_digest().clone(),
             command,
-            environment: launch.environment.clone(),
+            environment,
             limits: Limits {
                 cpu_millis: member
                     .resources
@@ -149,7 +157,7 @@ mod tests {
     fn member(name: &str) -> ServiceContainer {
         ServiceContainer {
             name: name.into(),
-            image: ImageRef { id: IMAGE },
+            image: ImageRef { id: IMAGE }.into(),
             resources: Resources {
                 cpu_millicores: 250,
                 memory_bytes: 64 << 20,
@@ -165,6 +173,7 @@ mod tests {
             secrets: Vec::new(),
             command: None,
             args: Some(vec!["--port".into(), "8080".into()]),
+            environment: None,
         }
     }
 
@@ -223,6 +232,51 @@ mod tests {
             }]
         );
         assert!(container.volumes.is_empty() && container.secrets.is_empty());
+    }
+
+    /// The service's own value wins over the image's, and the image keeps
+    /// every variable the service does not name.
+    #[test]
+    fn a_service_variable_replaces_the_image_variable_of_the_same_name() {
+        let mut member = member("web");
+        member.environment = Some(
+            [("MODE", "staging"), ("GREETING", "hello")]
+                .map(|(name, value)| canaveral_domain::EnvironmentVariable {
+                    name: name.into(),
+                    value: value.into(),
+                })
+                .into(),
+        );
+        let mut process = process();
+        process.environment.insert("PATH".into(), "/bin".into());
+        let replica = replica_spec(&service(vec![member]), &images(Ok(process)), 64).unwrap();
+        assert_eq!(
+            replica.containers[0].environment,
+            [("GREETING", "hello"), ("MODE", "staging"), ("PATH", "/bin")]
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .into()
+        );
+    }
+
+    #[test]
+    fn a_registry_image_launches_from_the_pull_under_its_key() {
+        let image = canaveral_domain::ServiceImage::Registry(canaveral_domain::RegistryImageRef {
+            registry: "registry.example".into(),
+            repository: "acme/app".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+            tag: None,
+        });
+        let mut member = member("web");
+        member.image = image.clone();
+        let service = service(vec![member]);
+        let mut pulled = images(Ok(process()));
+        assert_eq!(
+            replica_spec(&service, &pulled, 64).err(),
+            Some(LaunchRefusal::ImageMissing(image.key()))
+        );
+        let only = pulled.remove(&IMAGE).unwrap();
+        pulled.insert(image.key(), only);
+        assert!(replica_spec(&service, &pulled, 64).is_ok());
     }
 
     #[test]

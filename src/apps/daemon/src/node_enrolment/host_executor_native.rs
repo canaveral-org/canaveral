@@ -309,6 +309,10 @@ impl Drop for FixtureProcess {
     }
 }
 
+fn all_features() -> std::collections::BTreeSet<String> {
+    SERVICE_FEATURES.map(String::from).into()
+}
+
 fn restart_child(root: &Path, local: &Path) {
     use std::sync::atomic::Ordering;
     let control = Arc::new(executor::FixtureControl::default());
@@ -709,11 +713,48 @@ impl DatabaseHost<'_> {
         text
     }
 
-    async fn check(mut self, registry: String) -> tokio::task::JoinHandle<Result<(), Failure>> {
+    /// Tells control what this host's executor can run, once it says so.
+    async fn report_features(&self, daemon: &Path) {
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        let inventory = loop {
+            assert!(!self.worker.is_finished(), "the database worker stopped");
+            let inventory = canaverald::inventory(daemon, true).await.unwrap();
+            if !inventory.features.is_empty() {
+                break inventory;
+            }
+            assert!(std::time::Instant::now() < until, "no executor features");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert_eq!(inventory.features, all_features());
+        propose(
+            self.store,
+            None,
+            Actor::Node(self.subject),
+            Mutation::ReportInventory {
+                node_id: self.subject.node_id,
+                incarnation: self.subject.incarnation,
+                inventory,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn check(
+        mut self,
+        daemon: &Path,
+        registry: String,
+    ) -> tokio::task::JoinHandle<Result<(), Failure>> {
+        self.report_features(daemon).await;
         let mut launch = postgresql_launch();
         for image in &mut launch.images {
             image.name.registry.clone_from(&registry);
         }
+        let ServiceImage::Registry(image) = &mut launch.image else {
+            panic!("the database image has no name");
+        };
+        image.registry = registry;
         let server = DatabaseServer {
             size_bytes: MIN_DATABASE_BYTES,
             memory_bytes: 256 << 20,
@@ -886,6 +927,13 @@ async fn run(case: Case) {
     let queue_path = local.path().join("queue");
     let daemon = local.path().join("daemon");
     private_file::private_state_dir(&daemon).unwrap();
+    // The settings of this case's daemon. The script runs one case at a time.
+    let socket = local.path().join("executor.sock");
+    if managed && case != Case::Database {
+        std::env::set_var("CANAVERAL_HOST_EXECUTOR_SOCKET", &socket);
+    } else {
+        std::env::set_var("CANAVERAL_HOST_EXECUTOR_QUEUE", &queue_path);
+    }
     let mesh_key = mesh::LocalKey::generate().unwrap();
     let mesh_public_key = STANDARD
         .decode(mesh_key.public_string())
@@ -1040,7 +1088,21 @@ async fn run(case: Case) {
                         replicas: 1,
                         containers: vec![ServiceContainer {
                             name: "hello".into(),
-                            image: ImageRef { id: image_id },
+                            // The managed service names its image itself, so no
+                            // import file is involved.
+                            image: if managed {
+                                ServiceImage::Registry(RegistryImageRef {
+                                    registry: format!(
+                                        "registry.canaveral.test:{}",
+                                        registry.address.port()
+                                    ),
+                                    repository: "host/fixture".into(),
+                                    digest: server_digest.clone(),
+                                    tag: None,
+                                })
+                            } else {
+                                ImageRef { id: image_id }.into()
+                            },
                             resources,
                             ports: vec![ServicePort {
                                 name: "http".into(),
@@ -1074,6 +1136,12 @@ async fn run(case: Case) {
                                     "persist"
                                 }
                                 .into()]
+                            }),
+                            environment: managed.then(|| {
+                                vec![EnvironmentVariable {
+                                    name: "FIXTURE_GREETING".into(),
+                                    value: "hello from the service".into(),
+                                }]
                             }),
                         }],
                         engine: None,
@@ -1173,8 +1241,11 @@ async fn run(case: Case) {
         false,
     )
     .unwrap();
-    let mut imports =
-        crate::remote_placement::ImportCatalogue::open(&catalogue, local.path()).unwrap();
+    let mut imports = crate::remote_placement::ImageResolver::open(
+        (!managed).then_some(catalogue.as_path()),
+        local.path(),
+    )
+    .unwrap();
     imports.fixture_ca = Some(ca.clone());
     let poll = || placement::Request::Poll {
         nonce: Uuid::new_v4(),
@@ -1197,11 +1268,15 @@ async fn run(case: Case) {
             planner,
             root: &root,
             object: database_object(project, Uuid::new_v4()),
-            worker: tokio::task::spawn_blocking(move || {
-                executor::Worker::run_fixture(daemon, queue_path, config, None, ca, control)
-            }),
+            worker: {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || {
+                    executor::Worker::run_fixture(daemon, queue_path, config, None, ca, control)
+                })
+            },
         };
-        let worker = host.check(registry.address.to_string()).await;
+        let name = format!("registry.canaveral.test:{}", registry.address.port());
+        let worker = host.check(&daemon, name).await;
         drop(finish);
         tokio::time::timeout(Duration::from_secs(15), worker)
             .await
@@ -1228,13 +1303,15 @@ async fn run(case: Case) {
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.
-        let socket = local.path().join("executor.sock");
         let executor = executor::socket_fixture(socket.clone());
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
         let same_socket = socket.clone();
+        let mut unreported = true;
+        let start_daemon = daemon.clone();
         let start = move || {
             tokio::task::spawn_blocking(move || {
+                let daemon = start_daemon;
                 executor::Worker::run_fixture(daemon, queue_path, config, Some(socket), ca, control)
             })
         };
@@ -1275,6 +1352,39 @@ async fn run(case: Case) {
                     worker.as_ref().is_none_or(|worker| !worker.is_finished()),
                     "managed volume worker stopped"
                 );
+                // The service is not placed before the executor says that it
+                // passes variables and pulls an image named by digest.
+                let inventory = canaverald::inventory(&daemon, true).await.unwrap();
+                if unreported && !inventory.features.is_empty() {
+                    unreported = false;
+                    let service = fixture
+                        .store
+                        .read(Query {
+                            actor: Actor::Node(controller),
+                            at: 0,
+                            kind: QueryKind::PermanentExecution { object, replica: 0 },
+                        })
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .value;
+                    assert!(matches!(service,
+                        View::PermanentExecution(view) if view.reservation.is_none()));
+                    assert_eq!(inventory.features, all_features());
+                    propose(
+                        fixture.store.as_ref(),
+                        None,
+                        Actor::Node(subject.actor()),
+                        Mutation::ReportInventory {
+                            node_id: subject.node_id,
+                            incarnation: subject.incarnation,
+                            inventory,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                }
                 if crashing.is_some()
                     && mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
                 {
@@ -1674,6 +1784,8 @@ async fn run(case: Case) {
     .await
     .expect("running output did not arrive through the authenticated host");
 
+    let shared = canaverald::inventory(&daemon, true).await.unwrap();
+    assert_eq!(shared.features, all_features());
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
         .path()
@@ -1712,7 +1824,7 @@ async fn run(case: Case) {
                 replicas: 1,
                 containers: vec![ServiceContainer {
                     name: "client".into(),
-                    image: ImageRef { id: client_image },
+                    image: ImageRef { id: client_image }.into(),
                     resources,
                     ports: Vec::new(),
                     health_check: None,
@@ -1725,6 +1837,7 @@ async fn run(case: Case) {
                         format!("hello.{}", canaveral_network::PROJECT_ZONE),
                         STEADY_SECONDS.to_string(),
                     ]),
+                    environment: None,
                 }],
                 engine: None,
             }),

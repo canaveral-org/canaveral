@@ -5483,6 +5483,7 @@ Messages: to the API none, from the API none.
 | `DisplaySubscribe` | `canaveral_sdk::types::DisplaySubscribe` |
 | `DisplayViewId` | `canaveral_sdk::types::DisplayViewId` |
 | `EnrolmentProblem` | `canaveral_sdk::types::EnrolmentProblem` |
+| `EnvironmentVariable` | `canaveral_sdk::types::EnvironmentVariable` |
 | `EphemeralCapacity` | `canaveral_sdk::types::EphemeralCapacity` |
 | `EphemeralGeneration` | `canaveral_sdk::types::EphemeralGeneration` |
 | `EphemeralGenerationNumber` | `canaveral_sdk::types::EphemeralGenerationNumber` |
@@ -5634,6 +5635,7 @@ Messages: to the API none, from the API none.
 | `RecoveryKeyRotation` | `canaveral_sdk::types::RecoveryKeyRotation` |
 | `RecoveryKeyStatus` | `canaveral_sdk::types::RecoveryKeyStatus` |
 | `RecoveryPublicKey` | `canaveral_sdk::types::RecoveryPublicKey` |
+| `RegistryImageRef` | `canaveral_sdk::types::RegistryImageRef` |
 | `RemotePlacementStep` | `canaveral_sdk::types::RemotePlacementStep` |
 | `ResourceAmounts` | `canaveral_sdk::types::ResourceAmounts` |
 | `RoutePage` | `canaveral_sdk::types::RoutePage` |
@@ -5641,6 +5643,7 @@ Messages: to the API none, from the API none.
 | `RouteSpec` | `canaveral_sdk::types::RouteSpec` |
 | `RouteWrite` | `canaveral_sdk::types::RouteWrite` |
 | `SecretRef` | `canaveral_sdk::types::SecretRef` |
+| `ServiceImage` | `canaveral_sdk::types::ServiceImage` |
 | `ServiceMemberOutput` | `canaveral_sdk::types::ServiceMemberOutput` |
 | `ServicePage` | `canaveral_sdk::types::ServicePage` |
 | `ServiceReplicaOutput` | `canaveral_sdk::types::ServiceReplicaOutput` |

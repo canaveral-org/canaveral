@@ -3,7 +3,9 @@
 //! together, so none of them exists without the others.
 
 use super::*;
-use crate::apply::{ports::ClusterReservations, storage::database as records};
+use crate::apply::{
+    container::placement::supported, ports::ClusterReservations, storage::database as records,
+};
 use crate::{DatabaseLaunch, DatabaseStart, DatabaseStatus, ServiceImages};
 use canaveral_domain_cluster::{explain_node, PlacementDecision, PlacementNode};
 use canaveral_domain_container::eligible;
@@ -77,7 +79,12 @@ fn choose_node(
             {
                 continue;
             }
-            let request = server_spec(spec, id, server, launch, architecture)
+            let request = server_spec(spec, id, server, launch, architecture);
+            // Earlier software would not know that this is a database.
+            if !supported(&node, &request) {
+                continue;
+            }
+            let request = request
                 .placement_for(project, &node)
                 .ok_or(StoreError::Corrupt)?;
             let ledger = cluster.ledger(node.id)?.ledger;
@@ -128,7 +135,7 @@ fn launch_server(
         &mut plan,
         service,
         1,
-        ServiceImages::from([(launch.image.id, image.clone())]),
+        ServiceImages::from([(launch.image.key(), image.clone())]),
     );
     Ok((id, plan))
 }

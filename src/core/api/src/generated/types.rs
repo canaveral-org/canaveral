@@ -3578,6 +3578,23 @@ impl Validate for EnrolmentProblem {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvironmentVariable {
+    pub name: String,
+    pub value: String,
+}
+
+impl Validate for EnvironmentVariable {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(128), Check::Pattern("^[A-Za-z_][A-Za-z0-9_]*$")])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.value, "value", &[Check::MaxLength(4096)])?;
+        self.value.validate().map_err(|e| e.within("value"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EphemeralCapacity {
     pub count: u64,
     pub resources: ResourceAmounts,
@@ -7022,6 +7039,8 @@ pub struct NodeInventory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<NodeInventoryDisk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_memory_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<NodeInventoryHealth>,
@@ -7041,6 +7060,8 @@ impl Validate for NodeInventory {
     fn validate(&self) -> Result<(), Invalid> {
         self.architecture.validate().map_err(|e| e.within("architecture"))?;
         self.disk.validate().map_err(|e| e.within("disk"))?;
+        validate::field(&self.features, "features", &[Check::MaxItems(32), Check::UniqueItems, Check::Items(&[Check::MinLength(1), Check::MaxLength(64), Check::Pattern("^[a-z0-9_]+$")])])?;
+        self.features.validate().map_err(|e| e.within("features"))?;
         validate::field(&self.gpu_memory_bytes, "gpuMemoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.gpu_memory_bytes.validate().map_err(|e| e.within("gpuMemoryBytes"))?;
         self.health.validate().map_err(|e| e.within("health"))?;
@@ -7710,9 +7731,11 @@ pub struct PermanentContainer {
     pub args: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Vec<EnvironmentVariable>>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
     pub health_check: Option<Option<PermanentHealthCheck>>,
-    pub image: ImageRef,
+    pub image: ServiceImage,
     pub name: String,
     pub ports: Vec<PermanentServicePort>,
     pub resources: PermanentResourceAmounts,
@@ -7727,6 +7750,8 @@ impl Validate for PermanentContainer {
         self.args.validate().map_err(|e| e.within("args"))?;
         validate::field(&self.command, "command", &[Check::MinItems(1), Check::MaxItems(64), Check::Items(&[Check::MaxLength(4096)])])?;
         self.command.validate().map_err(|e| e.within("command"))?;
+        validate::field(&self.environment, "environment", &[Check::MinItems(0), Check::MaxItems(64)])?;
+        self.environment.validate().map_err(|e| e.within("environment"))?;
         self.health_check.validate().map_err(|e| e.within("healthCheck"))?;
         self.image.validate().map_err(|e| e.within("image"))?;
         validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")])?;
@@ -8622,6 +8647,8 @@ pub enum PlacementBlockReason {
     HostDraining,
     #[serde(rename = "host_not_enrolled")]
     HostNotEnrolled,
+    #[serde(rename = "host_outdated")]
+    HostOutdated,
     #[serde(rename = "mesh_admission_missing")]
     MeshAdmissionMissing,
     #[serde(rename = "project_network_pool_exhausted")]
@@ -8651,7 +8678,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::MeshAdmissionMissing, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable];
+    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -8665,6 +8692,7 @@ impl PlacementBlockReason {
             Self::HostFenced => "host_fenced",
             Self::HostDraining => "host_draining",
             Self::HostNotEnrolled => "host_not_enrolled",
+            Self::HostOutdated => "host_outdated",
             Self::MeshAdmissionMissing => "mesh_admission_missing",
             Self::ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
@@ -9498,6 +9526,30 @@ impl Validate for RecoveryPublicKey {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegistryImageRef {
+    pub digest: String,
+    pub registry: String,
+    pub repository: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+impl Validate for RegistryImageRef {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.digest, "digest", &[Check::Pattern("^sha256:[0-9a-f]{64}$")])?;
+        self.digest.validate().map_err(|e| e.within("digest"))?;
+        validate::field(&self.registry, "registry", &[Check::MinLength(3), Check::MaxLength(253)])?;
+        self.registry.validate().map_err(|e| e.within("registry"))?;
+        validate::field(&self.repository, "repository", &[Check::MinLength(1), Check::MaxLength(253)])?;
+        self.repository.validate().map_err(|e| e.within("repository"))?;
+        validate::field(&self.tag, "tag", &[Check::MinLength(1), Check::MaxLength(128), Check::Pattern("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")])?;
+        self.tag.validate().map_err(|e| e.within("tag"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum RemotePlacementStep {
@@ -9729,6 +9781,42 @@ impl Validate for SecretRef {
     fn validate(&self) -> Result<(), Invalid> {
         self.id.validate().map_err(|e| e.within("id"))?;
         Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ServiceImage {
+    RegistryImageRef(RegistryImageRef),
+    ImageRef(ImageRef),
+}
+
+impl<'de> Deserialize<'de> for ServiceImage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<RegistryImageRef>(&value) {
+            if valid {
+                return Ok(Self::RegistryImageRef(variant));
+            }
+            fallback.get_or_insert(Self::RegistryImageRef(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<ImageRef>(&value) {
+            if valid {
+                return Ok(Self::ImageRef(variant));
+            }
+            fallback.get_or_insert(Self::ImageRef(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of ServiceImage"))
+    }
+}
+
+impl Validate for ServiceImage {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::RegistryImageRef(value) => value.validate(),
+            Self::ImageRef(value) => value.validate(),
+        }
     }
 }
 
