@@ -4,7 +4,10 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use canaveral_sdk::types::{Id, Node, NodeUsage};
+use canaveral_sdk::{
+    types::{Id, Node, NodeState, NodeUsage},
+    Error, ErrorCode,
+};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
@@ -22,6 +25,7 @@ use crate::{
         timeline::{timeline, Line},
     },
     model::{
+        errors::Wording,
         fills::{self, Fills, Takes, Uses},
         forms::{self, BudgetForm},
         live::LiveState,
@@ -34,7 +38,7 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, FieldSpec, Form},
+    change_dialog::{self, Change, ChangeDialog, Content, FieldSpec, Form},
     Navigate,
 };
 
@@ -219,8 +223,20 @@ impl NodeScreen {
     /// `about` says which machine it is, because the panel may be scrolled
     /// past its name.
     fn open(&mut self, change: Change, about: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_with(change, about, None, window, cx);
+    }
+
+    fn open_with(
+        &mut self,
+        change: Change,
+        about: String,
+        content: Option<Content>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let form = Form {
             note: vec![about],
+            content,
             ..Form::default()
         };
         self.dialog = Some(change_dialog::open_versioned(change, form, window, cx).downgrade());
@@ -312,6 +328,43 @@ impl NodeScreen {
         self.open(change, about, window, cx);
     }
 
+    /// Opens the dialog that empties the machine, or that lets work come to it
+    /// again.
+    pub fn drain(&mut self, draining: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(live) = self.node().cloned() else {
+            return;
+        };
+        let Some(node) = live.read(cx).state().loaded() else {
+            return;
+        };
+        let (id, version, about) = (node.id, node.version, words::about(node));
+        let (title, intro) = if draining {
+            (words::EMPTY, words::EMPTY_INTRO)
+        } else {
+            (words::USE_AGAIN, words::USE_AGAIN_INTRO)
+        };
+        let change = Change {
+            title,
+            intro,
+            fields: Vec::new(),
+            submit: title,
+            send: Box::new(move |_, cx| api::set_draining(&live, id, version, draining, cx)),
+            describe: if draining {
+                describe_emptying
+            } else {
+                change_dialog::describe
+            },
+            clear_on_refusal: false,
+            outcome: None,
+        };
+        let content = self.machine.clone().filter(|_| draining);
+        let content = content.map(|machine| Content {
+            fields: Vec::new(),
+            draw: Rc::new(move |_, cx| leaving(&machine, cx)),
+        });
+        self.open_with(change, about, content, window, cx);
+    }
+
     /// Opens the dialog that removes the node, with its reservations where
     /// `force`.
     pub fn remove(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -343,6 +396,69 @@ impl NodeScreen {
         };
         self.open(change, about, window, cx);
     }
+}
+
+/// The words for an installation that did not empty a machine.
+fn describe_emptying(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Unavailable) => words::EMPTY_UNAVAILABLE,
+        _ => change_dialog::describe(error),
+    }
+}
+
+/// Whether the installation would empty `node`.
+fn can_empty(node: &Node) -> bool {
+    let cluster = &node.cluster;
+    cluster.state == NodeState::Active
+        && !cluster.placement.fenced
+        && !cluster.roles.host.is_empty()
+}
+
+/// What becomes of all that runs on `machine` when it is emptied.
+fn leaving(machine: &Machine, cx: &App) -> AnyElement {
+    let (moves, stops) = machine.leaving();
+    let group = |id: &'static str, name: &'static str, tiles: Vec<&Tile>| {
+        let items = super::map::placed(id, tiles)
+            .into_iter()
+            .map(|(place, tile)| {
+                div()
+                    .id(ElementId::Name(place))
+                    .role(Role::ListItem)
+                    .aria_label(SharedString::from(map::tile_name(tile)))
+                    .max_w_full()
+                    .child(super::map::tile_of(tile, cx))
+            });
+        let items: Vec<_> = items.collect();
+        (!items.is_empty()).then(|| {
+            let list = div()
+                .id(id)
+                .role(Role::List)
+                .aria_label(name)
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .children(items);
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_size(px(12.)).child(name))
+                .child(list)
+        })
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .children(group("moves", words::MOVES, moves))
+        .children(group("stops", words::STOPS, stops))
+        .when(machine.vms, |this| {
+            this.child(quiet(words::VMS_RESTART, cx))
+        })
+        .when(machine.unseen, |this| {
+            this.child(quiet(map::NOT_KNOWN_HERE, cx))
+        })
+        .into_any_element()
 }
 
 /// A line that supports what is near it.
@@ -731,6 +847,25 @@ impl NodeScreen {
         .into_any_element()
     }
 
+    /// The changes that an operator makes most.
+    fn actions(&self, node: &Node, cx: &Context<Self>) -> Vec<AnyElement> {
+        let button = |id, label, on_click: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let on_click = cx.listener(move |this, _, window, cx| on_click(this, window, cx));
+            kit::action(id, label, None, true, on_click).into_any_element()
+        };
+        let mut actions = vec![button("edit", words::EDIT, Self::edit)];
+        if node.cluster.placement.draining {
+            actions.push(button("use-again", words::USE_AGAIN, |this, window, cx| {
+                this.drain(false, window, cx);
+            }));
+        } else if can_empty(node) {
+            actions.push(button("empty", words::EMPTY, |this, window, cx| {
+                this.drain(true, window, cx);
+            }));
+        }
+        actions
+    }
+
     /// Every other field, and the changes that need to know them.
     fn technical(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
         let button =
@@ -820,17 +955,7 @@ impl Render for NodeScreen {
                     .flex_col()
                     .gap_6()
                     .child(kit::fields("node-facts", words::facts(node), cx))
-                    .child(kit::row(
-                        "node-actions",
-                        vec![kit::action(
-                            "edit",
-                            words::EDIT,
-                            None,
-                            true,
-                            cx.listener(|this, _, window, cx| this.edit(window, cx)),
-                        )
-                        .into_any_element()],
-                    ))
+                    .child(kit::row("node-actions", self.actions(node, cx)))
                     .into_any_element()
             },
             cx,

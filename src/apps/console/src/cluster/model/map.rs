@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use canaveral_sdk::types::{
-    Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics, NodeState,
-    NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
+    HostRoleV1, Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics,
+    NodeState, NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
     PermanentState, PlacementBlockReason, ServiceResource, VmResource, VolumeCondition,
     VolumePlacement, VolumeResource, VolumeState,
 };
@@ -160,6 +160,9 @@ pub struct Tile {
     pub bytes: Option<u64>,
     /// What each copy of an app reserves.
     pub room: Option<Room>,
+    /// Whether it has a volume. It then stays on the machine that has its
+    /// data.
+    pub keeps_data: bool,
     /// Whether it is being removed.
     pub removing: bool,
     /// The worst of its copies.
@@ -195,9 +198,24 @@ pub struct Machine {
     /// What is in use on its disk, where it reports that.
     pub disk: Option<Share>,
     pub tiles: Vec<Tile>,
+    /// Whether more can run here than the tiles say.
+    pub unseen: bool,
+    /// Whether a virtual machine can be here. The API does not say which
+    /// machine has one.
+    pub vms: bool,
     /// Whether it is certain that nothing runs here. Without tiles that is so
     /// only when nothing is reserved either, and nothing is out of sight.
     pub empty: bool,
+}
+
+impl Machine {
+    /// What becomes of the apps on it when it is emptied: those that move to
+    /// another machine, and those that stop until it is used again, because
+    /// their data is here.
+    pub fn leaving(&self) -> (Vec<&Tile>, Vec<&Tile>) {
+        let apps = self.tiles.iter().filter(|tile| tile.kind == Kind::App);
+        apps.partition(|tile| !tile.keeps_data)
+    }
 }
 
 /// Why work is on no machine.
@@ -428,6 +446,8 @@ fn machine(
             Share::new(used, disk.total_bytes)
         }),
         tiles: Vec::new(),
+        unseen: true,
+        vms: roles.host.contains(&HostRoleV1::Vm),
         empty: false,
     }
 }
@@ -624,6 +644,9 @@ fn place(map: &mut ClusterMap, work: &Work) {
             copies,
             bytes: None,
             room: Some(room),
+            keeps_data: containers
+                .iter()
+                .any(|container| !container.volumes.is_empty()),
             removing: service.state == PermanentState::Deleting,
             tone,
             project: project(service.project.project_id),
@@ -678,6 +701,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             copies: 1,
             bytes: None,
             room: None,
+            keeps_data: !vm.spec.workload.config.volumes.is_empty(),
             removing: vm.state == PermanentState::Deleting,
             tone: vm_tone(vm),
             project: project(vm.project.project_id),
@@ -711,6 +735,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             copies: 1,
             bytes: Some(volume.spec.size_bytes),
             room: None,
+            keeps_data: true,
             removing: volume.state == VolumeState::Deleting,
             tone: volume_tone(volume),
             project: project(volume.project.project_id),
@@ -775,6 +800,8 @@ fn place(map: &mut ClusterMap, work: &Work) {
     let all_seen = work.hidden == 0 && map.elsewhere.is_empty();
     let nothing = |gauge: Gauge| gauge.reserved.is_some_and(|share| share.part == 0);
     for machine in &mut map.machines {
+        machine.unseen = work.hidden > 0;
+        machine.vms &= machine.unseen || !work.vms.is_empty();
         machine.empty = all_seen
             && machine.tiles.is_empty()
             && nothing(machine.processor)
@@ -841,6 +868,7 @@ mod tests {
             copies: 1,
             bytes: None,
             room: None,
+            keeps_data: false,
             removing: false,
             tone: Tone::Active,
             project: None,

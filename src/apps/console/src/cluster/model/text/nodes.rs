@@ -1,14 +1,17 @@
 //! What the Nodes and Node screens say: the nodes, their capacity, their
 //! configuration and the defaults for joining nodes.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use canaveral_sdk::types::{
     BucketUsage, Id, Node, NodeBudgets, NodeDefaults, NodeInventoryPlatform, NodeRoles, NodeState,
     NodeTenancy, NodeUsage, ResourceAmounts,
 };
 
-use super::{super::format, NO, YES};
+use super::{
+    super::{errors::Wording, format},
+    NO, YES,
+};
 
 pub const LOADING_NODE: &str = "Loading the machine…";
 pub const LOADING_USAGE: &str = "Loading the room…";
@@ -409,9 +412,23 @@ pub fn about(node: &Node) -> String {
     format!("Machine: {}", node.name)
 }
 
+pub const EMPTY: &str = "Empty this machine";
+pub const EMPTY_INTRO: &str = "Nothing new starts here. Apps move one by one and keep working. Without room on another machine they stay.";
+pub const MOVES: &str = "Moves to another machine";
+pub const STOPS: &str = "Stops until this machine is used again, because its data is here";
+pub const VMS_RESTART: &str =
+    "Virtual machines on it stop at once and start on another machine that has room.";
+pub const USE_AGAIN: &str = "Use this machine again";
+pub const USE_AGAIN_INTRO: &str =
+    "New work can come here again, and what stopped because its data is here starts.";
+/// The installation is not able to empty it now.
+pub const EMPTY_UNAVAILABLE: Wording = Wording {
+    what: Cow::Borrowed("The installation cannot empty this machine now."),
+    then: Cow::Borrowed("Try again later. If it can have protected virtual machines, first update every machine that runs the cluster."),
+};
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove the machine";
-pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. The installation refuses while work is reserved on it.";
+pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. While something runs on it, it cannot be removed: empty it first.";
 pub const FORCE_REMOVE: &str = "Remove with reservations";
 pub const FORCE_REMOVE_TITLE: &str = "Remove the machine with its reservations";
 pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. Its apps lose their permission to run and stop within minutes, but nothing here confirms that they did. What they have reserved stays recorded until it is released, and the copies of volumes on it count as outdated. The machine can join again only when neither is left.";

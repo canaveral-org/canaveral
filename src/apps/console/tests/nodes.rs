@@ -306,6 +306,52 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+async fn a_machine_is_emptied_and_used_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_node_one(cx, &fixture).await;
+    click(cx, window, "empty");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::EMPTY_INTRO), "{tree}");
+    assert!(tree.contains("Machine: Node One"), "{tree}");
+
+    // A refusal says why, and nothing changed.
+    let refused = FakeResponse::problem(503, "unavailable");
+    fixture.api.reply("setNodePlacement", refused);
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(words::EMPTY_UNAVAILABLE))
+    );
+
+    // Each change is on the version that was read last.
+    let steps = [(true, 5, "use-again"), (false, 6, "empty")];
+    for (draining, version, next) in steps {
+        let mut node = common::node(NODE_ONE, "Node One", true);
+        node["version"] = json!(version + 1);
+        node["cluster"]["placement"]["draining"] = json!(draining);
+        for operation in ["setNodePlacement", "getNode"] {
+            let reply = FakeResponse::new(200, node.clone());
+            fixture.api.reply(operation, reply);
+        }
+        let list = json!({ "items": [node], "nextCursor": null, "watchCursor": "n2" });
+        let reply = FakeResponse::new(200, list);
+        fixture.api.reply("listNodes", reply);
+        click(cx, window, "submit");
+        let sent = request(&fixture, "setNodePlacement");
+        assert_eq!(sent.path, format!("/nodes/{NODE_ONE}/placement"));
+        assert_eq!(sent.expected_version, Some(version));
+        assert_eq!(sent.body, json!({ "draining": draining }));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        assert!(!dialog_open(cx, window));
+        let tree = spoken(cx, window);
+        assert_eq!(tree.contains("Takes no new work"), draining, "{tree}");
+        click(cx, window, next);
+        assert!(dialog_open(cx, window));
+    }
+}
+
+#[gpui_kit::test]
 async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_node_one(cx, &fixture).await;

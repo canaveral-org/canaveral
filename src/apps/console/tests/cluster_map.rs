@@ -5,7 +5,10 @@ mod common;
 use std::time::Duration;
 
 use canaveral_console::{
-    model::{route::Route, text::map as words},
+    model::{
+        route::Route,
+        text::{map as words, nodes as nodes_words},
+    },
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
@@ -236,6 +239,50 @@ async fn a_failed_read_of_the_last_hour_can_be_repeated(cx: &mut TestAppContext)
     let tree = spoken(cx, window);
     assert_spoken(&tree, &["Memory in the last hour: at most "]);
     assert!(!tree.contains(words::HOUR_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn emptying_a_machine_says_what_moves_and_what_stops(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    // Everything on this one moves.
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    spoken(cx, window);
+    click(cx, window, "empty");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &[nodes_words::EMPTY_INTRO, nodes_words::VMS_RESTART]);
+    assert!(!tree.contains(nodes_words::STOPS), "{tree}");
+    assert_eq!(listed(&tree, nodes_words::MOVES), ["api", "web"]);
+    click(cx, window, "cancel");
+    cx.executor().advance_clock(Duration::from_secs(1));
+
+    // The data of one app is on this one, so that app cannot go.
+    fixture.answer_machine(5, &machine_id(2));
+    click(cx, window, format!("open-{}", machine_id(2)));
+    spoken(cx, window);
+    click(cx, window, "empty");
+    let tree = spoken(cx, window);
+    assert_eq!(listed(&tree, nodes_words::MOVES), ["mailer"]);
+    assert_eq!(listed(&tree, nodes_words::STOPS), ["orders"]);
+}
+
+/// The first word of each item in the list `name`.
+fn listed(tree: &str, name: &str) -> Vec<String> {
+    let tree: serde_json::Value = serde_json::from_str(tree).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap();
+    let is =
+        |node: &&serde_json::Value| node["aria"]["label"] == name && node["aria"]["role"] == "List";
+    let list = nodes
+        .values()
+        .find(is)
+        .unwrap_or_else(|| panic!("no {name}: {tree}"));
+    let items = list["children"].as_array().unwrap().iter();
+    items
+        .filter_map(|id| nodes[id.as_str()?]["aria"]["label"].as_str())
+        .map(|label| label.split([' ', ',']).next().unwrap().to_owned())
+        .collect()
 }
 
 #[gpui_kit::test]

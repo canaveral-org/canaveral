@@ -7,7 +7,7 @@ use canaveral_sdk::{
     compose_join_string, generate_credential,
     types::{
         ControlSetReport, Id, JoinMaterial, JoinToken, Node, NodeDefaults, NodeIdentityPatch,
-        NodeUsage,
+        NodePlacementPut, NodeUsage,
     },
     Body, CredentialKind, ErrorCode, JoinStringError, RemoveNodeOptions, Secret, Uuid,
 };
@@ -112,6 +112,25 @@ pub fn rotate_identity(
         call,
         vec![again(live)],
         false,
+        Some(ErrorCode::VersionConflict),
+        cx,
+    ))
+}
+
+/// Empties a machine, or lets work come to it again: `setNodePlacement`, on
+/// the version that `live` read. Then the node and the list are read again.
+pub fn set_draining(
+    live: &Entity<Live<Node>>,
+    id: Id,
+    version: u64,
+    draining: bool,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let call = client(cx)?.set_node_placement(id, version, NodePlacementPut { draining });
+    Ok(send(
+        call,
+        vec![again(live)],
+        true,
         Some(ErrorCode::VersionConflict),
         cx,
     ))

@@ -85,7 +85,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         HostJoining => "the machine is still joining",
         HostRemoved => "the machine was removed",
         HostFenced => "the machine is fenced",
-        HostDraining => "the machine is draining",
+        HostDraining => "the machine is being emptied",
         HostNotEnrolled => "the machine is not enrolled",
         HostOutdated => "the machine runs an earlier version that cannot run it",
         MeshAdmissionMissing => "the machine is not admitted to the mesh",

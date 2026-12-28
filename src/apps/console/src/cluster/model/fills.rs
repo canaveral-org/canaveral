@@ -136,6 +136,7 @@ mod tests {
             copies,
             bytes: None,
             room,
+            keeps_data: false,
             removing: false,
             tone: Tone::Active,
             project: None,
@@ -167,6 +168,8 @@ mod tests {
             unmeasured: None,
             disk: None,
             tiles,
+            unseen: false,
+            vms: false,
             empty: false,
         }
     }
