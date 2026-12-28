@@ -41,7 +41,7 @@ impl ChallengeResponder {
         let lifetime = headroom.checked_sub(INGRESS_ACTIVATION_MARGIN_SECONDS)?;
         let until = horizon
             .sent_nanos
-            .checked_add(nanos(Duration::from_secs(
+            .checked_add(nanos(committed_seconds(
                 lifetime.min(HOSTNAME_CHALLENGE_FRESH_SECONDS),
             )))?
             .min(horizon.lease_deadline_nanos);

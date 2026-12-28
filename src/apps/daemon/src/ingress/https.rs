@@ -133,7 +133,7 @@ impl Table {
                 .checked_sub(today)
                 .filter(|seconds| *seconds != 0)
                 .ok_or_else(invalid)?;
-            let certificate_until = horizon.sent_nanos.saturating_add(nanos(Duration::from_secs(
+            let certificate_until = horizon.sent_nanos.saturating_add(nanos(committed_seconds(
                 expiry.saturating_sub(INGRESS_ACTIVATION_MARGIN_SECONDS),
             )));
             // A row committed before its name was reserved, such as one under
