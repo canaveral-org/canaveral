@@ -128,7 +128,8 @@ impl Shop {
         id(0x2c, number)
     }
 
-    /// Adds a volume that nothing uses. Answers its ID.
+    /// Adds a volume that nothing uses, on the machine of the first service.
+    /// Answers its ID.
     pub fn free_volume(&mut self) -> String {
         let mut volume = Self::new(3).volumes.remove(0);
         let id = id(0x3c, 100 + self.volumes.len());
@@ -136,6 +137,17 @@ impl Shop {
         volume["observed"]["attached"] = json!(false);
         self.volumes.push(volume);
         id
+    }
+
+    /// Puts the first copy of a service on this machine.
+    pub fn runs_on(&mut self, service: usize, node: &str) {
+        let copy = &mut self.services[service]["replicaSteps"][0];
+        copy["remotePlacement"]["nodeId"] = json!(node);
+    }
+
+    /// Puts a volume on this machine.
+    pub fn keeps_on(&mut self, volume: usize, node: &str) {
+        self.volumes[volume]["spec"]["placement"]["nodeId"] = json!(node);
     }
 
     /// Gives a service these volumes, as an edit of it does.

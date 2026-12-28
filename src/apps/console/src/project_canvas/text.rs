@@ -130,6 +130,7 @@ pub fn bad_folder(problem: BadFolder) -> &'static str {
         }
         BadFolder::Taken => "Another volume is in this folder already.",
         BadFolder::Container => "The container for it is not there any more.",
+        BadFolder::Full => "The container has as many volumes as it can have.",
     }
 }
 
@@ -167,6 +168,14 @@ pub fn maybe_applied(service: &str) -> String {
          apply this again."
     )
 }
+
+/// Why a line that was just drawn is not there.
+pub fn no_line(service: &str, why: &str) -> String {
+    format!("{service} cannot have this volume. {why}")
+}
+
+pub const TWO_MACHINES: &str =
+    "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
 
 /// A change that is not possible any more.
 pub fn dropped(service: &str, why: &str) -> String {
