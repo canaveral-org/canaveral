@@ -1,0 +1,849 @@
+//! The canvas on screen. It owns the graph, the camera and what the person is
+//! doing; `input` turns the pointer and keys into calls of this.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::{Duration, Instant},
+};
+
+use gpui_kit::{
+    canvas as drawing, div, point, prelude::FluentBuilder as _, px, rgb, size, App, Bounds,
+    BoxShadow, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    WindowAppearance,
+};
+
+use super::{
+    geometry::{snap, Camera, End, Guide, Place, Rect, Route},
+    paint,
+    scene::{Node, Scene, Tip},
+    Action, BlockId, BlockPosition, Canvas, ConnectionId, ConnectionState, Endpoint, Refusal, Side,
+};
+use crate::{
+    kit,
+    model::palette::{Appearance, Palette},
+};
+
+/// How close on screen counts as being in line with another block.
+const SNAP_REACH: f32 = 6.;
+const PORT_REACH: f32 = 11.;
+const GLIDE: Duration = Duration::from_millis(180);
+const PULSE: Duration = Duration::from_millis(1600);
+
+/// What the person did, for the part of the application that shows a canvas.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CanvasEvent {
+    /// The block may be opened, and was asked to.
+    Open(BlockId),
+    /// The selection changed.
+    Selected,
+    /// These blocks have a new place, also after an undo.
+    Moved(Vec<BlockId>),
+    /// A line was drawn. It is a draft until it is submitted.
+    Drafted(ConnectionId),
+}
+
+/// Draws a [`Canvas`] and lets a person work with it.
+pub struct CanvasView {
+    pub(super) canvas: Canvas,
+    pub(super) scene: Scene,
+    pub(super) camera: Camera,
+    /// None follows the window.
+    appearance: Option<Appearance>,
+    pub(super) selection: BTreeSet<BlockId>,
+    /// The block the arrow keys go on from. It may be out of the selection.
+    pub(super) current: Option<BlockId>,
+    pub(super) selected_line: Option<ConnectionId>,
+    pub(super) hovered: Option<BlockId>,
+    pub(super) hovered_port: Option<Tip>,
+    /// Why no line may start at the port under the pointer.
+    pub(super) port_refusal: Option<Refusal>,
+    pub(super) gesture: Gesture,
+    pub(super) focused: bool,
+    /// How far the marks on busy lines are, from 0 to 1.
+    pub(super) pulse: f32,
+    pub(super) bounds: Bounds<Pixels>,
+    /// Why the last action did not happen. It stays until the next one.
+    pub(super) notice: Option<Refusal>,
+    pub(super) focus: FocusHandle,
+    pub(super) spoken: SharedString,
+    placed: bool,
+    glide: Option<(Camera, Camera, Instant)>,
+    started: Instant,
+    _appearance: Subscription,
+}
+
+/// What the pointer or the keyboard is in the middle of.
+pub(super) enum Gesture {
+    Idle,
+    Pan {
+        last: Place,
+        moved: bool,
+    },
+    /// The button is down on a block and has not moved yet.
+    Press {
+        block: BlockId,
+        at: Place,
+        only: bool,
+    },
+    Drag(Drag),
+    Band {
+        from: Place,
+        to: Place,
+        kept: BTreeSet<BlockId>,
+    },
+    Connect(Connect),
+    /// A drag that is not allowed, until the button is up.
+    Refused {
+        refusal: Refusal,
+        at: Place,
+    },
+}
+
+/// Moving the selected blocks.
+pub(super) struct Drag {
+    /// Where the pointer took hold, on the canvas.
+    pub start: Place,
+    /// The block it took hold of, which is the one that settles.
+    pub block: BlockId,
+    pub by: Place,
+    pub guides: Vec<Guide>,
+}
+
+/// Drawing a line.
+pub(super) struct Connect {
+    pub from: Tip,
+    /// The pointer on the canvas. None when only keys are used.
+    pub pointer: Option<Place>,
+    pub target: Option<Tip>,
+    /// Where the button went down in the viewport, while it is down.
+    pub pressed: Option<Place>,
+    /// Where the pointer rests in the viewport while keys choose. It takes
+    /// over again once it really moves.
+    pub rest: Option<Place>,
+    start: Endpoint,
+    /// Asked once for each port that shows, until an answer may have changed.
+    answers: HashMap<Tip, Result<(), Refusal>>,
+}
+
+impl Connect {
+    pub fn fits(&self, tip: Tip) -> bool {
+        matches!(self.answers.get(&tip), Some(Ok(())))
+    }
+
+    fn refusal(&self) -> Option<&Refusal> {
+        self.answers.get(&self.target?)?.as_ref().err()
+    }
+
+    /// The line as it would be now.
+    pub fn route(&self, scene: &Scene) -> Option<Route> {
+        let still = |_| Place::default();
+        let start = scene.end(self.from, still);
+        let target = self
+            .target
+            .filter(|&tip| self.pointer.is_none() || self.fits(tip));
+        let end = match (target, self.pointer) {
+            (Some(tip), _) => scene.end(tip, still),
+            (None, Some(at)) => End {
+                at,
+                side: match start.side {
+                    Side::Left => Side::Right,
+                    Side::Right => Side::Left,
+                    Side::Top => Side::Bottom,
+                    Side::Bottom => Side::Top,
+                },
+                block: Rect::between(at, at),
+            },
+            (None, None) => return None,
+        };
+        Some(Route::new(start, end, 0.))
+    }
+}
+
+impl EventEmitter<CanvasEvent> for CanvasView {}
+
+impl Focusable for CanvasView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl CanvasView {
+    pub fn new(canvas: Canvas, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let appearance = cx.observe_window_appearance(window, |_, _, cx| cx.notify());
+        Self {
+            scene: Scene::new(&canvas, Scene::default()),
+            canvas,
+            camera: Camera::default(),
+            appearance: None,
+            selection: BTreeSet::new(),
+            current: None,
+            selected_line: None,
+            hovered: None,
+            hovered_port: None,
+            port_refusal: None,
+            gesture: Gesture::Idle,
+            focused: false,
+            pulse: 0.5,
+            bounds: Bounds::default(),
+            notice: None,
+            focus: cx.focus_handle().tab_stop(true),
+            spoken: SharedString::default(),
+            placed: false,
+            glide: None,
+            started: cx.background_executor().now(),
+            _appearance: appearance,
+        }
+    }
+
+    pub fn canvas(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    /// Changes the graph and shows the result.
+    pub fn update<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Canvas) -> R,
+    ) -> R {
+        let result = change(&mut self.canvas);
+        self.refresh(cx);
+        result
+    }
+
+    /// Asks every provider again. Call this when a block looks different or
+    /// an answer changed. It takes effect at once, also halfway a gesture.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let failed =
+            self.scene
+                .lines
+                .iter()
+                .find_map(|line| match self.canvas.connection_state(line.id) {
+                    Some(ConnectionState::Failed(refusal)) => Some(refusal.clone()),
+                    _ => None,
+                });
+        let chosen = match &self.gesture {
+            Gesture::Connect(connect) if connect.pointer.is_none() => {
+                connect.target.map(|tip| self.scene.endpoint(tip))
+            }
+            _ => None,
+        };
+        let before: Vec<_> = self.scene.nodes.iter().map(|node| node.id).collect();
+        self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
+        let shown = |id: BlockId| self.scene.node(id).is_some();
+        if !before.into_iter().all(shown) {
+            // The last words may be about a block that is hidden now.
+            self.spoken = SharedString::default();
+        }
+        self.selection.retain(|&id| shown(id));
+        self.current = self.current.filter(|&id| shown(id));
+        match &mut self.gesture {
+            Gesture::Band { kept, .. } => kept.retain(|&id| shown(id)),
+            Gesture::Press { block, .. } if !shown(*block) => self.gesture = Gesture::Idle,
+            _ => {}
+        }
+        if let Some(refusal) = failed {
+            self.refuse(refusal);
+        }
+        self.selected_line = self
+            .selected_line
+            .filter(|&id| self.scene.lines.iter().any(|line| line.id == id));
+        self.hovered = None;
+        self.hovered_port = None;
+        self.port_refusal = None;
+
+        let stopped = match &self.gesture {
+            Gesture::Connect(connect) => match self.scene.tip(&connect.start) {
+                None => Some(Refusal::new("This block is no longer shown.")),
+                Some(_) => self
+                    .canvas
+                    .action(connect.start.block, Action::ConnectFrom)
+                    .err(),
+            },
+            Gesture::Drag(_) => self.may_move().err(),
+            _ => None,
+        };
+        if let Some(refusal) = stopped {
+            self.gesture = Gesture::Idle;
+            self.refuse(refusal);
+        }
+        if let Gesture::Connect(connect) = &mut self.gesture {
+            connect.answers.clear();
+            connect.from = self.scene.tip(&connect.start).expect("checked above");
+            // The scene is new, so a port is looked up again by its name.
+            let chosen = chosen.and_then(|end| self.scene.tip(&end));
+            self.aim(chosen);
+        }
+        cx.notify();
+    }
+
+    /// Where a block is drawn in the window, to put something beside it.
+    pub fn block_bounds(&self, id: BlockId) -> Option<Bounds<Pixels>> {
+        let area = self.scene.node(id)?.area.moved(self.moved(id));
+        let origin = self.camera.to_view(point(area.x, area.y));
+        let long = |length: f32| px(length * self.camera.zoom);
+        Some(Bounds {
+            origin: self.bounds.origin + point(px(origin.x), px(origin.y)),
+            size: size(long(area.width), long(area.height)),
+        })
+    }
+
+    pub fn selection(&self) -> impl Iterator<Item = BlockId> + '_ {
+        self.selection.iter().copied()
+    }
+
+    /// Selects one block and shows it, or selects none.
+    pub fn select(&mut self, block: Option<BlockId>, cx: &mut Context<Self>) {
+        self.current = block.filter(|&id| self.scene.node(id).is_some());
+        self.selection = self.current.into_iter().collect();
+        self.selected_line = None;
+        if let Some(node) = self.current.and_then(|id| self.scene.node(id)) {
+            let area = node.area;
+            self.spoken = self.describe(node).into();
+            self.reveal(area, cx);
+        }
+        cx.emit(CanvasEvent::Selected);
+        cx.notify();
+    }
+
+    /// Adds a block to the selection or takes it out, and shows it.
+    pub(super) fn choose(&mut self, block: BlockId, chosen: bool, cx: &mut Context<Self>) {
+        let Some(node) = self.scene.node(block) else {
+            return;
+        };
+        let (area, words) = (node.area, self.describe(node));
+        if chosen {
+            self.selection.insert(block);
+        } else {
+            self.selection.remove(&block);
+        }
+        self.current = Some(block);
+        self.selected_line = None;
+        let state = if chosen { "" } else { "not selected, " };
+        let count = match self.selection.len() {
+            1 => "1 block selected".into(),
+            count => format!("{count} blocks selected"),
+        };
+        self.say(format!("{words}, {state}{count}"));
+        self.reveal(area, cx);
+        cx.emit(CanvasEvent::Selected);
+        cx.notify();
+    }
+
+    /// The window's own appearance is used until this is called.
+    pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
+        self.appearance = Some(appearance);
+        cx.notify();
+    }
+
+    pub(super) fn appearance(&self, window: &Window) -> Appearance {
+        self.appearance
+            .unwrap_or_else(|| match window.appearance() {
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => Appearance::Dark,
+                WindowAppearance::Light | WindowAppearance::VibrantLight => Appearance::Light,
+            })
+    }
+
+    /// Shows the whole graph, no larger than 100%.
+    pub fn fit(&mut self, cx: &mut Context<Self>) {
+        if let Some(area) = self.scene.area() {
+            self.glide_to(Camera::fitting(area, self.viewport()), cx);
+        }
+    }
+
+    pub(super) fn viewport(&self) -> Place {
+        point(
+            f32::from(self.bounds.size.width).max(1.),
+            f32::from(self.bounds.size.height).max(1.),
+        )
+    }
+
+    pub(super) fn reveal(&mut self, area: Rect, cx: &mut Context<Self>) {
+        let from = self.glide.map_or(self.camera, |(_, to, _)| to);
+        self.glide_to(from.revealing(area, self.viewport()), cx);
+    }
+
+    pub(super) fn glide_to(&mut self, camera: Camera, cx: &mut Context<Self>) {
+        // Before the first frame there is no place to look from.
+        if !self.placed {
+            return;
+        }
+        if cx.reduce_motion() {
+            self.camera = camera;
+            self.glide = None;
+        } else if camera != self.camera {
+            self.glide = Some((self.camera, camera, cx.background_executor().now()));
+        }
+        cx.notify();
+    }
+
+    /// The pointer takes the camera over from a glide.
+    pub(super) fn look(&mut self, camera: Camera, cx: &mut Context<Self>) {
+        self.glide = None;
+        self.camera = camera;
+        cx.notify();
+    }
+
+    pub(super) fn refuse(&mut self, refusal: Refusal) {
+        self.spoken = words(&refusal).into();
+        self.notice = Some(refusal);
+    }
+
+    pub(super) fn say(&mut self, text: impl Into<SharedString>) {
+        self.spoken = text.into();
+    }
+
+    /// Whether every selected block may move.
+    pub(super) fn may_move(&self) -> Result<(), Refusal> {
+        self.selection
+            .iter()
+            .try_for_each(|&id| self.canvas.action(id, Action::Move))
+    }
+
+    /// Follows the pointer with the selected blocks.
+    pub(super) fn drag(&mut self, to: Place, freely: bool) {
+        let shown = self.camera.shown(self.viewport());
+        let reach = SNAP_REACH / self.camera.zoom;
+        let Gesture::Drag(drag) = &mut self.gesture else {
+            return;
+        };
+        drag.by = point(to.x - drag.start.x, to.y - drag.start.y);
+        drag.guides.clear();
+        let Some(node) = self.scene.node(drag.block).filter(|_| !freely) else {
+            return;
+        };
+        let others = self
+            .scene
+            .nodes
+            .iter()
+            .filter(|other| !self.selection.contains(&other.id) && other.area.meets(&shown))
+            .map(|other| other.area);
+        let (shift, guides) = snap(node.area.moved(drag.by), others, reach);
+        drag.by = point(drag.by.x + shift.x, drag.by.y + shift.y);
+        drag.guides = guides;
+    }
+
+    /// Gives the selected blocks a new place, as one step to undo.
+    pub(super) fn move_selection(&mut self, by: Place, cx: &mut Context<Self>) {
+        let moves: Vec<_> = self
+            .selection
+            .iter()
+            .filter_map(|&id| {
+                let from = self.canvas.block_position(id)?;
+                let position = BlockPosition {
+                    x: from.x + by.x,
+                    y: from.y + by.y,
+                };
+                Some((id, position))
+            })
+            .collect();
+        if by == Place::default() || moves.is_empty() {
+            return;
+        }
+        match self.update(cx, |canvas| canvas.move_blocks(&moves)) {
+            Ok(()) => cx.emit(CanvasEvent::Moved(
+                moves.into_iter().map(|(id, _)| id).collect(),
+            )),
+            Err(refusal) => self.refuse(refusal),
+        }
+    }
+
+    pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
+        match self.update(cx, Canvas::undo_move) {
+            Ok(moved) if moved.is_empty() => {}
+            Ok(moved) => cx.emit(CanvasEvent::Moved(moved)),
+            Err(refusal) => self.refuse(refusal),
+        }
+    }
+
+    /// Starts a line at a port, or says why not.
+    pub(super) fn connect(&mut self, from: Tip, pointer: Option<Place>, cx: &mut Context<Self>) {
+        let start = self.scene.endpoint(from);
+        cx.notify();
+        if let Err(refusal) = self.canvas.action(start.block, Action::ConnectFrom) {
+            match pointer {
+                Some(at) => self.gesture = Gesture::Refused { refusal, at },
+                None => self.refuse(refusal),
+            }
+            return;
+        }
+        self.gesture = Gesture::Connect(Connect {
+            from,
+            pointer: pointer.map(|at| self.camera.to_canvas(at)),
+            target: None,
+            pressed: pointer,
+            rest: None,
+            start,
+            answers: HashMap::new(),
+        });
+        self.ask();
+    }
+
+    /// Asks each port that shows whether the line may end there.
+    pub(super) fn ask(&mut self) {
+        let shown = self.camera.shown(self.viewport()).grown(16.);
+        self.ask_where(|node| node.area.meets(&shown));
+    }
+
+    pub(super) fn ask_where(&mut self, wanted: impl Fn(&Node) -> bool) {
+        let Gesture::Connect(connect) = &mut self.gesture else {
+            return;
+        };
+        for (index, node) in self.scene.nodes.iter().enumerate() {
+            if !wanted(node) {
+                continue;
+            }
+            for dot in 0..node.dots.len() {
+                let tip = Tip { node: index, dot };
+                if tip != connect.from {
+                    connect.answers.entry(tip).or_insert_with(|| {
+                        self.canvas
+                            .check_connection(&connect.start, &self.scene.endpoint(tip))
+                    });
+                }
+            }
+        }
+    }
+
+    /// Chooses what a line would connect to: this port, or what is under the
+    /// pointer.
+    pub(super) fn aim(&mut self, chosen: Option<Tip>) {
+        self.ask();
+        let Gesture::Connect(connect) = &self.gesture else {
+            return;
+        };
+        let target = chosen.or_else(|| {
+            let at = connect.pointer?;
+            let from = connect.from;
+            let near = |reach: f32, wanted: &dyn Fn(Tip) -> bool| {
+                self.port_near(self.camera.to_view(at), reach, |tip| {
+                    tip != from && wanted(tip)
+                })
+            };
+            // A port that fits draws the line to it from further away.
+            let near = near(8., &|_| true)
+                .or_else(|| near(24., &|tip| connect.fits(tip)))
+                .or_else(|| near(16., &|_| true));
+            near.or_else(|| {
+                // Anywhere on a block means the port of it that fits best.
+                let node = self.block_at(at).filter(|&node| node != from.node)?;
+                let port = self.scene.dot(from).port;
+                let tips = || (0..self.scene.nodes[node].dots.len()).map(|dot| Tip { node, dot });
+                tips()
+                    .find(|&tip| connect.fits(tip))
+                    .or_else(|| {
+                        tips().find(|&tip| {
+                            let other = self.scene.dot(tip).port;
+                            other.kind == port.kind && other.direction != port.direction
+                        })
+                    })
+                    .or_else(|| tips().next())
+            })
+        });
+        if let Gesture::Connect(connect) = &mut self.gesture {
+            connect.target = target;
+        }
+    }
+
+    /// Ends drawing a line, on the port it is over if that fits.
+    pub(super) fn finish_line(&mut self, cx: &mut Context<Self>) {
+        let Gesture::Connect(connect) = std::mem::replace(&mut self.gesture, Gesture::Idle) else {
+            return;
+        };
+        cx.notify();
+        let Some(target) = connect.target else {
+            return;
+        };
+        let end = self.scene.endpoint(target);
+        // Both blocks are asked again here: the answers may have changed.
+        match self.update(cx, |canvas| canvas.draft_connection(connect.start, end)) {
+            Ok(id) => {
+                self.say("Line drawn as a draft.");
+                cx.emit(CanvasEvent::Drafted(id));
+            }
+            // A pointer has just seen the reason.
+            Err(refusal) if connect.pointer.is_none() => self.refuse(refusal),
+            Err(_) => {}
+        }
+    }
+
+    pub(super) fn open(&mut self, id: BlockId, cx: &mut Context<Self>) {
+        let asked = [Action::Look, Action::Open]
+            .into_iter()
+            .try_for_each(|action| self.canvas.action(id, action));
+        match asked {
+            Ok(()) => cx.emit(CanvasEvent::Open(id)),
+            Err(refusal) => self.refuse(refusal),
+        }
+        cx.notify();
+    }
+
+    /// The port to start a line from at a place in the viewport. From far
+    /// away there is none, because a block is too small to be pressed beside it.
+    pub(super) fn port_at(&self, at: Place) -> Option<Tip> {
+        (self.camera.zoom >= paint::NAMELESS)
+            .then(|| self.port_near(at, PORT_REACH, |_| true))
+            .flatten()
+    }
+
+    /// The nearest port to a place in the viewport. The reach is for 100%, and
+    /// smaller when the blocks are.
+    fn port_near(&self, at: Place, reach: f32, wanted: impl Fn(Tip) -> bool) -> Option<Tip> {
+        let reach = reach * self.camera.zoom.min(1.);
+        let mut best = None;
+        for (node, content) in self.scene.nodes.iter().enumerate() {
+            for (dot, content) in content.dots.iter().enumerate() {
+                if !wanted(Tip { node, dot }) {
+                    continue;
+                }
+                let place = self.camera.to_view(content.at);
+                let away = (place.x - at.x).hypot(place.y - at.y);
+                if away <= reach && best.is_none_or(|(least, _)| away < least) {
+                    best = Some((away, Tip { node, dot }));
+                }
+            }
+        }
+        best.map(|(_, tip)| tip)
+    }
+
+    /// The block on top at a place on the canvas.
+    pub(super) fn block_at(&self, at: Place) -> Option<usize> {
+        let under = |index: &usize| self.scene.nodes[*index].area.contains(at);
+        let selected = |index: &usize| self.selection.contains(&self.scene.nodes[*index].id);
+        let all = || (0..self.scene.nodes.len()).rev().filter(under);
+        all().find(selected).or_else(|| all().next())
+    }
+
+    pub(super) fn line_at(&self, at: Place) -> Option<ConnectionId> {
+        let reach = 6. / self.camera.zoom;
+        self.scene
+            .lines
+            .iter()
+            .map(|line| (line.id, self.scene.route(line, |_| Place::default())))
+            .map(|(id, route)| (id, route.distance(at)))
+            .filter(|(_, away)| *away <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    }
+
+    /// The port whose name is worth showing now.
+    pub(super) fn named_port(&self) -> Option<Tip> {
+        match &self.gesture {
+            Gesture::Connect(connect) => connect.target,
+            Gesture::Idle => self.hovered_port,
+            _ => None,
+        }
+    }
+
+    /// The reason to show beside the pointer, and where that is.
+    pub(super) fn hint(&self) -> Option<(&Refusal, Place)> {
+        match &self.gesture {
+            Gesture::Connect(connect) => {
+                let at = connect
+                    .pointer
+                    .or_else(|| Some(self.scene.dot(connect.target?).at))?;
+                Some((connect.refusal()?, self.camera.to_view(at)))
+            }
+            Gesture::Refused { refusal, at } => Some((refusal, *at)),
+            Gesture::Idle => {
+                let at = self.scene.dot(self.hovered_port?).at;
+                Some((self.port_refusal.as_ref()?, self.camera.to_view(at)))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn refusal_of_target(&self) -> Option<&Refusal> {
+        match &self.gesture {
+            Gesture::Connect(connect) => connect.refusal(),
+            _ => None,
+        }
+    }
+
+    /// What a screen reader says for a block.
+    fn describe(&self, node: &Node) -> String {
+        let mut parts = vec![node.visual.label.clone()];
+        parts.extend(node.visual.detail.clone());
+        parts.extend(node.visual.state.as_ref().map(|state| state.text.clone()));
+        let others: Vec<_> = self
+            .scene
+            .lines
+            .iter()
+            .filter_map(|line| {
+                let [start, end] = [line.start, line.end].map(|tip| &self.scene.nodes[tip.node]);
+                match (start.id == node.id, end.id == node.id) {
+                    (true, _) => Some(end.visual.label.as_str()),
+                    (_, true) => Some(start.visual.label.as_str()),
+                    _ => None,
+                }
+            })
+            .collect();
+        parts.push(if others.is_empty() {
+            "not connected".into()
+        } else {
+            format!("connected to {}", others.join(", "))
+        });
+        parts.join(", ")
+    }
+
+    /// Takes in the place of this frame before it is drawn.
+    fn prepare(&mut self, bounds: Bounds<Pixels>) {
+        self.bounds = bounds;
+        if !self.placed {
+            self.placed = true;
+            if let Some(area) = self.scene.area() {
+                self.camera = Camera::fitting(area, self.viewport());
+            }
+        }
+        // Moving around while drawing a line brings other ports into view.
+        self.ask();
+    }
+
+    /// Moves what moves by itself, and asks for another frame if any does.
+    fn animate(&mut self, window: &Window, cx: &Context<Self>) {
+        let now = cx.background_executor().now();
+        if let Some((from, to, since)) = self.glide {
+            let share = (now - since).as_secs_f32() / GLIDE.as_secs_f32();
+            if share >= 1. {
+                self.camera = to;
+                self.glide = None;
+            } else {
+                self.camera = from.towards(to, 1. - (1. - share).powi(3));
+                window.request_animation_frame();
+            }
+        }
+        let busy = |line: &super::scene::Line| line.state == ConnectionState::Busy;
+        if cx.reduce_motion() {
+            self.pulse = 0.5;
+        } else if self.scene.lines.iter().any(busy) {
+            self.pulse = ((now - self.started).as_secs_f32() / PULSE.as_secs_f32()).fract();
+            window.request_animation_frame();
+        }
+    }
+}
+
+fn words(refusal: &Refusal) -> String {
+    match &refusal.requirement {
+        Some(requirement) => format!("{} {requirement}", refusal.reason),
+        None => refusal.reason.clone(),
+    }
+}
+
+impl Render for CanvasView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.animate(window, cx);
+        self.focused = self.focus.is_focused(window);
+        let appearance = self.appearance(window);
+        let palette = Palette::of(appearance);
+        let view = cx.entity();
+        let cursor = match &self.gesture {
+            Gesture::Pan { moved: true, .. } => CursorStyle::ClosedHand,
+            Gesture::Connect(_) => CursorStyle::Crosshair,
+            Gesture::Refused { .. } => CursorStyle::OperationNotAllowed,
+            _ if self.port_refusal.is_some() => CursorStyle::OperationNotAllowed,
+            _ if self.hovered_port.is_some() => CursorStyle::Crosshair,
+            _ => CursorStyle::Arrow,
+        };
+        let surface = |refusal: &Refusal| {
+            div()
+                .absolute()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .px_2p5()
+                .py_1p5()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(palette.edge.0))
+                .bg(rgb(palette.raised.0))
+                .when(appearance == Appearance::Light, |surface| {
+                    surface.shadow(vec![BoxShadow {
+                        color: gpui_kit::black().opacity(0.1),
+                        offset: point(px(0.), px(3.)),
+                        blur_radius: px(10.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                })
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .text_color(rgb(palette.ink.0))
+                .child(SharedString::from(refusal.reason.clone()))
+                .children(refusal.requirement.clone().map(|requirement| {
+                    div()
+                        .text_color(rgb(palette.quiet.0))
+                        .child(SharedString::from(requirement))
+                }))
+        };
+        let viewport = self.viewport();
+        let hint = self.hint().map(|(refusal, at)| {
+            // Beside the pointer, on the side that has room.
+            let hint = surface(refusal).max_w(px(260.));
+            let hint = if at.x > viewport.x - 280. {
+                hint.right(px(viewport.x - at.x + 14.))
+            } else {
+                hint.left(px(at.x + 16.))
+            };
+            if at.y > viewport.y - 90. {
+                hint.bottom(px(viewport.y - at.y + 14.))
+            } else {
+                hint.top(px(at.y + 18.))
+            }
+        });
+        let notice = self.notice.as_ref().map(|refusal| {
+            div()
+                .absolute()
+                .bottom_4()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(surface(refusal).relative().max_w(px(420.)))
+        });
+
+        div()
+            .id("canvas")
+            .role(Role::Group)
+            .aria_label("Canvas")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_press))
+            .on_mouse_move(cx.listener(|view, event, _, cx| view.on_move(event, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_release))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_release))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::on_release))
+            .on_scroll(cx.listener(Self::on_scroll))
+            .on_pinch(cx.listener(Self::on_pinch))
+            .on_key_down(cx.listener(Self::on_key))
+            .child(
+                drawing(
+                    {
+                        let view = view.clone();
+                        move |bounds, _, cx| view.update(cx, |view, _| view.prepare(bounds))
+                    },
+                    move |bounds, (), window, cx| {
+                        paint::paint(view.read(cx), bounds, window, cx);
+                        // A gesture goes on outside the canvas.
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase.bubble() && !bounds.contains(&event.position) {
+                                view.update(cx, |view, cx| view.on_move(event, cx));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(hint)
+            .children(notice)
+            .child(kit::announcement(
+                "canvas-announcement",
+                self.spoken.clone(),
+            ))
+    }
+}
