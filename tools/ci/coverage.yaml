@@ -4973,6 +4973,13 @@ coverage:
           - canaverald-bin::node_enrolment::member::tests::first_checkpoint_must_match_the_persisted_offer_epoch_in_both_directions
           - canaverald-bin::node_enrolment::control::tests::tls_enrolment_recovers_lost_reply_and_rejects_other_claims
   - capabilities:
+      - feature:container-lease-follows-control-voters
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
+          - canaverald-bin::node_enrolment::member::tests::a_member_asks_the_next_voter_when_one_cannot_answer
+  - capabilities:
       - feature:learner-staging-trust-from-any-voter
     checks:
       - job: core/foundation
@@ -5288,6 +5295,13 @@ coverage:
         tests:
           - lease-model::proofs/MembershipTurnover/none/pass
   - capabilities:
+      - feature:lease-model-container-voter-handoff
+    checks:
+      - job: core/lease-proofs
+        tests:
+          - lease-model::proofs/ContainerHandoff/none/pass
+          - lease-model::proofs/ContainerHandoffPrompt/none/pass
+  - capabilities:
       - feature:lease-model-joint-lease-composition
     checks:
       - job: core/lease-joint-composition
@@ -5371,6 +5385,19 @@ coverage:
           - lease-model::mutations/MembershipTurnoverSafety/ignore-reserve/Guarantee
           - lease-model::mutations/MembershipTurnoverSafety/new-only-loss/Guarantee
   - capabilities:
+      - feature:lease-model-mutation-container-voter-handoff
+    checks:
+      - job: core/lease-mutations
+        tests:
+          - lease-model::mutations/ContainerHandoffPrompt/never-follow/StaysAlive
+          - lease-model::mutations/ContainerHandoffSafety/restart-lease/Guarantee
+          - lease-model::mutations/ContainerHandoffSafety/forget-cutoff/Guarantee
+          - lease-model::mutations/ContainerHandoffSafety/former-signs/Guarantee
+          - lease-model::mutations/ContainerHandoffSafety/any-signer/Guarantee
+          - lease-model::mutations/ContainerHandoff/former-signs/Backed
+          - lease-model::mutations/ContainerHandoff/any-signer/Backed
+          - lease-model::mutations/ContainerHandoff/refusal-stops/OnlyItsLeaseStopsIt
+  - capabilities:
       - feature:lease-model-witness-membership-turnover
     checks:
       - job: core/lease-witnesses
@@ -5379,6 +5406,14 @@ coverage:
           - lease-model::witnesses/MembershipTurnover/none/NoDelayedReply/NoDelayedReply
           - lease-model::witnesses/MembershipTurnover/none/NoBlockedCarry/NoBlockedCarry
           - lease-model::witnesses/MembershipTurnover/none/NoJointDeferral/NoJointDeferral
+  - capabilities:
+      - feature:lease-model-witness-container-voter-handoff
+    checks:
+      - job: core/lease-witnesses
+        tests:
+          - lease-model::witnesses/ContainerHandoff/none/NoSurvivor/NoSurvivor
+          - lease-model::witnesses/ContainerHandoff/none/NoLateGrant/NoLateGrant
+          - lease-model::witnesses/ContainerHandoff/none/NoLossAfterHandoff/NoLossAfterHandoff
   - capabilities:
       - feature:lease-model-proof-three-position-application
     checks:

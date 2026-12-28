@@ -4,6 +4,7 @@ use canaveral_domain::network::{disjoint_workload_range, HostProjectNetwork};
 use canaveral_network as network;
 use canaveral_supervisor::{self as ss, renewal as wire};
 use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
+use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -1371,6 +1372,8 @@ impl Host {
             let checkpoint = member.verified_checkpoint()?;
             // Before any control contact, which would only answer unavailable.
             let (control, roster, epoch) = sole_control_voter(checkpoint)?;
+            let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
+                .ok_or_else(crypto_error)?;
             self.refresh_floor(vec![intent.generation])?;
             if self
                 .networks()?
@@ -1536,6 +1539,7 @@ impl Host {
                 &mut cut,
                 &driver,
                 &mut binding,
+                trust,
                 &launch,
             );
             drop(binding);
@@ -1576,6 +1580,7 @@ impl Host {
         cut: &mut Cut,
         driver: &Arc<ContainerDriver>,
         binding: &mut ss::DriverBinding<'_, ContainerDriver, ss::FileStore>,
+        mut trust: HostRenewalTrust,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
         let (spec, images) = self
@@ -1999,13 +2004,30 @@ impl Host {
                     )?;
                     return Ok(());
                 }
+                // Control renews only for its current voters. A task whose
+                // voters changed keeps its deadline until it has followed.
+                let member = self.member()?;
+                match member.follow_voters(binding, &mut trust) {
+                    None => {}
+                    Some(Ok(())) => tracing::info!(
+                        condition = "host_executor_voters_followed",
+                        permit = work.permit.id,
+                        roster = trust.configuration().roster.id.index,
+                        "container follows the current control nodes"
+                    ),
+                    Some(Err(outcome)) => tracing::warn!(
+                        condition = "host_executor_voters_not_followed",
+                        permit = work.permit.id,
+                        ?outcome,
+                        "container cannot follow the current control nodes"
+                    ),
+                }
                 let request = binding.renewal_client().record_request(None);
                 match (
                     self.queue.track_renewal_recording(intent, request)?,
                     renew.take(),
                 ) {
                     (Some(heartbeat), Some(mut worker)) => {
-                        let member = self.member()?;
                         let (_, key) = member.local_identity()?;
                         let io = Arc::clone(&self.io);
                         let clock = self.queue.clock.clone();

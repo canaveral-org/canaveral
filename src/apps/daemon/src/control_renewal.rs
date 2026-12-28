@@ -23,8 +23,9 @@ use canaveral_supervisor::{
         ConfigurationInput, Heartbeat, LeaseDuration, LogId, RenewalPolicy, Roster,
         VerifiedEnvelope,
     },
-    BootClock, Outcome, RenewalAccess,
+    BootClock, DriverBinding, Outcome, RenewalAccess, Store,
 };
+use canaveral_vm::Driver;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io;
@@ -555,6 +556,31 @@ impl HostRenewalTrust {
             authenticated_digest: self.roster.configuration_digest(duration),
         }
     }
+
+    fn policy(&self) -> RenewalPolicy {
+        let config = self.configuration();
+        config.roster.policy(config.duration)
+    }
+
+    /// Moves a live execution along a signed change of the control voters,
+    /// from the ones it has pinned and one committed step at a time. Its
+    /// deadline stays: only a grant from the new voters can extend it. After
+    /// a refused step both stay at the last one that the supervisor saved.
+    pub fn follow<D: Driver + 'static, S: Store>(
+        &mut self,
+        binding: &mut DriverBinding<'_, D, S>,
+        handoff: &RosterHandoff,
+    ) -> Result<(), Outcome> {
+        let epoch = self.epoch();
+        let verified = handoff
+            .verify(epoch)
+            .map_err(|_| Outcome::WrongRenewalPolicy)?;
+        for next in &verified.anchored_path(Some(self.policy()), epoch)?[1..] {
+            binding.activate_renewal_configuration(self.configuration(), next.configuration())?;
+            *self = next.clone();
+        }
+        Ok(())
+    }
 }
 
 /// A bounded suffix of committed checkpoints relayed by the enrolled host.
@@ -605,10 +631,7 @@ impl VerifiedRosterHandoff {
         let index = self
             .0
             .iter()
-            .position(|trust| {
-                let config = trust.configuration();
-                pinned == Some(config.roster.policy(config.duration))
-            })
+            .position(|trust| pinned == Some(trust.policy()))
             .ok_or(Outcome::WrongRenewalPolicy)?;
         Ok(&self.0[index..])
     }

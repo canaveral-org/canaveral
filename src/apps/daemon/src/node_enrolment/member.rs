@@ -6,6 +6,8 @@ use canaveral_supervisor::{
 };
 #[cfg(test)]
 use canaverald::control_renewal::roster_from_verified_checkpoint;
+#[cfg(any(target_os = "linux", test))]
+use canaverald::control_renewal::HostRenewalTrust;
 use canaverald::control_renewal::{
     renewal_roster_from_verified_checkpoint, AuthorityEpoch, HostHeartbeats, RosterHandoff,
 };
@@ -186,6 +188,28 @@ impl MemberState {
         state.private_key = STANDARD.encode(key.serialize_der());
         state.write(directory, false).unwrap();
         state
+    }
+
+    /// Moves a running execution to the control voters this member verified
+    /// last. `None` when it already has them.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn follow_voters<D, S>(
+        &self,
+        binding: &mut canaveral_supervisor::DriverBinding<'_, D, S>,
+        trust: &mut HostRenewalTrust,
+    ) -> Option<Result<(), SupervisorOutcome>>
+    where
+        D: canaveral_vm::Driver + 'static,
+        S: canaveral_supervisor::Store,
+    {
+        let current = self.checkpoint.as_ref()?.position.index;
+        if current <= trust.configuration().roster.id.index {
+            return None;
+        }
+        Some(match &self.renewal_handoff {
+            Some(handoff) => trust.follow(binding, handoff),
+            None => Err(SupervisorOutcome::WrongRenewalPolicy),
+        })
     }
 
     /// The persisted checkpoint and certificate.
@@ -666,6 +690,10 @@ fn check_issuer(authorities: &[PublicControlCa], issued: Option<&Issued>) -> Res
     Ok(())
 }
 
+/// How long the other voters may still answer once a step has enough
+/// signatures. They can only add one, or reveal a conflicting step.
+const LATE_SIGNERS: Duration = Duration::from_millis(250);
+
 async fn verify_update(
     anchor: &Checkpoint,
     latest: &Checkpoint,
@@ -714,7 +742,19 @@ async fn verify_update(
             });
         }
         let mut candidates: Vec<Proof> = Vec::new();
-        while let Some(reply) = queries.join_next().await {
+        let mut settled = None;
+        loop {
+            // A voter that hangs must not use up the time for the next steps.
+            let reply = match settled {
+                Some(until) => tokio::time::timeout_at(until, queries.join_next())
+                    .await
+                    .ok()
+                    .flatten(),
+                None => queries.join_next().await,
+            };
+            let Some(reply) = reply else {
+                break;
+            };
             if let Ok(Ok(Some(proof))) = reply {
                 if proof.signatures.is_empty()
                     || proof.signatures.len() > 32
@@ -735,6 +775,13 @@ async fn verify_update(
                 } else {
                     candidates.push(proof);
                 }
+                if settled.is_none()
+                    && candidates
+                        .iter()
+                        .any(|candidate| candidate.verify(&verified).is_ok())
+                {
+                    settled = Some(tokio::time::Instant::now() + LATE_SIGNERS);
+                }
             }
         }
         let mut passed = candidates
@@ -749,6 +796,36 @@ async fn verify_update(
     }
     Err(unavailable())
 }
+
+/// Asks each voter until one can answer. A voter that lost its quorum, or that
+/// a change removed, still completes TLS and then answers `unavailable`. Any
+/// other refusal is final.
+async fn any_voter<T, F>(
+    endpoints: &[SocketAddr],
+    mut ask: impl FnMut(SocketAddr) -> F,
+) -> Result<T, Failure>
+where
+    F: std::future::Future<Output = Result<T, Failure>>,
+{
+    let mut failure = None;
+    for &endpoint in endpoints {
+        match ask(endpoint).await {
+            Err(Failure::Api(code)) if code != ErrorCode::Unavailable => {
+                return Err(Failure::Api(code));
+            }
+            Err(error) => {
+                // Only when all of them say so is there no quorum. Another
+                // failure can mean that this member needs a new certificate.
+                if failure.is_none() || !matches!(error, Failure::Api(_)) {
+                    failure = Some(error);
+                }
+            }
+            answer => return answer,
+        }
+    }
+    Err(failure.unwrap_or_else(|| local(CONTROL_ENDPOINT_UNREACHABLE)))
+}
+
 async fn reanchor(
     endpoints: &[SocketAddr],
     authorities: &[PublicControlCa],
@@ -771,45 +848,66 @@ async fn reanchor(
     Ok((Some(certificate.ok_or_else(crypto_error)?), trust))
 }
 
+/// One member report, which also reads the control voters again.
+#[cfg(test)]
+pub(super) async fn report_once(
+    state: &mut MemberState,
+    directory: &Path,
+    key: &KeyPair,
+    inventory: NodeInventory,
+) -> Result<(), Failure> {
+    let inventory = std::future::ready(Ok(inventory));
+    contact_with(state, directory, key, 0, inventory)
+        .await
+        .map(drop)
+}
+
 async fn contact(
     state: &mut MemberState,
     directory: &Path,
     key: &KeyPair,
     renew_before: u64,
 ) -> Result<TrustView, Failure> {
+    let inventory = canaverald::inventory(directory, true);
+    contact_with(state, directory, key, renew_before, inventory).await
+}
+
+async fn contact_with(
+    state: &mut MemberState,
+    directory: &Path,
+    key: &KeyPair,
+    renew_before: u64,
+    inventory: impl std::future::Future<Output = Result<NodeInventory, ErrorCode>>,
+) -> Result<TrustView, Failure> {
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
     let (subject, expiry) = check_issued(state, key, certificate, None)?;
     let now = now();
+    let authorities = &state.authorities;
+    let reanchor = || {
+        any_voter(&state.endpoints, |endpoint| async move {
+            reanchor(&[endpoint], authorities, key, subject).await
+        })
+    };
     let result = if expiry <= now {
-        reanchor(&state.endpoints, &state.authorities, key, subject).await
+        reanchor().await
     } else {
-        let inventory = canaverald::inventory(directory, true)
-            .await
-            .map_err(Failure::Api)?;
-        let report = async {
-            let mut stream = connect(
-                &state.endpoints,
-                &state.authorities,
-                Some((key, certificate)),
-            )
-            .await?;
-            exchange(
-                &mut stream,
-                &Request::Report {
-                    inventory,
-                    renew: expiry.saturating_sub(now) <= renew_before,
-                    confirmed: state.checkpoint.as_ref().map(|anchor| anchor.position),
-                },
-            )
-            .await
+        let inventory = inventory.await.map_err(Failure::Api)?;
+        let request = &Request::Report {
+            inventory,
+            renew: expiry.saturating_sub(now) <= renew_before,
+            confirmed: state.checkpoint.as_ref().map(|anchor| anchor.position),
         };
+        let report = any_voter(&state.endpoints, |endpoint| async move {
+            let mut stream = connect(&[endpoint], authorities, Some((key, certificate))).await?;
+            exchange(&mut stream, request).await
+        });
         match report.await {
             Err(Failure::Api(code)) if code != ErrorCode::InvalidCredentials => {
                 Err(Failure::Api(code))
             }
-            Err(_) => reanchor(&state.endpoints, &state.authorities, key, subject).await,
+            Err(_) => reanchor().await,
             ok => ok,
         }
     };
@@ -2711,6 +2809,48 @@ mod tests {
             nonce: Uuid::new_v4(),
             after: None,
         }));
+    }
+
+    #[tokio::test]
+    async fn a_member_asks_the_next_voter_when_one_cannot_answer() {
+        let endpoints = [1, 2, 3].map(|port| SocketAddr::from(([127, 0, 0, 1], port)));
+        let ask = async |answers: [Result<u8, Failure>; 3]| {
+            let mut answers = answers.into_iter();
+            let mut asked = Vec::new();
+            let answer = any_voter(&endpoints, |endpoint| {
+                asked.push(endpoint.port());
+                std::future::ready(answers.next().unwrap())
+            })
+            .await;
+            (answer, asked)
+        };
+        let unavailable = || Failure::Api(ErrorCode::Unavailable);
+
+        let (answer, asked) = ask([Err(Failure::Network), Err(unavailable()), Ok(3)]).await;
+        assert_eq!((answer.unwrap(), asked), (3, vec![1, 2, 3]));
+        let (answer, asked) = ask([Ok(1), Ok(2), Ok(3)]).await;
+        assert_eq!((answer.unwrap(), asked), (1, vec![1]));
+        let refused = Failure::Api(ErrorCode::InvalidCredentials);
+        let (answer, asked) = ask([Err(unavailable()), Err(refused), Ok(3)]).await;
+        assert!(matches!(
+            answer,
+            Err(Failure::Api(ErrorCode::InvalidCredentials))
+        ));
+        assert_eq!(asked, [1, 2]);
+        // A voter that rejects this member's certificate only drops the
+        // connection. That is not hidden by one without a quorum.
+        for answers in [[true, false, true], [false, true, true]] {
+            let answers = answers.map(|quorumless| {
+                Err(if quorumless {
+                    unavailable()
+                } else {
+                    Failure::Network
+                })
+            });
+            assert!(matches!(ask(answers).await.0, Err(Failure::Network)));
+        }
+        let (answer, _) = ask([1, 2, 3].map(|_| Err(unavailable()))).await;
+        assert!(matches!(answer, Err(Failure::Api(ErrorCode::Unavailable))));
     }
 
     #[tokio::test(start_paused = true)]
