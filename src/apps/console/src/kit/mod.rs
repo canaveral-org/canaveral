@@ -13,6 +13,7 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
         label::Label,
         live_region::LiveRegion,
+        menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
         sidebar::{Sidebar, SidebarFooter, SidebarGroup, SidebarMenu, SidebarMenuItem},
@@ -307,6 +308,55 @@ pub fn choice(
                 .text_color(cx.theme().muted_foreground),
         )
         .child(group)
+}
+
+/// One of any number of choices, such as a project, as a button that shows the
+/// one chosen and opens a menu of them all. `name` is visible above it, and
+/// part of its name for a screen reader.
+pub fn picker(
+    id: &'static str,
+    name: &'static str,
+    options: Vec<String>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let chosen = selected
+        .and_then(|index| options.get(index).cloned())
+        .unwrap_or_default();
+    let on_change = Rc::new(on_change);
+    let button = Button::new(id)
+        .outline()
+        .dropdown_caret(true)
+        .max_w_64()
+        .accessibility_label(format!("{name}, {chosen}"))
+        .label(chosen)
+        .dropdown_menu(move |menu, _, _| {
+            options.iter().enumerate().fold(
+                menu.accessibility_label(name).scrollable(true),
+                |menu, (index, option)| {
+                    let on_change = on_change.clone();
+                    menu.item(
+                        PopupMenuItem::new(option.clone())
+                            .checked(selected == Some(index))
+                            .on_click(move |_, window, cx| on_change(index, window, cx)),
+                    )
+                },
+            )
+        });
+    div()
+        // Its own scope, so that the names of pickers side by side stay apart.
+        .id(SharedString::from(format!("{id}-picker")))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            Label::new(name)
+                .text_sm()
+                .text_color(cx.theme().muted_foreground),
+        )
+        // As wide as its words, not as the column it is in.
+        .child(div().flex().child(button))
 }
 
 /// A box to tick, with its words as its name.

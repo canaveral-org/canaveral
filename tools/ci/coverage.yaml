@@ -7737,6 +7737,12 @@ coverage:
           - canaveral_console::model::history::tests::visiting_the_current_screen_changes_nothing
           - canaveral_console::model::route::tests::the_navigation_lists_no_screen_twice
           - canaveral_console::model::route::tests::every_screen_has_its_own_name
+          - canaveral_console::model::route::tests::a_person_starts_with_what_they_have
+          - canaveral_console::model::route::tests::only_an_operator_is_offered_what_only_an_operator_can_read
+          - start::a_signed_in_person_starts_at_their_projects
+          - start::signing_in_leads_to_the_projects_once
+          - start::a_new_account_stays_where_its_id_is_shown
+          - start::installed::an_operator_starts_in_an_organisation_of_their_own
   - capabilities:
       - feature:console-keyboard-and-accessibility
     checks:
@@ -8036,6 +8042,8 @@ coverage:
           - projects::a_project_renamed_meanwhile_is_read_again
           - projects::a_project_that_is_not_empty_is_not_deleted
           - projects::the_organisation_is_chosen_from_the_keyboard
+          - projects::only_organisations_of_ones_own_are_offered
+          - projects::the_other_screens_follow_the_project_that_was_opened
   - capabilities:
       - feature:console-project-grants
     checks:
@@ -8120,6 +8128,7 @@ coverage:
           - queue::an_operator_sees_the_installation_queue_and_the_ceiling
           - queue::a_project_lists_its_requests_and_its_policies
           - queue::a_member_of_an_organisation_does_not_read_its_policy
+          - queue::a_queue_opened_without_a_connection_is_complete_once_it_is_back
           - queue::a_request_shows_its_lease_and_what_holds_it_back
           - queue::a_waiting_request_says_why_and_is_cancelled
           - queue::a_lease_is_renewed_and_released
