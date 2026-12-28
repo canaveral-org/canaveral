@@ -81,6 +81,9 @@ pub struct NewServiceScreen {
     sent: Option<(MutationId, Id)>,
     /// The service that was made. Its screen is next, once this one shows.
     made: Option<Id>,
+    /// The service that was made while nobody saw the form, until the canvas
+    /// beside it takes this.
+    unseen: Option<Id>,
     /// Nobody left since it was drawn last.
     showing: bool,
     /// How wide the form is, once it was drawn.
@@ -153,6 +156,7 @@ impl NewServiceScreen {
             stage: Stage::Editing(None),
             sent: None,
             made: None,
+            unseen: None,
             showing: false,
             width: None,
             pictured: true,
@@ -170,7 +174,13 @@ impl NewServiceScreen {
     /// service that was made meanwhile does not take them to its screen.
     pub fn leave(&mut self) {
         self.showing = false;
-        self.made = None;
+        let made = self.made.take();
+        self.unseen = self.unseen.or(made);
+    }
+
+    /// The service that was made while nobody saw the form, once.
+    pub fn take_unseen(&mut self) -> Option<Id> {
+        self.unseen.take()
     }
 
     /// Starts over with new fields, so that nothing typed before is left, not
@@ -519,6 +529,7 @@ impl NewServiceScreen {
                 let showing = self.showing;
                 self.start_over(window, cx);
                 self.made = showing.then_some(service);
+                self.unseen = (!showing).then_some(service);
             }
             Some(MutationState::Failed(error)) => {
                 let wording = errors::describe_service_change(&error);

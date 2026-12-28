@@ -139,6 +139,12 @@ fn page(items: &[Value]) -> FakeResponse {
     FakeResponse::new(200, page)
 }
 
+/// Nobody moved a block of the next project that is read.
+fn answer_places(fixture: &Fixture) {
+    let places = FakeResponse::new(200, json!({ "places": [] }));
+    fixture.api.reply("getProjectCanvas", places);
+}
+
 #[gpui_kit::test]
 async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
@@ -150,6 +156,7 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
     fixture.api.reply("listRoutes", page(&shop.routes));
     fixture.api.reply("listServices", page(&shop.services));
     fixture.api.reply("listVolumes", page(&shop.volumes));
+    answer_places(&fixture);
     // Ada Example may use the other project, but not look into it.
     fixture
         .api
@@ -163,6 +170,7 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     assert_eq!(count(&fixture, "listVolumes"), 1);
+    assert_eq!(count(&fixture, "getProjectCanvas"), 1);
 }
 
 #[gpui_kit::test]
@@ -194,6 +202,33 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     assert_eq!(route(cx, &shell), canvas);
 }
 
+/// The picture would not be of the canvas that opens. A cluster from before
+/// places keeps none, so there it is right without.
+#[gpui_kit::test]
+async fn a_card_without_the_places_of_its_blocks_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    let shop = Shop::new(1);
+    for (status, code) in [(500, "internal"), (404, "not_found")] {
+        fixture.api.reply("listRoutes", page(&shop.routes));
+        fixture.api.reply("listServices", page(&shop.services));
+        fixture.api.reply("listVolumes", page(&shop.volumes));
+        let answer = FakeResponse::problem(status, code);
+        fixture.api.reply("getProjectCanvas", answer);
+    }
+    visit(cx, window, &shell, Route::Projects);
+    settle(cx);
+    let tree = spoken(cx, window);
+    let unread = format!("Open project Example Website, {}", words::NOT_READ);
+    let docs = "Open project Example Docs, Service healthy, 1 service";
+    for expected in [unread.as_str(), docs] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+}
+
 /// A card must not go on saying that all is well once nobody can tell.
 #[gpui_kit::test]
 async fn a_card_says_when_what_it_shows_is_old(cx: &mut TestAppContext) {
@@ -210,8 +245,9 @@ async fn a_card_says_when_what_it_shows_is_old(cx: &mut TestAppContext) {
                 .api
                 .reply("listServices", page(std::slice::from_ref(&web)));
             fixture.api.reply("listVolumes", page(&[]));
+            answer_places(fixture);
         }
-        // Example Docs.
+        // Example Docs, which has nothing to put anywhere.
         for list in ["listRoutes", "listServices", "listVolumes"] {
             fixture.api.reply(list, page(&[]));
         }
