@@ -9,7 +9,7 @@ paths:
       summary: List route resources
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -48,7 +48,7 @@ paths:
       summary: Read route resource
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -80,10 +80,10 @@ paths:
       operationId: createRoute
       x-domain-binding: "Mutation::CreatePermanent"
       summary: Create route resource
-      description: Writes normally come from the direct manager. A stack assertion requires a project owner.
+      description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -125,10 +125,10 @@ paths:
       operationId: editRoute
       x-domain-binding: "Mutation::EditPermanent"
       summary: Edit desired state for route resource
-      description: Writes normally come from the direct manager. A stack assertion requires a project owner.
+      description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -175,7 +175,7 @@ paths:
       summary: Mark for deletion route resource
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -222,7 +222,7 @@ paths:
       summary: Set management for route resource
       x-authorization:
         - action: manage_permanent
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -390,7 +390,7 @@ paths:
       summary: Read the hostname claim, DNS proof and certificate status
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -422,7 +422,7 @@ paths:
       summary: Claim the exact hostname of an HTTPS route
       x-authorization:
         - action: publish_ingress
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -463,7 +463,7 @@ paths:
       summary: Withdraw the hostname claim
       x-authorization:
         - action: publish_ingress
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -498,7 +498,7 @@ paths:
       summary: Verify the TXT record at _canaveral.<hostname> and commit the result
       x-authorization:
         - action: publish_ingress
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -724,7 +724,7 @@ paths:
       summary: Read ingress permission
       x-authorization:
         - action: manage_project_members
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -750,7 +750,7 @@ paths:
       summary: Set ingress permission
       x-authorization:
         - action: manage_project_members
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -787,7 +787,7 @@ paths:
       summary: Read ingress publication
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -817,10 +817,10 @@ paths:
       operationId: publishIngress
       x-domain-binding: "Mutation::PublishIngress"
       summary: Reserve a TCP publication
-      description: Requires the project owner role and an explicit publication grant.
+      description: Requires the project admin role and an explicit publication grant.
       x-authorization:
         - action: publish_ingress
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -858,10 +858,10 @@ paths:
       operationId: withdrawIngress
       x-domain-binding: "Mutation::WithdrawIngress"
       summary: Withdraw a TCP publication
-      description: Requires the project owner role. An owner can withdraw a claim without a publication grant.
+      description: Requires the project admin role. An admin can withdraw a claim without a publication grant.
       x-authorization:
         - action: publish_ingress
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []

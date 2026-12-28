@@ -1,6 +1,8 @@
 #![cfg(unix)]
 #![forbid(unsafe_code)]
 #![warn(unreachable_pub)]
+// See `main.rs`: a daemon must outlive its log.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 
 //! HTTP control plane and local host supervision for Canaveral.
 
