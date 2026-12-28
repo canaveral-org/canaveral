@@ -1216,7 +1216,7 @@ pub fn machines(count: usize) -> Value {
 }
 
 /// A service of Example Website whose healthy copies are on `nodes`.
-fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
+pub fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
     let id = format!("2c000000-0000-4000-8000-{:012}", id + 100);
     let copies = 0..nodes.len() as u64;
     running_service(
