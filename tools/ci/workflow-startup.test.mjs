@@ -267,7 +267,7 @@ test('one core job fetches the complete lockfile before saving a main download m
 
 // Cargo and npm repeat a download themselves. These programs give up at once.
 function singleDownloads(workflows) {
-  const once = /(?<!retry\.sh"? (?:sudo |bash -c 'cd \S+ && )?)\b(?:rustup (?:toolchain install|target add)|apt-get (?:update|install)|go install)\b/;
+  const once = /(?<!retry\.sh"? (?:sudo )?)\b(?:rustup (?:toolchain install|target add)|apt-get (?:update|install)|go install)\b/;
   const cargo = /^\s*(?:cargo |bash tools\/build\/linux-agent|npm run check:(?!no-python)|node tools\/ci\/round\.mjs run)/m;
   return Object.entries(workflows).flatMap(([file, { jobs }]) => Object.entries(jobs).flatMap(([id, { steps = [] }]) => {
     const issues = steps.flatMap(({ run = '' }) => run.split('\n'))
@@ -275,7 +275,7 @@ function singleDownloads(workflows) {
       .map(line => `${file} job ${id} downloads only once: ${line.trim()}`);
     // Cargo installs the pinned toolchain at its first use, without a second try.
     const uses = steps.findIndex(({ run = '' }) => cargo.test(run));
-    const installs = steps.findIndex(({ run = '' }) => /^\S*tools\/ci\/retry\.sh"? (?:bash -c 'cd \S+ && )?rustup toolchain install'?$/.test(run));
+    const installs = steps.findIndex(({ run = '' }) => /^\S*tools\/ci\/retry\.sh"? rustup toolchain install$/.test(run));
     if (uses >= 0 && (installs < 0 || installs > uses)) issues.push(`${file} job ${id} starts Cargo before it installs the toolchain`);
     return issues;
   }));

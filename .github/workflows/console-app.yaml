@@ -41,7 +41,8 @@ jobs:
         with:
           node-version: '24.11.0'
       - name: Install the pinned Rust toolchain
-        run: tools/ci/retry.sh bash -c 'cd src/apps/console && rustup toolchain install'
+        working-directory: src/apps/console
+        run: ../../../tools/ci/retry.sh rustup toolchain install
       - name: Build and check the app
         run: node tools/release/console-app.mjs build --output "$RUNNER_TEMP/console-app"
       - name: Check the app that the archive holds
@@ -71,7 +72,8 @@ jobs:
         with:
           node-version: '24.11.0'
       - name: Install the pinned Rust toolchain
-        run: tools/ci/retry.sh bash -c 'cd src/apps/console && rustup toolchain install'
+        working-directory: src/apps/console
+        run: ../../../tools/ci/retry.sh rustup toolchain install
       - name: Install the libraries that GPUI links on Linux
         run: |
           tools/ci/retry.sh sudo apt-get update

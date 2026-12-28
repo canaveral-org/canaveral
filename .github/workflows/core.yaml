@@ -520,7 +520,8 @@ jobs:
           [[ $RUNNER_OS == Linux ]] || exit 0
           tools/ci/retry.sh sudo apt-get update
           tools/ci/retry.sh sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
-      - run: tools/ci/retry.sh bash -c 'cd src/apps/console && rustup toolchain install'
+      - run: ../../../tools/ci/retry.sh rustup toolchain install
+        working-directory: src/apps/console
       - run: cargo fmt --check
         working-directory: src/apps/console
       - run: cargo clippy --all-targets --locked --features daemon-integration -- -D warnings
