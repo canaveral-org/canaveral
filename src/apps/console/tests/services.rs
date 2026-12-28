@@ -647,9 +647,10 @@ async fn a_size_is_held_against_the_machines_only_when_it_changes(cx: &mut TestA
     let medium = format!("Medium, 1 CPU, 1 GB, {}", form::TOO_LARGE);
     expect(&spoken(cx, window), &["Small, 0.25 CPU, 256 MB", &medium]);
     let open = dialog(cx, &shell);
+    click(cx, window, "more");
     let field = cx.update(|cx| open.read(cx).inside()[0].clone());
     retype(cx, window, &field, "0.6");
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &open),
         Stage::Editing(Some(errors::NO_MACHINE_FITS))
@@ -658,11 +659,10 @@ async fn a_size_is_held_against_the_machines_only_when_it_changes(cx: &mut TestA
 
     // Another number of copies is no reason to refuse it.
     retype(cx, window, &field, "0.5");
-    click(cx, window, "more");
     fixture.api.reply("editService", ok(healthy()));
     fixture.api.reply("getService", ok(healthy()));
     answer_list(&fixture);
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert!(!dialog_open(cx, window));
     let mut spec = healthy()["spec"].clone();
     spec["workload"]["config"]["replicas"] = json!(2);
@@ -702,7 +702,7 @@ async fn several_containers_are_held_against_the_machines_together(cx: &mut Test
     let open = dialog(cx, &shell);
     let fields = cx.update(|cx| open.read(cx).inside().to_vec());
     retype(cx, window, &fields[0], "0.5");
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &open),
         Stage::Editing(Some(errors::NO_MACHINE_FITS)),
@@ -712,7 +712,7 @@ async fn several_containers_are_held_against_the_machines_together(cx: &mut Test
     fixture.api.reply("editService", ok(service.clone()));
     fixture.api.reply("getService", ok(service.clone()));
     answer_list(&fixture);
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert!(!dialog_open(cx, window));
     // The memory that nobody changed is still none.
     let mut spec = service["spec"].clone();
@@ -741,7 +741,11 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let running = healthy();
     let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
-    click(cx, window, "stop-or-start");
+    // Someone reaches the button with the keyboard. A click leaves the focus.
+    let buttons = walk::buttons(&walk::Tree::read(cx, window));
+    let stop = buttons.iter().find(|button| button.name == words::STOP);
+    assert!(walk::go_to(cx, window, stop.expect("it can be stopped")));
+    press(cx, window, &["enter"]);
     let kept = "Kept: its settings, its number of copies, and its volumes with their data.";
     expect(&spoken(cx, window), &[words::STOP_INTRO, kept]);
     assert!(sent(&fixture, "editService").is_empty(), "it asks first");

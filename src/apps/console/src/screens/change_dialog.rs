@@ -59,11 +59,14 @@ pub struct CheckSpec {
 /// Help shown for the current choice selections, when relevant.
 pub type ChoiceHelp = fn(&[ChoiceSpec], &App) -> Option<AnyElement>;
 
-/// A part of the form that draws itself, told whether it can be changed now.
+/// Draws a part of the form, told whether it can be changed now.
+pub type Draw = Rc<dyn Fn(bool, &mut App) -> AnyElement>;
+
+/// A part of the form that draws itself.
 /// `send` reads what it holds. Enter in one of `fields` sends the form.
 pub struct Content {
     pub fields: Vec<Field>,
-    pub draw: Rc<dyn Fn(bool, &mut App) -> AnyElement>,
+    pub draw: Draw,
 }
 
 /// What a form has besides its text fields: choices, and boxes to tick under

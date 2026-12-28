@@ -76,14 +76,15 @@ impl SizeForm {
     /// keeps what it has, also when it is nothing that could be typed here.
     pub fn entry(&self, cx: &App) -> Result<SizeEntry, Wording> {
         let each = self.sizing.exact(cx)?;
-        let whole = form::sum(each.iter().map(|(exact, _)| *exact));
-        if each.iter().any(|(_, changed)| *changed) && !self.machines(cx).fit(whole) {
+        let whole = form::sum(each.iter().copied());
+        let each = each.into_iter().zip(self.sizing.kept());
+        let changed: Vec<_> = each
+            .map(|(now, kept)| (kept != Some(now)).then_some(now))
+            .collect();
+        if changed.iter().any(Option::is_some) && !self.machines(cx).fit(whole) {
             return Err(errors::NO_MACHINE_FITS);
         }
-        let each = each
-            .into_iter()
-            .map(|(exact, changed)| changed.then_some(exact));
-        Ok((self.sizing.copies(), each.collect()))
+        Ok((self.sizing.copies(), changed))
     }
 }
 

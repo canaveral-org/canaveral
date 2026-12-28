@@ -248,14 +248,14 @@ impl Sizing {
         self.containers.iter().map(|one| [&one.cpu, &one.memory])
     }
 
-    /// What each container gets, checked, and whether that is something else
-    /// than it has.
-    pub fn exact(&self, cx: &App) -> Result<Vec<((u64, u64), bool)>, Wording> {
-        let each = self.containers.iter().map(|one| {
-            let exact = one.exact(cx)?;
-            Ok((exact, one.kept != Some(exact)))
-        });
-        each.collect()
+    /// What each container gets, checked.
+    pub fn exact(&self, cx: &App) -> Result<Vec<(u64, u64)>, Wording> {
+        self.containers.iter().map(|one| one.exact(cx)).collect()
+    }
+
+    /// What each container has now, when it is there already.
+    pub fn kept(&self) -> impl Iterator<Item = Option<(u64, u64)>> + '_ {
+        self.containers.iter().map(|one| one.kept)
     }
 
     /// The CPUs and memory of each container, as they would be typed.
