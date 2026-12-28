@@ -294,6 +294,28 @@ async fn another_project_ends_the_questions_about_the_routes_of_the_last(cx: &mu
     }
 }
 
+/// The next person may not see what this one saw.
+#[gpui_kit::test]
+async fn signing_out_ends_the_questions_about_routes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_routes(cx, &fixture).await;
+    settle(cx);
+    assert_eq!(count(&fixture, "getHostname"), 1);
+
+    // `canaveral logout` in a terminal, while the routes are on screen.
+    let origin = fixture.api.client().origin().clone();
+    let credentials = fixture.store.load(&origin).unwrap();
+    assert!(fixture.store.forget(&credentials).unwrap());
+    for seconds in [1, 15, 15] {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        settle(cx);
+    }
+    assert!(!spoken(cx, window).contains("app.example.com"));
+    for operation in ["getHostname", "getIngressPublication"] {
+        assert_eq!(count(&fixture, operation), 1, "{operation}");
+    }
+}
+
 #[gpui_kit::test]
 async fn a_route_with_all_its_connections_is_full(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();

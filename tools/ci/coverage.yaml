@@ -8951,6 +8951,8 @@ coverage:
           - routes::a_route_to_a_port_that_its_service_lacks_says_so
           - routes::an_answer_that_cannot_be_read_leaves_the_other_routes_alone
           - routes::another_project_ends_the_questions_about_the_routes_of_the_last
+          - routes::signing_out_ends_the_questions_about_routes
+          - canaveral_console::api::live::tests::a_service_is_stopped_once_no_copy_runs
           - routes::a_route_with_all_its_connections_is_full
           - routes::an_https_route_shows_its_claim_and_the_proof_it_needs
           - routes::a_hostname_is_claimed_verified_and_withdrawn
