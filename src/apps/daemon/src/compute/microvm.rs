@@ -3,15 +3,16 @@
 use super::{journal, spec, MediaRefusal, ResolvedBoot};
 use canaveral_agent_protocol::boot::sandbox_command_line;
 use canaveral_domain::{
-    committed_seconds, EphemeralKind, EphemeralRequest, EphemeralState, Fingerprint, ImageSource,
-    NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
+    committed_seconds, EphemeralImage, EphemeralKind, EphemeralRequest, EphemeralState,
+    Fingerprint, ImageSource, NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
 };
 use canaveral_vm::{
-    Architecture, Boot, ContinuousInstant, Driver, DriverError, InstanceHandle, Network, Probe,
-    RunRef, StopOutcome, SupervisorToken, VmSpec, VmState,
+    Architecture, Boot, Driver, DriverError, ErrorCode, InstanceHandle, Network, Probe, RunRef,
+    StopOutcome, SupervisorToken, VmSpec, VmState,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io,
     os::unix::{
@@ -22,6 +23,11 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+
+pub use canaveral_vm::ContinuousInstant;
+
+#[cfg(target_os = "linux")]
+pub mod host;
 
 const MIB: u64 = 1 << 20;
 /// How long a guest may take from its start until its agent answers.
@@ -58,6 +64,8 @@ pub enum LeaseError {
     MissingJournal,
     EngineUnavailable,
     OwnershipUnconfirmed,
+    /// This host can never start the requested microVM. Nothing of it is left.
+    Unstartable(ErrorCode),
     Media(MediaRefusal),
     State(io::Error),
     Driver(DriverError),
@@ -151,6 +159,19 @@ impl Provider for canaveral_vm::firecracker::FirecrackerDriver {
     ) -> io::Result<UnixStream> {
         canaveral_vm::firecracker::FirecrackerDriver::connect_agent(self, instance, timeout)
     }
+}
+
+/// Whether a refusal to prepare a microVM can end by itself, so that another
+/// try makes sense.
+fn passes(refusal: ErrorCode) -> bool {
+    matches!(
+        refusal,
+        ErrorCode::FirecrackerIdentityExhausted
+            | ErrorCode::FirecrackerIdentityInUse
+            | ErrorCode::FirecrackerIdentityLookupFailed
+            | ErrorCode::InstanceLockUnavailable
+            | ErrorCode::InstanceStopIsInProgress
+    )
 }
 
 /// Host adapter for a single node incarnation. Only the local reconciler may
@@ -290,6 +311,52 @@ impl LinuxMicroVm {
     /// time spent in the read, queue or driver.
     pub fn clock_sample(&self) -> Result<ContinuousInstant, LeaseError> {
         Ok(self.provider.now()?)
+    }
+
+    /// The images this node can start.
+    pub fn images(&self) -> BTreeSet<EphemeralImage> {
+        self.images
+            .iter()
+            .map(|image| EphemeralImage {
+                project: image.project,
+                name: image.name.clone(),
+                architecture: match image.architecture {
+                    Architecture::X86_64 => "x86_64",
+                    Architecture::Aarch64 => "aarch64",
+                }
+                .into(),
+            })
+            .collect()
+    }
+
+    /// Every lease this node has a journal for.
+    pub fn leases(&self) -> Result<Vec<Uuid>, LeaseError> {
+        let mut leases = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let path = entry?.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                leases.extend(
+                    path.file_stem()
+                        .and_then(|stem| stem.to_str()?.parse::<Uuid>().ok()),
+                );
+            }
+        }
+        Ok(leases)
+    }
+
+    /// Remove the microVM and the journal of a lease that control no longer
+    /// counts on this node.
+    pub fn forget(&self, lease_id: Uuid) -> Result<(), LeaseError> {
+        let _lock = self.lock(lease_id)?;
+        let path = self.root.join(format!("{lease_id}.json"));
+        if let Some(mut record) = journal::read::<Record>(&path)? {
+            self.remove(&path, &mut record)?;
+            fs::remove_file(&path)?;
+        }
+        Ok(())
     }
 
     /// Open the agent channel of a lease whose guest is ready. The stream
@@ -434,12 +501,19 @@ impl LinuxMicroVm {
                     .host_spec
                     .as_ref()
                     .ok_or(LeaseError::MissingJournal)?;
-                let instance = self.provider.prepare(
+                let prepared = self.provider.prepare(
                     lease.id,
                     &record.owner,
                     spec,
                     request.spec.resources.disk_bytes,
-                )?;
+                );
+                let instance = match prepared {
+                    Err(DriverError::Refused(code)) if !passes(code) => {
+                        self.remove(&path, &mut record)?;
+                        return Err(LeaseError::Unstartable(code));
+                    }
+                    prepared => prepared?,
+                };
                 record.host_spec = None;
                 record.phase = Phase::Starting(instance.clone());
                 journal::save(&path, &record)?;

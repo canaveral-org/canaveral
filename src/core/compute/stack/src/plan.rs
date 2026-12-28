@@ -470,7 +470,7 @@ impl Planner<'_> {
             step.stops = match &row.spec {
                 Ok(now) => !now.stopped && shape(now) != shape(wanted),
                 // Its size is not known, so this can be more than it needs.
-                Err(_) => true,
+                Err(_) => !row.stopped,
             };
         }
     }

@@ -7,9 +7,12 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
 
-/// The only hosts a model may come from. This is not a setting: a longer list
-/// is a decision for the owner of the project.
-pub const ALLOWED_HOSTS: &[&str] = &["huggingface.co"];
+/// Where models are looked up and downloaded.
+pub const PUBLISHER: &str = "huggingface.co";
+/// The hosts that model files come from unless the settings of a node say
+/// otherwise. The publisher keeps large files on hosts under `hf.co` and
+/// redirects to them. A longer list is a decision for the owner of the project.
+pub const DOWNLOAD_HOSTS: &[&str] = &[PUBLISHER, ".hf.co"];
 pub const MAX_LISTED_FILES: usize = 512;
 
 /// The largest size that every client of the API reads exactly.
@@ -109,7 +112,7 @@ impl Hub {
         let client = client().https_only(true).build();
         Ok(Self {
             client: client.map_err(|_| LookupError::Unavailable)?,
-            origin: format!("https://{}", ALLOWED_HOSTS[0]),
+            origin: format!("https://{PUBLISHER}"),
         })
     }
 
