@@ -1956,6 +1956,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     .status(),
             )
         }
+        QueryKind::Settings(place) => {
+            View::Settings(mutation::settings::view(reader, identity, place)?)
+        }
         QueryKind::NodeDefaults => {
             check(
                 reader,
