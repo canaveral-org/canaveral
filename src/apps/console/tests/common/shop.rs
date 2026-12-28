@@ -4,7 +4,7 @@
 use canaveral_sdk::testing::FakeResponse;
 use serde_json::{json, Value};
 
-use super::fixture::{Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
+use super::fixture::{no_use, Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
 
 /// What a service of the shop has besides itself.
 struct Part {
@@ -170,7 +170,8 @@ impl Shop {
             self.volumes.push(json!({
                 "id": volume, "version": 1, "generation": 1, "state": "desired",
                 "project": scope,
-                "spec": { "sizeBytes": size << 30,
+                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+                "spec": { "name": part.name, "sizeBytes": size << 30,
                           "placement": { "kind": "local", "nodeId": node(0) } },
                 "observed": { "attached": true, "copyId": id(0x4c, number),
                               "sizeBytes": size << 30 },
@@ -236,6 +237,11 @@ impl Shop {
             fixture
                 .api
                 .reply("getService", FakeResponse::new(200, service.clone()));
+        }
+        // While the panel stays open its use is read again and again.
+        for _ in 0..3 {
+            let used = FakeResponse::new(200, no_use());
+            fixture.api.reply("getServiceMetrics", used);
         }
         self.answer_lists(fixture);
     }

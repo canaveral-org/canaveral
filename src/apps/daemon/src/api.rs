@@ -173,6 +173,8 @@ enum Endpoint {
     Installation,
     Diagnostics,
     ModelLookup,
+    Models,
+    Model,
     Databases,
     Database,
     Volumes,
@@ -207,6 +209,7 @@ enum Endpoint {
     OrganisationEphemeralPolicy,
     OrganisationEphemeralCeiling,
     ProjectEphemeralPolicy,
+    ProjectCanvas,
     EphemeralQueue,
     Node,
     NodeUsage,
@@ -576,6 +579,7 @@ struct Ids {
     join_token_id: Option<Uuid>,
     request_id: Option<Uuid>,
     resource_id: Option<Uuid>,
+    model_id: Option<Uuid>,
     organisation_id: Option<Uuid>,
     organisation_member_id: Option<Uuid>,
     setup_id: Option<Uuid>,
@@ -644,6 +648,7 @@ impl Endpoint {
             },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
+            Self::Models | Self::Model => Collection::Models,
             Self::Operators | Self::Operator => Collection::Operators,
             Self::EphemeralRequest | Self::EphemeralRequests => Collection::Ephemeral {
                 project: ids.project()?,
@@ -687,6 +692,7 @@ impl Endpoint {
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_) => ids.resource_id,
             Self::Node => ids.node_id,
+            Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
             Self::Organisation => ids.organisation_id,
             Self::OrganisationMember => ids.organisation_member_id,
@@ -967,7 +973,10 @@ pub(crate) async fn body<T: DeserializeOwned>(request: Request) -> ApiResult<T> 
     bounded_body(request, 16 * 1024).await
 }
 
-async fn bounded_body<T: DeserializeOwned>(request: Request, limit: usize) -> ApiResult<T> {
+pub(crate) async fn bounded_body<T: DeserializeOwned>(
+    request: Request,
+    limit: usize,
+) -> ApiResult<T> {
     let bytes = bounded_bytes(request, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| ErrorCode::InvalidRequest.into())
 }
@@ -1114,6 +1123,7 @@ async fn get<S: Store>(
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
+        View::ProjectCanvas(canvas) => Ok(Json(canvas).into_response()),
         View::EphemeralQueue(summary) => Ok(Json(summary).into_response()),
         _ => Err(ErrorCode::Internal.into()),
     }
@@ -1452,6 +1462,7 @@ mod tests {
             join_token_id: id(2),
             request_id: id(3),
             resource_id: id(4),
+            model_id: id(13),
             organisation_id: id(5),
             organisation_member_id: id(6),
             setup_id: id(7),
@@ -1578,6 +1589,7 @@ mod tests {
             (
                 storage::BINDINGS,
                 &[
+                    "addModel",
                     "bindDatabase",
                     "clearVolumeHold",
                     "createDatabase",
@@ -1588,16 +1600,20 @@ mod tests {
                     "discardVolumeCopy",
                     "editVolume",
                     "getDatabase",
+                    "getModel",
                     "getVolume",
                     "getVolumeRecovery",
                     "getVolumeSnapshot",
                     "listDatabases",
+                    "listModels",
                     "listVolumeSnapshots",
                     "listVolumes",
                     "lookUpModel",
                     "manageVolume",
                     "previewVolumeSnapshot",
+                    "removeModel",
                     "removeVolumeSnapshotSchedule",
+                    "setModelNodes",
                     "setVolumeSnapshotSchedule",
                 ],
             ),
