@@ -1234,8 +1234,10 @@ fn retire_admission(
 
 /// End a remote service execution whose lease lapsed with the control node a
 /// restore replaces, as if its host had reported it absent. Cleanup and the
-/// replacement then follow their usual path. `None` when its end is already
-/// recorded, or when the run is not a remote service's.
+/// replacement then follow their usual path. An exit that is recorded already
+/// decides now whether the service runs again, as its cleanup would have:
+/// that looks at the generation, which a restore raises. `None` when nothing
+/// is left to record, or when the run is not a remote service's.
 pub(in crate::apply) fn end_lapsed(
     reader: &impl Reader,
     run: PermanentRun,
@@ -1253,20 +1255,27 @@ pub(in crate::apply) fn end_lapsed(
         return Ok(None);
     }
     let previous = progress(reader, work)?;
-    if previous.is_some_and(|previous| {
-        matches!(
-            previous.result,
-            RemoteResult::Exited { .. } | RemoteResult::Refused { .. } | RemoteResult::Absent
-        )
-    }) {
-        return Ok(None);
-    }
     let mut value = permanent::row(reader, work.object)?;
     let mut plan = Plan::new(Applied::Empty);
-    let Some(previous) = previous else {
+    let previous = match previous {
         // Offered but never acknowledged. The host may have taken it since.
-        permanent::clean_retired_remote_run(&mut plan, reader, value, work, None)?;
-        return Ok(Some(plan));
+        None => {
+            permanent::clean_retired_remote_run(&mut plan, reader, value, work, None)?;
+            return Ok(Some(plan));
+        }
+        Some(RemoteProgress {
+            result: RemoteResult::Exited { .. },
+            ..
+        }) if run.resolution != Some(PermanentResolution::Absent) => {
+            permanent::clean_retired_remote_run(&mut plan, reader, value, work, previous)?;
+            return Ok(Some(plan));
+        }
+        Some(RemoteProgress {
+            result:
+                RemoteResult::Exited { .. } | RemoteResult::Refused { .. } | RemoteResult::Absent,
+            ..
+        }) => return Ok(None),
+        Some(previous) => previous,
     };
     let next = RemoteProgress {
         work,
@@ -1294,13 +1303,23 @@ pub(in crate::apply) fn end_lapsed(
 
 /// Move a service `margin` generations on without changing what it runs. Its
 /// images stay the ones it was resolved to, so a tag that moved since changes
-/// nothing and no registry has to answer.
+/// nothing and no registry has to answer. A replica that finished for good
+/// stays finished, and one in back-off waits it out. `None` when the service
+/// is deleted or on its way out.
 pub(in crate::apply) fn raise_generation(
     reader: &impl Reader,
     object: Object,
     margin: u64,
-) -> Decision<Plan> {
-    let mut value = permanent::row(reader, object)?;
+) -> Decision<Option<Plan>> {
+    let Some(Record::Resource(Resource::Permanent(value))) =
+        reader.get(&RecordKey::Subject(Subject::Object(object)))?
+    else {
+        return Ok(None);
+    };
+    let mut value = *value;
+    if value.state != PermanentState::Desired {
+        return Ok(None);
+    }
     let mut plan = Plan::new(Applied::Empty);
     let raised = value
         .generation
@@ -1310,9 +1329,12 @@ pub(in crate::apply) fn raise_generation(
     if let Some(images) = storage::pinned_images(reader, object, value.generation)? {
         storage::pin_images(&mut plan, object, raised, images);
     }
+    for replica in 0..value.spec.replica_count() {
+        permanent::carry_restart(&mut plan, reader, object, replica, value.generation, raised)?;
+    }
     value.generation = raised;
     permanent::publish(&mut plan, object, value)?;
-    Ok(plan)
+    Ok(Some(plan))
 }
 
 fn report(

@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Superseded {
-    /// Executions the backup knew as live, now recorded as ended.
+    /// Executions the backup had not seen end or be cleaned up, now recorded
+    /// as ended.
     pub executions: u64,
     /// Volume copies whose next writer outranks every earlier one.
     pub volumes: u64,
@@ -21,6 +22,7 @@ pub struct Superseded {
 /// are released under a raised writer epoch, for which a worker lets go of
 /// whichever writer it still holds. Each service moves to a raised
 /// generation, because a host that ran a later one refuses an earlier one.
+/// What its restart policy decided moves with it.
 ///
 /// Run it offline in the transaction that rewrites the restored image.
 pub fn supersede_predecessor(
@@ -122,8 +124,9 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
         }
     }
     for object in services {
-        let plan = container::placement::raise_generation(tx, object, margin)?;
-        replace_vm::write_plan(tx, plan)?;
+        if let Some(plan) = container::placement::raise_generation(tx, object, margin)? {
+            replace_vm::write_plan(tx, plan)?;
+        }
     }
     Ok(result)
 }

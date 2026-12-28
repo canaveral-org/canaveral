@@ -4559,6 +4559,8 @@ coverage:
           - canaveral_domain::backup_key::tests::only_the_recovery_key_agrees_on_the_key_of_a_backup
           - canaveral_domain::backup_key::tests::unusable_keys_and_malformed_words_are_refused
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_restored_service_runs_again_as_a_writer_nobody_has_seen
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_service_that_finished_does_not_run_again_after_a_restore
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_deleted_service_does_not_stop_a_restore
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_second_restore_moves_on_from_the_first
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_host_that_used_later_permits_accepts_the_restored_ones
           - canaveral_store::backup::tests::a_restored_node_continues_past_everything_the_lost_one_did
@@ -7772,6 +7774,9 @@ coverage:
         tests:
           - window::opens_one_named_window
           - window::opens_signed_out
+          - window::draws_a_title_bar_only_where_the_desktop_draws_none
+          - canaveral_console::model::text::tests::a_missing_graphics_driver_is_named
+          - canaveral_console::desktop::tests::the_window_fits_the_smallest_screen
   - capabilities:
       - feature:console-navigation
     checks:
