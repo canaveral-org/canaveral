@@ -393,7 +393,10 @@ async fn a_change_with_a_secret_is_not_kept_after_its_dialog(cx: &mut TestAppCon
     cx.run_until_parked();
     let id = cx.update(|cx| dialog.read(cx).mutation()).unwrap();
     drop(dialog);
-    press(cx, window, &["escape"]);
+    cx.update_window(window, |_, window, cx| {
+        canaveral_console::kit::close_dialog(window, cx)
+    })
+    .unwrap();
     assert!(!dialog_open(cx, window));
     assert!(kept(cx, id));
     let made = common::secret(common::DATABASE_PASSWORD, "database-password", 2);
