@@ -8350,6 +8350,7 @@ coverage:
           - cluster_map::a_machine_says_how_much_of_it_each_app_takes
           - cluster_map::without_access_to_its_use_an_app_has_only_what_it_reserves
           - cluster_map::a_failed_read_of_what_apps_use_can_be_repeated
+          - cluster_map::a_machine_that_was_out_of_sight_does_not_show_old_numbers
           - canaveral_console::model::fills::tests::each_app_is_a_part_of_the_machine_and_the_biggest_is_first
           - canaveral_console::model::fills::tests::what_is_not_measured_is_not_made_up
           - cluster_map::a_machine_that_the_map_lacks_has_no_state
@@ -12670,6 +12671,7 @@ coverage:
           - canaveral_image_cache::models::shelf::tests::a_held_model_stays_through_a_restart
           - canaveral_image_cache::models::shelf::tests::another_process_only_adds_its_hold_and_follows_no_link
           - canaveral_image_cache::models::shelf::tests::a_model_appears_only_when_all_of_it_is_checked
+          - canaveral_image_cache::models::shelf::tests::a_stored_file_is_used_after_a_stop_and_everyone_may_read_the_model
           - canaveral_image_cache::models::shelf::tests::a_model_that_does_not_fit_is_refused_before_any_request
           - canaveral_image_cache::models::shelf::tests::a_sweep_clears_what_a_stop_left_and_unwanted_parts
       - job: core/foundation
@@ -18293,6 +18295,7 @@ coverage:
           - canaveral_console::project_canvas::tests::a_service_names_the_public_image_that_it_runs
           - canaveral_console::project_canvas::tests::a_thing_is_described_in_one_line_without_repeating_it
           - canaveral_console::project_canvas::tests::a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies
+          - canaveral_console::project_canvas::provider::tests::every_kind_of_block_has_an_icon_that_the_application_carries
 
   - capabilities:
       - feature:console-project-canvas
@@ -18323,12 +18326,21 @@ coverage:
           - canaveral_console::project_canvas::places::tests::nothing_is_saved_before_the_arrangement_of_others_is_known
           - canaveral_console::project_canvas::places::tests::a_first_move_gives_way_where_others_arranged_blocks_meanwhile
           - canaveral_console::project_canvas::places::tests::a_move_that_could_not_be_saved_gives_way_to_a_later_one
+          - canaveral_console::project_canvas::places::tests::a_place_that_this_console_sent_itself_is_no_later_one_of_others
           - canaveral_console::project_canvas::places::tests::a_move_from_before_the_first_answer_is_no_later_one_of_others
           - canaveral_console::project_canvas::places::tests::a_move_outlasts_an_older_answer_and_a_failed_save
           - canaveral_console::project_canvas::places::tests::a_saved_place_keeps_the_part_of_a_point
           - canaveral_console::project_canvas::places::tests::whoever_leaves_sends_only_what_is_not_on_its_way
           - canaveral_console::project_canvas::places::tests::a_cluster_that_keeps_no_places_gets_no_save
           - project_canvas::an_empty_project_says_so
+          - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
+          - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas
+          - project_canvas::adding::the_coming_block_can_be_moved_before_its_service_is_made
+          - project_canvas::adding::the_place_of_a_made_service_is_saved_with_the_others
+          - project_canvas::adding::the_coming_block_is_brought_into_sight_beside_the_form
+          - project_canvas::adding::a_service_that_is_gone_right_after_it_was_made_leaves_no_block
+          - project_canvas::adding::the_first_service_of_a_project_has_the_canvas_to_itself
+          - project_canvas::adding::only_an_admin_can_add_a_service_here
 
   - capabilities:
       - query:RemoteVolumeWork

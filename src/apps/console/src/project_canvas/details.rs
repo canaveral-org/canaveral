@@ -10,7 +10,7 @@ use super::{
     text as words,
 };
 use crate::{
-    canvas::{BlockState, Tone},
+    canvas::BlockState,
     kit::{self, colors, Symbol},
     model::look,
 };
@@ -28,19 +28,9 @@ pub struct Joined {
 fn symbol(thing: Thing) -> Symbol {
     Symbol::Kind(match thing {
         Thing::Route(_) => look::Kind::Address,
-        Thing::Service(_) => look::Kind::Service,
+        Thing::Service(_) | Thing::New => look::Kind::Service,
         Thing::Volume(_) => look::Kind::Volume,
     })
-}
-
-fn tone(tone: Tone) -> look::Tone {
-    match tone {
-        Tone::Idle => look::Tone::Idle,
-        Tone::Active => look::Tone::Active,
-        Tone::Busy => look::Tone::Busy,
-        Tone::Warning => look::Tone::Warning,
-        Tone::Danger => look::Tone::Danger,
-    }
 }
 
 /// Text that is also read out. Plain text is not.
@@ -63,7 +53,7 @@ pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement 
         .flex()
         .flex_col()
         .gap_2()
-        .children(state.map(|state| kit::status("state", tone(state.tone), state.text.clone(), cx)))
+        .children(state.map(|state| kit::status("state", state.tone, state.text.clone(), cx)))
         .child(quiet("about", about, cx))
         .into_any_element()
 }
