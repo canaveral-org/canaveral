@@ -74,7 +74,7 @@ check. Each job has one owning family.
 | `apple` | Apple VMs | `apple-message:`, `apple-refusal:`, `apple-state:`, `feature:vm-apple-`, `feature:apple-`, `feature:swift-`, `feature:permanent-macos-` | `core/apple-helper`, `core/swift-package`, `core/apple-native` |
 | `capability` | Capabilities and guest agent | `capability-contract-version:`, `capability-error:`, `capability-limit:`, `capability-operation:`, `agent-message:`, `agent-protocol-limit:`, `stream-conformance:`, `node-deadline:`, `feature:agent-`, `feature:guest-`, `feature:capability-`, `feature:capabilities-`, `feature:ssh-`, `feature:bulk-`, `feature:network-`, `feature:host-rfb-` | `core/capability-agent`, `core/capability-windows`, `core/linux-agent` |
 | `mobile` | Mobile drivers | `feature:mobile-` | `core/mobile-native` |
-| `volume` | Volumes | `volume-attachment:`, `volume-confinement:`, `volume-error:`, `volume-exposure:`, `volume-floor:`, `volume-limit:`, `volume-operation:`, `volume-outcome:`, `volume-refusal:`, `volume-state:`, `feature:volume-`, `feature:local-volume-` | `core/storage-local` |
+| `volume` | Volumes | `volume-attachment:`, `volume-confinement:`, `volume-error:`, `volume-exposure:`, `volume-floor:`, `volume-limit:`, `volume-operation:`, `volume-outcome:`, `volume-refusal:`, `volume-state:`, `feature:volume-`, `feature:local-volume-` | `core/storage-local`, `core/storage-native` |
 | `image` | Image cache | `image-error:`, `image-exposure:`, `image-limit:`, `image-operation:`, `image-pin:`, `image-project-limit:`, `image-state:`, `feature:image-` | `core/storage-image` |
 | `boot` | Boot bundle | `feature:boot-` | `core/boot-bundle` |
 | `sdk` | Rust SDK | `feature:sdk-` | `core/sdk` |
