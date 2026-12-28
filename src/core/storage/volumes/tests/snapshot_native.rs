@@ -401,7 +401,7 @@ fn the_kernel_names_every_write_to_the_disk_of_a_volume() {
             let bytes = &mut copy[range.start as usize..range.end as usize];
             disk.read_exact_at(bytes, range.start).unwrap();
             let first = range.start as usize / 4096;
-            for (block, times) in bytes.chunks_exact(4096).zip(&named[first..]) {
+            for (block, times) in bytes.chunks(4096).zip(&named[first..]) {
                 let word = |at: usize| u64::from_le_bytes(block[at..at + 8].try_into().unwrap());
                 early += u64::from(word(0) == COUNTED && word(8) < *times);
             }
