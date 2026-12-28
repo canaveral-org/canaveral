@@ -2,6 +2,7 @@
 //! revision, and what stays on record about it.
 
 use super::*;
+use crate::persistence::check_snapshot_row;
 
 const KEY: SecretsKeyId = SecretsKeyId([9; 32]);
 
@@ -271,4 +272,24 @@ fn what_a_host_received_outlives_the_service_until_the_secret_goes() {
         (start.received(one), start.received(two)),
         (None, on_record(1))
     );
+}
+
+/// A snapshot takes the record along, and only a sound one.
+#[test]
+fn a_snapshot_keeps_what_a_host_received() {
+    let mut start = Start::new();
+    let work = start.work;
+    let [object, _] = start.secrets;
+    start.report(1, RemoteResult::Accepted);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    let key = RecordKey::SecretDeliveries(object);
+    let check = |record: &Record| check_snapshot_row(&key, record, Uuid::nil());
+    assert!(check(&start.received(object).unwrap()).is_ok());
+    for nodes in [
+        [].into(),
+        [(HOST.node_id, 0)].into(),
+        [(Uuid::nil(), 1)].into(),
+    ] {
+        assert!(check(&Record::SecretDeliveries(nodes)).is_err());
+    }
 }
