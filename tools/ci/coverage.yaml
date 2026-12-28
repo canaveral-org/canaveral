@@ -4958,6 +4958,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::a_backlog_that_may_not_run_does_not_hide_work_that_waited_too_long
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::offered_work_goes_by_level
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::a_machine_is_kept_free_only_for_work_it_offers
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::work_that_no_machine_offers_does_not_take_the_place_of_other_work
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::one_organisation_does_not_fill_the_places_for_work_that_waited_too_long
           - canaveral_store::replication::tests::kept_machine::leader_ticks_keep_a_machine_free_for_a_request_that_waited_too_long
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::requests_with_a_number_keep_waiting_as_levels
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::an_admission_follows_the_order_it_was_logged_under

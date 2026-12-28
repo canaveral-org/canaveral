@@ -3,7 +3,7 @@ use canaveral_domain_cluster::{
     LevelChoice, LevelId, LevelKind, PriorityLevels, DEFAULT_LEVEL, KEEP_ROOM_AFTER_SECONDS,
 };
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PAGE: usize = 512;
 
@@ -19,9 +19,10 @@ pub struct Queue {
     pub(in crate::apply::environment) classes: Vec<ClassCount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::apply::environment) counted_from: Option<u64>,
-    /// The request a machine is kept free for, by its place in the queue.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::apply::environment) kept: Option<u64>,
+    /// The requests a machine may be kept free for, by their place in the
+    /// queue. A plan takes the first that a machine offers to run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::apply::environment) kept: Vec<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -72,8 +73,8 @@ impl Queue {
     }
 
     #[cfg(test)]
-    pub(in crate::apply) fn kept_for(&self) -> Option<u64> {
-        self.kept
+    pub(in crate::apply) fn kept_for(&self) -> &[u64] {
+        &self.kept
     }
 
     #[cfg(test)]
@@ -625,18 +626,18 @@ fn plan(
     }
     let levels = mutation::levels::levels(reader)?;
     let classes = queue.waiting_classes();
-    let kept = match kept_request(reader, &queue)? {
-        None => None,
-        Some(value) => {
-            let maximum = mutation::levels::project_maximum(reader, value.project)?;
-            machine_for(reader, at, &queue, &nodes, &holds, &value, offers)?.map(|node| Kept {
+    let mut kept = None;
+    for (rank, value) in ranked(reader, &levels, kept_requests(reader, &queue)?)? {
+        if let Some(node) = machine_for(reader, at, &queue, &nodes, &holds, &value, offers)? {
+            kept = Some(Kept {
                 node,
                 project: value.project,
                 request_id: value.id,
-                rank: level_rank(&levels, &value.spec, maximum),
-            })
+                rank,
+            });
+            break;
         }
-    };
+    }
     // A project's own maximum only ever moves a request down, so no level
     // above the highest of these has anything waiting.
     let first = classes
@@ -659,58 +660,83 @@ fn plan(
     Ok(None)
 }
 
-/// Which request a machine is kept free for from now on, by its place in the
-/// queue: of the one so far and `seen`, the one on the highest level, and of
-/// those the oldest. It waited longer than [`KEEP_ROOM_AFTER_SECONDS`].
-/// Without it, smaller requests on the same level could take all room that
-/// frees, for as long as they keep coming. The sweep decides this as it goes
-/// round the queue, so an admission never has to search for it.
+/// How many requests the queue remembers to keep a machine free for.
+const KEPT_REQUESTS: usize = 8;
+
+/// Which requests a machine may be kept free for from now on, by their place
+/// in the queue: of the ones so far and `seen`, those that waited longer than
+/// [`KEEP_ROOM_AFTER_SECONDS`]. Without this, smaller requests on the same level
+/// could take all room that frees, for as long as they keep coming. The sweep
+/// decides this as it goes round the queue, so an admission never has to
+/// search for it.
+///
+/// What the nodes offer is not committed state, so the sweep cannot know
+/// whether any runs the request. It therefore remembers several, one of each
+/// project, and every organisation gets a place before one gets a second.
 pub(super) fn keep(
     reader: &impl Reader,
     at: Timestamp,
     mut seen: Vec<EphemeralRequest>,
-) -> Decision<Option<u64>> {
+) -> Decision<Vec<u64>> {
     let queue = queue(reader)?;
-    if let Some(value) = kept_request(reader, &queue)? {
-        seen.push(value);
-    }
+    seen.extend(kept_requests(reader, &queue)?);
     seen.retain(|value| waited_too_long(at, value));
     if seen.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let levels = mutation::levels::levels(reader)?;
-    let mut ranked = Vec::with_capacity(seen.len());
-    for value in &seen {
-        let maximum = mutation::levels::project_maximum(reader, value.project)?;
-        ranked.push((level_rank(&levels, &value.spec, maximum), value));
-    }
-    ranked.sort_unstable_by_key(|(rank, value)| (*rank, value.sequence));
     let nodes = nodes(reader)?;
     let holds = holds(reader, &nodes, at)?;
-    for (_, value) in ranked {
-        // What the nodes offer is not committed state, so the sweep cannot
-        // know it. The plan keeps no node free that does not offer it.
-        if machine_for(reader, at, &queue, &nodes, &holds, value, Offers(None))?.is_some() {
-            return Ok(Some(value.sequence));
+    let mut projects = BTreeSet::new();
+    let mut places = BTreeMap::<Uuid, usize>::new();
+    let mut kept = Vec::new();
+    for (rank, value) in ranked(reader, &levels, seen)? {
+        if projects.contains(&value.project)
+            || machine_for(reader, at, &queue, &nodes, &holds, &value, Offers(None))?.is_none()
+        {
+            continue;
         }
+        projects.insert(value.project);
+        let place = places.entry(value.project.organisation_id).or_default();
+        kept.push((*place, rank, value.sequence));
+        *place += 1;
     }
-    Ok(None)
+    kept.sort_unstable();
+    kept.truncate(KEPT_REQUESTS);
+    Ok(kept.into_iter().map(|(_, _, sequence)| sequence).collect())
+}
+
+/// These requests with the place of their level, the highest level first and
+/// on one level the longest waiting.
+fn ranked(
+    reader: &impl Reader,
+    levels: &PriorityLevels,
+    requests: Vec<EphemeralRequest>,
+) -> Decision<Vec<(usize, EphemeralRequest)>> {
+    let mut ranked = Vec::with_capacity(requests.len());
+    for value in requests {
+        let maximum = mutation::levels::project_maximum(reader, value.project)?;
+        ranked.push((level_rank(levels, &value.spec, maximum), value));
+    }
+    ranked.sort_unstable_by_key(|(rank, value)| (*rank, value.sequence));
+    Ok(ranked)
 }
 
 fn waited_too_long(at: Timestamp, value: &EphemeralRequest) -> bool {
     at.saturating_sub(value.created_at) >= KEEP_ROOM_AFTER_SECONDS
 }
 
-/// The request a machine is kept free for, if it still waits.
-fn kept_request(reader: &impl Reader, queue: &Queue) -> StorageResult<Option<EphemeralRequest>> {
-    let Some(sequence) = queue.kept else {
-        return Ok(None);
-    };
-    match reader.get(&waiting_key(sequence))? {
-        None => Ok(None),
-        Some(Record::Resource(Resource::Ephemeral(value))) => Ok(Some(*value)),
-        Some(_) => Err(StoreError::Corrupt),
+/// The requests a machine may be kept free for that still wait.
+fn kept_requests(reader: &impl Reader, queue: &Queue) -> StorageResult<Vec<EphemeralRequest>> {
+    let mut waiting = Vec::with_capacity(queue.kept.len());
+    for sequence in &queue.kept {
+        match reader.get(&waiting_key(*sequence))? {
+            None => {}
+            Some(Record::Resource(Resource::Ephemeral(value))) => waiting.push(*value),
+            Some(_) => return Err(StoreError::Corrupt),
+        }
     }
+    Ok(waiting)
 }
 
 /// The machine to keep free for `value`: the first that could hold it without

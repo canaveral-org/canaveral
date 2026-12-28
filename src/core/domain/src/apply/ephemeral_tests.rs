@@ -1556,8 +1556,8 @@ fn measure_admission_at_scale(distinct: bool) {
     let started = std::time::Instant::now();
     advance_fixture_clock(&mut tx, now).unwrap();
     let sweep = started.elapsed();
-    let kept = environment::queue(&tx).unwrap().kept_for();
-    assert_eq!(kept, Some(0));
+    let queue = environment::queue(&tx).unwrap();
+    assert_eq!(queue.kept_for().first(), Some(&0));
     let reader = AdmissionReads {
         inner: &tx,
         requests: std::cell::Cell::new(0),

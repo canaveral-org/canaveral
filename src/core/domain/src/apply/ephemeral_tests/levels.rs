@@ -432,3 +432,75 @@ fn a_machine_is_kept_free_only_for_work_it_offers() {
     assert_eq!(next_of(&tx, late, &both), None);
     assert_eq!(next_of(&tx, late, &["small:1"]), Some(id(3)));
 }
+
+/// The nodes' offers are not in the log, so the sweep cannot know that no
+/// machine runs a request. It must not cost another tenant its turn.
+#[test]
+fn work_that_no_machine_offers_does_not_take_the_place_of_other_work() {
+    let (mut tx, owner) = sandbox_world(2);
+    let (stranger, account) = put_person(&mut tx, 21, false);
+    let elsewhere = project(98, 1);
+    let admin = [(account, OrganisationRole::Owner, ProjectRole::Admin)];
+    put_tenant(&mut tx, elsewhere, &admin);
+    wait(&mut tx, owner, 1, START, offered(LOW, "small:1", 1));
+    admit_one(&mut tx, 100, START);
+    // This one is ahead of all others, and on a higher level.
+    let nowhere = submit(elsewhere, id(2), offered(NORMAL, "nowhere:1", 2));
+    state(
+        send(&mut tx, stranger, 2, START, nowhere),
+        EphemeralState::Waiting,
+    );
+    wait(&mut tx, owner, 3, START, offered(LOW, "large:1", 2));
+    wait(&mut tx, owner, 4, START, offered(LOW, "small:1", 1));
+    let both = ["small:1", "large:1"];
+    assert_eq!(next_of(&tx, START, &both), Some(id(4)));
+    let late = sweep_from(&mut tx, START + KEEP_ROOM_AFTER_SECONDS);
+    // The machine is kept free for the large one now.
+    assert_eq!(next_of(&tx, late, &both), None);
+}
+
+#[test]
+fn one_organisation_does_not_fill_the_places_for_work_that_waited_too_long() {
+    let (mut tx, _, owner, _) = world();
+    let (stranger, account) = put_person(&mut tx, 21, false);
+    let admin = [(account, OrganisationRole::Owner, ProjectRole::Admin)];
+    // Ten projects of one organisation, each with two requests.
+    for child in 0..10 {
+        let project = project(98, child + 1);
+        put_tenant(&mut tx, project, &admin);
+        for number in [child * 2 + 10, child * 2 + 11] {
+            let submitted = submit(project, id(number), at_level(NORMAL, 100));
+            state(
+                send(&mut tx, stranger, number as u64, START, submitted),
+                EphemeralState::Waiting,
+            );
+        }
+    }
+    let Applied::Resource(Resource::Ephemeral(last)) = send(
+        &mut tx,
+        owner,
+        50,
+        START,
+        submit(PROJECT, id(50), at_level(LOW, 100)),
+    ) else {
+        panic!("the request was not queued");
+    };
+    let late = sweep_from(&mut tx, START + KEEP_ROOM_AFTER_SECONDS);
+    let queue = environment::queue(&tx).unwrap();
+    let kept = queue.kept_for();
+    assert_eq!(kept.len(), 8);
+    assert!(kept.contains(&last.sequence), "{kept:?}");
+    let projects: BTreeSet<_> = kept
+        .iter()
+        .map(|sequence| {
+            let key = obj(Collection::EphemeralWaiting, id((*sequence).into()));
+            match tx.get(&RecordKey::Subject(Subject::Object(key))).unwrap() {
+                Some(Record::Resource(Resource::Ephemeral(value))) => value.project,
+                other => panic!("{other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(projects.len(), kept.len());
+    // The first in line is still the one on the highest level.
+    assert_eq!(choose(&tx, late).unwrap().request_id, id(10));
+}
