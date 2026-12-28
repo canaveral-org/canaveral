@@ -1548,11 +1548,36 @@ impl<E: Engine> ProjectNetworks<E> {
     pub fn settle(&mut self, project: ProjectId, floors: &AuthorityFloors) -> Result<(), Error> {
         self.journal.healthy()?;
         self.refresh(floors)?;
-        if self.recheck_boot()? {
+        if !self.recheck_boot()? {
+            let now = self.engine.now()?;
+            self.recover_inventory(now, Some(project))?;
+        }
+        self.release(project)
+    }
+
+    /// Let a project go on once nothing in it is unfinished. A fence marks it
+    /// as held while a renewal is pending, and settling that renewal does not
+    /// take the mark away.
+    fn release(&mut self, id: ProjectId) -> Result<(), Error> {
+        if self.authority_held || self.blocked(id) {
             return Ok(());
         }
-        let now = self.engine.now()?;
-        self.recover_inventory(now, Some(project))
+        let Some(project) = self
+            .state
+            .projects
+            .get_mut(&id)
+            .filter(|project| project.held && !project.removed)
+        else {
+            return Ok(());
+        };
+        if !matches!(
+            self.engine.audit(self.state.root, &project.installed()),
+            Ok(Confirmation::Confirmed)
+        ) {
+            return Ok(());
+        }
+        project.held = false;
+        self.save()
     }
 
     fn recover_inventory(&mut self, now: Deadline, only: Option<ProjectId>) -> Result<(), Error> {

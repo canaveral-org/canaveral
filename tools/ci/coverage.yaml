@@ -14423,6 +14423,7 @@ coverage:
         tests:
           - canaveral_network::tests::a_renewal_cut_short_by_the_end_of_its_container_can_be_cleaned_up
           - canaveral_network::tests::settling_one_project_leaves_the_renewals_of_another_alone
+          - canaveral_network::tests::a_neighbour_renews_after_settling_and_before_the_detach
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]
   - capabilities:

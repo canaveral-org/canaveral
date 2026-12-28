@@ -706,6 +706,47 @@ fn settling_one_project_leaves_the_renewals_of_another_alone() {
     assert_eq!(renew(&mut driver, running, 9_000, 10_000), held);
 }
 
+/// The container that waits for its clean-up can keep running for a while. Its
+/// neighbour in the same project has to renew in the meantime.
+#[test]
+fn a_neighbour_renews_after_settling_and_before_the_detach() {
+    let floors = AuthorityFloors::empty();
+    let dir = directory();
+    let engine = Fake::default();
+    let range = Range {
+        project_prefix: 28,
+        ..RANGE
+    };
+    let path = dir.path().canonicalize().unwrap();
+    let mut driver = ProjectNetworks::open(&path, range, &floors, engine.clone()).unwrap();
+    let id = network(1);
+    run(&mut driver, 1, Command::Ensure(id));
+    let [ending, running] = [11, 12].map(|number| {
+        let mut spec = spec(id, number);
+        spec.deadline = Some(now(8_000));
+        attach(&mut driver, number, spec).0
+    });
+    let renew = |driver: &mut ProjectNetworks<Fake>| {
+        driver
+            .renew_deadline(running, now(8_000), now(9_000), &floors)
+            .unwrap()
+    };
+    // The kernel cannot be reached: the renewal and the fence stay unfinished.
+    engine.0.lock().unwrap().unavailable = true;
+    let held = Outcome::Refused(Refusal::Held);
+    assert_eq!(renew(&mut driver), held);
+    let fence = Command::Fence(id, ending.assignment);
+    assert_eq!(run(&mut driver, 13, fence.clone()), held);
+    driver.settle(id.project, &floors).unwrap();
+    assert_eq!(renew(&mut driver), held);
+
+    engine.0.lock().unwrap().unavailable = false;
+    driver.settle(id.project, &floors).unwrap();
+    assert_eq!(run(&mut driver, 13, fence), Outcome::Fenced);
+    assert_eq!(renew(&mut driver), Outcome::Updated);
+    assert_eq!(detach(&mut driver, 14, ending), Outcome::Detached);
+}
+
 /// Each attachment renews its deadline every few seconds. An SD card cannot
 /// take three flushed transactions for each half of a renewal.
 #[test]
