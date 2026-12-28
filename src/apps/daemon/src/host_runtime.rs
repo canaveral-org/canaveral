@@ -460,10 +460,11 @@ mod linux {
         }
 
         /// The system, the daemon and containerd keep an eighth, at least
-        /// 512 MB and at most 4 GB.
+        /// 512 MB and at most 4 GB. The kernel only keeps whole pages, and the
+        /// executor refuses a limit that the kernel changed.
         fn container_memory(&self) -> u64 {
             let kept = (self.memory_bytes / 8).clamp(GIB / 2, 4 * GIB);
-            self.memory_bytes.saturating_sub(kept).max(GIB / 4)
+            self.memory_bytes.saturating_sub(kept).max(GIB / 4) & !0xf_ffff
         }
     }
 
@@ -602,6 +603,8 @@ mod linux {
             assert_eq!(memory(GIB), GIB / 2);
             assert_eq!(memory(16 * GIB), 14 * GIB);
             assert_eq!(memory(256 * GIB), 252 * GIB);
+            // As an 8 GB machine reports it.
+            assert_eq!(memory(8_123_456 * 1024) % (1 << 20), 0);
         }
 
         #[test]
