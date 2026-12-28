@@ -1071,6 +1071,7 @@ pub(super) fn prepare(
                 observed: None,
                 usage: None,
                 restored_from: *snapshot_id,
+                snapshot_schedule: None,
                 conditions: Vec::new(),
             },
             None,
