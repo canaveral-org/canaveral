@@ -12,8 +12,9 @@ use canaveral_console::{
     shell::Shell,
     window_options,
 };
+use canaveral_sdk::testing::FakeResponse;
 use common::{
-    open, press, settle,
+    nginx, open, press, settle,
     shop::Shop,
     visit,
     walk::{self, Node, Tree},
@@ -41,7 +42,8 @@ fn next(route: Route) -> Option<Route> {
         Route::Projects => Route::ProjectCanvas(lab, project),
         Route::ProjectCanvas(..) => Route::Project(lab, project),
         Route::Project(..) => Route::Services,
-        Route::Services => Route::Service(lab, project, id(SERVICE)),
+        Route::Services => Route::NewService(lab, project),
+        Route::NewService(..) => Route::Service(lab, project, id(SERVICE)),
         Route::Service(..) => Route::VirtualMachines,
         Route::VirtualMachines => Route::Vm(lab, project, id(BUILDER)),
         Route::Vm(..) => Route::Queue,
@@ -251,6 +253,43 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
     assert!(dialogs > 20, "only {dialogs} dialogs were opened");
     assert!(on_choices > 0, "no dialog opened on a choice");
     assert!(menus > 5, "only {menus} menus were opened");
+}
+
+/// The form shows most of itself once an image is looked up.
+#[gpui_kit::test]
+async fn the_form_of_a_new_service_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = signed_in(cx).await;
+    let found = FakeResponse::new(200, nginx());
+    fixture.api.reply("lookupImage", found);
+    let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    visit(cx, window, &shell, Route::NewService(lab, project));
+    let tree = Tree::read(cx, window);
+    let image = tree.nodes.iter().find(|node| node.role == "TextInput");
+    let image = image.expect("a field for the image");
+    assert!(walk::go_to(cx, window, image), "Tab does not reach it");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("nginx:1.29", cx);
+    })
+    .unwrap();
+    press(cx, window, &["enter"]);
+    let tree = Tree::read(cx, window);
+    let names: Vec<_> = tree.nodes.iter().map(|node| &node.name).collect();
+    let chosen = tree.nodes.iter().any(|node| node.role == "RadioButton");
+    assert!(chosen, "nothing was found: {names:?}");
+    let mut problems = walk::problems(cx, window);
+
+    for _ in 0..2 {
+        let buttons = walk::buttons(&Tree::read(cx, window));
+        let add = buttons
+            .iter()
+            .find(|it| it.element.contains("add-variable"));
+        assert!(walk::go_to(cx, window, add.expect("a variable is added")));
+        press(cx, window, &["enter"]);
+    }
+    let found = walk::problems(cx, window);
+    problems.extend(found.iter().map(|it| format!("with variables: {it}")));
+    report(problems);
 }
 
 /// Tab leads to the canvas as a whole. The keys within it are its own, so this

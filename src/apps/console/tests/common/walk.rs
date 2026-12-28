@@ -127,6 +127,18 @@ impl Tree {
         false
     }
 
+    /// The name of the closest group around the node that has one.
+    fn group_of(&self, node: &Node) -> &str {
+        let mut parent = node.parent.as_deref();
+        while let Some(around) = parent.and_then(|id| self.node(id)) {
+            if around.role == "Group" && !around.name.is_empty() {
+                return &around.name;
+            }
+            parent = around.parent.as_deref();
+        }
+        ""
+    }
+
     /// The dialog on top, which holds the keyboard until it closes. The
     /// component library also calls what floats around a menu a dialog.
     pub fn dialog(&self) -> Option<&Node> {
@@ -450,10 +462,10 @@ fn same_name(tree: &Tree) -> Vec<String> {
     let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
     for node in tree.usable() {
         if node.is_control() && !node.name.is_empty() {
-            // Options are told apart by the name of their group.
+            // The name of the group they are in tells them apart as well.
             let group = match GROUPED.contains(&node.role.as_str()) {
                 true => node.parent.as_deref().unwrap_or_default(),
-                false => "",
+                false => tree.group_of(node),
             };
             *seen.entry((&node.role, &node.name, group)).or_default() += 1;
         }
