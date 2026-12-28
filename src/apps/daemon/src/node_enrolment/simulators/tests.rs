@@ -59,7 +59,12 @@ impl Mac {
 
     /// The loop of the daemon on this Mac.
     fn worker(&self, node: NodeActor) -> Worker<'_> {
-        let mut worker = Worker::new(self.state.path(), node);
+        let subject = SubjectId {
+            installation_id: Uuid::nil(),
+            node_id: node.node_id,
+            incarnation: node.incarnation,
+        };
+        let mut worker = Worker::new(self.state.path(), subject);
         worker.host = Some((self.settings.clone(), Arc::clone(&self.host)));
         worker
     }
@@ -628,4 +633,114 @@ fn one_offer_starts_one_simulator() {
     // The device still shows as one that can be borrowed, after a wait.
     assert!(!covers());
     assert_eq!(offers.current()[0].images.len(), 1);
+}
+
+#[tokio::test]
+async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
+    use canaveral_capability::{Bytes, Error, Manifest, Operation, Request as Call};
+    use canaveral_domain::LeaseTarget;
+    use canaveral_domain_access::{RefusingConnector, TargetConnector};
+    use canaverald::capability_lines::{CarriedConnector, CarriedTargets};
+    use serde_json::{json, Value};
+
+    let mac = Mac::new();
+    let lease = request();
+    mac.ready(&lease);
+    let lease = becomes(lease, EphemeralState::Ready);
+    let id = lease.lease.unwrap().id;
+    let host = Mac::open(&mac.world, mac.state.path(), &mac.settings);
+    let targets = Arc::new(CarriedTargets::default());
+    let connector = CarriedConnector {
+        targets: Arc::clone(&targets),
+        others: Arc::new(RefusingConnector),
+    };
+    let target = LeaseTarget {
+        scope: LeaseScope {
+            project: lease.project,
+            request_id: lease.id,
+            lease_id: id,
+        },
+        node: NODE,
+    };
+    let carrier = targets
+        .carry(
+            NODE,
+            id,
+            canaveral_mobile_control::SimulatorControl::advertisement(),
+        )
+        .unwrap();
+    // Small, so that a file does not pass in one piece.
+    let (near, far) = tokio::io::duplex(1000);
+    let serving = tokio::spawn(line::serve(near, carrier));
+    let control = host.control(id).unwrap();
+    let carrying = tokio::spawn(line::carry(far, control, Arc::clone(&host), id));
+
+    assert!(connector.reaches(NODE));
+    let simulator = targets.provider();
+    let channel = Uuid::from_u128(8);
+    let ask = async |operation, mutation, arguments: Value| {
+        let call = Call::new(operation, mutation, arguments).unwrap();
+        let reply = simulator.invoke(target, channel, call).await?;
+        Ok::<_, ErrorCode>(reply.decode::<Value>())
+    };
+    let app = vec![7; 20_000];
+    let begin = json!({"step": "begin", "path": "app.ipa", "manifest": Manifest::of(&app),
+        "replace": true, "mode": 0o600});
+    let begun = ask(Operation::FilesUpload, Some(1), begin).await;
+    assert_eq!(begun, Ok(Ok(json!({"transfer": 1, "offset": 0}))));
+    let chunk = json!({"step": "chunk", "transfer": 1, "offset": 0,
+        "data": Bytes::new(app.clone()).unwrap()});
+    ask(Operation::FilesUpload, Some(2), chunk)
+        .await
+        .unwrap()
+        .unwrap();
+    let finish = json!({"step": "finish", "transfer": 1});
+    ask(Operation::FilesUpload, Some(3), finish)
+        .await
+        .unwrap()
+        .unwrap();
+    // It is in the lease's own directory, which goes with the lease.
+    let storage = mac.device_set(&lease).parent().unwrap().to_owned();
+    let uploaded: Vec<_> = walk(&storage)
+        .into_iter()
+        .filter(|path| path.ends_with("uploads/app.ipa"))
+        .collect();
+    assert_eq!(std::fs::read(&uploaded[0]).unwrap(), app);
+    // This simulated Mac has no companion to ask, and says so.
+    let list = json!({"cursor": null, "limit": 5});
+    assert_eq!(
+        ask(Operation::AppsList, None, list.clone()).await,
+        Ok(Err(Error::Io))
+    );
+
+    // After its end the simulator does nothing more for its borrower.
+    let ended = becomes(lease.clone(), EphemeralState::Released);
+    assert_eq!(mac.settled(&ended), LeaseOutcome::Removed);
+    assert!(!storage.exists());
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        ask(Operation::AppsList, None, list.clone()).await,
+        Err(ErrorCode::CapabilityLeaseEnded)
+    );
+    assert!(host.control(id).is_err());
+
+    // Without its Mac the simulator is out of reach.
+    carrying.abort();
+    serving.await.unwrap();
+    assert!(!connector.reaches(NODE));
+    assert_eq!(
+        ask(Operation::AppsList, None, list).await,
+        Err(ErrorCode::CapabilityUnavailable)
+    );
+}
+
+fn walk(directory: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(directory).unwrap();
+    entries
+        .map(|entry| entry.unwrap().path())
+        .flat_map(|path| match path.is_dir() {
+            true => walk(&path),
+            false => vec![path],
+        })
+        .collect()
 }

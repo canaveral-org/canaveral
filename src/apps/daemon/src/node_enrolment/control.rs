@@ -577,6 +577,7 @@ pub(crate) struct Listener {
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
     pub(crate) systems: Arc<canaverald::node_system::Hub>,
     pub(crate) microvms: Arc<super::microvm_agents::MicroVms>,
+    pub(crate) lines: Arc<canaverald::capability_lines::CarriedTargets>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -611,6 +612,7 @@ impl Listener {
             metrics: Arc::default(),
             systems: Arc::default(),
             microvms: Arc::default(),
+            lines: Arc::default(),
             #[cfg(test)]
             fail_once: false,
             #[cfg(test)]
@@ -934,6 +936,7 @@ pub(crate) async fn listen(
                 let metrics = Arc::clone(&listener.metrics);
                 let systems = Arc::clone(&listener.systems);
                 let microvms = Arc::clone(&listener.microvms);
+                let lines = Arc::clone(&listener.lines);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 let secrets = listener.secrets.clone();
                 connections.spawn(async move {
@@ -945,7 +948,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, secrets: secrets.as_deref(), output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, secrets: secrets.as_deref(), output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1083,6 +1086,8 @@ const LOCAL_MESH_PLAN: &str = "local_mesh_plan";
 /// longer matches. The fetch reads the snapshot again up to
 /// `MESH_POSITION_RETRIES` times before answering `Unavailable`.
 const MESH_POSITION_MOVED: &str = "mesh_plan_position_moved";
+/// This voter does not lead, so it refused what only the leader answers.
+const NOT_LEADING: &str = "control_does_not_lead";
 
 /// The precise local reason behind a failure answered `Unavailable`.
 fn local_cause(failure: &Failure) -> Option<&'static str> {
@@ -1165,14 +1170,22 @@ async fn note_store_answer(
             code: ErrorCode::Unavailable
         }
     ) {
-        Some(match named {
-            Some(cause) => cause,
-            None => store_unavailable_cause(services.store, services.replicated).await,
-        })
+        match named {
+            // The host asks each voter in turn, and another one leads.
+            Some(NOT_LEADING) if another_leads(services.store).await => None,
+            Some(cause) if cause != NOT_LEADING => Some(cause),
+            _ => Some(store_unavailable_cause(services.store, services.replicated).await),
+        }
     } else {
         None
     };
     services.limits.store_unavailable.answered(request, cause);
+}
+
+/// Whether a majority of the voters just followed another one than this.
+async fn another_leads(store: &SqliteStore) -> bool {
+    let barrier = store.leader_barrier().await;
+    barrier.is_ok_and(|barrier| barrier.leader.node_id != store.identity().node_id)
 }
 
 impl Default for Admission {
@@ -1432,6 +1445,7 @@ struct Services<'a> {
     metrics: &'a canaverald::metrics::Hub,
     systems: &'a canaverald::node_system::Hub,
     microvms: &'a super::microvm_agents::MicroVms,
+    lines: &'a Arc<canaverald::capability_lines::CarriedTargets>,
     wrapping_key_file: &'a Path,
     secrets: Option<&'a crate::service_secrets::Custody>,
 }
@@ -1724,6 +1738,32 @@ async fn connection(
         )
         .await;
     }
+    if let Request::SimulatorLineV1 { lease, offer } = request {
+        let node = match peer {
+            Some(chain) => {
+                lending_node(services, captured, &chain, &services.limits.microvms).await
+            }
+            None => Err(Failure::Api(ErrorCode::InvalidCredentials)),
+        };
+        let carrier = node.and_then(|node| {
+            let carried = services.lines.carry(node, lease, offer);
+            carried.map_err(Failure::Api)
+        });
+        let carrier = match carrier {
+            Ok(carrier) => carrier,
+            Err(error) => {
+                let code = match error {
+                    Failure::Api(code) => code,
+                    _ => ErrorCode::Unavailable,
+                };
+                return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
+            }
+        };
+        write_frame(&mut stream, &Reply::SimulatorLineV1, REPLY_LIMIT).await?;
+        // It outlives the time that one request may take.
+        tokio::spawn(super::simulators::line::serve(stream, carrier));
+        return Ok(());
+    }
     if matches!(
         request,
         Request::MicroVmV1 { .. } | Request::SimulatorsV1 { .. }
@@ -1951,7 +1991,7 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-/// Authenticate a node against current trust and answer its poll for leases.
+/// Answer a node's poll for its leases.
 async fn lease_reply(
     services: Services<'_>,
     captured: &Cluster,
@@ -2055,7 +2095,7 @@ async fn placement_reply(
         _ => true,
     };
     if !leads {
-        return Err(Failure::Api(ErrorCode::Unavailable));
+        return Err(Failure::Local(NOT_LEADING));
     }
     let result = match request {
         placement::Request::Poll { nonce, after } => {

@@ -3,6 +3,7 @@
 //! Phase 0 types and deterministic state machine.
 
 mod apply;
+mod backup_key;
 #[cfg(doctest)]
 mod boundary_fixtures;
 mod cluster_records;
@@ -41,6 +42,9 @@ pub use wire::{WatchMessage, WatchRefusal};
 // the crate-private globs above; only the items named below are public, at the
 // `canaveral_domain::X` paths callers already use.
 pub use apply::compose::StatelessReplacement;
+pub use backup_key::{
+    encode_backup_unlock, parse_backup_unlock, BackupKeyRequest, BACKUP_KEY_CONTEXT,
+};
 pub use canaveral_domain_cluster::{
     control_authority_lost, eligible_control_learner, member_write_needs_membership,
     permanent_assignment, valid_mesh_endpoint, Bucket, CapacityLedger, ControlCaIssuer,
@@ -101,7 +105,6 @@ pub use cluster_records::{
     ExecutionLossBounds, LossTimingProfile, LossTimingProvenance, MeshDrainBounds,
     ProtectedHostLiveness, ProtectedHostLoss, RelayAuthority,
 };
-pub use container::EXECUTOR_CONTROL_CHANGE_FEATURE;
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
     plan_lost, plan_visit, process_arguments_valid, process_items_valid,
@@ -116,6 +119,7 @@ pub use container::{
     SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
     SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
 };
+pub use container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
     committed_seconds, issuer_deadline, Applied, Collection, Command, CommandV2, ErrorCode,

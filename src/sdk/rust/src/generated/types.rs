@@ -8131,6 +8131,69 @@ impl Fits for SharedWebListeners {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SystemImage {
+    #[serde(rename = "architecture")]
+    pub architecture: SystemImageArchitecture,
+    #[serde(rename = "build")]
+    pub build: Option<String>,
+    #[serde(rename = "checksum")]
+    pub checksum: String,
+    #[serde(rename = "downloadBytes")]
+    pub download_bytes: Option<u64>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "source")]
+    pub source: Option<String>,
+    #[serde(rename = "superseded")]
+    pub superseded: bool,
+    #[serde(rename = "system")]
+    pub system: String,
+    #[serde(rename = "usedBy")]
+    pub used_by: Vec<Id>,
+    #[serde(rename = "version")]
+    pub version: Option<String>,
+}
+
+impl Fits for SystemImage {
+    fn fits(&self) -> bool {
+        true
+            && self.architecture.fits()
+            && self.build.fits()
+            && self.checksum.fits()
+            && self.download_bytes.fits()
+            && self.id.fits()
+            && self.name.fits()
+            && self.source.fits()
+            && self.superseded.fits()
+            && self.system.fits()
+            && self.used_by.fits()
+            && self.version.fits()
+    }
+}
+
+string_enum! {
+    SystemImageArchitecture {
+        Aarch64 => "aarch64",
+        X8664 => "x86_64",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SystemImageList {
+    #[serde(rename = "images")]
+    pub images: Vec<SystemImage>,
+}
+
+impl Fits for SystemImageList {
+    fn fits(&self) -> bool {
+        true
+            && self.images.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TargetCapabilities {
     #[serde(rename = "advertisement")]
     pub advertisement: TargetCapabilitiesAdvertisement,
@@ -9676,6 +9739,9 @@ pub fn round_trip(
         "SetupRedeemNewAccount" => again::<SetupRedeemNewAccount>(value),
         "SetupToken" => again::<SetupToken>(value),
         "SharedWebListeners" => again::<SharedWebListeners>(value),
+        "SystemImage" => again::<SystemImage>(value),
+        "SystemImageArchitecture" => again::<SystemImageArchitecture>(value),
+        "SystemImageList" => again::<SystemImageList>(value),
         "TargetCapabilities" => again::<TargetCapabilities>(value),
         "TargetCapabilitiesAdvertisement" => again::<TargetCapabilitiesAdvertisement>(value),
         "TargetCapabilitiesAdvertisementLimits" => again::<TargetCapabilitiesAdvertisementLimits>(value),

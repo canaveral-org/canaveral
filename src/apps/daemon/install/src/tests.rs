@@ -909,19 +909,15 @@ impl Host for Fake {
                 }
             }
             (binary, ["host-runtime", "vacant"]) if *binary == *self.layout.binary => {
-                assert!(state
-                    .mesh_running
-                    .iter()
-                    .all(|name| *name == network.service));
+                let idle = [network.service, layout::KEEPER_UNIT];
+                assert!(state.mesh_running.iter().all(|name| idle.contains(name)));
                 if state.containers_left {
                     return Ok(output(2, ""));
                 }
             }
             (binary, ["host-runtime", "release"]) if *binary == *self.layout.binary => {
-                assert!(state
-                    .mesh_running
-                    .iter()
-                    .all(|name| *name == network.service));
+                let idle = [network.service, layout::KEEPER_UNIT];
+                assert!(state.mesh_running.iter().all(|name| idle.contains(name)));
             }
             (_, ["host-network", "remove", "--state-dir", from, "--daemon-account", name])
                 if program == self.layout.binary =>
@@ -3615,6 +3611,7 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
             "canaveral-supervisor.service",
             "canaveral-core.service",
             "canaveral-network.service",
+            "canaveral-keeper.service",
             "canaveral-containerd.service",
             "canaveral-executor.service",
             "canaveral-mesh.service",
@@ -3633,6 +3630,16 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     assert!(text("/etc/systemd/system/canaveral-mesh.service")
         .contains(" --project-guard /run/canaveral-executor/project-guard.json\n"));
 
+    // A keeper that stops takes every container along.
+    let keeper = text("/etc/systemd/system/canaveral-keeper.service");
+    for (step, action) in [("ExecStart", "run"), ("ExecStopPost", "end")] {
+        let line = format!("\n{step}={} host-keeper {action}\n", host.layout.binary);
+        assert!(keeper.contains(&line), "{keeper}");
+    }
+    assert!(text("/etc/systemd/system/canaveral-executor.service").contains(
+        "\nRequires=canaveral-network.service canaveral-keeper.service canaveral-containerd.service\n"
+    ));
+
     // What only starts at its second attempt brings the services that need it.
     let brings = |unit: &str, others: &str| {
         let text = text(&format!("/etc/systemd/system/canaveral-{unit}.service"));
@@ -3650,17 +3657,28 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     host.state.borrow_mut().image = NEW.into();
     installer.install("1.1.0").unwrap();
     assert!(started(&host.state.borrow()).contains(&"canaveral-containerd.service".into()));
+    // The keeper runs on, because without it no container could.
+    let stops = |unit: &str| {
+        let stop = ["stop", unit];
+        let state = host.state.borrow();
+        state.commands.iter().any(|command| command[1..] == stop)
+    };
+    assert!(stops("canaveral-executor.service"));
+    assert!(!stops("canaveral-keeper.service"));
+    assert!(!started(&host.state.borrow()).contains(&"canaveral-keeper.service".into()));
 
     // Images and volumes stay until a purge.
     host.create_directory(layout::CONTAINERS).unwrap();
     installer.uninstall(Removal::KeepState).unwrap();
     assert!(host.state.borrow().mesh_running.is_empty());
-    assert!(host
-        .state
-        .borrow()
-        .commands
-        .iter()
-        .any(|command| command[1..] == ["host-runtime", "release"]));
+    // The release can refuse. Until it is done, the keeper ends nothing.
+    let last = |command: [&str; 2]| {
+        let state = host.state.borrow();
+        let mut commands = state.commands.iter();
+        commands.rposition(|ran| ran[1..] == command)
+    };
+    let released = last(["host-runtime", "release"]);
+    assert!(released.is_some() && released < last(["stop", "canaveral-keeper.service"]));
     assert!(host.entry(layout::CONTAINERS).unwrap().is_some());
     // A disk of the machine stays mounted, and the message says where.
     host.state.borrow_mut().own_disk = true;
@@ -3669,6 +3687,78 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     host.state.borrow_mut().own_disk = false;
     installer.uninstall(Removal::DeleteAllState).unwrap();
     assert!(host.entry(layout::CONTAINERS).unwrap().is_none());
+}
+
+/// A container host whose release had no keeper yet. The next one starts every
+/// unit and then turns out not to work.
+#[cfg(test)]
+fn container_host_without_keeper(keeper: Layout) -> Fake {
+    let host = Fake::new(Platform::Linux);
+    host.state.borrow_mut().join_verified = true;
+    {
+        let installer = host.installer();
+        let options = InstallOptions {
+            deployment: Some(containers()),
+            ..InstallOptions::default()
+        };
+        installer.install_with_options("1.0.0", options).unwrap();
+        let mut manifest = installer.load().unwrap().unwrap();
+        let release = manifest.release.as_mut().unwrap();
+        let digest = release.companions.remove(keeper.service).unwrap();
+        manifest.blobs.retain(|blob| *blob != digest);
+        host.remove_file(&installer.asset(&digest)).unwrap();
+        host.remove_file(keeper.definition).unwrap();
+        host.remove_file(keeper.enablement()).unwrap();
+        installer.save(&manifest).unwrap();
+    }
+    {
+        let mut state = host.state.borrow_mut();
+        state.mesh_running.remove(keeper.service);
+        state.mesh_loaded.remove(keeper.service);
+        state.image = NEW.into();
+        state.fail_mesh = NEW.into();
+    }
+    host
+}
+
+#[test]
+fn a_rollback_to_a_release_without_the_keeper_removes_its_service() {
+    let companions = Platform::Linux.layout().companions(&containers());
+    let keeper = companions
+        .into_iter()
+        .map(|(unit, _)| unit)
+        .find(|unit| unit.service == layout::KEEPER_UNIT)
+        .unwrap();
+    let host = container_host_without_keeper(keeper);
+    let old = host.snapshot();
+    let running = host.state.borrow().mesh_running.clone();
+    let start = host.state.borrow().mutations;
+    let undone = |host: &Fake, context: &str| {
+        assert!(
+            matches!(host.installer().install("1.1.0"), Err(Error::RolledBack(_))),
+            "{context}"
+        );
+        assert!(host.snapshot() == old, "{context}");
+        assert_eq!(host.state.borrow().mesh_running, running, "{context}");
+    };
+    undone(&host, "without an interruption");
+    let steps = host.state.borrow().mutations - start;
+
+    // The node takes the same release once it works.
+    host.state.borrow_mut().fail_mesh.clear();
+    host.installer().install("1.1.0").unwrap();
+    assert!(host.state.borrow().mesh_running.contains(keeper.service));
+
+    for step in 1..=steps {
+        let context = format!("effect {step}");
+        let host = container_host_without_keeper(keeper);
+        host.state.borrow_mut().fail_after = Some(start + step);
+        assert!(
+            matches!(host.installer().install("1.1.0"), Err(Error::Io(_))),
+            "{context}"
+        );
+        undone(&host, &context);
+    }
 }
 
 #[test]
