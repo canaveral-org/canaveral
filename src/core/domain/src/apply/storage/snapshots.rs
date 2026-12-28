@@ -69,7 +69,7 @@ fn active(reader: &impl Reader, volume: Object) -> StorageResult<Option<Object>>
 
 /// Refuse to delete or grow a volume while its node copies it. A growth would
 /// wait for the whole copy, and a service cannot start in the meantime.
-pub(super) fn ensure_idle(reader: &impl Reader, volume: Object) -> Decision<()> {
+pub(in crate::apply) fn ensure_idle(reader: &impl Reader, volume: Object) -> Decision<()> {
     if active(reader, volume)?.is_some() {
         return Err(ErrorCode::VolumeSnapshotInProgress.into());
     }
@@ -132,6 +132,10 @@ fn obstacle(
     }) else {
         return Ok(Err(VolumeNotReady));
     };
+    // Its data leaves once the server is gone, which no copy may hold up.
+    if super::database::deleting(reader, value.project, value.id)? {
+        return Ok(Err(VolumeNotReady));
+    }
     // The first epoch is that of a volume without a writer until now.
     if current.epoch == 1 && value.restored_from.is_none() {
         return Ok(Err(VolumeUnused));
@@ -218,6 +222,7 @@ pub(in crate::apply) fn preview(
             scaled(last.stored_bytes, last.took_seconds.max(1))
         }),
         pause_seconds: in_use.then(|| measured_pause.map_or(read, |pause| pause.div_ceil(1000))),
+        max_pause_seconds: MAX_SNAPSHOT_PAUSE_SECONDS,
         measured: last.is_some() && (!in_use || measured_pause.is_some()),
     }))
 }

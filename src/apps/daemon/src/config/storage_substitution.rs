@@ -471,6 +471,39 @@ impl Store for Losing<'_> {
     }
 }
 
+/// Control as it is after it promised to fill the volume from a snapshot.
+struct Restoring<'a>(&'a MemoryStore);
+
+impl Store for Restoring<'_> {
+    async fn propose(&self, command: Command) -> StorageResult<Outcome> {
+        let mut outcome = self.0.propose(command).await?;
+        if let Outcome::V1(Applied::VolumeDispatch(dispatch)) = &mut outcome {
+            dispatch.restore = Some(Uuid::from_u128(7));
+        }
+        Ok(outcome)
+    }
+
+    async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
+        let mut read = self.0.read(query).await?;
+        if let Ok(Versioned {
+            value: View::VolumeCopy {
+                copy: Some(copy), ..
+            },
+            ..
+        }) = &mut read
+        {
+            if let Some(dispatch) = &mut copy.dispatch {
+                dispatch.restore = Some(Uuid::from_u128(7));
+            }
+        }
+        Ok(read)
+    }
+
+    async fn changes(&self, scope: Scope, cursor: Cursor) -> ReadResult<Batch> {
+        self.0.changes(scope, cursor).await
+    }
+}
+
 /// Commits the owner's grow just before the host's first dispatch.
 struct GrowFirst<'a> {
     fixture: &'a Fixture,
@@ -678,6 +711,9 @@ async fn control_host_requires_its_current_role_and_a_private_root_before_alloca
     node.cluster = initial.clone();
     node.cluster.roles.control = false;
     assert!(!worker::eligible(&node, f.node));
+    node.cluster = initial.clone();
+    node.cluster.placement.draining = true;
+    assert!(worker::eligible(&node, f.node));
     node.cluster = initial;
     node.cluster.placement.fenced = true;
     assert!(!worker::eligible(&node, f.node));
@@ -1156,6 +1192,23 @@ async fn out_of_date_dispatch_is_refused_before_the_engine(root: impl Root) {
     assert_eq!(calls.lock().unwrap().len(), 2);
 }
 
+async fn a_volume_to_restore_is_never_made_empty(root: impl Root) {
+    let f = Fixture::new().await;
+    let (mut host, calls) = root.counted(f.node);
+    assert!(matches!(
+        host.allocate(&f.store, f.object).await.unwrap(),
+        StorageStep::Allocated { .. }
+    ));
+    // The second step finds the dispatch that the first one stored.
+    for _ in 0..2 {
+        assert_eq!(
+            host.step(&Restoring(&f.store), f.object).await.unwrap(),
+            StorageStep::Held(VolumeHold::Restore)
+        );
+    }
+    assert_eq!(calls.lock().unwrap().len(), 0);
+}
+
 async fn superseded_incarnation_cannot_step(root: impl Root) {
     let f = Fixture::new().await;
     let mut host = root.host(f.node);
@@ -1413,6 +1466,7 @@ both!(
     lost_grow_and_delete_reports_replay_after_a_restart,
     a_delete_waits_for_its_node_and_never_reaches_a_newer_volume,
     out_of_date_dispatch_is_refused_before_the_engine,
+    a_volume_to_restore_is_never_made_empty,
     superseded_incarnation_cannot_step,
     a_root_behind_committed_floors_is_held,
     ready_without_a_confirmed_provision_never_publishes_a_copy,
