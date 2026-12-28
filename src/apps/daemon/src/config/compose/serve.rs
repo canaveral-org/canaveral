@@ -891,7 +891,10 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                                 &runtime,
                                 renewal,
                                 member_mesh,
-                                Default::default(),
+                                node_enrolment::MemberServices {
+                                    executor_volumes: !local_volumes,
+                                    ..Default::default()
+                                },
                                 std::future::pending(),
                             )
                             .await;

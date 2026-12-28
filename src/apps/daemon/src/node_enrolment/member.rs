@@ -952,8 +952,25 @@ async fn contact(
     key: &KeyPair,
     renew_before: u64,
 ) -> Result<TrustView, Failure> {
-    let inventory = canaverald::inventory(directory, true);
-    contact_with(state, directory, key, renew_before, inventory).await
+    contact_with(
+        state,
+        directory,
+        key,
+        renew_before,
+        member_inventory(directory, false),
+    )
+    .await
+}
+
+async fn member_inventory(
+    directory: &Path,
+    executor_volumes: bool,
+) -> Result<NodeInventory, ErrorCode> {
+    let mut inventory = canaverald::inventory(directory, true).await?;
+    if executor_volumes {
+        inventory.features.insert(EXECUTOR_VOLUMES_FEATURE.into());
+    }
+    Ok(inventory)
 }
 
 async fn contact_with(
@@ -1040,6 +1057,9 @@ async fn contact_with(
 
 #[derive(Default)]
 pub(crate) struct MemberServices {
+    /// This control node leaves its volumes to its host executor. A host
+    /// without a control role always does.
+    pub executor_volumes: bool,
     pub protected_execution: Option<HostHeartbeats>,
     pub ingress: Option<Arc<dyn canaverald::ingress::Platform>>,
 }
@@ -1111,9 +1131,10 @@ pub(crate) async fn run_member(
     #[cfg(not(target_os = "linux"))]
     let executor = None;
     let key = &key;
+    let executor_volumes = services.executor_volumes;
     tokio::select! {
         _ = shutdown => Ok(()),
-        _ = report_inventory(&mut state, directory, key, renew_before, observed) => Ok(()),
+        _ = report_inventory(&mut state, directory, key, renew_before, executor_volumes, observed) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { contact_mesh(&state?, key, request).await }
@@ -1185,6 +1206,7 @@ async fn report_inventory(
     directory: &Path,
     key: &KeyPair,
     renew_before: u64,
+    executor_volumes: bool,
     observed: tokio::sync::watch::Sender<MemberState>,
 ) {
     let mut interval = tokio::time::interval(REPORT_INTERVAL);
@@ -1194,7 +1216,8 @@ async fn report_inventory(
     let mut refused = false;
     loop {
         interval.tick().await;
-        let result = contact(state, directory, key, renew_before).await;
+        let inventory = member_inventory(directory, executor_volumes);
+        let result = contact_with(state, directory, key, renew_before, inventory).await;
         let success = result.is_ok();
         match result {
             Err(error) if !failed => {
@@ -3284,6 +3307,18 @@ mod tests {
                 "member enrolment does not match this control node"
             )))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_control_node_says_when_its_executor_serves_its_volumes() {
+        let directory = tempfile::tempdir().unwrap();
+        for executor in [true, false] {
+            let inventory = member_inventory(directory.path(), executor).await.unwrap();
+            assert_eq!(
+                inventory.features.contains(EXECUTOR_VOLUMES_FEATURE),
+                executor
+            );
+        }
     }
 
     #[tokio::test]

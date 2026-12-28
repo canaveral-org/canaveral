@@ -2,7 +2,7 @@ use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
-use canaveral_domain_container::{eligible, serves};
+use canaveral_domain_container::{eligible, serves, EXECUTOR_VOLUMES_FEATURE};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
@@ -817,7 +817,9 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     };
     let (_, node) = dispatch_host(reader, Identity::Node(host), enrolment_key, controller)?;
     let cluster = &node.cluster;
-    if cluster.roles.control
+    let own_volumes =
+        cluster.roles.control && !node.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE);
+    if own_volumes
         || !cluster.roles.host.contains(&HostRole::Volume)
         || !cluster.roles.host.contains(&HostRole::Container)
         || cluster.tenancy != (NodeTenancy::Dedicated { organisation_id })
