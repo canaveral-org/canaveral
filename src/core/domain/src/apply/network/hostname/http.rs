@@ -66,12 +66,28 @@ pub(super) fn routes(
     }
 }
 
+/// Send plain HTTP to HTTPS only if the route asks for it and there is a
+/// certificate to serve it with.
+fn redirects(reader: &impl Reader, claim: &HostnameClaim, clock: Timestamp) -> Decision<bool> {
+    let PermanentConfig::Route(spec) = permanent::row(reader, claim.route)?.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    Ok(!matches!(
+        spec.listener,
+        RouteListener::Https {
+            redirect_http: Some(false),
+            ..
+        }
+    ) && https::current_certificate(reader, claim, clock)?.is_some())
+}
+
 pub(in crate::apply::network) fn project(
     reader: &impl Reader,
     plan: &mut Plan,
     host: &IngressHost,
     clock: Timestamp,
     grant_deadline: Timestamp,
+    serves_https: bool,
     withdrawals: &mut Vec<IngressRetirement>,
 ) -> Decision<Vec<HostnameHttpGrant>> {
     let node = host.actor;
@@ -111,6 +127,7 @@ pub(in crate::apply::network) fn project(
             listener,
             hostname: claim.hostname.clone(),
             addresses,
+            redirect: !serves_https || redirects(reader, &claim, clock)?,
         });
         save(plan, *claim);
     }
