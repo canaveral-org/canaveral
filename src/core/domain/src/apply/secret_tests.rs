@@ -519,7 +519,8 @@ fn an_edit_logged_before_secrets_had_variables_stays_refused() {
     let mut spec = serde_json::to_value(&permanent::row(&f.tx, app).ok().unwrap().spec).unwrap();
     spec["workload"]["config"]["containers"][0]["secrets"][0]["environmentVariable"] =
         "DATABASE_URL".into();
-    let entry = command(f.owner, 30_000, Some(built), edit(app, spec));
+    let edit = edit(app, spec);
+    let entry = command(f.owner, 30_000, Some(built), edit.clone());
     for rules in [
         CommandRules::MembersBuild,
         CommandRules::OwnersBuild,
@@ -541,7 +542,7 @@ fn an_edit_logged_before_secrets_had_variables_stays_refused() {
             "{rules:?}"
         );
     }
-    version(&run(&mut f.tx, entry));
+    version(&f.send(f.owner, Some(built), edit));
 }
 
 /// The canvas holds where a secret is, by its ID, and forgets it with the
