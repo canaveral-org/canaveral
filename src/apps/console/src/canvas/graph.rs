@@ -406,7 +406,7 @@ impl Canvas {
         let block = self.block(id)?;
         let provider = self.provider(block)?;
         let answer = block.call(|| provider.action(id, action))?;
-        answer.unwrap_or_else(|| Err(Refusal::new("The provider gave no permission answer.")))
+        answer.unwrap_or_else(|| Err(Refusal::new("This cannot be done here.")))
     }
 
     /// The answer for a menu, where an action without one is left out.
@@ -981,7 +981,7 @@ impl Canvas {
                 .provider
                 .connection(endpoint.block, local.port, peer.kind)
         })?;
-        answer.unwrap_or_else(|| Err(Refusal::new("The provider gave no connection answer.")))?;
+        answer.unwrap_or_else(|| Err(Refusal::new("These two cannot be connected.")))?;
         if let Some(capacity) = local.port.capacity {
             let count = self
                 .connections
