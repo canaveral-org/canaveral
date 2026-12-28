@@ -28,6 +28,15 @@ export const rustRuns = [
   },
   {
     job: 'core/container-native',
+    command: 'cargo test -p canaveral-container --features native-fixture --test containerd_native --locked -- --after-reboot',
+    inventoryCommand: 'cargo test -p canaveral-container --features native-fixture --test containerd_native --locked',
+    targets: ['containerd_native'],
+    customTargets: ['containerd_native'],
+    requiredSetup: { containerd_native: ['CNV_CONTAINER_FIXTURE'] },
+    platformJob: true,
+  },
+  {
+    job: 'core/container-native',
     command: 'cargo test -p canaveral-container --lib --locked resolver_lookup_keeps_absolute_symlinks_under_task_root',
     targets: ['canaveral_container'],
     platformJob: true,
