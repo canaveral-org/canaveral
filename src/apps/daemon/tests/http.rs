@@ -80,6 +80,8 @@ mod ingress_cases;
 mod project_permissions;
 #[path = "http/recovery_key.rs"]
 mod recovery_key_routes;
+#[path = "http/refused_changes.rs"]
+mod refused_changes;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -367,6 +369,7 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
+            images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {
                 Box::pin(async move {
@@ -1270,14 +1273,41 @@ impl Fixture {
         ]);
         let mut actors = Vec::new();
         for (i, label, role) in [
-            (2, "project_owner", ProjectRole::Owner),
+            (2, "project_admin", ProjectRole::Admin),
             (3, "member", ProjectRole::Member),
             (4, "viewer", ProjectRole::Viewer),
             (5, "multi_org_member", ProjectRole::Member),
         ] {
             let setup = seat(&s, owner.actor, org, i, time() + 1800, time()).await;
             let person = person(&s, &setup).await;
-            project_member(&s, owner.actor, primary, i, role).await;
+            if role == ProjectRole::Viewer {
+                let added = s
+                    .propose_fixture_entry(
+                        Command::V2(CommandV2 {
+                            actor: owner.actor,
+                            at: time(),
+                            operation: Some(Operation {
+                                id: Uuid::new_v4(),
+                                fingerprint: Fingerprint::of(b"legacy viewer fixture"),
+                            }),
+                            if_match: None,
+                            mutation: Mutation::CreateProjectMember {
+                                project: primary,
+                                member_id: id(i + 50),
+                                organisation_member_id: id(i),
+                                role,
+                            },
+                        }),
+                        CommandRules::OwnersBuild,
+                    )
+                    .unwrap();
+                assert!(matches!(
+                    added,
+                    Outcome::V1(Applied::Resource(Resource::ProjectMember(_)))
+                ));
+            } else {
+                project_member(&s, owner.actor, primary, i, role).await;
+            }
             auth.insert(label, person.auth);
             actors.push(person.actor);
         }
@@ -1525,14 +1555,14 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
         return;
     }
     let token = f
-        .auth("project_owner")
+        .auth("project_admin")
         .0
         .as_deref()
         .unwrap()
         .strip_prefix("Bearer ")
         .unwrap();
     let owner = Actor::Session(verifier(CredentialKind::Session, token));
-    for role in ["project_owner", "member", "project_key", "multi_org_member"] {
+    for role in ["project_admin", "member", "project_key", "multi_org_member"] {
         proposal(
             &f.s,
             owner,
@@ -1603,7 +1633,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
             replicas: 1,
             containers: vec![ServiceContainer {
                 name: "web".into(),
-                image,
+                image: image.into(),
                 resources,
                 ports: vec![ServicePort {
                     name: "http".into(),
@@ -1615,6 +1645,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 secrets: vec![],
                 command: None,
                 args: None,
+                environment: None,
             }],
             stopped: false,
         }),
@@ -1642,7 +1673,7 @@ fn session_actor(auth: &Auth) -> Actor {
 }
 
 async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
-    let owner = session_actor(f.auth("project_owner"));
+    let owner = session_actor(f.auth("project_admin"));
     let project_token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
     f.auth.insert("permanent_key", Auth::key(&project_token));
     proposal(
@@ -1686,6 +1717,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         ("sessionId", Uuid::new_v4()),
         ("requestId", ephemeral_request_id(actor)),
         ("resourceId", id(995)),
+        ("leaseId", id(2)),
         (
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),
@@ -1831,9 +1863,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "createProjectMember" => {
             ids.insert("projectMemberId", id(908));
-            Some(json!({"role": "viewer", "organisationMemberId": id(9)}))
+            Some(json!({"role": "admin", "organisationMemberId": id(9)}))
         }
-        "editProjectMember" => Some(json!({"role": "viewer"})),
+        "editProjectMember" => Some(json!({"role": "admin"})),
         "createProjectKey" => {
             ids.insert("keyId", id(909));
             Some(
@@ -2395,7 +2427,7 @@ async fn tenant_matrix() {
                 for number in 995..=998 {
                     proposal(
                         &f.s,
-                        session_actor(f.auth("project_owner")),
+                        session_actor(f.auth("project_admin")),
                         Mutation::CreateDatabase {
                             object: database_object(f.project, id(number)),
                             spec: DatabaseSpec {
@@ -2412,7 +2444,7 @@ async fn tenant_matrix() {
         }
         let volumes = template.contains("/volumes");
         if volumes {
-            let owner = session_actor(f.auth("project_owner"));
+            let owner = session_actor(f.auth("project_admin"));
             let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
             f.auth.insert("permanent_key", Auth::key(&token));
             if name != "createVolume" {
@@ -2520,11 +2552,15 @@ async fn tenant_matrix() {
             };
             let mut actors = f.auth.keys().copied().collect::<Vec<_>>();
             // Failures must see the state before any allowed edit or deletion.
+            actors.retain(|actor| *actor != "viewer");
             actors.sort_by_key(|actor| (is_allowed(*actor), *actor));
             for (index, actor) in actors.into_iter().enumerate() {
                 let mut case = route_case(template, name, actor, &f);
                 if name == "explainPlacement" {
                     case.path.push_str("?architecture=aarch64&role=vm&bucket=permanent&cpuMillicores=1&memoryBytes=0&diskBytes=0&gpuMemoryBytes=0");
+                }
+                if name == "lookupImage" {
+                    case.path.push_str("?image=app:1");
                 }
                 if name == "lookUpModel" {
                     case.path
@@ -2567,7 +2603,7 @@ async fn tenant_matrix() {
                             .send(
                                 Method::GET,
                                 case.path.strip_suffix("/verification").unwrap(),
-                                f.auth("project_owner"),
+                                f.auth("project_admin"),
                                 None,
                                 None,
                             )
@@ -2587,10 +2623,10 @@ async fn tenant_matrix() {
                             f.auth("operator")
                         }
                         "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
-                            f.auth("project_owner")
+                            f.auth("project_admin")
                         }
                         "editMe" => f.auth(actor),
-                        _ if kind.is_some() || volumes || databases => f.auth("project_owner"),
+                        _ if kind.is_some() || volumes || databases => f.auth("project_admin"),
                         _ => f.auth("organisation_owner"),
                     };
                     if name == "revokeJoinToken" {
@@ -2852,12 +2888,12 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
     let f = Fixture::build().await;
     let server = f.serve().await;
     let org_owner = f.auth("organisation_owner");
-    let project_owner = f.auth("project_owner");
+    let project_admin = f.auth("project_admin");
     let mut org_watch = server
         .watch(&watch_path("organisation", &f), org_owner)
         .await;
     let mut project_watch = server
-        .watch(&watch_path("project", &f), project_owner)
+        .watch(&watch_path("project", &f), project_admin)
         .await;
     let mut viewer_watch = server
         .watch(&watch_path("project", &f), f.auth("viewer"))
@@ -2906,7 +2942,7 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
         .send(
             Method::PATCH,
             &grant,
-            project_owner,
+            project_admin,
             Some(json!({"role": "member"})),
             Some(1),
         )
@@ -2917,7 +2953,7 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
             .send(
                 Method::PATCH,
                 &grant,
-                project_owner,
+                project_admin,
                 Some(json!({"role": "member"})),
                 Some(2)
             )
@@ -2929,7 +2965,7 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
         .send(
             Method::PATCH,
             &grant,
-            project_owner,
+            project_admin,
             Some(json!({"role": "member", "displayName": name})),
             Some(3),
         )
@@ -2989,7 +3025,7 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
     let items = page["items"].as_array().unwrap();
     assert_eq!(items.last().unwrap()["note"], "For a new member");
     assert!(items.first().unwrap().get("note").is_none());
-    for actor in ["operator", "project_owner", "foreign_organisation_owner"] {
+    for actor in ["operator", "project_admin", "foreign_organisation_owner"] {
         let response = server
             .send(Method::GET, &audit, f.auth(actor), None, None)
             .await;
@@ -3011,7 +3047,7 @@ async fn receipt_isolation() {
         .send_id(
             Method::PUT,
             &path,
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             body.clone(),
             None,
             operation,
@@ -3043,7 +3079,7 @@ async fn receipt_isolation() {
         .send_id(
             Method::PATCH,
             "/me",
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             body,
             Some(1),
             operation,
@@ -3060,7 +3096,7 @@ async fn receipt_isolation() {
 async fn revoke_during_watch() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let project_owner = f.auth("project_owner");
+    let project_admin = f.auth("project_admin");
     let member = f.auth("member");
     let path = watch_path("project", &f);
     let mut session_watch = server.watch(&path, member).await;
@@ -3075,7 +3111,7 @@ async fn revoke_during_watch() {
     assert_eq!(frame(&mut grant_watch).await["type"], "checkpoint");
     let member_path = format!("{}/members/{}", f.project_path(), id(54));
     server
-        .send(Method::DELETE, &member_path, project_owner, None, Some(1))
+        .send(Method::DELETE, &member_path, project_admin, None, Some(1))
         .await
         .assert_status(204);
     revoked(&mut grant_watch).await;
@@ -3086,7 +3122,7 @@ async fn revoke_during_watch() {
         .send(
             Method::DELETE,
             &format!("{}/keys/{}", f.project_path(), id(70)),
-            project_owner,
+            project_admin,
             None,
             Some(1),
         )
@@ -3100,8 +3136,8 @@ async fn revoke_during_watch() {
         .send(
             Method::PATCH,
             &format!("{}/members/{}", f.project_path(), id(55)),
-            project_owner,
-            Some(json!({"role": "viewer"})),
+            project_admin,
+            Some(json!({"role": "admin"})),
             Some(1),
         )
         .await
@@ -3339,7 +3375,7 @@ async fn no_secret_in_output() {
         .watch("/watch?scope=installation", f.auth("operator"))
         .await;
     let mut project_stream = server
-        .watch(&watch_path("project", &f), f.auth("project_owner"))
+        .watch(&watch_path("project", &f), f.auth("project_admin"))
         .await;
     let mut output = vec![
         frame(&mut operator_stream).await.to_string(),
@@ -3353,7 +3389,7 @@ async fn no_secret_in_output() {
         .send(
             Method::PUT,
             &path,
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             Some(body.clone()),
             None,
         )
@@ -3568,12 +3604,28 @@ async fn cursor_isolation() {
 }
 
 async fn cli(server: &Server, session: &std::path::Path, args: &[&str]) -> Value {
+    let output = cli_output(server, session, args).await;
+    assert!(
+        output.status.success(),
+        "CLI command {} failed, {}\n{}",
+        args[0],
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+async fn cli_output(
+    server: &Server,
+    session: &std::path::Path,
+    args: &[&str],
+) -> std::process::Output {
     let bin = common::client_binary();
     let base = server.base.clone();
     let session = session.to_owned();
     let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
     tokio::task::spawn_blocking(move || {
-        let output = std::process::Command::new(bin)
+        std::process::Command::new(bin)
             .args(["--output", "json", "--api", &base])
             .arg("--session-file")
             .arg(&session)
@@ -3581,15 +3633,7 @@ async fn cli(server: &Server, session: &std::path::Path, args: &[&str]) -> Value
             // Operator setup writes its recovery key file beside the session.
             .current_dir(session.parent().unwrap())
             .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "CLI command {} failed, {}\n{}",
-            args[0],
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).unwrap()
+            .unwrap()
     })
     .await
     .unwrap()
@@ -3878,7 +3922,7 @@ async fn cli_edits_and_reads_resources() {
     let org = f.org.to_string();
     let initial_project = f.project.project_id.to_string();
     let mut sessions = HashMap::new();
-    for actor in ["operator", "organisation_owner", "project_owner"] {
+    for actor in ["operator", "organisation_owner", "project_admin"] {
         let session = work.path().join(actor);
         let token = f
             .auth(actor)
@@ -3895,7 +3939,7 @@ async fn cli_edits_and_reads_resources() {
     }
     let operator = &sessions["operator"];
     let owner = &sessions["organisation_owner"];
-    let project_owner = &sessions["project_owner"];
+    let project_admin = &sessions["project_admin"];
 
     let self_view = cli(&server, operator, &["whoami"]).await;
     assert_eq!(self_view["account"]["id"], json!(f.operator_account));
@@ -3982,13 +4026,13 @@ async fn cli_edits_and_reads_resources() {
 
     let key = id(70).to_string();
     assert_eq!(
-        call(&server, project_owner, &key_args, &["show", &key]).await["id"],
+        call(&server, project_admin, &key_args, &["show", &key]).await["id"],
         key
     );
     assert_eq!(
         call(
             &server,
-            project_owner,
+            project_admin,
             &key_args,
             &["delete", &key, "--version", "1"]
         )
@@ -4217,7 +4261,15 @@ async fn existing_account_accepts_invitation() {
 #[tokio::test]
 async fn receipt_quota_still_replays() {
     let f = Fixture::build().await;
-    let server = f.serve().await;
+    let store = refused_changes::Counted::new(&f.s);
+    let server = Server::start_with(
+        Arc::clone(&store),
+        ListenConfig {
+            bind: ([127, 0, 0, 1], 0).into(),
+            ..ListenConfig::default()
+        },
+    )
+    .await;
     let viewer = f.auth("viewer");
     let operation = Uuid::new_v4();
     let body = Some(json!({"displayName": "Test name at capacity"}));
@@ -4238,11 +4290,14 @@ async fn receipt_quota_still_replays() {
             .await
             .assert_status(200);
     }
+    assert_eq!(store.take(), usize::from(RECEIPT_QUOTA));
     let version = u64::from(RECEIPT_QUOTA) + 1;
     server
         .send(Method::PATCH, "/me", viewer, body.clone(), Some(version))
         .await
         .code(ErrorCode::ReceiptQuotaExceeded);
+    // Every proposal is written to the log, also a refused one.
+    assert_eq!(store.take(), 0, "the refused change was proposed");
     let replay = server
         .send_id(Method::PATCH, "/me", viewer, body, Some(1), operation)
         .await;
@@ -4842,7 +4897,7 @@ async fn hidden_nested_objects_are_indistinguishable_from_missing() {
         .send(
             Method::GET,
             &format!("{allowed}&limit=1"),
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             None,
             None,
         )
@@ -4854,7 +4909,7 @@ async fn hidden_nested_objects_are_indistinguishable_from_missing() {
         .send(
             Method::GET,
             &format!("{allowed}&limit=1&cursor={next}"),
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             None,
             None,
         )
@@ -5026,7 +5081,7 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         &f.s,
         Actor::Session(verifier(
             CredentialKind::Session,
-            f.auth("project_owner")
+            f.auth("project_admin")
                 .0
                 .as_deref()
                 .unwrap()
@@ -5040,7 +5095,7 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     .await;
     let server = f.serve().await;
     let list = format!("{}/ephemeral-requests", f.project_path());
-    let present = format!("{list}/{}", ephemeral_request_id("project_owner"));
+    let present = format!("{list}/{}", ephemeral_request_id("project_admin"));
     let absent = format!("{list}/{}", id(999));
     for auth in [
         f.auth("foreign_organisation_owner"),
@@ -5102,6 +5157,7 @@ async fn relative_lifetimes_after_downtime() {
             installation_name: "Clock fixture".into(),
             node_name: "Clock fixture".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: std::env::consts::ARCH.into(),
                 logical_cpus: 1,
@@ -5386,7 +5442,7 @@ async fn ephemeral_api_refuses_new_work_without_a_clock_driver() {
         .send(
             Method::PUT,
             &path,
-            fixture.auth("project_owner"),
+            fixture.auth("project_admin"),
             Some(relative_submission()),
             None,
         )
@@ -5395,16 +5451,16 @@ async fn ephemeral_api_refuses_new_work_without_a_clock_driver() {
     let held = format!(
         "{}/ephemeral-requests/{}",
         fixture.project_path(),
-        ephemeral_request_id("project_owner")
+        ephemeral_request_id("project_admin")
     );
     server
         .send(
             Method::PUT,
             &format!("{held}/renew"),
-            fixture.auth("project_owner"),
+            fixture.auth("project_admin"),
             Some(json!({
                 "ttlSeconds": 900,
-                "generation": ephemeral_generation("project_owner"),
+                "generation": ephemeral_generation("project_admin"),
             })),
             None,
         )
@@ -5414,7 +5470,7 @@ async fn ephemeral_api_refuses_new_work_without_a_clock_driver() {
         .send(
             Method::GET,
             &format!("{held}/placement"),
-            fixture.auth("project_owner"),
+            fixture.auth("project_admin"),
             None,
             None,
         )
@@ -5429,7 +5485,7 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
     let server = f.serve().await;
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
     private_test_file(
         &session,
@@ -5501,7 +5557,7 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                 .send(
                     Method::GET,
                     &format!("{}/{}/{object}", f.project_path(), kind.path()),
-                    f.auth("project_owner"),
+                    f.auth("project_admin"),
                     None,
                     None,
                 )
@@ -5685,7 +5741,7 @@ async fn permanent_partial_writes_require_versions_and_redact_write_only_receipt
     let server = f.serve().await;
     let path = format!("{}/services/{}", f.project_path(), id(995));
     let manage = format!("{path}/management");
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let key = f.auth("permanent_key");
     server
         .send(Method::GET, &path, key, None, None)
@@ -5797,16 +5853,16 @@ async fn ephemeral_api_replays_committed_work_while_the_clock_is_frozen() {
         },
     )
     .await;
-    let auth = fixture.auth("project_owner");
+    let auth = fixture.auth("project_admin");
     let held = format!(
         "{}/ephemeral-requests/{}",
         fixture.project_path(),
-        ephemeral_request_id("project_owner")
+        ephemeral_request_id("project_admin")
     );
     let renew = format!("{held}/renew");
     let renewal = json!({
         "ttlSeconds": 900,
-        "generation": ephemeral_generation("project_owner"),
+        "generation": ephemeral_generation("project_admin"),
     });
     let submit = format!("{}/ephemeral-requests/{}", fixture.project_path(), id(1013));
     let (renew_op, submit_op) = (id(1014), id(1015));
@@ -5894,7 +5950,7 @@ async fn ephemeral_api_replays_committed_work_while_the_clock_is_frozen() {
             fixture.auth("member"),
             Some(json!({
                 "ttlSeconds": 900,
-                "generation": ephemeral_generation("project_owner"),
+                "generation": ephemeral_generation("project_admin"),
             })),
             None,
             renew_op,
@@ -5908,7 +5964,7 @@ async fn ephemeral_api_replays_committed_work_while_the_clock_is_frozen() {
 async fn service_read_shows_derived_placement_steps_to_project_readers() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let object_id = id(498);
     let path = format!("{}/services/{object_id}", f.project_path());
     let spec = permanent_spec(PermanentKind::Service);
@@ -5940,6 +5996,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
                             elapsed_nanos: 1
                         },
                         action: Box::new(RemotePlacement::ResolveImages {
+                            failure: None,
                             object: Object {
                                 collection: Collection::Permanent {
                                     project: f.project,
@@ -5961,7 +6018,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
         let expected: Vec<_> = (0..replicas)
             .map(|replica| json!({"replica":replica,"remotePlacement":step}))
             .collect();
-        for actor in ["project_owner", "member", "viewer", "project_key"] {
+        for actor in ["project_admin", "member", "viewer", "project_key"] {
             let shown = server
                 .send(Method::GET, &path, f.auth(actor), None, None)
                 .await
@@ -6004,11 +6061,11 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
     server.stop().await;
 }
 
-/// CVRL-308 over the API: the project owner role alone builds and reads
+/// CVRL-308 over the API: the project admin role alone builds and reads
 /// output, a change of role counts from the next request, and a person can
 /// own one project while being a member of another.
 #[tokio::test]
-async fn members_use_a_project_and_only_its_owners_build() {
+async fn members_use_a_project_and_only_its_admins_build() {
     let f = Fixture::build().await;
     let organisation_owner = session_actor(f.auth("organisation_owner"));
     project_member(
@@ -6016,11 +6073,11 @@ async fn members_use_a_project_and_only_its_owners_build() {
         organisation_owner,
         f.empty_project,
         3,
-        ProjectRole::Owner,
+        ProjectRole::Admin,
     )
     .await;
     let server = f.serve().await;
-    let (owner, member) = (f.auth("project_owner"), f.auth("member"));
+    let (owner, member) = (f.auth("project_admin"), f.auth("member"));
     let base = f.project_path();
     let service = |base: &str, n| format!("{base}/services/{}", id(n));
     let body = || Some(json!({"spec": permanent_spec(PermanentKind::Service)}));
@@ -6056,7 +6113,7 @@ async fn members_use_a_project_and_only_its_owners_build() {
         .await
         .code(ErrorCode::Forbidden);
 
-    set_role("owner", 1).await;
+    set_role("admin", 1).await;
     server
         .send(Method::PUT, &path, member, body(), None)
         .await
@@ -6102,7 +6159,7 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
     let server = fixture.serve().await;
     let path = format!("{}/services/{}", fixture.project_path(), id(498));
     let missing = format!("{}/services/{}", fixture.project_path(), id(499));
-    let owner = fixture.auth("project_owner");
+    let owner = fixture.auth("project_admin");
     let spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let replicas = spec["workload"]["config"]["replicas"].as_u64().unwrap();
     let expected: Vec<_> = (0..replicas)
@@ -6114,7 +6171,7 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
         .json();
     assert!(created.get("replicaOutput").is_none());
     for query in ["", "?output=last_exit", "?output=running"] {
-        for name in ["project_owner", "member", "viewer", "project_key"] {
+        for name in ["project_admin", "member", "viewer", "project_key"] {
             let reply = server
                 .send(
                     Method::GET,
@@ -6169,7 +6226,7 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
 async fn service_command_and_arguments_are_bounded_and_merge_patched() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let path = format!("{}/services/{}", f.project_path(), id(497));
     let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let container = "/workload/config/containers/0";
@@ -6243,6 +6300,292 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
     server.stop().await;
 }
 
+/// Knows a few images and counts what is asked of it.
+#[derive(Default)]
+struct FixtureImages(std::sync::atomic::AtomicUsize);
+
+impl canaverald::ImageRegistry for FixtureImages {
+    fn inspect<'a>(
+        &'a self,
+        _: ProjectScope,
+        image: &'a canaveral_domain::ImageName,
+    ) -> canaverald::ImageInspection<'a> {
+        use canaveral_container::registry::{
+            ImageProblem, ImageSummary, ImageVolumes, PlatformSummary, PullError,
+        };
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let platform = |architecture, problems| PlatformSummary {
+            architecture,
+            download_bytes: 2_048,
+            entrypoint: vec!["/entrypoint".into()],
+            cmd: vec!["serve".into()],
+            ports: vec![8080],
+            problems,
+        };
+        let problems = match image.repository.as_str() {
+            "library/private" => return Box::pin(async { Err(PullError::Authentication) }),
+            "library/missing" => return Box::pin(async { Err(PullError::NotFound) }),
+            "library/windows" => return Box::pin(async { Err(PullError::Platform) }),
+            "library/offline" => return Box::pin(async { Err(PullError::Transport) }),
+            "library/stateful" => vec![ImageProblem::ImageVolumes(ImageVolumes::new([
+                "/data".into()
+            ]))],
+            _ => vec![ImageProblem::RunsAsRoot],
+        };
+        Box::pin(async move {
+            Ok(ImageSummary {
+                digest: format!("sha256:{}", "a".repeat(64)),
+                platforms: vec![
+                    platform("x86_64", problems.clone()),
+                    platform("aarch64", problems),
+                ],
+            })
+        })
+    }
+}
+
+async fn serve_with_images(
+    f: &Fixture,
+    images: Option<Arc<dyn canaverald::ImageRegistry>>,
+) -> Server {
+    let listener = BoundListener::bind(ListenConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let mut diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    diagnostics.images = images;
+    Server::launch(listener, Arc::clone(&f.s), Some(diagnostics))
+}
+
+#[tokio::test]
+async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
+    let f = Fixture::build().await;
+    let images = Arc::new(FixtureImages::default());
+    let server = serve_with_images(&f, Some(Arc::clone(&images) as _)).await;
+    let path = |image: &str| format!("{}/image-lookup?image={image}", f.project_path());
+    let get = async |auth: &str, image: &str| {
+        server
+            .send(Method::GET, &path(image), f.auth(auth), None, None)
+            .await
+    };
+    get("viewer", "app:1").await.code(ErrorCode::Forbidden);
+    for name in ["", "App", "127.0.0.1/app", "localhost/app", "app:1/../x"] {
+        get("project_admin", name)
+            .await
+            .code(ErrorCode::ImageNameInvalid);
+    }
+    let asked = || images.0.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(asked(), 0, "a refused caller or name reaches no registry");
+    let found = get("project_admin", "app:1").await.json();
+    assert_eq!(
+        found["image"],
+        json!({"registry": "docker.io", "repository": "library/app", "tag": "1",
+            "digest": format!("sha256:{}", "a".repeat(64))})
+    );
+    let platforms = found["platforms"].as_array().unwrap();
+    assert_eq!(platforms.len(), 2);
+    for platform in platforms {
+        // This installation has no machine that takes services.
+        assert_eq!(platform["available"], false);
+        assert_eq!(platform["problems"][0]["code"], "runs_as_root");
+        assert_eq!(platform["problems"][0]["blocking"], false);
+    }
+    for (image, code) in [
+        ("private", ErrorCode::ImageAccessDenied),
+        ("missing", ErrorCode::ImageNotFound),
+        ("windows", ErrorCode::ImageUnsupported),
+        ("offline", ErrorCode::ImageRegistryUnavailable),
+    ] {
+        get("project_admin", image).await.code(code);
+    }
+    // Without a registry client, as on a node that serves no workloads.
+    let plain = serve_with_images(&f, None).await;
+    plain
+        .send(
+            Method::GET,
+            &path("app:1"),
+            f.auth("project_admin"),
+            None,
+            None,
+        )
+        .await
+        .code(ErrorCode::ImageRegistryUnavailable);
+}
+
+#[tokio::test]
+async fn service_cli_creates_a_service_from_an_image_name() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let owner = f.auth("project_admin");
+    let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    private_test_file(
+        &session,
+        &json!({"token":token, "origin":server.base}).to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let run = async |service: Uuid, tail: &[&str]| {
+        let service = service.to_string();
+        let mut args = vec!["permanent", "--organisation", &org, "--project", &project];
+        args.extend(["service", "create", &service]);
+        args.extend_from_slice(tail);
+        cli_output(&server, &session, &args).await
+    };
+    let created = run(
+        id(6031),
+        &[
+            "--image",
+            "app:1",
+            "--arch",
+            "aarch64",
+            "--port",
+            "8080",
+            "--env",
+            "GREETING=hi",
+        ],
+    )
+    .await;
+    let notes = String::from_utf8(created.stderr).unwrap();
+    assert!(created.status.success(), "{notes}");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    assert!(notes.contains(&digest) && notes.contains("root"), "{notes}");
+    let created: Value = serde_json::from_slice(&created.stdout).unwrap();
+    let config = &created["spec"]["workload"]["config"];
+    assert_eq!(config["architecture"], "aarch64");
+    assert_eq!(config["containers"][0]["image"]["digest"], digest);
+    assert_eq!(config["containers"][0]["environment"][0]["value"], "hi");
+    for (service, image, reason) in [
+        (id(6032), "app:1", "None of your machines"),
+        (id(6032), "stateful", "/data"),
+        (id(6032), "missing", "image_not_found"),
+        (id(6032), "App", "image_name_invalid"),
+    ] {
+        let mut args = vec!["--image", image];
+        if image != "app:1" {
+            args.extend(["--arch", "aarch64"]);
+        }
+        let refused = run(service, &args).await;
+        let reply = String::from_utf8(refused.stderr).unwrap();
+        assert!(
+            !refused.status.success() && reply.contains(reason),
+            "{reply}"
+        );
+    }
+    server
+        .send(
+            Method::GET,
+            &format!("{}/services/{}", f.project_path(), id(6032)),
+            owner,
+            None,
+            None,
+        )
+        .await
+        .code(ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn service_image_and_environment_are_checked_shown_and_edited() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let path = format!("{}/services/{}", f.project_path(), id(496));
+    let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
+    let container = "/workload/config/containers/0";
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let image = json!({
+        "registry": "docker.io", "repository": "library/nginx", "digest": digest, "tag": "1.29",
+    });
+    let greeting = json!([{"name": "GREETING", "value": "hello"}]);
+    for (image, environment) in [
+        // A tag is never enough, and an address is never a registry.
+        (
+            json!({"registry": "docker.io", "repository": "library/nginx", "tag": "1.29"}),
+            json!([]),
+        ),
+        (
+            json!({"registry": "127.0.0.1:5000", "repository": "library/nginx", "digest": digest}),
+            json!([]),
+        ),
+        (
+            json!({"id": id(990), "registry": "docker.io", "repository": "library/nginx", "digest": digest}),
+            json!([]),
+        ),
+        (image.clone(), json!([{"name": "1ST", "value": "x"}])),
+        (
+            image.clone(),
+            json!([{"name": "A", "value": "1"}, {"name": "A", "value": "2"}]),
+        ),
+        (
+            image.clone(),
+            json!([{"name": "A", "value": "x".repeat(4097)}]),
+        ),
+        (image.clone(), json!({"GREETING": "hello"})),
+    ] {
+        let mut refused = spec.clone();
+        let target = refused.pointer_mut(container).unwrap();
+        target["image"] = image;
+        target["environment"] = environment;
+        server
+            .send(
+                Method::PUT,
+                &path,
+                owner,
+                Some(json!({"spec":refused})),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    let target = spec.pointer_mut(container).unwrap();
+    target["image"] = image.clone();
+    target["environment"] = greeting.clone();
+    server
+        .send(Method::PUT, &path, owner, Some(json!({"spec":spec})), None)
+        .await
+        .assert_status(201);
+    // Whoever may read the service reads the values too.
+    for reader in ["project_admin", "viewer"] {
+        let shown = server
+            .send(Method::GET, &path, f.auth(reader), None, None)
+            .await
+            .json();
+        let shown = shown["spec"].pointer(container).unwrap().clone();
+        assert_eq!(
+            (&shown["image"], &shown["environment"]),
+            (&image, &greeting)
+        );
+    }
+    let mut edited = spec.pointer(container).unwrap().clone();
+    edited["image"] = json!({"id": id(990)});
+    edited.as_object_mut().unwrap().remove("environment");
+    server
+        .send(
+            Method::PATCH,
+            &path,
+            owner,
+            Some(json!({"spec":{"workload":{"config":{"containers":[edited]}}}})),
+            Some(1),
+        )
+        .await
+        .assert_status(200);
+    let current = server
+        .send(Method::GET, &path, owner, None, None)
+        .await
+        .json();
+    let shown = current["spec"].pointer(container).unwrap();
+    assert_eq!(shown["image"], json!({"id": id(990)}));
+    assert!(shown.get("environment").is_none());
+    assert_eq!(current["generation"], 2);
+    server.stop().await;
+}
+
 #[path = "http/compute_vm.rs"]
 mod compute_vm_cases;
 #[path = "http/reconcile.rs"]
@@ -6255,7 +6598,7 @@ async fn database_http_replay_scope_and_binding_versions() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let base = format!("{}/databases", f.project_path());
     let path = format!("{base}/{}", id(6060));
     let create = || {
@@ -6437,7 +6780,7 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
     let token = f
-        .auth("project_owner")
+        .auth("project_admin")
         .0
         .as_deref()
         .unwrap()
@@ -6510,7 +6853,7 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
         );
         path
     };
-    let owner = session("project_owner");
+    let owner = session("project_admin");
     let org_owner = session("organisation_owner");
     let operator = session("operator");
     let org = f.org.to_string();
@@ -6559,8 +6902,8 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     .await;
     assert_eq!(cancelled["id"], request);
     assert_ne!(cancelled["state"], submitted["state"]);
-    let leased = ephemeral_request_id("project_owner").to_string();
-    let first = ephemeral_generation("project_owner").to_string();
+    let leased = ephemeral_request_id("project_admin").to_string();
+    let first = ephemeral_generation("project_admin").to_string();
     let renewed = run(
         &owner,
         env(&[
@@ -6611,7 +6954,7 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     // before anything is sent. Nothing listens on the API given here, so a
     // command that sent its request would fail with another exit code.
     let offline_session = directory.path().join("offline");
-    let token = f.auth("project_owner").0.as_deref().unwrap();
+    let token = f.auth("project_admin").0.as_deref().unwrap();
     private_test_file(
         &offline_session,
         &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": "http://127.0.0.1:9"})
@@ -6709,7 +7052,7 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
 async fn volume_http_replay_watch_and_missing_foreign_match() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let base = format!("{}/volumes", f.project_path());
     let path = format!("{base}/{}", id(6000));
     let operation = id(6001);
@@ -6858,7 +7201,7 @@ async fn volume_cli_uses_project_versions_and_watch() {
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
     let token = f
-        .auth("project_owner")
+        .auth("project_admin")
         .0
         .as_deref()
         .unwrap()
@@ -6945,7 +7288,7 @@ async fn check_service_cli_volume(destination: Option<&str>) {
     let server = f.serve().await;
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
     private_test_file(
         &session,
@@ -7442,7 +7785,7 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
     let object = volume_object(f.project, id(number));
     proposal(
         &f.s,
-        session_actor(f.auth("project_owner")),
+        session_actor(f.auth("project_admin")),
         Mutation::CreateVolume {
             object,
             spec: VolumeSpec {

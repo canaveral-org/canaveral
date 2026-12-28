@@ -137,6 +137,7 @@ fn permanent(resource_kind: PermanentKind, id: Uuid) -> Object {
 
 fn inventory(at: Timestamp) -> NodeInventory {
     NodeInventory {
+        features: Default::default(),
         platform: HostPlatform::Linux,
         architecture: "aarch64".into(),
         logical_cpus: 4,
@@ -160,7 +161,7 @@ fn service_spec() -> PermanentSpec {
             replicas: 2,
             containers: vec![ServiceContainer {
                 name: "web".into(),
-                image: ImageRef { id: IMAGE },
+                image: ImageRef { id: IMAGE }.into(),
                 resources: Resources {
                     cpu_millicores: 100,
                     ..Default::default()
@@ -175,6 +176,7 @@ fn service_spec() -> PermanentSpec {
                 secrets: vec![],
                 command: None,
                 args: None,
+                environment: None,
             }],
             stopped: false,
         }),

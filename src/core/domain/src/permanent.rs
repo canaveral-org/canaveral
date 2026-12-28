@@ -228,6 +228,7 @@ pub enum PlacementBlockReason {
     HostFenced,
     HostDraining,
     HostNotEnrolled,
+    HostOutdated,
     MeshAdmissionMissing,
     ProjectNetworkPoolExhausted,
     ProjectHostSlicesExhausted,
@@ -244,7 +245,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -254,6 +255,7 @@ impl PlacementBlockReason {
         Self::HostFenced,
         Self::HostDraining,
         Self::HostNotEnrolled,
+        Self::HostOutdated,
         Self::MeshAdmissionMissing,
         Self::ProjectNetworkPoolExhausted,
         Self::ProjectHostSlicesExhausted,
@@ -280,6 +282,7 @@ impl PlacementBlockReason {
             Self::HostFenced => "host_fenced",
             Self::HostDraining => "host_draining",
             Self::HostNotEnrolled => "host_not_enrolled",
+            Self::HostOutdated => "host_outdated",
             Self::MeshAdmissionMissing => "mesh_admission_missing",
             Self::VolumeHostMismatch => "volume_host_mismatch",
             Self::CapacityHeld => "capacity_held",

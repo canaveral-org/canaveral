@@ -3,7 +3,7 @@
 mod common;
 
 use canaveral_console::{
-    model::{errors, route::Route, text::queue as words},
+    model::{errors, route::Route, session::Session, text::queue as words},
     screens::{
         change_dialog::{ChangeDialog, Stage},
         ephemeral::EphemeralScreen,
@@ -187,7 +187,7 @@ async fn a_project_lists_its_requests_and_its_policies(cx: &mut TestAppContext) 
         "getOrganisationEphemeralPolicy",
         FakeResponse::new(200, common::ephemeral_policy(6)),
     );
-    click(cx, window, format!("project-{DOCS}"));
+    common::choose(cx, window, "project-choice", "Example Docs");
     settle(cx);
     assert!(request(&fixture, "listEphemeral").path.contains(DOCS));
     assert!(spoken(cx, window).contains(words::EMPTY));
@@ -215,13 +215,13 @@ async fn a_member_of_an_organisation_does_not_read_its_policy(cx: &mut TestAppCo
             json!({ "items": [], "nextCursor": null, "watchCursor": null }),
         ),
     );
-    // Only a project owner may read the project's policy; the refusal is
+    // Only a project admin may read the project's policy; the refusal is
     // worded where the policy would be.
     fixture.api.reply(
         "getProjectEphemeralPolicy",
         FakeResponse::problem(403, "forbidden"),
     );
-    click(cx, window, format!("organisation-{WORKS}"));
+    common::choose(cx, window, "organisation-choice", "Example Works");
     settle(cx);
     assert_eq!(count(&fixture, "getOrganisationEphemeralPolicy"), 1);
     let tree = spoken(cx, window);
@@ -340,4 +340,45 @@ async fn a_lease_is_renewed_and_released(cx: &mut TestAppContext) {
     assert!(release.path.ends_with(&format!("{LEASED}/release")));
     assert_eq!(release.body, json!({ "generation": 2 }));
     assert!(!dialog_open(cx, window));
+}
+
+/// What may be read of a project is known only once the account is.
+#[gpui_kit::test]
+async fn a_queue_opened_without_a_connection_is_complete_once_it_is_back(cx: &mut TestAppContext) {
+    let advance = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(15));
+        settle(cx);
+    };
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_vms();
+    visit(cx, window, &shell, Route::VirtualMachines);
+    // The lists are read again too, before and after the connection is back.
+    for _ in 0..2 {
+        fixture.api.reply(
+            "listOrganisations",
+            FakeResponse::new(200, common::organisations()),
+        );
+        fixture.answer_vms();
+    }
+    fixture.api.disconnect("getMe");
+    advance(cx);
+    assert!(matches!(common::state(cx), Session::ConnectionLost(_)));
+    visit(cx, window, &shell, Route::Queue);
+    assert_eq!(count(&fixture, "listEphemeral"), 0);
+
+    fixture.answer_queue(false);
+    fixture
+        .api
+        .reply("getMe", FakeResponse::new(200, common::me()));
+    advance(cx);
+    assert!(matches!(common::state(cx), Session::SignedIn(_)));
+    let tree = spoken(cx, window);
+    for expected in [words::PROJECT_POLICY, words::ORGANISATION_POLICY] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    assert_eq!(count(&fixture, "getOrganisationEphemeralPolicy"), 1);
 }

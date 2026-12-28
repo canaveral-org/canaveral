@@ -545,7 +545,7 @@ pub fn service_spec() -> Value {
             replicas: 1,
             containers: vec![ServiceContainer {
                 name: "web".into(),
-                image,
+                image: image.into(),
                 resources: Resources {
                     cpu_millicores: 100,
                     ..Default::default()
@@ -560,6 +560,7 @@ pub fn service_spec() -> Value {
                 secrets: vec![],
                 command: None,
                 args: None,
+                environment: None,
             }],
             stopped: false,
         }),

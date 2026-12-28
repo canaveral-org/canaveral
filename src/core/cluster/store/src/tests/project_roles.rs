@@ -9,7 +9,7 @@ use canaveral_domain::{
     ProjectRole, Resources, RestartPolicy, ServiceContainer, ServiceSpec,
 };
 
-const MEMBER: Uuid = Uuid::from_u128(810);
+pub(crate) const MEMBER: Uuid = Uuid::from_u128(810);
 
 fn mark(value: u8) -> Verifier {
     serde_json::from_value(serde_json::to_value([value; 32]).unwrap()).unwrap()
@@ -38,7 +38,8 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     name: "web".into(),
                     image: ImageRef {
                         id: Uuid::from_u128(840),
-                    },
+                    }
+                    .into(),
                     resources: Resources {
                         cpu_millicores: 100,
                         ..Resources::default()
@@ -50,6 +51,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 }],
                 stopped: false,
             }),
@@ -115,7 +117,21 @@ pub(crate) async fn seed_member(
             },
         ),
     ] {
-        resource(store, command(actor, seq, version, mutation)).await;
+        let command = command(actor, seq, version, mutation);
+        if seq == 8002 && role == ProjectRole::Viewer {
+            let entry = Prepared::Command {
+                command: Box::new(command),
+                forwarded_by: None,
+                rules: CommandRules::OwnersBuild,
+            };
+            let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
+            assert!(matches!(
+                outcome,
+                Outcome::V1(Applied::Resource(Resource::ProjectMember(_)))
+            ));
+        } else {
+            resource(store, command).await;
+        }
     }
     let signed_in = store
         .propose(command(
@@ -245,7 +261,7 @@ async fn an_upgrade_keeps_a_members_work_and_ends_their_right_to_build() {
     let store = create(&path).await;
     bootstrap(&store).await;
     let (_, project, _, spec) = seed_ephemeral_queue(&store).await;
-    let member = seed_member(&store, project, ProjectRole::Owner).await;
+    let member = seed_member(&store, project, ProjectRole::Admin).await;
     let member_grant = |role| Mutation::EditProjectMember {
         project,
         member_id: MEMBER,
@@ -431,12 +447,331 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
     );
     let upgraded = committed_rows(&store).await;
     store.shutdown().await.unwrap();
-    assert!(logged(&lost, 822).unwrap().contains("owners_build"));
+    assert!(logged(&lost, 822).unwrap().contains("service_stop"));
 
     // Both kinds of entry replayed together, after a cut on schema 58.
     keep_only_the_log(&lost_again, &lost);
     let store = SqliteStore::open(&lost_again, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, upgraded);
+    store.shutdown().await.unwrap();
+}
+
+pub(crate) fn schema_59_entry(command: Command) -> Prepared {
+    Prepared::Command {
+        command: Box::new(command),
+        forwarded_by: None,
+        rules: CommandRules::OwnersBuild,
+    }
+}
+
+pub(crate) async fn role_history(store: &SqliteStore, project: ProjectScope) -> Vec<Resource> {
+    let value = store
+        .database
+        .snapshot(move |rows| {
+            canaveral_domain::read_view(
+                rows,
+                Query {
+                    actor: operator(),
+                    at: AT,
+                    kind: QueryKind::List {
+                        collection: Collection::ProjectRoleChanges { project },
+                        after: None,
+                        limit: 50,
+                    },
+                },
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value;
+    let View::Page(page) = value else {
+        panic!("missing history");
+    };
+    assert!(page.watch.is_none());
+    page.items
+}
+
+#[tokio::test]
+async fn schema_59_replays_lost_viewer_member_and_owner_entries_without_new_history() {
+    use crate::format::before_admins_build;
+    let directory = tempdir().unwrap();
+    let kept = directory.path().join("store.db");
+    let lost = directory.path().join("lost.db");
+    let store = create(&kept).await;
+    bootstrap(&store).await;
+    let (_, project, _, spec) = seed_ephemeral_queue(&store).await;
+    let person = seed_member(&store, project, ProjectRole::Viewer).await;
+    let before = role_history(&store, project).await;
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+    copy_closed(&kept, &lost);
+
+    let store = SqliteStore::open(&kept, marker).await.unwrap();
+    let edit = |seq, version, role| {
+        command(
+            operator(),
+            seq,
+            Some(version),
+            Mutation::EditProjectMember {
+                project,
+                member_id: MEMBER,
+                role,
+            },
+        )
+    };
+    let viewer = command(
+        person,
+        8100,
+        None,
+        Mutation::SubmitEphemeral {
+            project,
+            request_id: Uuid::from_u128(830),
+            spec: spec.clone(),
+        },
+    );
+    let member = command(person, 8102, None, create_service(project, 820));
+    let owner = command(person, 8104, None, create_service(project, 821));
+    let mut admitted = Vec::new();
+    for entry in [
+        viewer.clone(),
+        edit(8101, 1, ProjectRole::Member),
+        member,
+        edit(8103, 2, ProjectRole::Admin),
+        owner.clone(),
+    ] {
+        let reply = store
+            .raft
+            .client_write(schema_59_entry(entry))
+            .await
+            .unwrap();
+        admitted.push(reply.data.unwrap());
+    }
+    assert_eq!(admitted[0], Applied::Rejected(ErrorCode::Forbidden).into());
+    assert_eq!(admitted[2], Applied::Rejected(ErrorCode::Forbidden).into());
+    assert!(matches!(
+        admitted[4],
+        Outcome::V1(Applied::Resource(Resource::Permanent(_)))
+    ));
+    assert_eq!(role_history(&store, project).await, before);
+    let expected = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    keep_only_the_log(&lost, &kept);
+    set_schema(&lost, before_admins_build::SCHEMA_VERSION);
+    let store = SqliteStore::open(&lost, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, expected);
+    assert_eq!(role_history(&store, project).await, before);
+    assert_eq!(store.propose(owner).await.unwrap(), admitted[4]);
+    assert!(matches!(
+        resource(&store, edit(8105, 3, ProjectRole::Member)).await,
+        Outcome::V1(Applied::Resource(Resource::ProjectMember(_)))
+    ));
+    assert_eq!(role_history(&store, project).await.len(), before.len() + 1);
+    store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn role_changes_survive_removal_restart_and_snapshot_install() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("store.db");
+    let store = create(&path).await;
+    bootstrap(&store).await;
+    let project = seed_project(&store).await;
+    seed_member(&store, project, ProjectRole::Viewer).await;
+    let other = ProjectScope {
+        project_id: Uuid::from_u128(805),
+        ..project
+    };
+    let wall_time = AT + 23 * 60;
+    let Command::V2(mut create_other) = command(
+        operator(),
+        8109,
+        None,
+        Mutation::CreateProject {
+            project: other,
+            name: "Other project".into(),
+            first_owner_id: Uuid::from_u128(806),
+        },
+    );
+    create_other.at = wall_time;
+    let Outcome::V1(Applied::Resource(Resource::Project(other_project))) =
+        resource(&store, Command::V2(create_other)).await
+    else {
+        panic!("missing project");
+    };
+    assert_eq!(other_project.created_at, AT);
+
+    let legacy = command(
+        operator(),
+        8110,
+        None,
+        Mutation::CreateProjectMember {
+            project: other,
+            member_id: MEMBER,
+            organisation_member_id: MEMBER,
+            role: ProjectRole::Viewer,
+        },
+    );
+    let legacy = store
+        .raft
+        .client_write(schema_59_entry(legacy))
+        .await
+        .unwrap();
+    assert!(matches!(
+        legacy.data,
+        Some(Outcome::V1(Applied::Resource(Resource::ProjectMember(_))))
+    ));
+    let removed = command(
+        operator(),
+        8111,
+        Some(1),
+        Mutation::Delete {
+            object: Object {
+                collection: Collection::ProjectMembers { project: other },
+                id: MEMBER,
+            },
+        },
+    );
+    assert_eq!(store.propose(removed).await.unwrap(), Applied::Empty.into());
+
+    let Command::V2(mut promote) = command(
+        operator(),
+        8112,
+        Some(1),
+        Mutation::EditProjectMember {
+            project,
+            member_id: MEMBER,
+            role: ProjectRole::Admin,
+        },
+    );
+    promote.at = wall_time - 60;
+    resource(&store, Command::V2(promote)).await;
+    let key = Object {
+        collection: Collection::ProjectMembers { project },
+        id: MEMBER,
+    };
+    let removed = command(operator(), 8106, Some(2), Mutation::Delete { object: key });
+    assert_eq!(
+        store.propose(removed.clone()).await.unwrap(),
+        Applied::Empty.into()
+    );
+    assert_eq!(store.propose(removed).await.unwrap(), Applied::Empty.into());
+    let seat = Object {
+        collection: Collection::OrganisationMembers {
+            organisation_id: project.organisation_id,
+        },
+        id: MEMBER,
+    };
+    assert_eq!(
+        store
+            .propose(command(
+                operator(),
+                8107,
+                Some(2),
+                Mutation::Delete { object: seat }
+            ))
+            .await
+            .unwrap(),
+        Applied::Empty.into()
+    );
+    let history = role_history(&store, project).await;
+    assert_eq!(history.len(), 3);
+    let Resource::ProjectRoleChange(last) = &history[0] else {
+        panic!("missing removal");
+    };
+    assert_eq!((last.from, last.to), (Some(ProjectRole::Admin), None));
+    let Resource::ProjectRoleChange(promoted) = &history[1] else {
+        panic!("missing promotion");
+    };
+    assert_eq!(
+        (promoted.from, promoted.to),
+        (Some(ProjectRole::Member), Some(ProjectRole::Admin))
+    );
+    assert_eq!(promoted.changed_at, wall_time - 60);
+    assert_eq!(last.changed_at, AT);
+    let Resource::ProjectRoleChange(first) = &history[2] else {
+        panic!("missing first admin");
+    };
+    let other_history = role_history(&store, other).await;
+    let [Resource::ProjectRoleChange(other_removal), Resource::ProjectRoleChange(other_first)] =
+        other_history.as_slice()
+    else {
+        panic!("missing history for the other project");
+    };
+    assert_eq!(other_first.changed_at, wall_time);
+    assert_eq!(
+        (other_removal.from, other_removal.to),
+        (Some(ProjectRole::Member), None)
+    );
+    assert_eq!(other_first.id, first.id);
+    assert_eq!(other_removal.id, promoted.id);
+    assert_eq!(promoted.id.as_u128(), first.id.as_u128() - 1);
+    assert_eq!(last.id.as_u128(), promoted.id.as_u128() - 1);
+    assert_eq!(last.display_name.as_deref(), Some("Member"));
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+
+    let store = SqliteStore::open(&path, marker).await.unwrap();
+    assert_eq!(role_history(&store, project).await, history);
+    let installed = tempdir().unwrap();
+    let receiver = SqliteStore::create_empty_member(
+        installed.path().join("store.db"),
+        StoreMarker {
+            node_id: Uuid::new_v4(),
+            ..marker
+        },
+    )
+    .await
+    .unwrap();
+    let image = snapshot::build(&store.database).await.unwrap();
+    snapshot::install(&receiver.database, image.meta, image.snapshot)
+        .await
+        .unwrap();
+    assert_eq!(role_history(&receiver, project).await, history);
+    assert_eq!(role_history(&receiver, other).await, other_history);
+    receiver.shutdown().await.unwrap();
+    let object = Object {
+        collection: Collection::Projects {
+            organisation_id: project.organisation_id,
+        },
+        id: project.project_id,
+    };
+    assert_eq!(
+        store
+            .propose(command(
+                operator(),
+                8108,
+                Some(1),
+                Mutation::Delete { object }
+            ))
+            .await
+            .unwrap(),
+        Applied::Empty.into()
+    );
+    let collection = Collection::ProjectRoleChanges { project };
+    let saved = store
+        .database
+        .snapshot(move |rows| rows.objects(collection, None, 50))
+        .await
+        .unwrap();
+    assert_eq!(saved.len(), history.len() + 1);
+    assert_eq!(
+        store
+            .read(Query {
+                actor: operator(),
+                at: AT,
+                kind: QueryKind::List {
+                    collection,
+                    after: None,
+                    limit: 50
+                },
+            })
+            .await
+            .unwrap(),
+        Err(ErrorCode::NotFound)
+    );
     store.shutdown().await.unwrap();
 }

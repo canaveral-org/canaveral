@@ -48,8 +48,10 @@ macro_rules! of_kind {
 pub(super) enum Command {
     Create {
         id: Uuid,
-        #[arg(long)]
-        spec: PathBuf,
+        #[arg(long, required_unless_present = "image")]
+        spec: Option<PathBuf>,
+        #[command(flatten)]
+        image: super::service_image::Options,
     },
     List(Page),
     Show {
@@ -145,8 +147,12 @@ impl Command {
         let list = matches!(&self, Self::List(_));
         let stopping = matches!(&self, Self::Stop { .. });
         let call = match self {
-            Self::Create { id, spec } => {
-                let value = read_spec(&spec)?;
+            Self::Create { id, spec, image } => {
+                let value = match spec {
+                    Some(spec) => read_spec(&spec)?,
+                    None if matches!(kind, Kind::Service) => image.spec(api, org, project).await?,
+                    None => return Err(crate::local("--image creates a service")),
+                };
                 if !spec_known(kind, &value) {
                     return Err(Failure::Api(super::Refusal::invalid_request()));
                 }

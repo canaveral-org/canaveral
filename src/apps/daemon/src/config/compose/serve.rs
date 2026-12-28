@@ -19,7 +19,6 @@ use canaverald::{
     Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
 use std::{
-    env,
     fs::File,
     io::Read,
     net::SocketAddr,
@@ -369,7 +368,7 @@ pub(super) struct Control {
     installation_name: String,
     node_name: String,
     certificate_seconds: u64,
-    imports: Option<crate::remote_placement::ImportCatalogue>,
+    images: crate::remote_placement::ImageResolver,
     listener: Option<BoundListener>,
     change_signal: Option<canaverald::ChangeSignal>,
     monitor: Monitor,
@@ -447,9 +446,7 @@ pub(super) async fn compose(
     if !control {
         return Err(local("a host-only daemon must enrol before starting"));
     }
-    let imports = registry_imports
-        .map(|path| crate::remote_placement::ImportCatalogue::open(&path, &state))
-        .transpose()?;
+    let images = crate::remote_placement::ImageResolver::open(registry_imports.as_deref(), &state)?;
     let listener = if control {
         Some(
             BoundListener::bind(listen)
@@ -497,6 +494,9 @@ pub(super) async fn compose(
     let local_enrolment_address = enrolment.bound_address().and_then(|bound| {
         enrolment_advertise.or_else(|| (!bound.ip().is_unspecified()).then_some(bound))
     });
+    // The configured address, so a listener that has to retry its bind does
+    // not keep control from starting.
+    let mesh = mesh.on_control(enrolment_advertise.or(enrolment_bind))?;
     if ordinary_renewal.enabled() && enrolment.bound_address().is_none() {
         return Err(local("ordinary_renewal_requires_enrolment_listener"));
     }
@@ -590,7 +590,7 @@ pub(super) async fn compose(
         installation_name,
         node_name,
         certificate_seconds,
-        imports,
+        images,
         listener,
         change_signal,
         monitor,
@@ -656,7 +656,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         installation_name,
         node_name,
         certificate_seconds,
-        imports,
+        images,
         listener,
         change_signal,
         monitor,
@@ -731,7 +731,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             replica.is_bootstrap()
                 && host
                 && ordinary_renewal.enabled()
-                && env::var_os("CANAVERAL_HOST_EXECUTOR_QUEUE").is_some()
+                && node_enrolment::executor::is_configured()
         });
         let member_mesh = first_host.map(|_| {
             let member_mesh = mesh.clone().member();
@@ -756,6 +756,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         #[cfg(not(target_os = "linux"))]
         let volumes = std::future::ready(());
         let output_relay = Arc::clone(&enrolment.output);
+        let image_registry = Arc::new(images.clone());
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -766,12 +767,18 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             stop_receiver,
         );
         if !system && bootstrap.setup_credential.is_some() {
-            match output {
+            use std::io::Write;
+            let mut stdout = std::io::stdout();
+            // Written without `println!`, which panics when nobody reads it.
+            let _ = match output {
                 Output::Json => {
-                    println!("{}", serde_json::json!({"setupCredentialFile": path}))
+                    let line = serde_json::json!({"setupCredentialFile": path});
+                    writeln!(stdout, "{line}")
                 }
-                Output::Text => println!("Operator setup credential file: {}", path.display()),
-            }
+                Output::Text => {
+                    writeln!(stdout, "Operator setup credential file: {}", path.display())
+                }
+            };
         }
 
         let inventory = async {
@@ -794,6 +801,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     Diagnostics::sqlite(&store, host, started, bootstrap.node.actor().incarnation);
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
+                diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
@@ -913,7 +921,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 result = control_plane => result,
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
-                _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), imports, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
+                _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
