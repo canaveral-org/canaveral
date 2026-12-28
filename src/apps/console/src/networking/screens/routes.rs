@@ -5,8 +5,8 @@
 
 use canaveral_sdk::types::{Id, RouteResource};
 use gpui_kit::{
-    div, AnyElement, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    div, AnyElement, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -46,7 +46,7 @@ pub struct RoutesScreen {
 impl RoutesScreen {
     pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let choice = cx.new(ProjectChoice::new);
+        let choice = ProjectChoice::shared(cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),

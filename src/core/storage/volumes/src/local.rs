@@ -854,6 +854,19 @@ impl LocalVolumes {
         Ok(Ok((file, marker, entry.logical)))
     }
 
+    /// The device and inode of the data file bound to this copy, to find what
+    /// still holds it. The numbers alone grant no access and prove no release.
+    pub fn data_file(&self, request: Request, floors: &Floors) -> Result<(u64, u64), Error> {
+        let _lock = self.root.lock_existing()?;
+        let (journal, _) = self.current_journal(floors)?;
+        journal
+            .slot(request.identity)
+            .map(|slot| journal.entries[slot])
+            .filter(|entry| entry.accepts(request.identity) && !entry.deleted)
+            .map(|entry| entry.binding.file.numbers())
+            .ok_or(Error::Journal)
+    }
+
     pub fn resolve_detach(
         &self,
         request: Request,
