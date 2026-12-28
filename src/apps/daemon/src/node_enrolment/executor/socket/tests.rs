@@ -44,8 +44,10 @@ impl Host {
     fn bind(&self) -> std::io::Result<UnixListener> {
         Served {
             socket: self.socket.clone(),
-            account: own(),
-            group: rustix::process::getegid().as_raw(),
+            daemon: Daemon {
+                account: own(),
+                group: rustix::process::getegid().as_raw(),
+            },
         }
         .bind()
     }
@@ -109,13 +111,11 @@ async fn the_three_calls_reach_the_executors_own_queue() {
     };
     assert!(!host.queue.retirement_confirmed(&intent, &[]));
     // The acknowledgement blocks, as it does in the placement loop.
-    let (acknowledged, client) =
-        tokio::task::spawn_blocking(move || (client.acknowledge_terminal(progress), client))
-            .await
-            .unwrap();
-    acknowledged.unwrap();
+    tokio::task::spawn_blocking(move || client.acknowledge_terminal(progress))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(host.queue.retirement_confirmed(&intent, &[]));
-    assert!(client.unconfirmed().is_empty());
 }
 
 #[tokio::test]
@@ -271,12 +271,74 @@ async fn a_flood_of_launches_is_held_at_the_limit() {
     // A launch it already keeps is still confirmed.
     let kept = with_permit(&dispatch, 1);
     assert_eq!(client.start(&kept).await, RemoteResult::Unknown);
-    assert_eq!(client.unconfirmed().keys().collect::<Vec<_>>(), [&65]);
-    // Once there is room, observing hands the held launch over.
-    std::fs::remove_file(host.queue.path(kept.work, "intent")).unwrap();
+    // Only a launch that ran and finished makes room. A refused one was
+    // never admitted by control, so it cannot free a place for another.
+    let generation = host.queue.intent(&kept).unwrap().unwrap().generation;
+    let mut cut = recovery::Cut::<Uuid>::new(generation);
+    for (done, may_have_started) in [(false, true), (true, false), (true, true)] {
+        client.observe(&next).await;
+        assert!(host.queue.intent(&next).unwrap().is_none());
+        (cut.done, cut.may_have_started) = (done, may_have_started);
+        save(&host.queue.path(kept.work, "execution"), &cut, true).unwrap();
+    }
     client.observe(&next).await;
     assert!(host.queue.intent(&next).unwrap().is_some());
-    assert!(client.unconfirmed().is_empty());
+}
+
+/// The daemon restarts before the executor has received the launch, so the
+/// next process only ever observes it.
+#[tokio::test]
+async fn a_launch_lost_before_a_daemon_restart_is_handed_over_once() {
+    let (subject, dispatch) = fixture();
+    let progress = |result| {
+        Some(RemoteProgress {
+            work: dispatch.work,
+            sequence: 2,
+            result,
+        })
+    };
+    let reported = |result| RemoteDispatch {
+        progress: progress(result),
+        ..dispatch.clone()
+    };
+    let cleanup = |result| {
+        let mut cleanup = reported(result);
+        cleanup.images.clear();
+        cleanup
+    };
+    let host = Host::served_to(subject, own());
+    // Control heard of a start, so an observation starts nothing.
+    for started in [
+        reported(RemoteResult::Started),
+        cleanup(RemoteResult::Started),
+    ] {
+        assert_eq!(host.client().observe(&started).await, RemoteResult::Unknown);
+        assert_eq!(host.rows(), 0);
+    }
+    for lost in [
+        dispatch.clone(),
+        reported(RemoteResult::Accepted),
+        reported(RemoteResult::Unknown),
+        // Replaced before it arrived. The executor's refusal frees it.
+        cleanup(RemoteResult::Unknown),
+    ] {
+        let client = host.client();
+        assert_eq!(client.observe(&lost).await, RemoteResult::Unknown);
+        let intent = host.queue.bound_intent(&dispatch).unwrap().unwrap();
+        // The next process repeats it. The executor keeps the first launch
+        // and answers with its result.
+        host.queue.refuse(&intent, "fixture").unwrap();
+        assert_eq!(host.client().observe(&lost).await, refused());
+        // Asking for the cleanup of a launch that did arrive changes nothing.
+        let replaced = cleanup(RemoteResult::Unknown);
+        assert_eq!(host.client().observe(&replaced).await, refused());
+        assert_eq!(host.queue.bound_intent(&dispatch).unwrap(), Some(intent));
+        for row in ["intent", "receipt"] {
+            std::fs::remove_file(host.queue.path(dispatch.work, row)).unwrap();
+        }
+        client.observe(&lost).await;
+        assert_eq!(host.rows(), 0);
+    }
 }
 
 #[tokio::test]
@@ -392,8 +454,10 @@ async fn only_the_daemons_account_gets_through() {
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o750)).unwrap();
     let served = Served {
         socket: host.socket.clone(),
-        account: DAEMON,
-        group: DAEMON,
+        daemon: Daemon {
+            account: DAEMON,
+            group: DAEMON,
+        },
     };
     let served = tokio::spawn(serve(served.bind().unwrap(), DAEMON, host.queue.clone()));
     let start = |account, group| {
@@ -437,4 +501,32 @@ async fn only_the_daemons_account_gets_through() {
         assert!(std::fs::remove_file(&socket).is_err());
     });
     served.abort();
+
+    // The guard for the mesh worker, which has the daemon's account.
+    let path = directory.join("project-guard.json");
+    let guard = mesh::ProjectGuard {
+        boot: Uuid::from_u128(1),
+        device: 2,
+        inode: 3,
+    };
+    guard.publish(&path, Some(DAEMON)).unwrap();
+    let read = |account, group| {
+        let path = path.clone();
+        as_account(account, group, move || mesh::ProjectGuard::approved(&path))
+    };
+    assert_eq!(read(DAEMON, DAEMON), Some(guard));
+    assert_eq!(read(OTHER, OTHER), None);
+    let kept = path.clone();
+    as_account(DAEMON, DAEMON, move || {
+        assert!(std::fs::write(&kept, b"{}").is_err());
+        assert!(std::fs::remove_file(&kept).is_err());
+    });
+    // Root reads the daemon's report, and nobody else's in its place.
+    let report = directory.join("report.json");
+    save(&report, &7, false).unwrap();
+    for (owner, expected) in [(DAEMON, true), (OTHER, false)] {
+        chown(&report, Some(Uid::from_raw(owner)), None).unwrap();
+        let read = load_from::<u32>(&report, DAEMON);
+        assert_eq!(read.is_ok_and(|report| report == Some(7)), expected);
+    }
 }

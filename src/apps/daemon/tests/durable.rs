@@ -2046,14 +2046,18 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, body) = apply(added).await;
     assert_eq!(status, 200, "{body}");
 
+    // Nobody could finish a change that keeps none of the current voters.
+    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
+    let replace = json!({"Transition":{"voters":[other],
+        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
+    let (status, body) = prepare(Uuid::new_v4(), &replace).await;
+    assert_eq!((status, &body["code"]), (400, &json!("invalid_request")));
+
     // Beside a service, a learner can neither join nor replace the only
     // voter, but it can leave.
     create_service().await;
-    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
     let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
     refused(prepare(Uuid::new_v4(), &promote).await);
-    let replace = json!({"Transition":{"voters":[other],
-        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
     refused(prepare(Uuid::new_v4(), &replace).await);
     // The command line passes the explanation on.
     let request = control.path().join("promote.json");
