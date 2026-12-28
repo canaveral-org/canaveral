@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { carryCandidates, carryForward, carryTitle, carryVerdict, freshnessErrors, gateProof, proofVerdict, gateErrors, readFreshness, readMainValidation, requiredCoreJobs, requiredJobs } from './ci-gate.mjs';
+import { carryCandidates, carryForward, carryTitle, carryVerdict, replacedBy, freshnessErrors, gateProof, proofVerdict, gateErrors, readFreshness, readMainValidation, requiredCoreJobs, requiredJobs } from './ci-gate.mjs';
 
 const success = outputs => ({ result: 'success', outputs });
 function fixture(scope = true) {
@@ -674,6 +674,41 @@ test('a finished run is judged by its jobs, not by an author-controlled title', 
   assert.equal(carryVerdict(candidate(1), [job('detect'), job('validate', 'skipped'), job('ci-required')]).state, 'skip');
   // A spoofed title on a run cancelled before it started can only pass it over to an older run, which still needs its own proof.
   assert.equal(carryVerdict(candidate(1, { display_title: carryTitle, conclusion: 'cancelled' }), []).state, 'skip');
+});
+
+test('a cancelled carried run ends for the newer one that waits behind it', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'canaveral-proof-test-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  // Two quick edits after the full run: the second cancelled the first before
+  // its gate started, so that gate runs anyway while the second is pending.
+  const done = candidate(10), first = candidate(11, { display_title: carryTitle, status: 'in_progress' });
+  const second = candidate(12, { display_title: carryTitle, status: 'pending' });
+  writeFileSync(join(directory, 'ci-required-proof.json'), JSON.stringify(proofOf(done)));
+  execFileSync('zip', ['-q', 'proof.zip', 'ci-required-proof.json'], { cwd: directory });
+  const jobs = { 10: full(), 11: [job('detect', 'cancelled'), job('validate', 'skipped'), job('ci-required', 'failure')] };
+  const request = async url => {
+    const [, id, part] = /^\/repos\/owner\/repo\/actions\/(?:runs|artifacts)\/(\d+)(?:\/(\w+))?$/.exec(url.pathname) ?? [];
+    if (part === 'zip') return { ok: true, arrayBuffer: async () => readFileSync(join(directory, 'proof.zip')) };
+    const body = part === 'jobs' ? { total_count: jobs[id].length, jobs: jobs[id] }
+      : part === 'artifacts' ? { artifacts: [{ id: 10, name: 'ci-required-proof-1', expired: false, size_in_bytes: 200 }] }
+        : id ? { id: Number(id), head_sha: sha('2'), workflow_id: 5, head_repository: { id: 100 }, head_branch: 'feat/x' }
+          : url.pathname.endsWith('/pulls/7') ? { head: { sha: sha('2') }, base: { ref: 'main' } }
+            : { workflow_runs: [second, first, done] };
+    return { ok: true, json: async () => body };
+  };
+  const carry = run => carryForward({ api: 'https://example.test', token: 'fixture', repository: 'owner/repo', run, pr: '7', request,
+    delays: [], wait: async () => assert.fail('run ' + run + ' waited'), log: () => {} });
+  assert.deepEqual(await carry('11'), ['Run 12 for a later edit replaces this run and reports ci-required.']);
+  first.status = 'completed';
+  second.status = 'in_progress';
+  assert.deepEqual(await carry('12'), []);
+  // Only a newer, unfinished carried run replaces this one. A full run of any
+  // age and an older carried run are still waited for or judged.
+  for (const [label, run] of [
+    ['older carried run', candidate(9, { display_title: carryTitle, status: 'in_progress' })],
+    ['newer full run', candidate(12, { status: 'pending' })],
+    ['finished newer carried run', candidate(12, { display_title: carryTitle, conclusion: 'cancelled' })],
+  ]) assert.equal(replacedBy([run], 11), undefined, label);
 });
 
 test('a carried run waits for the full run and fails closed', async t => {
