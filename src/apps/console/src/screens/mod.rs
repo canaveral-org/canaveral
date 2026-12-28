@@ -421,6 +421,7 @@ impl Screens {
     /// What a screen puts beside its title.
     pub fn tools(&self, route: Route, cx: &App) -> Option<AnyElement> {
         match route {
+            Route::Services => ServicesScreen::tools(self.services()?, cx),
             Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
             _ => None,
         }
@@ -432,7 +433,6 @@ impl Screens {
     pub fn main_action(&self, route: Route, cx: &App) -> Option<MainAction> {
         match route {
             Route::Projects => ProjectsScreen::main_action(self.projects()?, cx),
-            Route::Services => ServicesScreen::main_action(self.services()?, cx),
             Route::Databases => DatabasesScreen::main_action(self.databases()?, cx),
             _ => None,
         }

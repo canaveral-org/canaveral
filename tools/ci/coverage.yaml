@@ -7771,6 +7771,7 @@ coverage:
           - start::keys_still_work_when_a_sign_in_hides_the_tab_with_the_focus
           - start::keys_still_work_when_a_sign_in_hides_the_place_with_the_focus
           - start::an_operator_is_offered_the_cluster
+          - start::the_menu_leaves_out_what_a_person_is_not_offered
           - window::a_screen_reader_gets_every_screen
           - window::the_profile_and_setup_forms_work_from_the_keyboard
           - window::a_screen_reader_gets_every_control_of_the_connection_screen

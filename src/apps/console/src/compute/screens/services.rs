@@ -12,7 +12,7 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Kind, Live, Session},
-    kit::{self, MainAction, OnSelect, Symbol},
+    kit::{self, OnSelect, Symbol},
     model::{
         errors, look,
         route::Route,
@@ -87,18 +87,19 @@ impl ServicesScreen {
         self.dialog = Some(dialog.downgrade());
     }
 
-    /// "New from JSON", once a project is chosen.
-    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+    /// "New from JSON" for the bar above, once a project is chosen. The main
+    /// action is left to a form for a new service.
+    pub fn tools(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         this.read(cx).chosen.as_ref()?;
         let this = this.clone();
-        Some(MainAction {
-            id: "new-service-json",
-            label: shared::NEW_JSON,
-            enabled: true,
-            on_click: Rc::new(move |window, cx| {
-                this.update(cx, |this, cx| this.create_from_json(window, cx));
-            }),
-        })
+        let from_json = kit::action(
+            "new-service-json",
+            shared::NEW_JSON,
+            None,
+            true,
+            move |_, window, cx| this.update(cx, |this, cx| this.create_from_json(window, cx)),
+        );
+        Some(from_json.into_any_element())
     }
 
     /// Reads the services of the project chosen, once it changes.
