@@ -374,7 +374,8 @@ mod tests {
                 "id": ONE, "version": 1, "generation": 1, "state": "desired",
                 "conditions": conditions, "observed": observed,
                 "project": { "organisationId": ONE, "projectId": ONE },
-                "spec": { "sizeBytes": 1024, "placement": { "kind": "scheduled" } },
+                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+                "spec": { "name": "data", "sizeBytes": 1024, "placement": { "kind": "scheduled" } },
             }))
             .unwrap()
         };

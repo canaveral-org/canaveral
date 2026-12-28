@@ -16,14 +16,14 @@ pub(crate) fn remove(home: &Path, udid: &str) {
     // Neither call follows a link that something in the simulator could have put here.
     let logs = home.join("Library/Logs/CoreSimulator").join(udid);
     done(&logs, fs::remove_dir_all(&logs));
-    for report in crash_reports(home, udid) {
+    for (report, _) in crash_reports(home, udid) {
         done(&report, fs::remove_file(&report));
     }
 }
 
 /// The reports about this simulator's processes. The others here are about the Mac and
 /// about simulators that Canaveral did not make.
-fn crash_reports(home: &Path, udid: &str) -> Vec<PathBuf> {
+pub(crate) fn crash_reports(home: &Path, udid: &str) -> Vec<(PathBuf, Value)> {
     let reports = home.join("Library/Logs/DiagnosticReports");
     let folders = [reports.join("Retired"), reports];
     let entries = folders
@@ -39,19 +39,21 @@ fn crash_reports(home: &Path, udid: &str) -> Vec<PathBuf> {
         })
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|kind| kind == "ips"))
-        .filter(|path| done(path, fs::read(path)).is_some_and(|report| is_about(&report, udid)))
+        .filter_map(|path| {
+            let body = about(&done(&path, fs::read(&path))?, udid)?;
+            Some((path, body))
+        })
         .collect()
 }
 
 /// A report is a line about itself and then an object about the process. macOS runs every
 /// process of a simulator in a coalition that carries the simulator's name.
-fn is_about(report: &[u8], udid: &str) -> bool {
-    let body = report.splitn(2, |byte| *byte == b'\n').nth(1);
-    let body: Value = serde_json::from_slice(body.unwrap_or_default()).unwrap_or_default();
-    let coalition = body["coalitionName"].as_str();
-    coalition
-        .and_then(|name| name.strip_prefix("com.apple.CoreSimulator.SimDevice."))
-        .is_some_and(|name| name.eq_ignore_ascii_case(udid))
+fn about(report: &[u8], udid: &str) -> Option<Value> {
+    let body = report.splitn(2, |byte| *byte == b'\n').nth(1)?;
+    let body: Value = serde_json::from_slice(body).ok()?;
+    let name = body["coalitionName"].as_str()?;
+    let name = name.strip_prefix("com.apple.CoreSimulator.SimDevice.")?;
+    name.eq_ignore_ascii_case(udid).then_some(body)
 }
 
 /// What is missing is as good as gone. Any other failure is logged.
