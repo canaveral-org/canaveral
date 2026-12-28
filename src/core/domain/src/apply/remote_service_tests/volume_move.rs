@@ -5,7 +5,7 @@
 use super::*;
 use crate::apply::scope::OwnerView;
 use crate::container::{plan_visit, VisitAction, VisitPlacement};
-use std::collections::BTreeSet;
+use std::{cell::Cell, collections::BTreeSet};
 
 const MOVE: Uuid = Uuid::from_u128(7_001);
 const NEW_COPY: Uuid = Uuid::from_u128(7_002);
@@ -129,9 +129,25 @@ impl Model {
             .map(|_| copy.node)
     }
 
+    fn key(&self, copy: VolumeCopy) -> (Uuid, Uuid) {
+        (copy.node.node_id, copy.engine_volume(self.f.volume))
+    }
+
     fn disk(&mut self, copy: VolumeCopy) -> &mut u64 {
-        let key = (copy.node.node_id, copy.engine_volume(self.f.volume));
+        let key = self.key(copy);
         self.disks.get_mut(&key).expect("the engine has the copy")
+    }
+
+    /// Whether the node of the second copy still has it.
+    fn keeps_other(&self) -> bool {
+        self.other()
+            .is_some_and(|copy| self.disks.contains_key(&self.key(copy)))
+    }
+
+    /// The node stops answering, and everyone has noticed.
+    fn lose_sight(&mut self, node: NodeActor) {
+        self.away.insert(node.node_id);
+        self.pass(6);
     }
 
     /// One writer, never two, whatever the last command was.
@@ -226,6 +242,19 @@ impl Model {
         )
     }
 
+    fn remove_copy(&mut self, even_if_last: bool) -> Applied {
+        let object = self.f.volume;
+        self.send(
+            self.f.owner,
+            None,
+            Mutation::RemoveVolumeMoveCopy {
+                object,
+                id: self.move_id,
+                even_if_last,
+            },
+        )
+    }
+
     fn move_report(&mut self, node: NodeActor, report: VolumeMoveReport) -> Applied {
         let object = self.f.volume;
         self.send(
@@ -266,17 +295,18 @@ impl Model {
 
     /// Let the first part that can act do one thing.
     fn step(&mut self) -> bool {
+        let away = |node: NodeActor| self.away.contains(&node.node_id);
         // The running service writes all the time.
-        if self.writer().is_some() {
+        if self.writer().is_some_and(|node| !away(node)) {
             self.written += 1;
             let (current, written) = (self.current(), self.written);
             *self.disk(current) = written;
         }
-        for node in [HOST, SECOND] {
-            if self.away.contains(&node.node_id) {
-                continue;
-            }
+        let there = [HOST, SECOND].map(|node| (!self.away.contains(&node.node_id)).then_some(node));
+        for node in there.into_iter().flatten() {
             attest(&mut self.f.tx, node);
+        }
+        for node in there.into_iter().flatten() {
             if self.engine_step(node) || self.copy_step(node) || self.service_step(node) {
                 return true;
             }
@@ -600,7 +630,11 @@ impl Model {
 
     /// Let the time for which the previous copy is kept pass.
     fn wait_out(&mut self) {
-        let later = maintenance::clock(&self.f.tx).unwrap().at + KEEP;
+        self.pass(KEEP);
+    }
+
+    fn pass(&mut self, seconds: u64) {
+        let later = maintenance::clock(&self.f.tx).unwrap().at + seconds;
         maintenance::advance(&mut self.f.tx, later).unwrap();
     }
 
@@ -859,13 +893,158 @@ fn a_source_that_is_replaced_keeps_both_copies_for_a_person() {
         |model| {
             assert!(model.current().stale);
             assert!(model.writer().is_none());
-            // Too long is no reason to drop what may be the last copy.
+            // Neither time nor a failure is a reason to drop what may be the
+            // last copy.
             let before = model.other();
             model.give_up();
+            for failure in [VolumeMoveFailure::TargetFailed; 4]
+                .into_iter()
+                .chain([VolumeMoveFailure::TargetFull])
+            {
+                model.move_report(HOST, VolumeMoveReport::Failed { failure });
+            }
+            model.settle();
             assert_eq!(model.other(), before);
+            assert!(model.status().phase.is_open());
             assert!(!model.status().moved, "stale data never becomes the volume");
         },
     );
+}
+
+/// The volume's own node is lost or goes away, and then everything that ends a
+/// move happens. What the other node has stays until a person gives it up.
+#[test]
+fn losing_the_volume_anywhere_never_removes_the_other_copy() {
+    for replaced in [true, false] {
+        let had = Cell::new(false);
+        at_every_step(
+            |model| {
+                let lost = model.current().node;
+                had.set(model.keeps_other());
+                if replaced {
+                    model.replace(lost);
+                } else {
+                    model.lose_sight(lost);
+                }
+                model.settle();
+                model.give_up();
+                let failure = VolumeMoveFailure::TargetFull;
+                model.move_report(HOST, VolumeMoveReport::Failed { failure });
+                model.cancel();
+                true
+            },
+            |model| {
+                assert!(!had.get() || model.keeps_other(), "{:?}", model.record());
+                if model.other().is_none() {
+                    return;
+                }
+                assert_eq!(
+                    model.remove_copy(false),
+                    Applied::Rejected(ErrorCode::VolumeNotReady)
+                );
+                let applied = model.remove_copy(true);
+                assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+                model.settle();
+                assert_eq!(model.other(), None);
+                assert_eq!(model.status().phase, VolumeMovePhase::Ended);
+            },
+        );
+    }
+}
+
+/// The old node is away when the time is over, and the new one is lost before
+/// it returns.
+#[test]
+fn a_removal_that_was_already_ordered_is_withheld_once_the_volume_is_lost() {
+    for dispatched in [false, true] {
+        let mut model = moved();
+        model.settle();
+        model.away.insert(SECOND.node_id);
+        model.wait_out();
+        model.settle();
+        assert_eq!(model.status().phase, VolumeMovePhase::Removing);
+        let begin = |model: &Model| {
+            let copy = model.other().unwrap();
+            Mutation::BeginVolumeOperation {
+                object: model.f.volume,
+                copy_id: copy.id,
+                generation: copy
+                    .dispatch
+                    .map_or(model.volume().generation, |dispatch| dispatch.generation),
+                epoch: copy.epoch,
+                operation: VolumeOperation::Delete,
+            }
+        };
+        if dispatched {
+            let applied = model.send(Actor::Node(SECOND), None, begin(&model));
+            assert!(matches!(applied, Applied::VolumeDispatch(_)), "{applied:?}");
+        }
+        model.replace(HOST);
+        let object = model.f.volume;
+        let View::VolumeCopy {
+            volume,
+            copy: Some(copy),
+        } = model.read(SECOND, QueryKind::VolumeCopy { object })
+        else {
+            panic!("missing copy")
+        };
+        assert_eq!((volume.state, copy.dispatch), (VolumeState::Desired, None));
+        assert_eq!(
+            model.send(Actor::Node(SECOND), None, begin(&model)),
+            Applied::Rejected(ErrorCode::VolumeNotReady)
+        );
+        model.away.remove(&SECOND.node_id);
+        model.settle();
+        let written = model.written;
+        let other = model.other().unwrap();
+        assert!(*model.disk(other) <= written);
+        assert!(model.keeps_other());
+    }
+}
+
+#[test]
+fn the_old_copy_stays_while_the_new_node_is_away() {
+    let mut model = moved();
+    model.settle();
+    model.lose_sight(HOST);
+    model.wait_out();
+    model.settle();
+    assert!(!model.current().stale, "nobody has removed the node");
+    assert_eq!(model.status().phase, VolumeMovePhase::Keeping);
+    assert!(model.keeps_other());
+    assert_eq!(
+        model.remove_copy(false),
+        Applied::Rejected(ErrorCode::VolumeNotReady)
+    );
+    model.away.clear();
+    model.settle();
+    model.assert_at(HOST);
+}
+
+#[test]
+fn an_operator_can_write_off_both_copies_when_both_nodes_are_lost() {
+    let mut model = moved();
+    model.settle();
+    model.replace(SECOND);
+    model.replace(HOST);
+    let (operator, _) = put_person(&mut model.f.tx, 21, true);
+    let object = model.f.volume;
+    for lost in [model.other().unwrap(), model.current()] {
+        let View::VolumeRecovery(recovery) =
+            read_as(&model.f.tx, operator, QueryKind::VolumeRecovery { object }).unwrap()
+        else {
+            panic!("missing recovery")
+        };
+        assert_eq!((recovery.copy_id, recovery.stale), (lost.id, true));
+        let discard = Mutation::DiscardVolumeCopy {
+            object,
+            copy_id: recovery.copy_id,
+            epoch: recovery.epoch,
+        };
+        model.seq += 1;
+        let command = command(operator, model.seq, None, discard);
+        assert_eq!(run(&mut model.f.tx, command), Applied::Empty);
+    }
 }
 
 #[test]
@@ -940,7 +1119,7 @@ fn the_service_is_not_stopped_while_the_target_cannot_take_it() {
 }
 
 #[test]
-fn a_volume_with_a_second_copy_is_neither_grown_nor_deleted() {
+fn a_moving_volume_neither_grows_nor_moves_again() {
     let mut model = moved();
     let object = model.f.volume;
     let version = |model: &Model| Some(model.volume().version);
@@ -973,6 +1152,7 @@ fn a_person_can_remove_the_old_copy_early_but_not_while_it_may_be_the_last() {
     let remove = Mutation::RemoveVolumeMoveCopy {
         object: model.f.volume,
         id: MOVE,
+        even_if_last: false,
     };
     assert_eq!(
         model.send(model.f.owner, None, remove.clone()),

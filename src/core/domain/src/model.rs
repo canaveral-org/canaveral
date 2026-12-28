@@ -281,10 +281,12 @@ pub enum Mutation {
         object: Object,
         id: Uuid,
     },
-    /// Remove the previous copy before its time.
+    /// Remove the second copy before its time.
     RemoveVolumeMoveCopy {
         object: Object,
         id: Uuid,
+        /// Also while the volume itself is lost or its node is away.
+        even_if_last: bool,
     },
     ReportVolumeMove {
         object: Object,

@@ -25,7 +25,8 @@ pub enum VolumeMovePhase {
     Finishing,
     /// The volume is on its new node. The previous copy is kept.
     Keeping,
-    /// The copy that is not the volume is being removed.
+    /// The copy that is not the volume is being removed. That waits while the
+    /// volume itself is not there.
     Removing,
     Ended,
 }
@@ -135,6 +136,8 @@ pub struct VolumeMove {
     pub sent: Option<VolumeMoveProof>,
     pub received: Option<Fingerprint>,
     pub failures: u8,
+    /// A person gave the second copy up, even as the last one.
+    pub given_up: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

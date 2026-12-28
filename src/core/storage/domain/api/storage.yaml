@@ -695,7 +695,7 @@ components:
         attached: {type: boolean}
     VolumeMovePhase:
       type: string
-      description: Copying runs beside the services. They are stopped while the move is finishing. Keeping means that the volume is on its new node and the previous copy is kept.
+      description: Copying runs beside the services. They are stopped while the move is finishing. Keeping means that the volume is on its new node and the previous copy is kept. Removing waits while the node with the volume itself is away.
       enum: [copying, finishing, keeping, removing, ended]
     VolumeMoveFailure:
       type: string

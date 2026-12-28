@@ -88,11 +88,11 @@ fn host(reader: &impl Reader, identity: Identity) -> Decision<NodeActor> {
 pub(super) fn recovery(reader: &impl Reader, identity: Identity, object: Object) -> Decision<View> {
     check(reader, identity, Action::EditNode, Target::Installation)?;
     scope(object)?;
-    let current = copy(reader, object)?;
-    // A lost second copy waits for an operator as the volume itself would.
+    // A lost second copy waits for an operator as the volume itself would. It
+    // goes first, because the volume's own copy stays while there is another.
     let copy = match moving::other(reader, object)? {
-        Some((_, second)) if second.stale && !current.is_some_and(|copy| copy.stale) => second,
-        _ => current.ok_or(ErrorCode::NotFound)?,
+        Some((_, second)) if second.stale => second,
+        _ => copy(reader, object)?.ok_or(ErrorCode::NotFound)?,
     };
     Ok(View::VolumeRecovery(VolumeRecovery {
         copy_id: copy.id,
@@ -231,8 +231,8 @@ pub(super) fn copy_view(
             moving::other(reader, object)?.filter(|(_, second)| second.node == actor)
         {
             return Ok(View::VolumeCopy {
-                volume: Box::new(moving::other_row(&value, &record, &second)),
-                copy: Some(Box::new(second)),
+                volume: Box::new(moving::other_row(reader, &value, &record, &second)?),
+                copy: Some(Box::new(moving::other_copy(reader, &record, second)?)),
             });
         }
         scheduler_control(reader, identity)?;
@@ -996,8 +996,10 @@ pub(super) fn prepare(
             redact_write(&mut plan, identity);
             return Ok(plan);
         }
-        RemoveVolumeMoveCopy { id, .. } => {
-            let mut plan = moving::remove_previous(reader, object, id)?;
+        RemoveVolumeMoveCopy {
+            id, even_if_last, ..
+        } => {
+            let mut plan = moving::remove_copy(reader, object, id, even_if_last)?;
             redact_write(&mut plan, identity);
             return Ok(plan);
         }

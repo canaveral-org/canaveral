@@ -248,7 +248,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         CancelVolumeMove { object, id } => {
             return storage::move_access(object, "DELETE", &format!("/moves/{id}"))
         }
-        RemoveVolumeMoveCopy { object, id } => {
+        RemoveVolumeMoveCopy { object, id, .. } => {
             return storage::move_access(object, "DELETE", &format!("/moves/{id}/previous-copy"))
         }
         ReportVolumeMove { object, .. } => return storage::internal_access(object, "move-report"),

@@ -53,7 +53,12 @@ pub(super) fn ensure_single(reader: &impl Reader, object: Object) -> Decision<()
 
 /// The volume as the node with the second copy handles it: a detached copy
 /// of its own size, to be provisioned and later deleted.
-pub(super) fn other_row(row: &Volume, record: &VolumeMove, copy: &VolumeCopy) -> Volume {
+pub(super) fn other_row(
+    reader: &impl Reader,
+    row: &Volume,
+    record: &VolumeMove,
+    copy: &VolumeCopy,
+) -> Decision<Volume> {
     let mut row = row.clone();
     row.spec.size_bytes = copy.reserved_bytes;
     row.spec.placement = VolumePlacement::Local {
@@ -63,11 +68,33 @@ pub(super) fn other_row(row: &Volume, record: &VolumeMove, copy: &VolumeCopy) ->
     if let Some(dispatch) = copy.dispatch {
         row.generation = dispatch.generation;
     }
-    row.state = match record.status.phase {
-        VolumeMovePhase::Removing => VolumeState::Deleting,
-        _ => VolumeState::Desired,
+    row.state = if removable(reader, record)? {
+        VolumeState::Deleting
+    } else {
+        VolumeState::Desired
     };
-    row
+    Ok(row)
+}
+
+/// The second copy as its node may handle it now. A removal that was allowed
+/// earlier is withheld while the volume itself is not there.
+pub(super) fn other_copy(
+    reader: &impl Reader,
+    record: &VolumeMove,
+    mut copy: VolumeCopy,
+) -> Decision<VolumeCopy> {
+    let deletes = |dispatch: &VolumeDispatch| dispatch.operation == VolumeOperation::Delete;
+    if copy.dispatch.as_ref().is_some_and(deletes) && !removable(reader, record)? {
+        copy.dispatch = None;
+    }
+    Ok(copy)
+}
+
+/// Whether the second copy may be deleted now. Without the volume itself it
+/// may hold the only data that is left, and only a person gives that up.
+fn removable(reader: &impl Reader, record: &VolumeMove) -> Decision<bool> {
+    Ok(record.status.phase == VolumeMovePhase::Removing
+        && (record.given_up || present(reader, record.object)?))
 }
 
 fn save(plan: &mut Plan, reader: &impl Reader, object: Object, record: VolumeMove) -> Decision<()> {
@@ -115,9 +142,12 @@ fn consumers(reader: &impl Reader, project: ProjectScope, id: Uuid) -> StorageRe
 fn reachable(reader: &impl Reader, node: &Node) -> Decision<bool> {
     // A draining node is told neither to stop a service nor to let go of its
     // volume, so a move would only keep the service down.
+    Ok(!node.cluster.placement.draining && answers(reader, node)?)
+}
+
+fn answers(reader: &impl Reader, node: &Node) -> Decision<bool> {
     Ok(node.cluster.state == NodeState::Active
         && !node.cluster.placement.fenced
-        && !node.cluster.placement.draining
         && network::mesh_admitted(
             reader,
             node,
@@ -342,6 +372,7 @@ pub(super) fn start(
         sent: None,
         received: None,
         failures: 0,
+        given_up: false,
     };
     save_with(&mut plan, object, value, current, record)?;
     Ok(plan)
@@ -428,21 +459,31 @@ pub(super) fn cancel(
     abandon(reader, at, object, record, VolumeMoveFailure::Cancelled)
 }
 
-/// Stop keeping the previous copy.
-pub(super) fn remove_previous(reader: &impl Reader, object: Object, id: Uuid) -> Decision<Plan> {
+/// Stop keeping the second copy. `even_if_last` also gives it up while the
+/// volume itself is not there.
+pub(super) fn remove_copy(
+    reader: &impl Reader,
+    object: Object,
+    id: Uuid,
+    even_if_last: bool,
+) -> Decision<Plan> {
     let status = status(reader, object, id)?;
-    if !status.moved {
+    if status.phase.is_open() {
         return Err(ErrorCode::VolumeMoving.into());
     }
-    if status.phase != VolumeMovePhase::Keeping {
+    if status.phase == VolumeMovePhase::Ended {
         return unchanged(reader, object);
     }
-    if !healthy(reader, object)? {
-        // The previous copy may be all that is left.
+    if !even_if_last && !present(reader, object)? {
         return Err(ErrorCode::VolumeNotReady.into());
     }
     let mut record = named(reader, object, id)?;
+    let before = record;
     record.status.phase = VolumeMovePhase::Removing;
+    record.given_up |= even_if_last;
+    if record == before {
+        return unchanged(reader, object);
+    }
     let mut plan = Plan::new(Applied::Empty);
     save(&mut plan, reader, object, record)?;
     Ok(plan)
@@ -517,7 +558,7 @@ pub(super) fn engine_step(
     if copy.stale || !matches!(identity, Identity::Node(node) if node == copy.node) {
         return Err(ErrorCode::VolumeReportAuthority.into());
     }
-    let seen = other_row(&row(reader, object)?, &record, &copy);
+    let seen = other_row(reader, &row(reader, object)?, &record, &copy)?;
     let mut plan = Plan::new(Applied::Empty);
     match command.mutation {
         Mutation::BeginVolumeOperation {
@@ -530,7 +571,9 @@ pub(super) fn engine_step(
                 return Err(ErrorCode::VolumeReportStale.into());
             }
             if let Some(dispatch) = copy.dispatch {
-                if dispatch.operation != operation {
+                if dispatch.operation != operation
+                    || other_copy(reader, &record, copy)?.dispatch.is_none()
+                {
                     return Err(ErrorCode::VolumeNotReady.into());
                 }
                 return Ok(Some(Plan::new(Applied::VolumeDispatch(dispatch))));
@@ -564,11 +607,18 @@ pub(super) fn engine_step(
     Ok(Some(plan))
 }
 
-/// Whether the volume itself is there, so that another copy may go.
-fn healthy(reader: &impl Reader, object: Object) -> StorageResult<bool> {
-    Ok(copy(reader, object)?.is_some_and(|copy| {
-        !copy.stale && !copy.ownership_uncertain && copy.observed_bytes.is_some()
-    }))
+/// Whether the volume itself is there, so that another copy may go: whole,
+/// and on a node that answers.
+fn present(reader: &impl Reader, object: Object) -> Decision<bool> {
+    let Some(copy) = copy(reader, object)?
+        .filter(|copy| !copy.stale && !copy.ownership_uncertain && copy.observed_bytes.is_some())
+    else {
+        return Ok(false);
+    };
+    match node(reader, copy.node.node_id)? {
+        Some(node) if node.cluster.incarnation == copy.node.incarnation => answers(reader, &node),
+        _ => Ok(false),
+    }
 }
 
 /// Whether the second copy could become the volume.
@@ -765,12 +815,18 @@ fn failed(
     record.failures = record.failures.saturating_add(1);
     record.sent = None;
     record.received = None;
-    if last || record.failures >= MAX_VOLUME_MOVE_FAILURES {
+    if (last || record.failures >= MAX_VOLUME_MOVE_FAILURES) && !source_lost(reader, object)? {
         return abandon(reader, at, object, record, failure);
     }
     let mut plan = Plan::new(Applied::Empty);
     save(&mut plan, reader, object, record)?;
     Ok(plan)
+}
+
+/// With the source gone for good the second copy may be all that is left.
+/// Only a person gives that up.
+fn source_lost(reader: &impl Reader, object: Object) -> StorageResult<bool> {
+    Ok(copy(reader, object)?.is_some_and(|copy| copy.stale))
 }
 
 /// Exchange the two copies. This one plan is the whole switch: before it the
@@ -828,7 +884,7 @@ fn due(reader: &impl Reader, record: &VolumeMove) -> Decision<bool> {
         }
         VolumeMovePhase::Keeping => {
             let now = maintenance::clock(reader)?.at;
-            record.status.remove_at.is_some_and(|at| at <= now) && healthy(reader, record.object)?
+            record.status.remove_at.is_some_and(|at| at <= now) && present(reader, record.object)?
         }
         _ => false,
     })
@@ -896,11 +952,7 @@ pub(super) fn advance(
                 }
             }
         }
-        // With the source gone for good the second copy may be all that is
-        // left. Only a person gives that up.
-        VolumeMovePhase::Finishing
-            if give_up && !copy(reader, object)?.is_some_and(|copy| copy.stale) =>
-        {
+        VolumeMovePhase::Finishing if give_up && !source_lost(reader, object)? => {
             plan = abandon(reader, at, object, record, VolumeMoveFailure::TimedOut)?;
             plan.outcome = Applied::Empty;
             return Ok(plan);

@@ -69,6 +69,7 @@ async fn a_volume_move_survives_snapshot_install_and_restart() {
         sent: Some(VolumeMoveProof { epoch: 3, digest }),
         received: None,
         failures: 1,
+        given_up: true,
     }));
     let key = RecordKey::Subject(Subject::Object(Object {
         collection: Collection::VolumeMoves,

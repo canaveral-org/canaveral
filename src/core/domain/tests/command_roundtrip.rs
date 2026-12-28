@@ -1556,7 +1556,11 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
-            Mutation::RemoveVolumeMoveCopy { object: volume, id },
+            Mutation::RemoveVolumeMoveCopy {
+                object: volume,
+                id,
+                even_if_last: false,
+            },
         ),
         (
             Actor::Node(node),
