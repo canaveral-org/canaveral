@@ -666,6 +666,8 @@ pub fn check(
     div().flex().child(
         Checkbox::new(id)
             .label(label)
+            // Its words wrap where they do not fit on one line.
+            .min_w_0()
             .checked(checked)
             .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
     )
