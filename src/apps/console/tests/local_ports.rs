@@ -4,7 +4,7 @@
 mod common;
 
 use std::{
-    io::{Read as _, Write as _},
+    io::{ErrorKind, Read as _, Write as _},
     net::{SocketAddr, TcpListener, TcpStream},
     thread,
     time::Duration,
@@ -90,7 +90,7 @@ fn wait(cx: &mut TestAppContext, done: impl Fn(Option<LocalPortState>) -> bool) 
 fn is_closed(address: SocketAddr) -> bool {
     (0..5_000).any(|_| {
         thread::sleep(Duration::from_millis(1));
-        TcpStream::connect(address).is_err()
+        TcpStream::connect(address).is_err_and(|error| error.kind() == ErrorKind::ConnectionRefused)
     })
 }
 
@@ -112,6 +112,8 @@ async fn an_open_port_reaches_the_service_until_it_is_closed(cx: &mut TestAppCon
 
     let mut service = accept(&fixture);
     let mut local = TcpStream::connect(address).unwrap();
+    let limit = Some(Duration::from_secs(10));
+    local.set_read_timeout(limit).unwrap();
     local.write_all(b"question").unwrap();
     assert_eq!(service.receive_binary().await.unwrap(), b"question");
     service.send_binary(b"answer".to_vec());
@@ -129,7 +131,10 @@ async fn an_open_port_reaches_the_service_until_it_is_closed(cx: &mut TestAppCon
 
     cx.update(|cx| close_local_port(SERVICE, "http", cx));
     assert_eq!(port(cx), None);
-    assert!(local.read_exact(&mut [0]).is_err());
+    // The closed port goes away when GPUI runs next.
+    cx.run_until_parked();
+    let ended = local.read_exact(&mut [0]).unwrap_err();
+    assert_eq!(ended.kind(), ErrorKind::ConnectionReset);
     assert!(is_closed(address));
 
     // Its own number is free now.
@@ -222,7 +227,8 @@ async fn ports_close_when_another_account_or_an_ended_session_follows(cx: &mut T
     // The API ends the session, and says so on the port first.
     let address = open_port(cx, &fixture, 80);
     refuse(&fixture, 401, "unauthenticated");
-    let _local = TcpStream::connect(address).unwrap();
+    // The port may reset the connection before this returns.
+    let _local = TcpStream::connect(address);
     wait(cx, |state| state.is_none());
     assert_eq!(state(cx), Session::Expired);
     assert!(is_closed(address));
