@@ -1348,6 +1348,16 @@ pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
     body: false,
 };
 
+/// `getProjectWorkQueue`: `GET /organisations/{organisationId}/projects/{projectId}/work-queue`
+pub(crate) const GET_PROJECT_WORK_QUEUE: Route = Route {
+    operation_id: "getProjectWorkQueue",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/work-queue",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listSetupAudit`: `GET /organisations/{organisationId}/setup-credentials`
 pub(crate) const LIST_SETUP_AUDIT: Route = Route {
     operation_id: "listSetupAudit",
@@ -1404,6 +1414,16 @@ pub(crate) const WATCH_RESOURCES: Route = Route {
     method: "GET",
     path: "/watch",
     query: &["scope", "organisationId", "projectId", "cursor"],
+    versioned: false,
+    body: false,
+};
+
+/// `getWorkQueue`: `GET /work-queue`
+pub(crate) const GET_WORK_QUEUE: Route = Route {
+    operation_id: "getWorkQueue",
+    method: "GET",
+    path: "/work-queue",
+    query: &[],
     versioned: false,
     body: false,
 };
@@ -1544,10 +1564,12 @@ pub(crate) const ROUTES: &[Route] = &[
     CLEAR_VOLUME_HOLD,
     DISCARD_VOLUME_COPY,
     GET_VOLUME_RECOVERY,
+    GET_PROJECT_WORK_QUEUE,
     LIST_SETUP_AUDIT,
     GET_SETUP_AUDIT,
     ISSUE_SETUP_CREDENTIAL,
     EXPLAIN_PLACEMENT,
     LIST_GRANT_CANDIDATES,
     WATCH_RESOURCES,
+    GET_WORK_QUEUE,
 ];

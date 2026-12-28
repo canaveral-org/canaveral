@@ -279,6 +279,8 @@ pub enum QueryKind {
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
+    WorkQueue,
+    ProjectWorkQueue(crate::ProjectScope),
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -451,6 +453,7 @@ pub enum View {
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
     Placement(crate::PlacementExplanation),
+    WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {

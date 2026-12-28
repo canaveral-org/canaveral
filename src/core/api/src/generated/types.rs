@@ -6457,6 +6457,45 @@ impl Validate for MetricsState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MissingRoom {
+    pub held_by: Vec<WorkRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<MissingRoomMissing>,
+}
+
+impl Validate for MissingRoom {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.held_by.validate().map_err(|e| e.within("heldBy"))?;
+        self.missing.validate().map_err(|e| e.within("missing"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MissingRoomMissing {
+    pub cpu_millicores: u64,
+    pub disk_bytes: u64,
+    pub gpu_memory_bytes: u64,
+    pub memory_bytes: u64,
+}
+
+impl Validate for MissingRoomMissing {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.disk_bytes, "diskBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.disk_bytes.validate().map_err(|e| e.within("diskBytes"))?;
+        validate::field(&self.gpu_memory_bytes, "gpuMemoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.gpu_memory_bytes.validate().map_err(|e| e.within("gpuMemoryBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ModelCommit(String);
@@ -10114,6 +10153,36 @@ impl Validate for RouteWrite {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunningWork {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<RunningWorkUntil>,
+    pub work: WorkRef,
+}
+
+impl Validate for RunningWork {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.until.validate().map_err(|e| e.within("until"))?;
+        self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunningWorkUntil {
+}
+
+impl Validate for RunningWorkUntil {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct SecretName(String);
@@ -11876,6 +11945,119 @@ impl Validate for VolumeState {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WaitingWork {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u64>,
+    pub reason: WaitingWorkReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<WaitingWorkRoom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<WaitingWorkSince>,
+    pub work: WorkRef,
+}
+
+impl Validate for WaitingWork {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.position, "position", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(4294967295))])?;
+        self.position.validate().map_err(|e| e.within("position"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.room.validate().map_err(|e| e.within("room"))?;
+        self.since.validate().map_err(|e| e.within("since"))?;
+        self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WaitingWorkReason {
+    #[serde(rename = "turn")]
+    Turn,
+    #[serde(rename = "not_ready")]
+    NotReady,
+    #[serde(rename = "limit")]
+    Limit,
+    #[serde(rename = "room")]
+    Room,
+    #[serde(rename = "too_large")]
+    TooLarge,
+    #[serde(rename = "machine")]
+    Machine,
+}
+
+impl WaitingWorkReason {
+    pub const ALL: &'static [Self] = &[Self::Turn, Self::NotReady, Self::Limit, Self::Room, Self::TooLarge, Self::Machine];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Turn => "turn",
+            Self::NotReady => "not_ready",
+            Self::Limit => "limit",
+            Self::Room => "room",
+            Self::TooLarge => "too_large",
+            Self::Machine => "machine",
+        }
+    }
+}
+
+impl Validate for WaitingWorkReason {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WaitingWorkRoom {
+    pub held_by: Vec<WorkRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<WaitingWorkRoomMissing>,
+}
+
+impl Validate for WaitingWorkRoom {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.held_by.validate().map_err(|e| e.within("heldBy"))?;
+        self.missing.validate().map_err(|e| e.within("missing"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WaitingWorkRoomMissing {
+    pub cpu_millicores: u64,
+    pub disk_bytes: u64,
+    pub gpu_memory_bytes: u64,
+    pub memory_bytes: u64,
+}
+
+impl Validate for WaitingWorkRoomMissing {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.disk_bytes, "diskBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.disk_bytes.validate().map_err(|e| e.within("diskBytes"))?;
+        validate::field(&self.gpu_memory_bytes, "gpuMemoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.gpu_memory_bytes.validate().map_err(|e| e.within("gpuMemoryBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WaitingWorkSince {
+}
+
+impl Validate for WaitingWorkSince {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WatchCheckpoint {
     pub cursor: Cursor,
     pub r#type: String,
@@ -12399,5 +12581,91 @@ impl Validate for WatchUpsertResource {
             Self::DatabaseResource(value) => value.validate(),
             Self::SecretResource(value) => value.validate(),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkQueue {
+    pub running: Vec<RunningWork>,
+    pub truncated: bool,
+    pub waiting: Vec<WaitingWork>,
+}
+
+impl Validate for WorkQueue {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.running, "running", &[Check::MaxItems(1000)])?;
+        self.running.validate().map_err(|e| e.within("running"))?;
+        self.truncated.validate().map_err(|e| e.within("truncated"))?;
+        validate::field(&self.waiting, "waiting", &[Check::MaxItems(400)])?;
+        self.waiting.validate().map_err(|e| e.within("waiting"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    pub kind: WorkRefKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub organisation_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Id>,
+    pub replica: u64,
+    pub resources: ResourceAmounts,
+}
+
+impl Validate for WorkRef {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        validate::field(&self.replica, "replica", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(65535))])?;
+        self.replica.validate().map_err(|e| e.within("replica"))?;
+        self.resources.validate().map_err(|e| e.within("resources"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WorkRefKind {
+    #[serde(rename = "app")]
+    App,
+    #[serde(rename = "vm")]
+    Vm,
+    #[serde(rename = "sandbox")]
+    Sandbox,
+    #[serde(rename = "desktop")]
+    Desktop,
+    #[serde(rename = "browser")]
+    Browser,
+    #[serde(rename = "simulator")]
+    Simulator,
+}
+
+impl WorkRefKind {
+    pub const ALL: &'static [Self] = &[Self::App, Self::Vm, Self::Sandbox, Self::Desktop, Self::Browser, Self::Simulator];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Vm => "vm",
+            Self::Sandbox => "sandbox",
+            Self::Desktop => "desktop",
+            Self::Browser => "browser",
+            Self::Simulator => "simulator",
+        }
+    }
+}
+
+impl Validate for WorkRefKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }

@@ -500,3 +500,87 @@ async fn earlier_role_words_grant_the_current_roles() {
     }
     server.stop().await;
 }
+
+/// Who may do what in a project, written down apart from the contract. The
+/// tenant matrix sends every request as each actor, but takes what to expect
+/// from the contract, so it would follow a contract that gives members more.
+#[test]
+fn project_actions_match_the_role_table() {
+    const MEMBER_AND_ADMIN: [&str; 6] = [
+        "read_project",
+        "read_permanent",
+        "read_volume",
+        "read_database",
+        "read_ephemeral",
+        "use_ephemeral",
+    ];
+    const ADMIN_ONLY: [&str; 14] = [
+        "write_permanent",
+        "manage_permanent",
+        "write_volume",
+        "write_database",
+        "read_service_output",
+        "read_secret",
+        "write_secret",
+        "publish_ingress",
+        "read_project_members",
+        "manage_project_members",
+        "read_grant_candidates",
+        "read_project_keys",
+        "manage_project_keys",
+        "manage_project_ephemeral",
+    ];
+    // An organisation owner, the operator or a lease key, without a role.
+    const NEITHER: [&str; 4] = [
+        "manage_projects",
+        "edit_node",
+        "configure_ingress",
+        "invoke_capability",
+    ];
+    let mut seen = BTreeSet::new();
+    for (method, path, operation) in operations() {
+        if !path.contains("/projects/{") {
+            continue;
+        }
+        let name = operation["operationId"].as_str().unwrap();
+        for policy in operation["x-authorization"].as_array().unwrap() {
+            let action = policy["action"].as_str().unwrap();
+            let allowed = |role: &str| {
+                let actors = policy["actors"].as_array().unwrap();
+                actors.iter().any(|actor| actor == role)
+            };
+            let expected = if MEMBER_AND_ADMIN.contains(&action) {
+                // Borrowing is the only change that a member can make.
+                assert!(method == "get" || action == "use_ephemeral", "{name}");
+                (true, true)
+            } else if ADMIN_ONLY.contains(&action) {
+                (false, true)
+            } else {
+                assert!(NEITHER.contains(&action), "{name}: {action} has no row");
+                assert_eq!(
+                    allowed("organisation_owner"),
+                    action == "manage_projects",
+                    "{name}: {action}"
+                );
+                (false, false)
+            };
+            assert_eq!(
+                (allowed("member"), allowed("project_admin")),
+                expected,
+                "{name}: {action}"
+            );
+            // The operator never sees the inside of a project.
+            if expected.1 {
+                assert!(!allowed("operator"), "{name}: {action}");
+            }
+            // An organisation owner sees that a project exists and who could join
+            // it. Anything else needs a role in the project.
+            if expected.1 && !["read_project", "read_grant_candidates"].contains(&action) {
+                assert!(!allowed("organisation_owner"), "{name}: {action}");
+            }
+            seen.insert(action);
+        }
+    }
+    let known = MEMBER_AND_ADMIN.iter().chain(&ADMIN_ONLY).chain(&NEITHER);
+    assert_eq!(seen, known.copied().collect());
+}

@@ -5283,6 +5283,31 @@
           "none"
         ]
       },
+      "MissingRoom": {
+        "additionalProperties": false,
+        "description": "What is missing on the machine that comes closest.",
+        "properties": {
+          "heldBy": {
+            "description": "Running work that would make enough room if all of it ended, and no more than is needed. A project sees only its own work here.",
+            "items": {
+              "$ref": "#/components/schemas/WorkRef"
+            },
+            "type": "array"
+          },
+          "missing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ResourceAmounts"
+              }
+            ],
+            "description": "Shown to operators only."
+          }
+        },
+        "required": [
+          "heldBy"
+        ],
+        "type": "object"
+      },
       "ModelCommit": {
         "description": "The full commit. A branch or tag can move to other files, so it is refused.",
         "pattern": "^[0-9a-f]{40}$",
@@ -6750,7 +6775,7 @@
       "PermanentContainer": {
         "properties": {
           "args": {
-            "description": "Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, and the host refuses it unless its first item is an absolute executable within the same bounds.",
+            "description": "Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Without command, its first item may also be a name that is found along PATH in the container, or a path from the image's working directory without '..'.",
             "items": {
               "description": "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.",
               "maxLength": 4096,
@@ -8461,6 +8486,29 @@
         ],
         "type": "object"
       },
+      "RunningWork": {
+        "additionalProperties": false,
+        "properties": {
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "until": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "When a borrowed environment ends at the latest, unless it is renewed."
+          },
+          "work": {
+            "$ref": "#/components/schemas/WorkRef"
+          }
+        },
+        "required": [
+          "work"
+        ],
+        "type": "object"
+      },
       "SecretName": {
         "maxLength": 63,
         "minLength": 1,
@@ -9997,6 +10045,52 @@
         ],
         "type": "string"
       },
+      "WaitingWork": {
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "description": "The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.",
+            "enum": [
+              "turn",
+              "not_ready",
+              "limit",
+              "room",
+              "too_large",
+              "machine"
+            ]
+          },
+          "room": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MissingRoom"
+              }
+            ],
+            "description": "Present with reason room. Absent for a project whose own work could not make enough room."
+          },
+          "since": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "When it was requested. Absent for apps and virtual machines."
+          },
+          "work": {
+            "$ref": "#/components/schemas/WorkRef"
+          }
+        },
+        "required": [
+          "work",
+          "reason"
+        ],
+        "type": "object"
+      },
       "WatchCheckpoint": {
         "additionalProperties": false,
         "properties": {
@@ -10268,6 +10362,80 @@
           "subject",
           "resource",
           "resourceVersion"
+        ],
+        "type": "object"
+      },
+      "WorkQueue": {
+        "additionalProperties": false,
+        "properties": {
+          "running": {
+            "items": {
+              "$ref": "#/components/schemas/RunningWork"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "truncated": {
+            "description": "Whether more work exists than these lists hold.",
+            "type": "boolean"
+          },
+          "waiting": {
+            "description": "Apps and virtual machines, then borrowed environments in the order their turn comes.",
+            "items": {
+              "$ref": "#/components/schemas/WaitingWork"
+            },
+            "maxItems": 400,
+            "type": "array"
+          }
+        },
+        "required": [
+          "running",
+          "waiting",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "WorkRef": {
+        "additionalProperties": false,
+        "description": "One piece of work. projectId, id and name are absent when the caller has no access to its project.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "kind": {
+            "enum": [
+              "app",
+              "vm",
+              "sandbox",
+              "desktop",
+              "browser",
+              "simulator"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "organisationId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "replica": {
+            "description": "The copy of an app. Zero for everything else.",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "resources": {
+            "$ref": "#/components/schemas/ResourceAmounts"
+          }
+        },
+        "required": [
+          "kind",
+          "organisationId",
+          "replica",
+          "resources"
         ],
         "type": "object"
       }
@@ -23072,6 +23240,93 @@
         }
       ]
     },
+    "/organisations/{organisationId}/projects/{projectId}/work-queue": {
+      "get": {
+        "description": "Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.",
+        "operationId": "getProjectWorkQueue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organisationId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkQueue"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read what runs and what waits for room in a project",
+        "x-authorization": [
+          {
+            "action": "read_permanent",
+            "actors": [
+              "project_admin",
+              "member",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ProjectWorkQueue"
+      }
+    },
     "/organisations/{organisationId}/setup-credentials": {
       "get": {
         "operationId": "listSetupAudit",
@@ -23737,6 +23992,70 @@
           "4403": "forbidden",
           "4409": "cursor_expired"
         }
+      }
+    },
+    "/work-queue": {
+      "get": {
+        "description": "Lists the running and waiting work of every project at a consistent snapshot, with the reason each piece waits and the running work that would make enough room. This read changes nothing. Work of a project the operator has no role in is listed without its project, ID and name.",
+        "operationId": "getWorkQueue",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkQueue"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read what runs and what waits for room",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::WorkQueue"
       }
     }
   },
