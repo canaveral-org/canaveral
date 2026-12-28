@@ -367,6 +367,7 @@ fn the_reference_covers_every_schema_and_hand_built_entry_point() {
         assert_eq!(reference.matches(&row).count(), 1, "{name}");
     }
     for entry in [
+        "`CanaveralClient::connect_service`",
         "`CanaveralClient::invoke_capability`",
         "`CanaveralClient::capability_session`",
         "`CanaveralClient::watch_resources`",
