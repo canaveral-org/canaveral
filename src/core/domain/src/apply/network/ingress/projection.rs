@@ -227,7 +227,15 @@ pub(super) fn issue(
             hostname::upstream::report(reader, &mut plan, claim.route, node, clock, false)?;
         }
     }
-    let https = hostname::https::project(reader, &mut plan, &host, clock)?;
+    let mut https = hostname::https::project(reader, &mut plan, &host, clock)?;
+    if !serves_https {
+        // Such a node knows only the service clock. It refuses the whole
+        // projection, with its TCP routes, over one row outside these dates.
+        https.retain(|(_, grant)| {
+            let lifetime = &grant.certificate.lifetime;
+            lifetime.not_before <= clock && clock < lifetime.expires_at
+        });
+    }
     let shares = budget::shares(
         reader,
         node,
