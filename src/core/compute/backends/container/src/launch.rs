@@ -402,10 +402,10 @@ mod tests {
         let replica = launch_with(&web, &[("web", &both)]).unwrap();
         assert_eq!(replica.containers[0].volumes, both);
         for bound in [
-            &[own.clone()][..],
-            &[secrets.clone()],
+            std::slice::from_ref(&own),
+            std::slice::from_ref(&secrets),
             &[secrets.clone(), secrets.clone()],
-            &[secrets, own.clone(), own],
+            &[secrets.clone(), own.clone(), own.clone()],
         ] {
             assert_eq!(
                 launch_with(&web, &[("web", bound)]),
@@ -422,9 +422,12 @@ mod tests {
         }
     }
 
+    /// What each container was given, by its name.
+    type Bound<'a> = &'a [(&'a str, &'a [VolumeMount])];
+
     fn launch_with(
         member: &ServiceContainer,
-        bound: &[(&str, &[VolumeMount])],
+        bound: Bound<'_>,
     ) -> Result<ReplicaSpec, LaunchRefusal> {
         replica_spec_with_inputs(
             &service(vec![member.clone()]),
@@ -448,7 +451,7 @@ mod tests {
         let one = std::slice::from_ref(&own);
         let replica = launch_with(web, &[("web", one)]).unwrap();
         assert_eq!(replica.containers[0].volumes, one);
-        let wrong: [(&ServiceContainer, &[(&str, &[VolumeMount])]); 6] = [
+        let wrong: [(&ServiceContainer, Bound<'_>); 6] = [
             (web, &[]),
             (web, &[("worker", one)]),
             (web, &[("web", one), ("worker", one)]),
