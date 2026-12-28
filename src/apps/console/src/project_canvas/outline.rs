@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     api::ProjectLists,
-    canvas::{self, BlockVisual},
+    canvas::BlockVisual,
     model::look::{Kind, Miniature, MiniatureBlock, Tone},
 };
 
@@ -40,10 +40,7 @@ impl Outline {
         let mut outline = Self::default();
         let mut order = BTreeMap::new();
         for (thing, block) in &map.blocks {
-            let tone = block
-                .state
-                .as_ref()
-                .map_or(Tone::Idle, |state| tone(state.tone));
+            let tone = block.state.as_ref().map_or(Tone::Idle, |state| state.tone);
             match thing {
                 Thing::Service(_) => {
                     outline.services += 1;
@@ -55,6 +52,8 @@ impl Outline {
                 }
                 Thing::Volume(_) => outline.volumes += 1,
                 Thing::Route(_) => outline.addresses += 1,
+                // Only the canvas itself has it, while its form is open.
+                Thing::New => continue,
             }
             if let Some(state) = &block.state {
                 if matches!(tone, Tone::Warning | Tone::Danger) {
@@ -162,17 +161,7 @@ fn short(thing: Thing, block: &BlockVisual) -> String {
 fn kind(thing: Thing) -> Kind {
     match thing {
         Thing::Route(_) => Kind::Address,
-        Thing::Service(_) => Kind::Service,
+        Thing::Service(_) | Thing::New => Kind::Service,
         Thing::Volume(_) => Kind::Volume,
-    }
-}
-
-fn tone(tone: canvas::Tone) -> Tone {
-    match tone {
-        canvas::Tone::Idle => Tone::Idle,
-        canvas::Tone::Active => Tone::Active,
-        canvas::Tone::Busy => Tone::Busy,
-        canvas::Tone::Warning => Tone::Warning,
-        canvas::Tone::Danger => Tone::Danger,
     }
 }

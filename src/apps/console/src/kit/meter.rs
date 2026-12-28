@@ -1,15 +1,32 @@
 //! A bar that shows a part of a whole.
 
 use gpui_kit::{
-    component::ActiveTheme as _, div, px, relative, App, Div, Hsla, IntoElement,
-    ParentElement as _, Styled as _,
+    component::ActiveTheme as _, div, prelude::FluentBuilder as _, px, relative, App, Div, Hsla,
+    IntoElement, ParentElement as _, Styled as _,
 };
 
-use super::{hue, ring::HIGH};
+use super::{
+    hue,
+    look::{hsla, palette},
+    paint,
+};
+use crate::model::look::ALMOST_FULL;
 
-/// As wide as the space it gets. The words beside it say what it is.
-pub fn meter(part: f32, color: Hsla, cx: &App) -> impl IntoElement {
-    track(4., cx).child(filled(part, color, cx).min_w(px(4.)))
+const HEIGHT: f32 = 4.;
+
+/// As wide as the space it gets. Without a `part` it is only a dashed outline:
+/// nothing is known, which is not the same as zero. The words beside it say
+/// what it is.
+pub fn meter(part: Option<f32>, color: Hsla, cx: &App) -> impl IntoElement {
+    let bar = bar(HEIGHT);
+    let Some(part) = part else {
+        let edge = hsla(palette(cx).control_edge);
+        return bar.border_1().border_dashed().border_color(edge);
+    };
+    bar.bg(paint::track(cx)).when(part > 0., |bar| {
+        // Something is never drawn as nothing.
+        bar.child(filled(part, color, cx).min_w(px(HEIGHT)))
+    })
 }
 
 /// A [`super::gauge::gauge`] as a bar: the part in `used`, over a pale band
@@ -25,7 +42,8 @@ pub fn gauge_bar(
     let reserved = known(reserved);
     let layer = || div().absolute().top_0().left_0().size_full();
     let band = |part| layer().w(relative(part)).min_w(px(3.)).rounded_full();
-    track(6., cx)
+    bar(6.)
+        .bg(paint::track(cx))
         .relative()
         .children(reserved.map(|part| band(part).bg(color.opacity(0.35))))
         .children(known(used).map(|part| layer().child(filled(part, color, cx).min_w(px(3.)))))
@@ -37,16 +55,16 @@ pub fn gauge_bar(
         }))
 }
 
-fn track(height: f32, cx: &App) -> Div {
-    div()
-        .w_full()
-        .h(px(height))
-        .rounded_full()
-        .bg(cx.theme().foreground.opacity(0.09))
+fn bar(height: f32) -> Div {
+    div().w_full().h(px(height)).rounded_full()
 }
 
 fn filled(part: f32, color: Hsla, cx: &App) -> Div {
     let part = part.clamp(0., 1.);
-    let color = if part >= HIGH { hue::full(cx) } else { color };
+    let color = if part >= ALMOST_FULL {
+        hue::full(cx)
+    } else {
+        color
+    };
     div().h_full().w(relative(part)).rounded_full().bg(color)
 }
