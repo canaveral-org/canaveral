@@ -79,7 +79,7 @@ check. Each job has one owning family.
 | `boot` | Boot bundle | `feature:boot-` | `core/boot-bundle` |
 | `sdk` | Rust SDK | `feature:sdk-` | `core/sdk` |
 | `cli` | CLI and MCP server | `cli:`, `mcp-tool:`, `feature:mcp-` | `core/mcp` |
-| `console` | Canaveral Console | `feature:console-` | `core/console` |
+| `console` | Canaveral Console | `feature:console-` | `core/console`, `core/console-daemon` |
 | `release` | Release tooling | `feature:release-`, `feature:repository-` | `core/tools` |
 | `lab` | Rehearsal lab harness | `feature:lab_` | `core/lab-linux`, `core/lab-macos` |
 | `repository` | Repository checks | `feature:ci-`, `feature:coverage-`, `feature:interpreter-`, `feature:clients-` | `validate` |
@@ -119,7 +119,7 @@ describes a single-machine rehearsal and appears as `fixture only` in the
 | `boot` | `hosted CI job` (`core/boot-bundle`) | `not claimed` (no built image has been booted from `main`) | `hosted CI job` (`core/boot-bundle`) |
 | `sdk` | `hosted CI job` (`core/sdk`) | `not claimed` | `hosted CI job` (`core/sdk`) |
 | `cli` | `hosted CI job` (`core/foundation`, `core/mcp`) | `not claimed` | `hosted CI job` (`core/foundation`, `core/mcp`) |
-| `console` | `not claimed` (the Linux build is unverified) | `not claimed` | `hosted CI job` (`core/console`) |
+| `console` | `not claimed` (a hosted job builds it, without a test run) | `fixture only` (the `core/console` suite passes in an Ubuntu 24.04 VM with a software graphics driver; no hosted job runs it) | `hosted CI job` (`core/console`) |
 | `release` | `hosted CI job` (`core/tools`) | `not claimed` | `fixture only` (local package and directory publication tests with fixture data. See the separate [hosted rehearsal](https://github.com/canaveralorg/canaveral/blob/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs/releasing.md#hosted-rehearsal) at `5ea4e998`) |
 | `lab` | `hosted CI job` (`core/lab-linux`, with a stubbed `limactl`) | `not claimed` | `hosted CI job` (`core/lab-macos`, with a stubbed `limactl`) |
 | `repository` | `hosted CI job` (`validate`) | `not claimed` | `not claimed` |

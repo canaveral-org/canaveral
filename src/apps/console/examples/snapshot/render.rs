@@ -50,7 +50,7 @@ pub struct Snapshot {
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
 /// A screen of one thing of the fake API, by name: `organisation` is Example
-/// Lab, `project` is Example Website, `vm` its builder, `request` its waiting
+/// Lab, `project` is Example Website, `service` its API, `vm` its builder, `request` its waiting
 /// ephemeral request and `route` its HTTPS route.
 pub fn detail(name: &str) -> Option<Route> {
     let lab = fixture::LAB.parse().ok()?;
@@ -58,6 +58,7 @@ pub fn detail(name: &str) -> Option<Route> {
     match name {
         "organisation" => Some(Route::Organisation(lab)),
         "project" => Some(Route::Project(lab, project)),
+        "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
         "request" => Some(Route::Ephemeral(
             lab,
@@ -95,6 +96,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_projects();
             fixture.answer_project();
             // The workloads of Example Website, for whichever screen is drawn.
+            fixture.answer_services();
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, fixture::api_service()));
+            fixture.api.reply(
+                "getService",
+                FakeResponse::new(200, fixture::api_service_output()),
+            );
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
@@ -157,12 +166,23 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.update_window(window, |_, window, cx| {
         shell.update(cx, |shell, cx| shell.go_to(snapshot.route, window, cx));
         window.render_frame(cx);
-        for key in &snapshot.keys {
-            window.press(key, cx);
-        }
     })?;
     settle(&mut cx);
+    // A key acts on what is on screen, such as a button that a read brought.
+    for key in &snapshot.keys {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        })?;
+        settle(&mut cx);
+    }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    if !snapshot.keys.is_empty() {
+        // A dialog that a key opened fades in by the clock of the context.
+        cx.advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    }
     cx.capture_screenshot(window)
 }
 

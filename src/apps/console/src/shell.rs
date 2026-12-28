@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role,
+    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
@@ -185,6 +185,9 @@ impl Shell {
 
     fn screen(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route();
+        let content = self.content(route, cx);
+        let name = self.screens.name(route, cx);
+        let title = name.map_or_else(|| route.title().into(), SharedString::from);
         div()
             .id("main")
             .test_support()
@@ -220,7 +223,7 @@ impl Shell {
                         &self.forward,
                         cx.listener(|shell, _, window, cx| shell.go_forward(window, cx)),
                     ))
-                    .child(div().pl_2().child(kit::title(route.title()))),
+                    .child(div().pl_2().child(kit::title(title))),
             )
             .child(
                 div()
@@ -231,7 +234,7 @@ impl Shell {
                     .px_6()
                     .pt_6()
                     .pb_6()
-                    .child(self.content(route, cx)),
+                    .child(content),
             )
             .child(kit::announcement("screen", route.title()))
     }
@@ -285,6 +288,7 @@ fn icon(route: Route) -> Icon {
         Route::Organisations | Route::Organisation(_) => Icon::Building2,
         Route::Nodes | Route::Node(_) | Route::Placement => Icon::HardDrive,
         Route::Projects | Route::Project(..) => Icon::Folder,
+        Route::Services | Route::Service(..) => Icon::Frame,
         Route::VirtualMachines | Route::Vm(..) => Icon::Cpu,
         Route::Queue | Route::Ephemeral(..) => Icon::Inbox,
         Route::Routes | Route::RouteDetail(..) => Icon::Network,

@@ -26,6 +26,8 @@ pub mod projects;
 pub mod queue;
 #[path = "../../networking/model/text/routes.rs"]
 pub mod routes;
+#[path = "../../compute/model/text/services.rs"]
+pub mod services;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
 

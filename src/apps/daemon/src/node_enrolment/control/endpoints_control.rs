@@ -62,7 +62,7 @@ pub(super) async fn reply(
             })
         }
         Format::V2 => {
-            let (snapshot, aliases) = store
+            let (snapshot, aliases, project_label) = store
                 .read_project_endpoints_with_aliases(roster, subject.actor(), consumer)
                 .await
                 .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
@@ -73,6 +73,7 @@ pub(super) async fn reply(
                 recipient: subject,
                 snapshot,
                 aliases,
+                project_label,
             })
         }
     }
@@ -225,6 +226,7 @@ mod tests {
             recipient,
             snapshot: snapshot.clone(),
             aliases: aliases.clone(),
+            project_label: None,
         })
         .unwrap();
         assert!(serde_json::from_slice::<LegacyReply>(&encoded_reply).is_err());
@@ -271,6 +273,7 @@ mod tests {
                 recipient,
                 snapshot,
                 aliases,
+                project_label: Some("p".repeat(63)),
             },
         };
         assert!(

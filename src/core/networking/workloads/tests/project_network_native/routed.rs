@@ -178,8 +178,9 @@ fn routed_udp_dns(
 }
 
 /// The same routed member through `poll_project_answers`, the enrolled
-/// executor's entry point. The publisher holds records for `routed`, no
-/// evidence for [`SERVICE`] and calls every other name absent; the grammar
+/// executor's entry point. The publisher holds records for `routed`, which
+/// is also readable as `site` in project `shop`, no evidence for
+/// [`SERVICE`] and calls every other name absent; the grammar
 /// that decides this on an enrolled host is the executor's, not this crate's.
 /// `dead` is a handle with no live attachment on this host.
 ///
@@ -203,10 +204,20 @@ fn routed_project_answers(
         let mut asked = Vec::new();
         let output = routed_client(client, &[mode, &gateway.to_string(), name], || {
             resolver
-                .poll_project_answers(|network, service, _| {
+                .poll_project_answers(|network, name, _| {
                     assert_eq!(network, project);
-                    asked.push(service.as_str().to_owned());
-                    match service.as_str() {
+                    asked.push(name.label.as_str().to_owned());
+                    let own = name
+                        .project
+                        .as_ref()
+                        .is_none_or(|label| label.as_str() == "shop");
+                    match name.label.as_str() {
+                        _ if !own => ProjectAnswer::Absent,
+                        "site" => ProjectAnswer::Alias(
+                            String::from("routed").try_into().unwrap(),
+                            vec![handle],
+                            remote.to_vec(),
+                        ),
                         "routed" => ProjectAnswer::Records(vec![handle], remote.to_vec()),
                         SERVICE => ProjectAnswer::Unavailable,
                         _ => ProjectAnswer::Absent,
@@ -252,6 +263,26 @@ fn routed_project_answers(
         answers.sort();
         assert_eq!(answers, ordered, "{mode}");
     }
+    // A readable name answers with the replicas of its service, alone and
+    // with the project's label. Another project's label finds nothing, for
+    // a name that exists here as for one that does not.
+    for mode in ["--dns", "--routed-tcp-answer"] {
+        for name in ["site.cvl", "site.shop.cvl", "site.shop.cnv"] {
+            let (output, asked) = ask(mode, name, local, &remote);
+            assert!(ordered.contains(&output), "{mode} {name}: {output}");
+            assert_eq!(asked, ["site"], "{mode} {name}");
+        }
+        for name in ["site.other.cvl", "missing.other.cvl"] {
+            assert_eq!(
+                ask(mode, name, local, &remote).0,
+                "rcode 3",
+                "{mode} {name}"
+            );
+        }
+    }
+    println!(
+        "native packet proof: a readable name reaches local and remote replicas only in its own project"
+    );
     // Committed records with nothing live on this host are unavailable.
     assert_eq!(
         ask("--dns", "routed.cvl", dead, &[]),
@@ -364,7 +395,7 @@ fn routed_answers_refuse_other_sources(
                 .poll_project_answers(|_, name, _| {
                     panic!(
                         "an unauthorized source reached the publisher: {}",
-                        name.as_str()
+                        name.label.as_str()
                     )
                 })
                 .unwrap(),
@@ -568,6 +599,27 @@ fn verify_mesh_ingress(second: &Guest, server: &Guest, destination: Ipv4Addr) {
     assert_eq!(ingress_counters(second, "after"), [0, 0, 1]);
     nft(second, &["delete", "table", "inet", "fixture_receive"]);
     ip(&["link", "del", "transit-inject"]);
+}
+
+/// Neither host tracks the connection a member just made to `destination` on
+/// the other host. Every project on a host shares one connection table, so a
+/// tracked mesh path would let one project use up the entries of the others.
+fn assert_untracked(hosts: &[&Guest], destination: Ipv4Addr) {
+    for host in hosts {
+        let output = host
+            .command(Path::new("/usr/sbin/conntrack"))
+            .args(["-L", "-f", "ipv4"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let table = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            !table.contains(&format!("dst={destination} ")),
+            "{} tracks a mesh connection: {table}",
+            host.0
+        );
+    }
+    println!("native packet proof: connections between hosts use no connection table entries");
 }
 
 /// Counters on both sides of the production forward guard for one TCP flow.
@@ -884,6 +936,7 @@ pub(super) fn run() {
     let mut endpoint = listener(Some(&server), "--listen-routed-tcp", b_address.into());
     assert!(connect(b_address));
     assert!(endpoint.wait().unwrap().success());
+    assert_untracked(&[&first, &second], b_address);
     let mut other_endpoint = listener(Some(&foreign), "--listen-routed-tcp", q_address.into());
     assert!(!connect(q_address));
     verify_cross_project_forward(
