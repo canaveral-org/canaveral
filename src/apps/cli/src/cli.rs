@@ -30,6 +30,8 @@ mod context;
 mod database;
 #[path = "compute/ephemeral.rs"]
 mod ephemeral;
+#[path = "compute/image.rs"]
+mod image;
 #[path = "networking/ingress_client.rs"]
 mod ingress_client;
 #[path = "cluster/installation.rs"]
@@ -280,6 +282,13 @@ enum Operation {
         #[command(subcommand)]
         command: model::Command,
     },
+    /// See the system images that VMs start from.
+    Image {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: image::Command,
+    },
     /// Manage project databases and their service connections.
     Database {
         #[command(flatten)]
@@ -466,6 +475,27 @@ impl fmt::Display for Refusal {
     }
 }
 
+/// The start of a machine or of a service that a change was for. A repeat must
+/// name it, or it would be a new change after a restart.
+#[derive(Clone, Debug)]
+pub enum Start {
+    Machine(Uuid),
+    /// A service that never started has none.
+    Service(Option<String>),
+}
+
+impl fmt::Display for Start {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Machine(id) => write!(out, "--boot-id {id}"),
+            Self::Service(id) => write!(out, "--start-id {}", id.as_deref().unwrap_or(NO_START)),
+        }
+    }
+}
+
+/// What --start-id takes for a service without a start.
+pub(crate) const NO_START: &str = "none";
+
 #[derive(Debug)]
 pub enum Failure {
     Api(Refusal),
@@ -507,9 +537,7 @@ pub enum Failure {
     /// been applied.
     Uncertain {
         operation_id: Option<Uuid>,
-        /// The start of the machine that the change was for. A repeat must name
-        /// it, or it would be a new change after a restart.
-        boot_id: Option<Uuid>,
+        start: Option<Start>,
         status: Option<u16>,
         refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
@@ -619,7 +647,7 @@ impl Failure {
             }
             Self::Uncertain {
                 operation_id,
-                boot_id,
+                start,
                 status,
                 refusal,
                 named,
@@ -629,8 +657,10 @@ impl Failure {
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
                     "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
                 });
-                if let Some(id) = boot_id {
-                    problem["bootId"] = json!(id);
+                match start {
+                    Some(Start::Machine(id)) => problem["bootId"] = json!(id),
+                    Some(Start::Service(id)) => problem["startId"] = json!(id),
+                    None => {}
                 }
                 if let Some(id) = named {
                     problem["resourceId"] = json!(id);
@@ -770,7 +800,7 @@ impl fmt::Display for Failure {
             }),
             Self::Uncertain {
                 operation_id,
-                boot_id,
+                start,
                 status,
                 refusal,
                 named,
@@ -782,10 +812,10 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match (operation_id, named, boot_id) {
-                    (Some(id), _, Some(boot_id)) => write!(
+                match (operation_id, named, start) {
+                    (Some(id), _, Some(start)) => write!(
                         out,
-                        "Repeat the same command with --operation-id {id} --boot-id {boot_id}: the machine then does it at most once."
+                        "Repeat the same command with --operation-id {id} {start}: the machine then does it at most once."
                     ),
                     (Some(operation), Some(id), None) => write!(
                         out,
@@ -891,7 +921,7 @@ impl From<Error> for Failure {
                 return Self::Uncertain {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
-                    boot_id: None,
+                    start: None,
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,
@@ -1307,6 +1337,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command.run(&api, organisation).await?
         }
         Operation::Model { command } => command.run(&api).await?,
+        Operation::Image { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::Database { place, command } => {
             let scope = place.resolve(&api).await?;
             command.run(&api, scope.organisation, scope.project).await?
