@@ -174,10 +174,14 @@ pub fn create_join_token(
     let name = forms::optional_name(name);
     let roles = forms::optional_roles(roles)?;
     let lifetime = forms::lifetime(lifetime)?;
-    let material = match material.read(cx).state() {
-        LiveState::Loaded(material) => material.clone(),
-        // Waiting does not help here, so it says what went wrong.
-        LiveState::Failed(wording) => return Err(wording.clone()),
+    let state = material.read(cx).state().clone();
+    let material = match state {
+        LiveState::Loaded(material) => material,
+        // It says what went wrong, and reads again for the next attempt.
+        LiveState::Failed(wording) => {
+            material.update(cx, |live, cx| live.reload(cx));
+            return Err(wording);
+        }
         _ => return Err(errors::NOT_LOADED),
     };
     // The SDK reads the endpoints as socket addresses; the joining node

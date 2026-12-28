@@ -215,16 +215,22 @@ async fn a_new_token_says_why_no_machine_can_join(cx: &mut TestAppContext) {
     let refusal = FakeResponse::problem(503, "enrolment_unavailable");
     fixture.api.reply("getJoinMaterial", refusal);
     let (window, _) = on_nodes(cx, &fixture).await;
-    let said = |cx: &mut TestAppContext| {
-        let tree = spoken(cx, window);
-        tree.matches("No node offers enrolment right now.").count()
-    };
     click_far(cx, window, "new-token");
-    // The screen behind the dialog says it too.
-    let before = said(cx);
     click(cx, window, "submit");
     assert_eq!(reads(&fixture, "createJoinToken"), 0);
-    assert!(said(cx) > before, "{}", spoken(cx, window));
+    // It was read again since, so only the dialog still says it.
+    assert_eq!(reads(&fixture, "getJoinMaterial"), 2);
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains("No node offers enrolment right now."),
+        "{tree}"
+    );
+
+    // The next attempt has what it needs.
+    let refusal = FakeResponse::problem(503, "unavailable");
+    fixture.api.reply("createJoinToken", refusal);
+    click(cx, window, "submit");
+    assert_eq!(reads(&fixture, "createJoinToken"), 1);
 }
 
 #[gpui_kit::test]
