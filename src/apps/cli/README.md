@@ -42,7 +42,17 @@ the account you are signed in to.
 | `--profile` | `CANAVERAL_CORE_PROFILE` | Named sign-in (`default`) |
 | `--session-file` | `CANAVERAL_CORE_SESSION_FILE` | A single session file |
 
-The address is HTTPS, or HTTP on loopback only. Without `--api` the CLI uses
+To use a cluster for the first time, ask its admin for a link. They make it with
+`canaveral cluster link`. It holds the cluster's address and certificate, works
+for seven days and is not a sign-in:
+
+```sh
+canaveral cluster connect "canaveral://connect?..." --name "Home lab"
+canaveral --profile home-lab login "ACCOUNT_ID"
+```
+
+The address is HTTPS, or HTTP on loopback only. Without a CA for HTTPS the
+public authorities of your system are trusted. Without `--api` the CLI uses
 the origin and CA of the profile you name with `--profile`, or else
 `http://127.0.0.1:8080`. The default profile supplies only its sign-in. `--profile` and
 `--session-file` cannot be combined. Sign-ins are stored in user-only files
@@ -67,12 +77,14 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | Command | For |
 | --- | --- |
 | `setup`, `login`, `logout`, `whoami`, `account` | Your account |
+| `cluster connect`, `cluster link` | Connect to a cluster with a link |
 | `status`, `installation`, `openapi` | The installation |
 | `recovery-key` | Offline recovery key |
 | `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
+| `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `database`, `volume` | Storage (preview) |

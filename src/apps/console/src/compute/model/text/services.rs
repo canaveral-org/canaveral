@@ -2,9 +2,10 @@
 //! each of its copies does and what stands in the way of one that waits.
 
 use canaveral_sdk::types::{
-    Id, Node, PermanentCondition, PermanentConditionType, PermanentContainer, PermanentHealthCheck,
-    PermanentManager, PermanentResourceAmounts, PermanentRestartPolicy,
-    PermanentServiceConfigArchitecture, PermanentState, PlacementBlockReason, ServiceResource,
+    EnvironmentVariable, Id, Node, PermanentCondition, PermanentConditionType, PermanentContainer,
+    PermanentHealthCheck, PermanentManager, PermanentResourceAmounts, PermanentRestartPolicy,
+    PermanentServiceConfigArchitecture, PermanentState, PlacementBlockReason, RegistryImageRef,
+    ServiceImage, ServiceResource,
 };
 
 use super::permanent;
@@ -17,14 +18,17 @@ pub const LIST: &str = "Services";
 pub const LOADING: &str = "Loading services…";
 pub const EMPTY: &str = "This project has no service.";
 pub const EMPTY_THEN: &str =
-    "A service runs containers and keeps them running. Create one from JSON here, or with the command canaveral permanent service create.";
+    "A service runs a container and keeps it running. Choose New service, and name the image to run.";
+pub const NEW: &str = "New service";
 pub const NEW_JSON_TITLE: &str = "New service from JSON";
 
 pub const PANEL: &str = "Service";
 pub const SERVICE_LOADING: &str = "Loading the service…";
 pub const COPIES_LIST: &str = "Copies of the service";
 pub const CONTAINER: &str = "Container";
-pub const IMAGE: &str = "Image ID";
+pub const IMAGE: &str = "Image";
+pub const IMAGE_ID: &str = "Image ID";
+pub const VARIABLES: &str = "Variables";
 pub const PORTS: &str = "Ports";
 pub const HEALTH_CHECK: &str = "Health check";
 pub const RESOURCES: &str = "Asks for";
@@ -253,6 +257,14 @@ fn amounts(amounts: &PermanentResourceAmounts) -> String {
     parts.join(", ")
 }
 
+/// Whether a container names its image in a registry.
+fn public_image(service: &ServiceResource) -> bool {
+    let containers = &service.spec.workload.config.containers;
+    containers
+        .iter()
+        .any(|container| matches!(container.image, ServiceImage::RegistryImageRef(_)))
+}
+
 /// What stands in the way of copies that no node can take, and what lifts it:
 /// a sentence for each reason with how many copies it holds, then the advice.
 pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
@@ -270,6 +282,13 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                     "The service is made for {}. It needs a node with that processor.",
                     architecture(&config.architecture)
                 ),
+                ImagesUnresolved if public_image(service) => format!(
+                    "Check the name and digest of the image, that everyone may download it, and that it exists for {}. The installation keeps trying.",
+                    architecture(&config.architecture)
+                ),
+                HostOutdated => {
+                    "Ask the operator to update Canaveral on the nodes. The service starts by itself after that.".into()
+                }
                 ImagesUnresolved => format!(
                     "Check that the operator has added the image for this project, and that it exists for {}. The installation keeps trying.",
                     architecture(&config.architecture)
@@ -370,6 +389,33 @@ pub fn architecture(architecture: &PermanentServiceConfigArchitecture) -> String
         PermanentServiceConfigArchitecture::Aarch64 => "ARM64 (aarch64)".into(),
         PermanentServiceConfigArchitecture::Unknown(other) => format!("Other ({other})"),
     }
+}
+
+/// An image by the name that people know, with its registry.
+pub fn image_name(image: &RegistryImageRef) -> String {
+    let tag = image.tag.iter().map(|tag| format!(":{tag}"));
+    let tag: String = tag.collect();
+    format!("{}/{}{tag}", image.registry, image.repository)
+}
+
+/// Enough of a digest to tell two images apart.
+pub fn short_digest(digest: &str) -> String {
+    let (kind, value) = digest.split_once(':').unwrap_or(("", digest));
+    let start: String = value.chars().take(12).collect();
+    format!("{kind}:{start}")
+}
+
+/// The variables of a container, each with the start of its value.
+fn environment(variables: &[EnvironmentVariable]) -> String {
+    const SHOWN: usize = 40;
+    let one = |variable: &EnvironmentVariable| {
+        let mut value: String = variable.value.chars().take(SHOWN).collect();
+        if value.len() < variable.value.len() {
+            value.push('…');
+        }
+        format!("{}={value}", variable.name)
+    };
+    variables.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
 fn ports(container: &PermanentContainer) -> String {
@@ -473,6 +519,10 @@ pub fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<St
         })
         .map(|condition| match condition.r#type {
             HostUncertain => uncertain(condition),
+            // Why the image is not there, in a sentence.
+            ReferenceUnresolved if condition.message.is_some() => {
+                condition.message.clone().unwrap_or_default()
+            }
             _ => self::condition(condition),
         })
         .collect();
@@ -498,7 +548,14 @@ pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
     let mut details = vec![(ARCHITECTURE, architecture(&config.architecture))];
     for container in &config.containers {
         details.push((CONTAINER, container.name.clone()));
-        details.push((IMAGE, container.image.id.to_string()));
+        details.push(match &container.image {
+            ServiceImage::RegistryImageRef(image) => (
+                IMAGE,
+                format!("{} ({})", image_name(image), short_digest(&image.digest)),
+            ),
+            // Only its ID is known.
+            ServiceImage::ImageRef(image) => (IMAGE_ID, image.id.to_string()),
+        });
         details.push((PORTS, ports(container)));
         details.push((
             HEALTH_CHECK,
@@ -509,6 +566,13 @@ pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
                 .next()
                 .map_or_else(|| NONE.into(), health_check),
         ));
+        if let Some(variables) = container
+            .environment
+            .as_deref()
+            .filter(|all| !all.is_empty())
+        {
+            details.push((VARIABLES, environment(variables)));
+        }
         details.push((RESOURCES, amounts(&container.resources)));
         details.push((RESTARTS, restart_policy(&container.restart_policy)));
         if !container.volumes.is_empty() {

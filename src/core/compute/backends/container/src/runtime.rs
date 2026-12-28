@@ -383,6 +383,11 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn root(&self) -> Uuid {
+        self.root
+    }
+
     pub(crate) fn build(
         path: &Path,
         organisation: Id,
