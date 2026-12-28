@@ -64,7 +64,7 @@ fn millicores(text: &str) -> Option<u64> {
 }
 
 /// Resource amounts as a person types them: CPU millicores, memory, disk and
-/// GPU memory, separated by commas, such as "4000, 8 GiB, 100 GiB, 0 bytes".
+/// GPU memory, separated by commas, such as "4000, 8 GB, 100 GB, 0 bytes".
 pub fn amounts(text: &str) -> Result<ResourceAmounts, Wording> {
     let parts: Vec<_> = text.split(',').collect();
     let [cpu, memory, disk, gpu] = parts.as_slice() else {
@@ -343,16 +343,16 @@ mod tests {
 
     #[test]
     fn amounts_are_millicores_and_three_sizes() {
-        let amounts = amounts("4000, 8 GiB, 100 GiB, 0").unwrap();
+        let amounts = amounts("4000, 8 GB, 100 GB, 0").unwrap();
         assert_eq!(amounts.cpu_millicores, 4000);
         assert_eq!(amounts.memory_bytes, 8 << 30);
         assert_eq!(amounts.disk_bytes, 100 << 30);
         assert_eq!(amounts.gpu_memory_bytes, 0);
-        assert_eq!(amounts_entry(&amounts), "4000, 8 GiB, 100 GiB, 0 bytes");
+        assert_eq!(amounts_entry(&amounts), "4000, 8 GB, 100 GB, 0 bytes");
         assert_eq!(super::amounts(&amounts_entry(&amounts)), Ok(amounts));
         for text in [
-            "4000, 8 GiB, 100 GiB",
-            "4 CPUs, 8 GiB, 1 GiB, 0",
+            "4000, 8 GB, 100 GB",
+            "4 CPUs, 8 GB, 1 GB, 0",
             "1, 2, 3, 4, 5",
             "",
         ] {
@@ -385,8 +385,8 @@ mod tests {
             role: "VM",
             bucket: "ephemeral",
             cpu_millicores: "2000",
-            memory: "4 GiB",
-            disk: "20 GiB",
+            memory: "4 GB",
+            disk: "20 GB",
             gpu_memory: "0",
             organisation: "",
             failover: "",

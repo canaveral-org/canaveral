@@ -73,7 +73,7 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
 
 /// A volume of this size, such as "Volume, 20 GB".
 pub fn volume_of(bytes: u64) -> String {
-    let size = format::size(bytes);
+    let size = format::bytes(bytes);
     format!("{VOLUME}, {size}")
 }
 

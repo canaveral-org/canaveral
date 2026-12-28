@@ -815,7 +815,7 @@ async fn one_of_several_containers_is_changed(cx: &mut TestAppContext) {
     click(cx, window, "submit");
     assert_eq!(stage(cx, &open), Stage::Editing(Some(errors::PORTS_TWICE)));
 
-    fill(cx, window, &open, 0, "250, 128 MiB, 0, 0");
+    fill(cx, window, &open, 0, "250, 128 MB, 0, 0");
     fill(cx, window, &open, 1, "admin 9001");
     fill(cx, window, &open, 2, "admin");
     fixture

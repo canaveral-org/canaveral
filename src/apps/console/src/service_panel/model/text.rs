@@ -56,7 +56,7 @@ pub fn measure(measure: Measure, several: bool) -> String {
 fn amount(measure: Measure, amount: u64) -> String {
     match measure {
         Measure::Processor => format::cpu(amount),
-        Measure::Memory => format::size(amount),
+        Measure::Memory => format::bytes(amount),
     }
 }
 

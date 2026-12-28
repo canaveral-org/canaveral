@@ -8105,8 +8105,7 @@ coverage:
           - installation::an_operator_renames_the_installation
           - installation::a_rename_on_an_old_version_says_so_and_reads_again
           - canaveral_console::model::text::installation::tests::every_diagnostic_has_a_label
-          - canaveral_console::model::format::tests::sizes_use_binary_units
-          - canaveral_console::model::format::tests::sizes_to_read_have_the_units_that_people_know
+          - canaveral_console::model::format::tests::sizes_have_the_units_that_people_know
           - canaveral_console::model::format::tests::durations_name_their_two_largest_units
   - capabilities:
       - feature:console-organisations
@@ -8200,7 +8199,7 @@ coverage:
           - placement::no_node_selected_says_why
           - placement::the_form_is_checked_before_anything_is_sent
           - canaveral_console::model::forms::tests::a_placement_query_is_checked_before_it_is_sent
-          - canaveral_console::model::format::tests::typed_sizes_take_binary_units
+          - canaveral_console::model::format::tests::typed_sizes_take_units_with_and_without_an_i
   - capabilities:
       - feature:console-organisation-members
     checks:

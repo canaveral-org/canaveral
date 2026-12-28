@@ -200,7 +200,7 @@ async fn a_virtual_machine_is_created_from_the_form(cx: &mut TestAppContext) {
         common::focused(cx, window),
         canaveral_console::model::text::NAME
     );
-    let typed = ["Example Runner", IMAGE, "1500, 2 GiB, 20 GiB, 0", "", ""];
+    let typed = ["Example Runner", IMAGE, "1500, 2 GB, 20 GB, 0", "", ""];
     for (index, text) in typed.into_iter().enumerate() {
         let field = field(cx, &dialog, index);
         retype(cx, window, &field, text);
@@ -373,7 +373,7 @@ async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAp
         Stage::Editing(Some(errors::NOTHING_CHANGED))
     );
     let resources = field(cx, &dialog, 2);
-    retype(cx, window, &resources, "3000, 4 GiB, 40 GiB, 0");
+    retype(cx, window, &resources, "3000, 4 GB, 40 GB, 0");
     fixture
         .api
         .reply("editVm", FakeResponse::problem(412, "version_conflict"));

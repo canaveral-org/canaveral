@@ -153,7 +153,7 @@ pub const ROLES_INVALID: Wording = w(
 /// Resource amounts that are not CPU millicores and three sizes.
 pub const AMOUNTS_INVALID: Wording = w(
     "The amounts are not in the expected form.",
-    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GiB, 100 GiB, 0 bytes.",
+    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GB, 100 GB, 0 bytes.",
 );
 
 /// An edit that changes nothing, which the command line tool refuses too.
@@ -282,7 +282,7 @@ pub const COMMAND_MISSING: Wording = w(
 /// More variables than one container takes.
 pub const VARIABLES_TOO_LARGE: Wording = w(
     "The environment variables are too large.",
-    "Use at most 64, with at most 16 KiB of names and values together.",
+    "Use at most 64, with at most 16 KB of names and values together.",
 );
 
 /// A variable with a name that the contract does not take.
@@ -434,7 +434,7 @@ pub const CPU_INVALID: Wording = w(
 /// A size that is not a number of bytes, with or without a binary unit.
 pub const SIZE_INVALID: Wording = w(
     "A size is not one the Console can read.",
-    "Write a whole number of bytes, or a number with KiB, MiB, GiB or TiB, such as 8 GiB.",
+    "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
 );
 
 /// An organisation ID that is not a UUID.
