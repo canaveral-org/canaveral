@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 72 gates the environment variable of a secret. An earlier reader
+//! would drop it on a typed create and reject it on a raw edit.
+//!
 //! Schema 71 gates the delivery of secrets to the containers that name them.
 //! An earlier reader knows neither the command nor the record of which machine
 //! received which revision, and places such a service on a host that cannot
@@ -59,6 +62,11 @@ pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
 pub(crate) const ALPN: &[u8] = b"canaveral-store/47";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
 pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/47-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_secret_variables {
+    pub(crate) const SCHEMA_VERSION: u32 = 71;
+}
 
 #[cfg(test)]
 pub(crate) mod before_secret_files {
