@@ -77,12 +77,14 @@ impl Config {
 
     /// A control node is reached at its enrolment address, so `auto` means
     /// that one there. It has no other control node to look towards.
-    pub(crate) fn on_control(mut self, enrolment: SocketAddr) -> Result<Self, Failure> {
+    pub(crate) fn on_control(mut self, enrolment: Option<SocketAddr>) -> Result<Self, Failure> {
         if self.advertise == Some(Advertise::Auto) {
-            let address = SocketAddr::new(enrolment.ip(), self.listen_port);
-            if !valid_mesh_endpoint(address) {
-                return Err(local("mesh_advertise auto on a control node requires a concrete enrolment_advertise or enrolment_bind address"));
-            }
+            let address = enrolment
+                .map(|enrolment| SocketAddr::new(enrolment.ip(), self.listen_port))
+                .filter(|&address| valid_mesh_endpoint(address))
+                .ok_or_else(|| {
+                    local("mesh_advertise auto on a control node requires a concrete enrolment_advertise or enrolment_bind address")
+                })?;
             self.advertise = Some(Advertise::Fixed(address));
         }
         Ok(self)

@@ -499,7 +499,7 @@ pub(super) async fn compose(
     });
     // The configured address, so a listener that has to retry its bind does
     // not keep control from starting.
-    let mesh = mesh.on_control(enrolment_advertise.unwrap_or(enrolment_bind))?;
+    let mesh = mesh.on_control(enrolment_advertise.or(enrolment_bind))?;
     if ordinary_renewal.enabled() && enrolment.bound_address().is_none() {
         return Err(local("ordinary_renewal_requires_enrolment_listener"));
     }

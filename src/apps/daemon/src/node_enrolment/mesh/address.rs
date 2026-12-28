@@ -115,14 +115,13 @@ mod tests {
             interface: "cnvwg0".into(),
             socket: "mesh.sock".into(),
         };
-        let enrolment = "192.0.2.1:9443".parse().unwrap();
+        let enrolment = "192.0.2.1:9443".parse().ok();
         let resolved = config(Advertise::Auto).on_control(enrolment).unwrap();
         let expected = Advertise::Fixed("192.0.2.1:51830".parse().unwrap());
         assert_eq!(resolved.advertise, Some(expected));
-        let unusable = "0.0.0.0:9443".parse().unwrap();
-        let kept = config(expected).on_control(unusable).unwrap();
+        let kept = config(expected).on_control(None).unwrap();
         assert_eq!(kept.advertise, Some(expected));
-        for unusable in [unusable, "127.0.0.1:9443".parse().unwrap()] {
+        for unusable in [None, "127.0.0.1:9443".parse().ok()] {
             assert!(config(Advertise::Auto).on_control(unusable).is_err());
         }
     }
