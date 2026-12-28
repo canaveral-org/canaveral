@@ -63,3 +63,21 @@ fn freeze_request(directory: BorrowedFd<'_>, request: u32) -> io::Result<()> {
         Err(io::Error::last_os_error())
     }
 }
+
+/// The device and inode of the file behind a loop device.
+pub fn loop_backing(device: BorrowedFd<'_>) -> io::Result<(u64, u64)> {
+    // SAFETY: The kernel ABI struct contains only integers and byte arrays.
+    let mut info: loopdev::loop_info64 = unsafe { std::mem::zeroed() };
+    // SAFETY: LOOP_GET_STATUS64 writes one loop_info64 for this FD.
+    if unsafe {
+        libc::ioctl(
+            device.as_raw_fd(),
+            loopdev::LOOP_GET_STATUS64 as _,
+            &mut info,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((info.lo_device, info.lo_inode))
+}

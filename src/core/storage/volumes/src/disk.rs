@@ -50,6 +50,11 @@ impl FileId {
             inode: stat.st_ino as u64,
         }
     }
+
+    /// The device and inode numbers, as `stat` reports them.
+    pub(super) fn numbers(self) -> (u64, u64) {
+        (self.device, self.inode)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
