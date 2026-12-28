@@ -103,20 +103,20 @@ impl InternetPath {
     /// Create or repair the connection and decide again where it may lead.
     /// `probes` are the public addresses the way out is decided for, and
     /// `denied` the node and control addresses no workload may reach. A
-    /// connection that is not open forwards nothing, also after an error.
+    /// connection that is not open forwards nothing, also after an error
+    /// other than [`Error::InternetNotClosed`].
     pub fn open(&mut self, probes: &[Ipv4Addr], denied: &[Ipv4Addr]) -> Result<Internet, Error> {
-        let result = self.reconcile(probes, denied);
-        if result.is_err() {
-            let _ = self.close();
-        }
-        result
+        self.reconcile(probes, denied)
+            .map_err(|error| self.close().map_or(Error::InternetNotClosed, |()| error))
     }
 
     /// Stop all traffic at once and undo the changes outside the link.
     pub fn close(&mut self) -> Result<(), Error> {
         // The link goes first: it needs neither nftables nor a read-back.
         let links = self.host_links()?;
-        let down = if self.owned(&links)? {
+        // A foreign link with its name is not ours to take down. It only
+        // matters below, if rules of ours are still there.
+        let down = if self.owned(&links).unwrap_or(false) {
             self.tools
                 .ip
                 .run(&["link", "set", "dev", HOST_LINK, "down"], None)
@@ -130,23 +130,22 @@ impl InternetPath {
         // forwarding on next.
         let rules = self
             .restore_forwarding(None)
-            .and_then(|()| self.close_host_rules());
+            .and_then(|()| self.close_host_rules(down.is_ok()));
         down.and(exceptions).and(rules)
     }
 
-    /// Leave a host table that only refuses the link, or none without a link.
-    fn close_host_rules(&mut self) -> Result<(), Error> {
+    /// Leave a host table that only refuses the link, or none without a link
+    /// that could carry traffic.
+    fn close_host_rules(&mut self, down: bool) -> Result<(), Error> {
         if !self.owned_table(&self.host_ruleset()?)? {
             return Ok(());
         }
-        let handoff = if self.owned(&self.host_links()?)? {
-            self.host_handoff()?
-        } else {
-            None
-        };
+        let present = self.owned(&self.host_links()?)?;
+        let handoff = if present { self.host_handoff()? } else { None };
         match handoff {
             Some(handoff) => self.install_host(handoff, None, &[], false),
-            None => self.delete_host_table(),
+            None if down || !present => self.delete_host_table(),
+            None => Err(Error::Engine),
         }
     }
 
@@ -571,13 +570,18 @@ fn install(
     Ok((rules, listed))
 }
 
-/// A table listing without what changes by itself: handles and counts.
+/// A table listing without what changes by itself: handles, counts and the
+/// elements packets add to a set.
 fn listing(json: &[u8]) -> Result<String, Error> {
     fn strip(value: &mut Value) {
         match value {
             Value::Object(fields) => {
+                let filled_by_packets = fields
+                    .get("flags")
+                    .is_some_and(|flags| flags.to_string().contains("\"dynamic\""));
                 fields.retain(|name, _| {
                     !matches!(name.as_str(), "handle" | "metainfo" | "packets" | "bytes")
+                        && !(filled_by_packets && name == "elem")
                 });
                 fields.values_mut().for_each(strip);
             }

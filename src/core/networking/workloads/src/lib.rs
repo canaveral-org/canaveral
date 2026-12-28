@@ -339,6 +339,9 @@ pub enum Error {
     Engine,
     /// Routed workloads have no dedicated egress path compatible with the mesh gate.
     RoutedEgressUnavailable,
+    /// The internet link could not be opened, and closing it failed as well.
+    /// It may still carry traffic under the rules it had.
+    InternetNotClosed,
     /// The journal holds networks of the other mode, local bridges for a
     /// routed engine or routed slices for a local one. Their kernel state
     /// lives where this engine does not look, so the host must be drained

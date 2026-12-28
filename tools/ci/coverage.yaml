@@ -13367,6 +13367,8 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
   - capabilities:
+      - network-error:InternetNotClosed
+      - feature:internet-link-bounds-connections-per-workload-and-node
       - feature:internet-link-only-for-workloads-that-ask
       - feature:internet-link-refuses-machine-local-mesh-and-control-addresses
       - feature:internet-link-stops-when-the-way-out-changes

@@ -1422,6 +1422,9 @@ mod linux {
             [mode, address] if mode == "--listen" => listen_client(address),
             [mode, address] if mode == "--listen-routed-tcp" => routed::listen_tcp(address),
             [mode] if mode == "--serve" => internet::serve(),
+            [mode, address, count] if mode == "--flows" => {
+                internet::flows(address.parse().unwrap(), count.parse().unwrap())
+            }
             [mode, address] if mode == "--try-routed-tcp" => routed::try_tcp(address),
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),

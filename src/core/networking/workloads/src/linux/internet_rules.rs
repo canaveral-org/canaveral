@@ -16,6 +16,14 @@ pub(crate) const LINK: &str = "cvl-wan";
 pub(crate) const HOST_LINK: &str = "cvl-wan-host";
 /// The nftables table in each namespace.
 pub(crate) const TABLE: &str = "cvl_internet";
+/// Connections one workload may have open to the internet. Every project and
+/// the machine itself share the kernel's connection table, so one workload
+/// must not be able to fill it.
+const WORKLOAD_CONNECTIONS: usize = 1024;
+/// Connections all workloads of a node may have open together.
+const NODE_CONNECTIONS: usize = 8192;
+/// Workloads that are counted. One that no longer fits gets no connection.
+const COUNTED_WORKLOADS: usize = 4096;
 /// Marks the exceptions in Docker's chain.
 const MARK: &str = "canaveral-internet";
 
@@ -194,6 +202,7 @@ pub(crate) fn host_table(
     if let Some(Way { index, gateway, .. }) = way {
         open = format!(
             "    iifname \"{HOST_LINK}\" ip daddr @denied counter drop
+    iifname \"{HOST_LINK}\" ct state new ct count over {NODE_CONNECTIONS} counter drop
     iifname \"{HOST_LINK}\" oif {index} rt ip nexthop {gateway} counter accept
     iif {index} oifname \"{HOST_LINK}\" ct state established,related counter accept\n"
         );
@@ -252,11 +261,14 @@ pub(crate) fn mesh_table(owner: &str, denied: &[Ipv4Addr]) -> String {
     format!(
         "table inet {TABLE} {{
   comment \"{owner}\"
-{set}  chain forward {{
+{set}  set workloads {{ type ipv4_addr; size {COUNTED_WORKLOADS}; flags dynamic; }}
+  chain forward {{
     type filter hook forward priority -105; policy accept;
     oifname \"{LINK}\" iifname != \"cb*\" counter drop
     oifname \"{LINK}\" meta nfproto != ipv4 counter drop
     oifname \"{LINK}\" ip daddr @denied counter drop
+    oifname \"{LINK}\" ct state new add @workloads {{ ip saddr ct count over {WORKLOAD_CONNECTIONS} }} counter drop
+    oifname \"{LINK}\" ct state new ip saddr != @workloads counter drop
     iifname \"{LINK}\" oifname != \"cb*\" counter drop
   }}
   chain own_input {{
@@ -348,9 +360,14 @@ impl<'a> Iptables<'a> {
                 .any(|line| line.contains(HOST_LINK) && !line.contains(MARK))
     }
 
-    /// Docker evaluates its user chain before every rule of its own.
+    /// Whether an exception in Docker's user chain is enough. Docker
+    /// evaluates that chain before every rule of its own, and also before
+    /// ufw, whose drop policy is the operator's decision and not Docker's.
     pub(crate) fn docker(&self) -> bool {
-        self.forward().next() == Some("-j DOCKER-USER")
+        let ufw = self.0.lines().any(|line| {
+            line.starts_with("-A ufw-before-forward ") || line.starts_with("-A ufw-user-forward ")
+        });
+        self.forward().next() == Some("-j DOCKER-USER") && !ufw
     }
 
     /// The exceptions in place, each as the arguments after the chain name.
@@ -512,6 +529,7 @@ mod tests {
         let open = host_table("owner", handoff, Some(&decided()), &[], true);
         assert!(open.contains(concat!(
             "    iifname \"cvl-wan-host\" ip daddr @denied counter drop\n",
+            "    iifname \"cvl-wan-host\" ct state new ct count over 8192 counter drop\n",
             "    iifname \"cvl-wan-host\" oif 2 rt ip nexthop 192.0.2.1 counter accept\n",
             "    iif 2 oifname \"cvl-wan-host\" ct state established,related counter accept\n",
             "    iifname \"cvl-wan-host\" counter drop\n",
@@ -534,6 +552,8 @@ mod tests {
             "    oifname \"cvl-wan\" iifname != \"cb*\" counter drop\n",
             "    oifname \"cvl-wan\" meta nfproto != ipv4 counter drop\n",
             "    oifname \"cvl-wan\" ip daddr @denied counter drop\n",
+            "    oifname \"cvl-wan\" ct state new add @workloads { ip saddr ct count over 1024 } counter drop\n",
+            "    oifname \"cvl-wan\" ct state new ip saddr != @workloads counter drop\n",
             "    iifname \"cvl-wan\" oifname != \"cb*\" counter drop\n  }",
         )));
         for own in [
@@ -612,6 +632,13 @@ mod tests {
         let with = Iptables::new(with.as_bytes()).unwrap();
         assert_eq!(with.exceptions(), wanted);
         assert!(with.blocks(), "our own exception is not the operator's");
+
+        // Docker comes first in the chain, but ufw refuses forwarded traffic.
+        let both = format!(
+            "{docker}-A FORWARD -j ufw-before-forward\n-A ufw-before-forward -j ufw-user-forward\n"
+        );
+        let both = Iptables::new(both.as_bytes()).unwrap();
+        assert!(both.blocks() && !both.docker());
 
         for ufw in [
             "-P FORWARD DROP\n-A FORWARD -j ufw-before-forward\n",

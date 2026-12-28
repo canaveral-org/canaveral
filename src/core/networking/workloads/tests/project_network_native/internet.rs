@@ -21,6 +21,15 @@ pub(super) fn serve() {
     }
 }
 
+/// Opens `count` flows to `address`, one per port.
+pub(super) fn flows(address: Ipv4Addr, count: u16) {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    for port in 0..count {
+        // An ICMP answer to an earlier packet shows up here.
+        let _ = socket.send_to(b"flow", (address, 20_000 + port));
+    }
+}
+
 struct Server(Child);
 
 impl Server {
@@ -490,6 +499,33 @@ pub(super) fn run() {
     ip(&args);
     println!("native packet proof: only the workload that asked reaches the internet, and none reaches the machine, its networks, the mesh, metadata, control or another project");
 
+    // One workload cannot fill the connection table the machine shares.
+    let over = || counted(Some(&mesh), "cvl_internet", "forward", "ct count over");
+    let refused = over();
+    let flows = ask
+        .command(&std::env::current_exe().unwrap())
+        .args(["--flows", PUBLIC, "1500"])
+        .status()
+        .unwrap();
+    assert!(flows.success());
+    let refused = over() - refused;
+    assert!((476..=540).contains(&refused), "{refused} flows refused");
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "over its limit");
+    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(
+        reached(Some(&ask), &[PUBLIC]),
+        [""; 0],
+        "a check forgot the open connections"
+    );
+    let flushed = mesh
+        .command(Path::new("/usr/sbin/conntrack"))
+        .arg("-F")
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(flushed.success());
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+
     // A too large packet: the machine itself reports the smaller path MTU.
     ip(&["link", "set", "dev", CARD, "mtu", "1400"]);
     let ping = ask
@@ -573,6 +609,17 @@ pub(super) fn run() {
     ip(&["-n", mesh.0, "addr", "flush", "dev", "cvl-wan"]);
     assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
     assert_ne!(link_index(), index);
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+
+    // Someone else's link in place of ours, while our rules are still there.
+    ip(&["link", "del", "cvl-wan-host"]);
+    ip(&["link", "add", "cvl-wan-host", "type", "dummy"]);
+    assert!(matches!(
+        path.open(&probes, &denied),
+        Err(Error::InternetNotClosed)
+    ));
+    ip(&["link", "del", "cvl-wan-host"]);
+    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
 
     // The machine's own rules send a public address to a private one behind
