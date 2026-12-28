@@ -3,6 +3,8 @@
 
 use std::collections::BTreeSet;
 
+use canaveral_sdk::operation;
+
 use super::route::Route;
 
 /// How the operations of an installation differ from the ones that this
@@ -60,20 +62,21 @@ impl Compatibility {
 /// The operation without which a screen, or the list it belongs to, has
 /// nothing to show.
 pub fn reads(route: Route) -> Option<&'static str> {
-    match route.parent() {
-        Route::Installation => Some("getInstallation"),
-        Route::Organisations => Some("listOrganisations"),
-        Route::Nodes => Some("listNodes"),
-        Route::Placement => Some("explainPlacement"),
-        Route::Projects => Some("listProjects"),
-        Route::Services => Some("listServices"),
-        Route::VirtualMachines => Some("listVms"),
-        Route::Queue => Some("listEphemeral"),
-        Route::Routes => Some("listRoutes"),
-        Route::Databases => Some("listDatabases"),
+    let operation = match route.parent() {
+        Route::Installation => operation::GET_INSTALLATION,
+        Route::Organisations => operation::LIST_ORGANISATIONS,
+        Route::Nodes => operation::LIST_NODES,
+        Route::Placement => operation::EXPLAIN_PLACEMENT,
+        Route::Projects => operation::LIST_PROJECTS,
+        Route::Services => operation::LIST_SERVICES,
+        Route::VirtualMachines => operation::LIST_VMS,
+        Route::Queue => operation::LIST_EPHEMERAL,
+        Route::Routes => operation::LIST_ROUTES,
+        Route::Databases => operation::LIST_DATABASES,
         // The Console's own, and what signing in reads.
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(operation.operation_id)
 }
 
 #[cfg(test)]

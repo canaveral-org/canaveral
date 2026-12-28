@@ -47,6 +47,9 @@ pub use error::{
 };
 pub use error_code::ErrorCode;
 pub use generated::options::*;
+/// Each API operation by name, generated from the contract:
+/// `operation::LIST_NODES`.
+pub use generated::routes as operation;
 /// The wire types of the API, generated from its contract.
 pub use generated::types;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};

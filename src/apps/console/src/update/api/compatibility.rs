@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
-use canaveral_sdk::{Error, ErrorCode};
+use canaveral_sdk::{operation, Error, ErrorCode};
 use gpui_kit::Context;
 use serde_json::Value;
 
@@ -48,7 +48,7 @@ fn offered(contract: Result<Value, Error>) -> Option<BTreeSet<String>> {
         // Older than the contract itself: only that much is certain.
         Err(error) if error.status() == Some(404) => canaveral_sdk::routes()
             .map(|route| route.operation_id.to_owned())
-            .filter(|operation| operation != "getOpenApi")
+            .filter(|id| id != operation::GET_OPEN_API.operation_id)
             .collect(),
         Err(_) => return None,
     };

@@ -288,7 +288,7 @@ use crate::operations::Route;
             out,
             "
 /// `{id}`: `{method} {path}`
-pub(crate) const {constant}: Route = Route {{
+pub const {constant}: Route = Route {{
     operation_id: {id:?},
     method: {method:?},
     path: {path:?},

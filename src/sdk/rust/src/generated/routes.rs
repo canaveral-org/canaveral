@@ -9,7 +9,7 @@
 use crate::operations::Route;
 
 /// `signOut`: `DELETE /auth/sessions/current`
-pub(crate) const SIGN_OUT: Route = Route {
+pub const SIGN_OUT: Route = Route {
     operation_id: "signOut",
     method: "DELETE",
     path: "/auth/sessions/current",
@@ -19,7 +19,7 @@ pub(crate) const SIGN_OUT: Route = Route {
 };
 
 /// `signIn`: `PUT /auth/sessions/{sessionId}`
-pub(crate) const SIGN_IN: Route = Route {
+pub const SIGN_IN: Route = Route {
     operation_id: "signIn",
     method: "PUT",
     path: "/auth/sessions/{sessionId}",
@@ -29,7 +29,7 @@ pub(crate) const SIGN_IN: Route = Route {
 };
 
 /// `redeemSetup`: `PUT /auth/setup`
-pub(crate) const REDEEM_SETUP: Route = Route {
+pub const REDEEM_SETUP: Route = Route {
     operation_id: "redeemSetup",
     method: "PUT",
     path: "/auth/setup",
@@ -39,7 +39,7 @@ pub(crate) const REDEEM_SETUP: Route = Route {
 };
 
 /// `getEphemeralQueue`: `GET /ephemeral-queue`
-pub(crate) const GET_EPHEMERAL_QUEUE: Route = Route {
+pub const GET_EPHEMERAL_QUEUE: Route = Route {
     operation_id: "getEphemeralQueue",
     method: "GET",
     path: "/ephemeral-queue",
@@ -49,7 +49,7 @@ pub(crate) const GET_EPHEMERAL_QUEUE: Route = Route {
 };
 
 /// `getInstallation`: `GET /installation`
-pub(crate) const GET_INSTALLATION: Route = Route {
+pub const GET_INSTALLATION: Route = Route {
     operation_id: "getInstallation",
     method: "GET",
     path: "/installation",
@@ -59,7 +59,7 @@ pub(crate) const GET_INSTALLATION: Route = Route {
 };
 
 /// `editInstallation`: `PATCH /installation`
-pub(crate) const EDIT_INSTALLATION: Route = Route {
+pub const EDIT_INSTALLATION: Route = Route {
     operation_id: "editInstallation",
     method: "PATCH",
     path: "/installation",
@@ -69,7 +69,7 @@ pub(crate) const EDIT_INSTALLATION: Route = Route {
 };
 
 /// `manageControlMembership`: `PUT /installation/control-membership`
-pub(crate) const MANAGE_CONTROL_MEMBERSHIP: Route = Route {
+pub const MANAGE_CONTROL_MEMBERSHIP: Route = Route {
     operation_id: "manageControlMembership",
     method: "PUT",
     path: "/installation/control-membership",
@@ -79,7 +79,7 @@ pub(crate) const MANAGE_CONTROL_MEMBERSHIP: Route = Route {
 };
 
 /// `getControlSet`: `GET /installation/control-set`
-pub(crate) const GET_CONTROL_SET: Route = Route {
+pub const GET_CONTROL_SET: Route = Route {
     operation_id: "getControlSet",
     method: "GET",
     path: "/installation/control-set",
@@ -89,7 +89,7 @@ pub(crate) const GET_CONTROL_SET: Route = Route {
 };
 
 /// `getInstallationDiagnostics`: `GET /installation/diagnostics`
-pub(crate) const GET_INSTALLATION_DIAGNOSTICS: Route = Route {
+pub const GET_INSTALLATION_DIAGNOSTICS: Route = Route {
     operation_id: "getInstallationDiagnostics",
     method: "GET",
     path: "/installation/diagnostics",
@@ -99,7 +99,7 @@ pub(crate) const GET_INSTALLATION_DIAGNOSTICS: Route = Route {
 };
 
 /// `getHostnameLimits`: `GET /installation/hostname-limits`
-pub(crate) const GET_HOSTNAME_LIMITS: Route = Route {
+pub const GET_HOSTNAME_LIMITS: Route = Route {
     operation_id: "getHostnameLimits",
     method: "GET",
     path: "/installation/hostname-limits",
@@ -109,7 +109,7 @@ pub(crate) const GET_HOSTNAME_LIMITS: Route = Route {
 };
 
 /// `setHostnameLimits`: `PUT /installation/hostname-limits`
-pub(crate) const SET_HOSTNAME_LIMITS: Route = Route {
+pub const SET_HOSTNAME_LIMITS: Route = Route {
     operation_id: "setHostnameLimits",
     method: "PUT",
     path: "/installation/hostname-limits",
@@ -119,7 +119,7 @@ pub(crate) const SET_HOSTNAME_LIMITS: Route = Route {
 };
 
 /// `getIngressLimits`: `GET /installation/ingress-limits`
-pub(crate) const GET_INGRESS_LIMITS: Route = Route {
+pub const GET_INGRESS_LIMITS: Route = Route {
     operation_id: "getIngressLimits",
     method: "GET",
     path: "/installation/ingress-limits",
@@ -129,7 +129,7 @@ pub(crate) const GET_INGRESS_LIMITS: Route = Route {
 };
 
 /// `setIngressLimits`: `PUT /installation/ingress-limits`
-pub(crate) const SET_INGRESS_LIMITS: Route = Route {
+pub const SET_INGRESS_LIMITS: Route = Route {
     operation_id: "setIngressLimits",
     method: "PUT",
     path: "/installation/ingress-limits",
@@ -139,7 +139,7 @@ pub(crate) const SET_INGRESS_LIMITS: Route = Route {
 };
 
 /// `getJoinMaterial`: `GET /installation/join-material`
-pub(crate) const GET_JOIN_MATERIAL: Route = Route {
+pub const GET_JOIN_MATERIAL: Route = Route {
     operation_id: "getJoinMaterial",
     method: "GET",
     path: "/installation/join-material",
@@ -149,7 +149,7 @@ pub(crate) const GET_JOIN_MATERIAL: Route = Route {
 };
 
 /// `getNodeDefaults`: `GET /installation/node-defaults`
-pub(crate) const GET_NODE_DEFAULTS: Route = Route {
+pub const GET_NODE_DEFAULTS: Route = Route {
     operation_id: "getNodeDefaults",
     method: "GET",
     path: "/installation/node-defaults",
@@ -159,7 +159,7 @@ pub(crate) const GET_NODE_DEFAULTS: Route = Route {
 };
 
 /// `setNodeDefaults`: `PATCH /installation/node-defaults`
-pub(crate) const SET_NODE_DEFAULTS: Route = Route {
+pub const SET_NODE_DEFAULTS: Route = Route {
     operation_id: "setNodeDefaults",
     method: "PATCH",
     path: "/installation/node-defaults",
@@ -169,7 +169,7 @@ pub(crate) const SET_NODE_DEFAULTS: Route = Route {
 };
 
 /// `getRecoveryKey`: `GET /installation/recovery-key`
-pub(crate) const GET_RECOVERY_KEY: Route = Route {
+pub const GET_RECOVERY_KEY: Route = Route {
     operation_id: "getRecoveryKey",
     method: "GET",
     path: "/installation/recovery-key",
@@ -179,7 +179,7 @@ pub(crate) const GET_RECOVERY_KEY: Route = Route {
 };
 
 /// `registerRecoveryKey`: `PUT /installation/recovery-key`
-pub(crate) const REGISTER_RECOVERY_KEY: Route = Route {
+pub const REGISTER_RECOVERY_KEY: Route = Route {
     operation_id: "registerRecoveryKey",
     method: "PUT",
     path: "/installation/recovery-key",
@@ -189,7 +189,7 @@ pub(crate) const REGISTER_RECOVERY_KEY: Route = Route {
 };
 
 /// `rotateRecoveryKey`: `PATCH /installation/recovery-key`
-pub(crate) const ROTATE_RECOVERY_KEY: Route = Route {
+pub const ROTATE_RECOVERY_KEY: Route = Route {
     operation_id: "rotateRecoveryKey",
     method: "PATCH",
     path: "/installation/recovery-key",
@@ -199,7 +199,7 @@ pub(crate) const ROTATE_RECOVERY_KEY: Route = Route {
 };
 
 /// `listJoinTokens`: `GET /join-tokens`
-pub(crate) const LIST_JOIN_TOKENS: Route = Route {
+pub const LIST_JOIN_TOKENS: Route = Route {
     operation_id: "listJoinTokens",
     method: "GET",
     path: "/join-tokens",
@@ -209,7 +209,7 @@ pub(crate) const LIST_JOIN_TOKENS: Route = Route {
 };
 
 /// `createJoinToken`: `PUT /join-tokens/{joinTokenId}`
-pub(crate) const CREATE_JOIN_TOKEN: Route = Route {
+pub const CREATE_JOIN_TOKEN: Route = Route {
     operation_id: "createJoinToken",
     method: "PUT",
     path: "/join-tokens/{joinTokenId}",
@@ -219,7 +219,7 @@ pub(crate) const CREATE_JOIN_TOKEN: Route = Route {
 };
 
 /// `revokeJoinToken`: `DELETE /join-tokens/{joinTokenId}`
-pub(crate) const REVOKE_JOIN_TOKEN: Route = Route {
+pub const REVOKE_JOIN_TOKEN: Route = Route {
     operation_id: "revokeJoinToken",
     method: "DELETE",
     path: "/join-tokens/{joinTokenId}",
@@ -229,7 +229,7 @@ pub(crate) const REVOKE_JOIN_TOKEN: Route = Route {
 };
 
 /// `getMe`: `GET /me`
-pub(crate) const GET_ME: Route = Route {
+pub const GET_ME: Route = Route {
     operation_id: "getMe",
     method: "GET",
     path: "/me",
@@ -239,7 +239,7 @@ pub(crate) const GET_ME: Route = Route {
 };
 
 /// `editMe`: `PATCH /me`
-pub(crate) const EDIT_ME: Route = Route {
+pub const EDIT_ME: Route = Route {
     operation_id: "editMe",
     method: "PATCH",
     path: "/me",
@@ -249,7 +249,7 @@ pub(crate) const EDIT_ME: Route = Route {
 };
 
 /// `changePassword`: `PUT /me/password`
-pub(crate) const CHANGE_PASSWORD: Route = Route {
+pub const CHANGE_PASSWORD: Route = Route {
     operation_id: "changePassword",
     method: "PUT",
     path: "/me/password",
@@ -259,7 +259,7 @@ pub(crate) const CHANGE_PASSWORD: Route = Route {
 };
 
 /// `lookUpModel`: `GET /model-lookup`
-pub(crate) const LOOK_UP_MODEL: Route = Route {
+pub const LOOK_UP_MODEL: Route = Route {
     operation_id: "lookUpModel",
     method: "GET",
     path: "/model-lookup",
@@ -269,7 +269,7 @@ pub(crate) const LOOK_UP_MODEL: Route = Route {
 };
 
 /// `listModels`: `GET /models`
-pub(crate) const LIST_MODELS: Route = Route {
+pub const LIST_MODELS: Route = Route {
     operation_id: "listModels",
     method: "GET",
     path: "/models",
@@ -279,7 +279,7 @@ pub(crate) const LIST_MODELS: Route = Route {
 };
 
 /// `getModel`: `GET /models/{modelId}`
-pub(crate) const GET_MODEL: Route = Route {
+pub const GET_MODEL: Route = Route {
     operation_id: "getModel",
     method: "GET",
     path: "/models/{modelId}",
@@ -289,7 +289,7 @@ pub(crate) const GET_MODEL: Route = Route {
 };
 
 /// `addModel`: `PUT /models/{modelId}`
-pub(crate) const ADD_MODEL: Route = Route {
+pub const ADD_MODEL: Route = Route {
     operation_id: "addModel",
     method: "PUT",
     path: "/models/{modelId}",
@@ -299,7 +299,7 @@ pub(crate) const ADD_MODEL: Route = Route {
 };
 
 /// `setModelNodes`: `PATCH /models/{modelId}`
-pub(crate) const SET_MODEL_NODES: Route = Route {
+pub const SET_MODEL_NODES: Route = Route {
     operation_id: "setModelNodes",
     method: "PATCH",
     path: "/models/{modelId}",
@@ -309,7 +309,7 @@ pub(crate) const SET_MODEL_NODES: Route = Route {
 };
 
 /// `removeModel`: `DELETE /models/{modelId}`
-pub(crate) const REMOVE_MODEL: Route = Route {
+pub const REMOVE_MODEL: Route = Route {
     operation_id: "removeModel",
     method: "DELETE",
     path: "/models/{modelId}",
@@ -319,7 +319,7 @@ pub(crate) const REMOVE_MODEL: Route = Route {
 };
 
 /// `listNodeMetrics`: `GET /node-metrics`
-pub(crate) const LIST_NODE_METRICS: Route = Route {
+pub const LIST_NODE_METRICS: Route = Route {
     operation_id: "listNodeMetrics",
     method: "GET",
     path: "/node-metrics",
@@ -329,7 +329,7 @@ pub(crate) const LIST_NODE_METRICS: Route = Route {
 };
 
 /// `listNodes`: `GET /nodes`
-pub(crate) const LIST_NODES: Route = Route {
+pub const LIST_NODES: Route = Route {
     operation_id: "listNodes",
     method: "GET",
     path: "/nodes",
@@ -339,7 +339,7 @@ pub(crate) const LIST_NODES: Route = Route {
 };
 
 /// `getNode`: `GET /nodes/{nodeId}`
-pub(crate) const GET_NODE: Route = Route {
+pub const GET_NODE: Route = Route {
     operation_id: "getNode",
     method: "GET",
     path: "/nodes/{nodeId}",
@@ -349,7 +349,7 @@ pub(crate) const GET_NODE: Route = Route {
 };
 
 /// `editNode`: `PATCH /nodes/{nodeId}`
-pub(crate) const EDIT_NODE: Route = Route {
+pub const EDIT_NODE: Route = Route {
     operation_id: "editNode",
     method: "PATCH",
     path: "/nodes/{nodeId}",
@@ -359,7 +359,7 @@ pub(crate) const EDIT_NODE: Route = Route {
 };
 
 /// `removeNode`: `DELETE /nodes/{nodeId}`
-pub(crate) const REMOVE_NODE: Route = Route {
+pub const REMOVE_NODE: Route = Route {
     operation_id: "removeNode",
     method: "DELETE",
     path: "/nodes/{nodeId}",
@@ -369,7 +369,7 @@ pub(crate) const REMOVE_NODE: Route = Route {
 };
 
 /// `rotateNodeIdentity`: `PATCH /nodes/{nodeId}/identity`
-pub(crate) const ROTATE_NODE_IDENTITY: Route = Route {
+pub const ROTATE_NODE_IDENTITY: Route = Route {
     operation_id: "rotateNodeIdentity",
     method: "PATCH",
     path: "/nodes/{nodeId}/identity",
@@ -379,7 +379,7 @@ pub(crate) const ROTATE_NODE_IDENTITY: Route = Route {
 };
 
 /// `getIngressAddresses`: `GET /nodes/{nodeId}/ingress-addresses`
-pub(crate) const GET_INGRESS_ADDRESSES: Route = Route {
+pub const GET_INGRESS_ADDRESSES: Route = Route {
     operation_id: "getIngressAddresses",
     method: "GET",
     path: "/nodes/{nodeId}/ingress-addresses",
@@ -389,7 +389,7 @@ pub(crate) const GET_INGRESS_ADDRESSES: Route = Route {
 };
 
 /// `setIngressAddresses`: `PUT /nodes/{nodeId}/ingress-addresses`
-pub(crate) const SET_INGRESS_ADDRESSES: Route = Route {
+pub const SET_INGRESS_ADDRESSES: Route = Route {
     operation_id: "setIngressAddresses",
     method: "PUT",
     path: "/nodes/{nodeId}/ingress-addresses",
@@ -399,7 +399,7 @@ pub(crate) const SET_INGRESS_ADDRESSES: Route = Route {
 };
 
 /// `getNodeMetrics`: `GET /nodes/{nodeId}/metrics`
-pub(crate) const GET_NODE_METRICS: Route = Route {
+pub const GET_NODE_METRICS: Route = Route {
     operation_id: "getNodeMetrics",
     method: "GET",
     path: "/nodes/{nodeId}/metrics",
@@ -409,7 +409,7 @@ pub(crate) const GET_NODE_METRICS: Route = Route {
 };
 
 /// `setNodePlacement`: `PUT /nodes/{nodeId}/placement`
-pub(crate) const SET_NODE_PLACEMENT: Route = Route {
+pub const SET_NODE_PLACEMENT: Route = Route {
     operation_id: "setNodePlacement",
     method: "PUT",
     path: "/nodes/{nodeId}/placement",
@@ -419,7 +419,7 @@ pub(crate) const SET_NODE_PLACEMENT: Route = Route {
 };
 
 /// `getSharedWebListeners`: `GET /nodes/{nodeId}/shared-web-listeners`
-pub(crate) const GET_SHARED_WEB_LISTENERS: Route = Route {
+pub const GET_SHARED_WEB_LISTENERS: Route = Route {
     operation_id: "getSharedWebListeners",
     method: "GET",
     path: "/nodes/{nodeId}/shared-web-listeners",
@@ -429,7 +429,7 @@ pub(crate) const GET_SHARED_WEB_LISTENERS: Route = Route {
 };
 
 /// `setSharedWebListeners`: `PUT /nodes/{nodeId}/shared-web-listeners`
-pub(crate) const SET_SHARED_WEB_LISTENERS: Route = Route {
+pub const SET_SHARED_WEB_LISTENERS: Route = Route {
     operation_id: "setSharedWebListeners",
     method: "PUT",
     path: "/nodes/{nodeId}/shared-web-listeners",
@@ -439,7 +439,7 @@ pub(crate) const SET_SHARED_WEB_LISTENERS: Route = Route {
 };
 
 /// `getNodeUsage`: `GET /nodes/{nodeId}/usage`
-pub(crate) const GET_NODE_USAGE: Route = Route {
+pub const GET_NODE_USAGE: Route = Route {
     operation_id: "getNodeUsage",
     method: "GET",
     path: "/nodes/{nodeId}/usage",
@@ -449,7 +449,7 @@ pub(crate) const GET_NODE_USAGE: Route = Route {
 };
 
 /// `getOpenApi`: `GET /openapi.json`
-pub(crate) const GET_OPEN_API: Route = Route {
+pub const GET_OPEN_API: Route = Route {
     operation_id: "getOpenApi",
     method: "GET",
     path: "/openapi.json",
@@ -459,7 +459,7 @@ pub(crate) const GET_OPEN_API: Route = Route {
 };
 
 /// `listOperators`: `GET /operators`
-pub(crate) const LIST_OPERATORS: Route = Route {
+pub const LIST_OPERATORS: Route = Route {
     operation_id: "listOperators",
     method: "GET",
     path: "/operators",
@@ -469,7 +469,7 @@ pub(crate) const LIST_OPERATORS: Route = Route {
 };
 
 /// `getOperator`: `GET /operators/{operatorId}`
-pub(crate) const GET_OPERATOR: Route = Route {
+pub const GET_OPERATOR: Route = Route {
     operation_id: "getOperator",
     method: "GET",
     path: "/operators/{operatorId}",
@@ -479,7 +479,7 @@ pub(crate) const GET_OPERATOR: Route = Route {
 };
 
 /// `inviteOperator`: `PUT /operators/{operatorId}`
-pub(crate) const INVITE_OPERATOR: Route = Route {
+pub const INVITE_OPERATOR: Route = Route {
     operation_id: "inviteOperator",
     method: "PUT",
     path: "/operators/{operatorId}",
@@ -489,7 +489,7 @@ pub(crate) const INVITE_OPERATOR: Route = Route {
 };
 
 /// `removeOperator`: `DELETE /operators/{operatorId}`
-pub(crate) const REMOVE_OPERATOR: Route = Route {
+pub const REMOVE_OPERATOR: Route = Route {
     operation_id: "removeOperator",
     method: "DELETE",
     path: "/operators/{operatorId}",
@@ -499,7 +499,7 @@ pub(crate) const REMOVE_OPERATOR: Route = Route {
 };
 
 /// `listOrganisations`: `GET /organisations`
-pub(crate) const LIST_ORGANISATIONS: Route = Route {
+pub const LIST_ORGANISATIONS: Route = Route {
     operation_id: "listOrganisations",
     method: "GET",
     path: "/organisations",
@@ -509,7 +509,7 @@ pub(crate) const LIST_ORGANISATIONS: Route = Route {
 };
 
 /// `getOrganisation`: `GET /organisations/{organisationId}`
-pub(crate) const GET_ORGANISATION: Route = Route {
+pub const GET_ORGANISATION: Route = Route {
     operation_id: "getOrganisation",
     method: "GET",
     path: "/organisations/{organisationId}",
@@ -519,7 +519,7 @@ pub(crate) const GET_ORGANISATION: Route = Route {
 };
 
 /// `createOrganisation`: `PUT /organisations/{organisationId}`
-pub(crate) const CREATE_ORGANISATION: Route = Route {
+pub const CREATE_ORGANISATION: Route = Route {
     operation_id: "createOrganisation",
     method: "PUT",
     path: "/organisations/{organisationId}",
@@ -529,7 +529,7 @@ pub(crate) const CREATE_ORGANISATION: Route = Route {
 };
 
 /// `editOrganisation`: `PATCH /organisations/{organisationId}`
-pub(crate) const EDIT_ORGANISATION: Route = Route {
+pub const EDIT_ORGANISATION: Route = Route {
     operation_id: "editOrganisation",
     method: "PATCH",
     path: "/organisations/{organisationId}",
@@ -539,7 +539,7 @@ pub(crate) const EDIT_ORGANISATION: Route = Route {
 };
 
 /// `getOrganisationEphemeralCeiling`: `GET /organisations/{organisationId}/ephemeral-ceiling`
-pub(crate) const GET_ORGANISATION_EPHEMERAL_CEILING: Route = Route {
+pub const GET_ORGANISATION_EPHEMERAL_CEILING: Route = Route {
     operation_id: "getOrganisationEphemeralCeiling",
     method: "GET",
     path: "/organisations/{organisationId}/ephemeral-ceiling",
@@ -549,7 +549,7 @@ pub(crate) const GET_ORGANISATION_EPHEMERAL_CEILING: Route = Route {
 };
 
 /// `setOrganisationEphemeralCeiling`: `PUT /organisations/{organisationId}/ephemeral-ceiling`
-pub(crate) const SET_ORGANISATION_EPHEMERAL_CEILING: Route = Route {
+pub const SET_ORGANISATION_EPHEMERAL_CEILING: Route = Route {
     operation_id: "setOrganisationEphemeralCeiling",
     method: "PUT",
     path: "/organisations/{organisationId}/ephemeral-ceiling",
@@ -559,7 +559,7 @@ pub(crate) const SET_ORGANISATION_EPHEMERAL_CEILING: Route = Route {
 };
 
 /// `getOrganisationEphemeralPolicy`: `GET /organisations/{organisationId}/ephemeral-policy`
-pub(crate) const GET_ORGANISATION_EPHEMERAL_POLICY: Route = Route {
+pub const GET_ORGANISATION_EPHEMERAL_POLICY: Route = Route {
     operation_id: "getOrganisationEphemeralPolicy",
     method: "GET",
     path: "/organisations/{organisationId}/ephemeral-policy",
@@ -569,7 +569,7 @@ pub(crate) const GET_ORGANISATION_EPHEMERAL_POLICY: Route = Route {
 };
 
 /// `setOrganisationEphemeralPolicy`: `PUT /organisations/{organisationId}/ephemeral-policy`
-pub(crate) const SET_ORGANISATION_EPHEMERAL_POLICY: Route = Route {
+pub const SET_ORGANISATION_EPHEMERAL_POLICY: Route = Route {
     operation_id: "setOrganisationEphemeralPolicy",
     method: "PUT",
     path: "/organisations/{organisationId}/ephemeral-policy",
@@ -579,7 +579,7 @@ pub(crate) const SET_ORGANISATION_EPHEMERAL_POLICY: Route = Route {
 };
 
 /// `issueFirstOwnerSetup`: `PUT /organisations/{organisationId}/first-owner-setup`
-pub(crate) const ISSUE_FIRST_OWNER_SETUP: Route = Route {
+pub const ISSUE_FIRST_OWNER_SETUP: Route = Route {
     operation_id: "issueFirstOwnerSetup",
     method: "PUT",
     path: "/organisations/{organisationId}/first-owner-setup",
@@ -589,7 +589,7 @@ pub(crate) const ISSUE_FIRST_OWNER_SETUP: Route = Route {
 };
 
 /// `listOrganisationMembers`: `GET /organisations/{organisationId}/members`
-pub(crate) const LIST_ORGANISATION_MEMBERS: Route = Route {
+pub const LIST_ORGANISATION_MEMBERS: Route = Route {
     operation_id: "listOrganisationMembers",
     method: "GET",
     path: "/organisations/{organisationId}/members",
@@ -599,7 +599,7 @@ pub(crate) const LIST_ORGANISATION_MEMBERS: Route = Route {
 };
 
 /// `getOrganisationMember`: `GET /organisations/{organisationId}/members/{organisationMemberId}`
-pub(crate) const GET_ORGANISATION_MEMBER: Route = Route {
+pub const GET_ORGANISATION_MEMBER: Route = Route {
     operation_id: "getOrganisationMember",
     method: "GET",
     path: "/organisations/{organisationId}/members/{organisationMemberId}",
@@ -609,7 +609,7 @@ pub(crate) const GET_ORGANISATION_MEMBER: Route = Route {
 };
 
 /// `createOrganisationMember`: `PUT /organisations/{organisationId}/members/{organisationMemberId}`
-pub(crate) const CREATE_ORGANISATION_MEMBER: Route = Route {
+pub const CREATE_ORGANISATION_MEMBER: Route = Route {
     operation_id: "createOrganisationMember",
     method: "PUT",
     path: "/organisations/{organisationId}/members/{organisationMemberId}",
@@ -619,7 +619,7 @@ pub(crate) const CREATE_ORGANISATION_MEMBER: Route = Route {
 };
 
 /// `editOrganisationMember`: `PATCH /organisations/{organisationId}/members/{organisationMemberId}`
-pub(crate) const EDIT_ORGANISATION_MEMBER: Route = Route {
+pub const EDIT_ORGANISATION_MEMBER: Route = Route {
     operation_id: "editOrganisationMember",
     method: "PATCH",
     path: "/organisations/{organisationId}/members/{organisationMemberId}",
@@ -629,7 +629,7 @@ pub(crate) const EDIT_ORGANISATION_MEMBER: Route = Route {
 };
 
 /// `deleteOrganisationMember`: `DELETE /organisations/{organisationId}/members/{organisationMemberId}`
-pub(crate) const DELETE_ORGANISATION_MEMBER: Route = Route {
+pub const DELETE_ORGANISATION_MEMBER: Route = Route {
     operation_id: "deleteOrganisationMember",
     method: "DELETE",
     path: "/organisations/{organisationId}/members/{organisationMemberId}",
@@ -639,7 +639,7 @@ pub(crate) const DELETE_ORGANISATION_MEMBER: Route = Route {
 };
 
 /// `listProjects`: `GET /organisations/{organisationId}/projects`
-pub(crate) const LIST_PROJECTS: Route = Route {
+pub const LIST_PROJECTS: Route = Route {
     operation_id: "listProjects",
     method: "GET",
     path: "/organisations/{organisationId}/projects",
@@ -649,7 +649,7 @@ pub(crate) const LIST_PROJECTS: Route = Route {
 };
 
 /// `getProject`: `GET /organisations/{organisationId}/projects/{projectId}`
-pub(crate) const GET_PROJECT: Route = Route {
+pub const GET_PROJECT: Route = Route {
     operation_id: "getProject",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}",
@@ -659,7 +659,7 @@ pub(crate) const GET_PROJECT: Route = Route {
 };
 
 /// `createProject`: `PUT /organisations/{organisationId}/projects/{projectId}`
-pub(crate) const CREATE_PROJECT: Route = Route {
+pub const CREATE_PROJECT: Route = Route {
     operation_id: "createProject",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}",
@@ -669,7 +669,7 @@ pub(crate) const CREATE_PROJECT: Route = Route {
 };
 
 /// `editProject`: `PATCH /organisations/{organisationId}/projects/{projectId}`
-pub(crate) const EDIT_PROJECT: Route = Route {
+pub const EDIT_PROJECT: Route = Route {
     operation_id: "editProject",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}",
@@ -679,7 +679,7 @@ pub(crate) const EDIT_PROJECT: Route = Route {
 };
 
 /// `deleteProject`: `DELETE /organisations/{organisationId}/projects/{projectId}`
-pub(crate) const DELETE_PROJECT: Route = Route {
+pub const DELETE_PROJECT: Route = Route {
     operation_id: "deleteProject",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}",
@@ -689,7 +689,7 @@ pub(crate) const DELETE_PROJECT: Route = Route {
 };
 
 /// `getProjectCanvas`: `GET /organisations/{organisationId}/projects/{projectId}/canvas`
-pub(crate) const GET_PROJECT_CANVAS: Route = Route {
+pub const GET_PROJECT_CANVAS: Route = Route {
     operation_id: "getProjectCanvas",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/canvas",
@@ -699,7 +699,7 @@ pub(crate) const GET_PROJECT_CANVAS: Route = Route {
 };
 
 /// `placeCanvasBlocks`: `PUT /organisations/{organisationId}/projects/{projectId}/canvas`
-pub(crate) const PLACE_CANVAS_BLOCKS: Route = Route {
+pub const PLACE_CANVAS_BLOCKS: Route = Route {
     operation_id: "placeCanvasBlocks",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/canvas",
@@ -709,7 +709,7 @@ pub(crate) const PLACE_CANVAS_BLOCKS: Route = Route {
 };
 
 /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
-pub(crate) const LIST_DATABASES: Route = Route {
+pub const LIST_DATABASES: Route = Route {
     operation_id: "listDatabases",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/databases",
@@ -719,7 +719,7 @@ pub(crate) const LIST_DATABASES: Route = Route {
 };
 
 /// `getDatabase`: `GET /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
-pub(crate) const GET_DATABASE: Route = Route {
+pub const GET_DATABASE: Route = Route {
     operation_id: "getDatabase",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}",
@@ -729,7 +729,7 @@ pub(crate) const GET_DATABASE: Route = Route {
 };
 
 /// `createDatabase`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
-pub(crate) const CREATE_DATABASE: Route = Route {
+pub const CREATE_DATABASE: Route = Route {
     operation_id: "createDatabase",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}",
@@ -739,7 +739,7 @@ pub(crate) const CREATE_DATABASE: Route = Route {
 };
 
 /// `bindDatabase`: `PATCH /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
-pub(crate) const BIND_DATABASE: Route = Route {
+pub const BIND_DATABASE: Route = Route {
     operation_id: "bindDatabase",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}",
@@ -749,7 +749,7 @@ pub(crate) const BIND_DATABASE: Route = Route {
 };
 
 /// `getProjectEphemeralPolicy`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
-pub(crate) const GET_PROJECT_EPHEMERAL_POLICY: Route = Route {
+pub const GET_PROJECT_EPHEMERAL_POLICY: Route = Route {
     operation_id: "getProjectEphemeralPolicy",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-policy",
@@ -759,7 +759,7 @@ pub(crate) const GET_PROJECT_EPHEMERAL_POLICY: Route = Route {
 };
 
 /// `setProjectEphemeralPolicy`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
-pub(crate) const SET_PROJECT_EPHEMERAL_POLICY: Route = Route {
+pub const SET_PROJECT_EPHEMERAL_POLICY: Route = Route {
     operation_id: "setProjectEphemeralPolicy",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-policy",
@@ -769,7 +769,7 @@ pub(crate) const SET_PROJECT_EPHEMERAL_POLICY: Route = Route {
 };
 
 /// `listEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests`
-pub(crate) const LIST_EPHEMERAL: Route = Route {
+pub const LIST_EPHEMERAL: Route = Route {
     operation_id: "listEphemeral",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests",
@@ -779,7 +779,7 @@ pub(crate) const LIST_EPHEMERAL: Route = Route {
 };
 
 /// `getEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}`
-pub(crate) const GET_EPHEMERAL: Route = Route {
+pub const GET_EPHEMERAL: Route = Route {
     operation_id: "getEphemeral",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}",
@@ -789,7 +789,7 @@ pub(crate) const GET_EPHEMERAL: Route = Route {
 };
 
 /// `submitEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}`
-pub(crate) const SUBMIT_EPHEMERAL: Route = Route {
+pub const SUBMIT_EPHEMERAL: Route = Route {
     operation_id: "submitEphemeral",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}",
@@ -799,7 +799,7 @@ pub(crate) const SUBMIT_EPHEMERAL: Route = Route {
 };
 
 /// `cancelEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/cancel`
-pub(crate) const CANCEL_EPHEMERAL: Route = Route {
+pub const CANCEL_EPHEMERAL: Route = Route {
     operation_id: "cancelEphemeral",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/cancel",
@@ -809,7 +809,7 @@ pub(crate) const CANCEL_EPHEMERAL: Route = Route {
 };
 
 /// `getCapabilities`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities`
-pub(crate) const GET_CAPABILITIES: Route = Route {
+pub const GET_CAPABILITIES: Route = Route {
     operation_id: "getCapabilities",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities",
@@ -819,7 +819,7 @@ pub(crate) const GET_CAPABILITIES: Route = Route {
 };
 
 /// `invokeCapability`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities/{capabilityOperation}`
-pub(crate) const INVOKE_CAPABILITY: Route = Route {
+pub const INVOKE_CAPABILITY: Route = Route {
     operation_id: "invokeCapability",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities/{capabilityOperation}",
@@ -829,7 +829,7 @@ pub(crate) const INVOKE_CAPABILITY: Route = Route {
 };
 
 /// `streamCapabilities`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capability-stream`
-pub(crate) const STREAM_CAPABILITIES: Route = Route {
+pub const STREAM_CAPABILITIES: Route = Route {
     operation_id: "streamCapabilities",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capability-stream",
@@ -839,7 +839,7 @@ pub(crate) const STREAM_CAPABILITIES: Route = Route {
 };
 
 /// `issueLeaseKey`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/key`
-pub(crate) const ISSUE_LEASE_KEY: Route = Route {
+pub const ISSUE_LEASE_KEY: Route = Route {
     operation_id: "issueLeaseKey",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/key",
@@ -849,7 +849,7 @@ pub(crate) const ISSUE_LEASE_KEY: Route = Route {
 };
 
 /// `explainEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement`
-pub(crate) const EXPLAIN_EPHEMERAL: Route = Route {
+pub const EXPLAIN_EPHEMERAL: Route = Route {
     operation_id: "explainEphemeral",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement",
@@ -859,7 +859,7 @@ pub(crate) const EXPLAIN_EPHEMERAL: Route = Route {
 };
 
 /// `releaseEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/release`
-pub(crate) const RELEASE_EPHEMERAL: Route = Route {
+pub const RELEASE_EPHEMERAL: Route = Route {
     operation_id: "releaseEphemeral",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/release",
@@ -869,7 +869,7 @@ pub(crate) const RELEASE_EPHEMERAL: Route = Route {
 };
 
 /// `renewEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew`
-pub(crate) const RENEW_EPHEMERAL: Route = Route {
+pub const RENEW_EPHEMERAL: Route = Route {
     operation_id: "renewEphemeral",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew",
@@ -879,7 +879,7 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
 };
 
 /// `lookupImage`: `GET /organisations/{organisationId}/projects/{projectId}/image-lookup`
-pub(crate) const LOOKUP_IMAGE: Route = Route {
+pub const LOOKUP_IMAGE: Route = Route {
     operation_id: "lookupImage",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/image-lookup",
@@ -889,7 +889,7 @@ pub(crate) const LOOKUP_IMAGE: Route = Route {
 };
 
 /// `getIngressDelegation`: `GET /organisations/{organisationId}/projects/{projectId}/ingress-delegation`
-pub(crate) const GET_INGRESS_DELEGATION: Route = Route {
+pub const GET_INGRESS_DELEGATION: Route = Route {
     operation_id: "getIngressDelegation",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/ingress-delegation",
@@ -899,7 +899,7 @@ pub(crate) const GET_INGRESS_DELEGATION: Route = Route {
 };
 
 /// `setIngressDelegation`: `PUT /organisations/{organisationId}/projects/{projectId}/ingress-delegation`
-pub(crate) const SET_INGRESS_DELEGATION: Route = Route {
+pub const SET_INGRESS_DELEGATION: Route = Route {
     operation_id: "setIngressDelegation",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ingress-delegation",
@@ -909,7 +909,7 @@ pub(crate) const SET_INGRESS_DELEGATION: Route = Route {
 };
 
 /// `listProjectKeys`: `GET /organisations/{organisationId}/projects/{projectId}/keys`
-pub(crate) const LIST_PROJECT_KEYS: Route = Route {
+pub const LIST_PROJECT_KEYS: Route = Route {
     operation_id: "listProjectKeys",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/keys",
@@ -919,7 +919,7 @@ pub(crate) const LIST_PROJECT_KEYS: Route = Route {
 };
 
 /// `getProjectKey`: `GET /organisations/{organisationId}/projects/{projectId}/keys/{keyId}`
-pub(crate) const GET_PROJECT_KEY: Route = Route {
+pub const GET_PROJECT_KEY: Route = Route {
     operation_id: "getProjectKey",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/keys/{keyId}",
@@ -929,7 +929,7 @@ pub(crate) const GET_PROJECT_KEY: Route = Route {
 };
 
 /// `createProjectKey`: `PUT /organisations/{organisationId}/projects/{projectId}/keys/{keyId}`
-pub(crate) const CREATE_PROJECT_KEY: Route = Route {
+pub const CREATE_PROJECT_KEY: Route = Route {
     operation_id: "createProjectKey",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/keys/{keyId}",
@@ -939,7 +939,7 @@ pub(crate) const CREATE_PROJECT_KEY: Route = Route {
 };
 
 /// `deleteProjectKey`: `DELETE /organisations/{organisationId}/projects/{projectId}/keys/{keyId}`
-pub(crate) const DELETE_PROJECT_KEY: Route = Route {
+pub const DELETE_PROJECT_KEY: Route = Route {
     operation_id: "deleteProjectKey",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/keys/{keyId}",
@@ -949,7 +949,7 @@ pub(crate) const DELETE_PROJECT_KEY: Route = Route {
 };
 
 /// `listProjectMembers`: `GET /organisations/{organisationId}/projects/{projectId}/members`
-pub(crate) const LIST_PROJECT_MEMBERS: Route = Route {
+pub const LIST_PROJECT_MEMBERS: Route = Route {
     operation_id: "listProjectMembers",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/members",
@@ -959,7 +959,7 @@ pub(crate) const LIST_PROJECT_MEMBERS: Route = Route {
 };
 
 /// `getProjectMember`: `GET /organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}`
-pub(crate) const GET_PROJECT_MEMBER: Route = Route {
+pub const GET_PROJECT_MEMBER: Route = Route {
     operation_id: "getProjectMember",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}",
@@ -969,7 +969,7 @@ pub(crate) const GET_PROJECT_MEMBER: Route = Route {
 };
 
 /// `createProjectMember`: `PUT /organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}`
-pub(crate) const CREATE_PROJECT_MEMBER: Route = Route {
+pub const CREATE_PROJECT_MEMBER: Route = Route {
     operation_id: "createProjectMember",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}",
@@ -979,7 +979,7 @@ pub(crate) const CREATE_PROJECT_MEMBER: Route = Route {
 };
 
 /// `editProjectMember`: `PATCH /organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}`
-pub(crate) const EDIT_PROJECT_MEMBER: Route = Route {
+pub const EDIT_PROJECT_MEMBER: Route = Route {
     operation_id: "editProjectMember",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}",
@@ -989,7 +989,7 @@ pub(crate) const EDIT_PROJECT_MEMBER: Route = Route {
 };
 
 /// `deleteProjectMember`: `DELETE /organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}`
-pub(crate) const DELETE_PROJECT_MEMBER: Route = Route {
+pub const DELETE_PROJECT_MEMBER: Route = Route {
     operation_id: "deleteProjectMember",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}",
@@ -999,7 +999,7 @@ pub(crate) const DELETE_PROJECT_MEMBER: Route = Route {
 };
 
 /// `getIngressPermission`: `GET /organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}/ingress-permission`
-pub(crate) const GET_INGRESS_PERMISSION: Route = Route {
+pub const GET_INGRESS_PERMISSION: Route = Route {
     operation_id: "getIngressPermission",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}/ingress-permission",
@@ -1009,7 +1009,7 @@ pub(crate) const GET_INGRESS_PERMISSION: Route = Route {
 };
 
 /// `setIngressPermission`: `PUT /organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}/ingress-permission`
-pub(crate) const SET_INGRESS_PERMISSION: Route = Route {
+pub const SET_INGRESS_PERMISSION: Route = Route {
     operation_id: "setIngressPermission",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}/ingress-permission",
@@ -1019,7 +1019,7 @@ pub(crate) const SET_INGRESS_PERMISSION: Route = Route {
 };
 
 /// `listProjectRoleChanges`: `GET /organisations/{organisationId}/projects/{projectId}/role-changes`
-pub(crate) const LIST_PROJECT_ROLE_CHANGES: Route = Route {
+pub const LIST_PROJECT_ROLE_CHANGES: Route = Route {
     operation_id: "listProjectRoleChanges",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/role-changes",
@@ -1029,7 +1029,7 @@ pub(crate) const LIST_PROJECT_ROLE_CHANGES: Route = Route {
 };
 
 /// `listRoutes`: `GET /organisations/{organisationId}/projects/{projectId}/routes`
-pub(crate) const LIST_ROUTES: Route = Route {
+pub const LIST_ROUTES: Route = Route {
     operation_id: "listRoutes",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/routes",
@@ -1039,7 +1039,7 @@ pub(crate) const LIST_ROUTES: Route = Route {
 };
 
 /// `getRoute`: `GET /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}`
-pub(crate) const GET_ROUTE: Route = Route {
+pub const GET_ROUTE: Route = Route {
     operation_id: "getRoute",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}",
@@ -1049,7 +1049,7 @@ pub(crate) const GET_ROUTE: Route = Route {
 };
 
 /// `createRoute`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}`
-pub(crate) const CREATE_ROUTE: Route = Route {
+pub const CREATE_ROUTE: Route = Route {
     operation_id: "createRoute",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}",
@@ -1059,7 +1059,7 @@ pub(crate) const CREATE_ROUTE: Route = Route {
 };
 
 /// `editRoute`: `PATCH /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}`
-pub(crate) const EDIT_ROUTE: Route = Route {
+pub const EDIT_ROUTE: Route = Route {
     operation_id: "editRoute",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}",
@@ -1069,7 +1069,7 @@ pub(crate) const EDIT_ROUTE: Route = Route {
 };
 
 /// `deleteRoute`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}`
-pub(crate) const DELETE_ROUTE: Route = Route {
+pub const DELETE_ROUTE: Route = Route {
     operation_id: "deleteRoute",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}",
@@ -1079,7 +1079,7 @@ pub(crate) const DELETE_ROUTE: Route = Route {
 };
 
 /// `getHostname`: `GET /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname`
-pub(crate) const GET_HOSTNAME: Route = Route {
+pub const GET_HOSTNAME: Route = Route {
     operation_id: "getHostname",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname",
@@ -1089,7 +1089,7 @@ pub(crate) const GET_HOSTNAME: Route = Route {
 };
 
 /// `claimHostname`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname`
-pub(crate) const CLAIM_HOSTNAME: Route = Route {
+pub const CLAIM_HOSTNAME: Route = Route {
     operation_id: "claimHostname",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname",
@@ -1099,7 +1099,7 @@ pub(crate) const CLAIM_HOSTNAME: Route = Route {
 };
 
 /// `withdrawHostname`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname`
-pub(crate) const WITHDRAW_HOSTNAME: Route = Route {
+pub const WITHDRAW_HOSTNAME: Route = Route {
     operation_id: "withdrawHostname",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname",
@@ -1109,7 +1109,7 @@ pub(crate) const WITHDRAW_HOSTNAME: Route = Route {
 };
 
 /// `verifyHostname`: `POST /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/verification`
-pub(crate) const VERIFY_HOSTNAME: Route = Route {
+pub const VERIFY_HOSTNAME: Route = Route {
     operation_id: "verifyHostname",
     method: "POST",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/verification",
@@ -1119,7 +1119,7 @@ pub(crate) const VERIFY_HOSTNAME: Route = Route {
 };
 
 /// `manageRoute`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/management`
-pub(crate) const MANAGE_ROUTE: Route = Route {
+pub const MANAGE_ROUTE: Route = Route {
     operation_id: "manageRoute",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/management",
@@ -1129,7 +1129,7 @@ pub(crate) const MANAGE_ROUTE: Route = Route {
 };
 
 /// `getIngressPublication`: `GET /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication`
-pub(crate) const GET_INGRESS_PUBLICATION: Route = Route {
+pub const GET_INGRESS_PUBLICATION: Route = Route {
     operation_id: "getIngressPublication",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication",
@@ -1139,7 +1139,7 @@ pub(crate) const GET_INGRESS_PUBLICATION: Route = Route {
 };
 
 /// `publishIngress`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication`
-pub(crate) const PUBLISH_INGRESS: Route = Route {
+pub const PUBLISH_INGRESS: Route = Route {
     operation_id: "publishIngress",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication",
@@ -1149,7 +1149,7 @@ pub(crate) const PUBLISH_INGRESS: Route = Route {
 };
 
 /// `withdrawIngress`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication`
-pub(crate) const WITHDRAW_INGRESS: Route = Route {
+pub const WITHDRAW_INGRESS: Route = Route {
     operation_id: "withdrawIngress",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication",
@@ -1159,7 +1159,7 @@ pub(crate) const WITHDRAW_INGRESS: Route = Route {
 };
 
 /// `listServices`: `GET /organisations/{organisationId}/projects/{projectId}/services`
-pub(crate) const LIST_SERVICES: Route = Route {
+pub const LIST_SERVICES: Route = Route {
     operation_id: "listServices",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/services",
@@ -1169,7 +1169,7 @@ pub(crate) const LIST_SERVICES: Route = Route {
 };
 
 /// `getService`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}`
-pub(crate) const GET_SERVICE: Route = Route {
+pub const GET_SERVICE: Route = Route {
     operation_id: "getService",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}",
@@ -1179,7 +1179,7 @@ pub(crate) const GET_SERVICE: Route = Route {
 };
 
 /// `createService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}`
-pub(crate) const CREATE_SERVICE: Route = Route {
+pub const CREATE_SERVICE: Route = Route {
     operation_id: "createService",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}",
@@ -1189,7 +1189,7 @@ pub(crate) const CREATE_SERVICE: Route = Route {
 };
 
 /// `editService`: `PATCH /organisations/{organisationId}/projects/{projectId}/services/{resourceId}`
-pub(crate) const EDIT_SERVICE: Route = Route {
+pub const EDIT_SERVICE: Route = Route {
     operation_id: "editService",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}",
@@ -1199,7 +1199,7 @@ pub(crate) const EDIT_SERVICE: Route = Route {
 };
 
 /// `deleteService`: `DELETE /organisations/{organisationId}/projects/{projectId}/services/{resourceId}`
-pub(crate) const DELETE_SERVICE: Route = Route {
+pub const DELETE_SERVICE: Route = Route {
     operation_id: "deleteService",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}",
@@ -1209,7 +1209,7 @@ pub(crate) const DELETE_SERVICE: Route = Route {
 };
 
 /// `manageService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management`
-pub(crate) const MANAGE_SERVICE: Route = Route {
+pub const MANAGE_SERVICE: Route = Route {
     operation_id: "manageService",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management",
@@ -1219,7 +1219,7 @@ pub(crate) const MANAGE_SERVICE: Route = Route {
 };
 
 /// `getServiceMetrics`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics`
-pub(crate) const GET_SERVICE_METRICS: Route = Route {
+pub const GET_SERVICE_METRICS: Route = Route {
     operation_id: "getServiceMetrics",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics",
@@ -1229,7 +1229,7 @@ pub(crate) const GET_SERVICE_METRICS: Route = Route {
 };
 
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
-pub(crate) const LIST_VMS: Route = Route {
+pub const LIST_VMS: Route = Route {
     operation_id: "listVms",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/vms",
@@ -1239,7 +1239,7 @@ pub(crate) const LIST_VMS: Route = Route {
 };
 
 /// `getVm`: `GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}`
-pub(crate) const GET_VM: Route = Route {
+pub const GET_VM: Route = Route {
     operation_id: "getVm",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}",
@@ -1249,7 +1249,7 @@ pub(crate) const GET_VM: Route = Route {
 };
 
 /// `createVm`: `PUT /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}`
-pub(crate) const CREATE_VM: Route = Route {
+pub const CREATE_VM: Route = Route {
     operation_id: "createVm",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}",
@@ -1259,7 +1259,7 @@ pub(crate) const CREATE_VM: Route = Route {
 };
 
 /// `editVm`: `PATCH /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}`
-pub(crate) const EDIT_VM: Route = Route {
+pub const EDIT_VM: Route = Route {
     operation_id: "editVm",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}",
@@ -1269,7 +1269,7 @@ pub(crate) const EDIT_VM: Route = Route {
 };
 
 /// `deleteVm`: `DELETE /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}`
-pub(crate) const DELETE_VM: Route = Route {
+pub const DELETE_VM: Route = Route {
     operation_id: "deleteVm",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}",
@@ -1279,7 +1279,7 @@ pub(crate) const DELETE_VM: Route = Route {
 };
 
 /// `manageVm`: `PUT /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/management`
-pub(crate) const MANAGE_VM: Route = Route {
+pub const MANAGE_VM: Route = Route {
     operation_id: "manageVm",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/management",
@@ -1289,7 +1289,7 @@ pub(crate) const MANAGE_VM: Route = Route {
 };
 
 /// `listVolumes`: `GET /organisations/{organisationId}/projects/{projectId}/volumes`
-pub(crate) const LIST_VOLUMES: Route = Route {
+pub const LIST_VOLUMES: Route = Route {
     operation_id: "listVolumes",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes",
@@ -1299,7 +1299,7 @@ pub(crate) const LIST_VOLUMES: Route = Route {
 };
 
 /// `getVolume`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
-pub(crate) const GET_VOLUME: Route = Route {
+pub const GET_VOLUME: Route = Route {
     operation_id: "getVolume",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}",
@@ -1309,7 +1309,7 @@ pub(crate) const GET_VOLUME: Route = Route {
 };
 
 /// `createVolume`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
-pub(crate) const CREATE_VOLUME: Route = Route {
+pub const CREATE_VOLUME: Route = Route {
     operation_id: "createVolume",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}",
@@ -1319,7 +1319,7 @@ pub(crate) const CREATE_VOLUME: Route = Route {
 };
 
 /// `growVolume`: `PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
-pub(crate) const GROW_VOLUME: Route = Route {
+pub const GROW_VOLUME: Route = Route {
     operation_id: "growVolume",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}",
@@ -1329,7 +1329,7 @@ pub(crate) const GROW_VOLUME: Route = Route {
 };
 
 /// `deleteVolume`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
-pub(crate) const DELETE_VOLUME: Route = Route {
+pub const DELETE_VOLUME: Route = Route {
     operation_id: "deleteVolume",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}",
@@ -1339,7 +1339,7 @@ pub(crate) const DELETE_VOLUME: Route = Route {
 };
 
 /// `clearVolumeHold`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/clear-hold`
-pub(crate) const CLEAR_VOLUME_HOLD: Route = Route {
+pub const CLEAR_VOLUME_HOLD: Route = Route {
     operation_id: "clearVolumeHold",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/clear-hold",
@@ -1349,7 +1349,7 @@ pub(crate) const CLEAR_VOLUME_HOLD: Route = Route {
 };
 
 /// `discardVolumeCopy`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/discard-copy`
-pub(crate) const DISCARD_VOLUME_COPY: Route = Route {
+pub const DISCARD_VOLUME_COPY: Route = Route {
     operation_id: "discardVolumeCopy",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/discard-copy",
@@ -1359,7 +1359,7 @@ pub(crate) const DISCARD_VOLUME_COPY: Route = Route {
 };
 
 /// `getVolumeRecovery`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery`
-pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
+pub const GET_VOLUME_RECOVERY: Route = Route {
     operation_id: "getVolumeRecovery",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery",
@@ -1369,7 +1369,7 @@ pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
 };
 
 /// `getProjectWorkQueue`: `GET /organisations/{organisationId}/projects/{projectId}/work-queue`
-pub(crate) const GET_PROJECT_WORK_QUEUE: Route = Route {
+pub const GET_PROJECT_WORK_QUEUE: Route = Route {
     operation_id: "getProjectWorkQueue",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/work-queue",
@@ -1379,7 +1379,7 @@ pub(crate) const GET_PROJECT_WORK_QUEUE: Route = Route {
 };
 
 /// `listSetupAudit`: `GET /organisations/{organisationId}/setup-credentials`
-pub(crate) const LIST_SETUP_AUDIT: Route = Route {
+pub const LIST_SETUP_AUDIT: Route = Route {
     operation_id: "listSetupAudit",
     method: "GET",
     path: "/organisations/{organisationId}/setup-credentials",
@@ -1389,7 +1389,7 @@ pub(crate) const LIST_SETUP_AUDIT: Route = Route {
 };
 
 /// `getSetupAudit`: `GET /organisations/{organisationId}/setup-credentials/{setupId}`
-pub(crate) const GET_SETUP_AUDIT: Route = Route {
+pub const GET_SETUP_AUDIT: Route = Route {
     operation_id: "getSetupAudit",
     method: "GET",
     path: "/organisations/{organisationId}/setup-credentials/{setupId}",
@@ -1399,7 +1399,7 @@ pub(crate) const GET_SETUP_AUDIT: Route = Route {
 };
 
 /// `issueSetupCredential`: `PUT /organisations/{organisationId}/setup-credentials/{setupId}`
-pub(crate) const ISSUE_SETUP_CREDENTIAL: Route = Route {
+pub const ISSUE_SETUP_CREDENTIAL: Route = Route {
     operation_id: "issueSetupCredential",
     method: "PUT",
     path: "/organisations/{organisationId}/setup-credentials/{setupId}",
@@ -1409,7 +1409,7 @@ pub(crate) const ISSUE_SETUP_CREDENTIAL: Route = Route {
 };
 
 /// `explainPlacement`: `GET /placement`
-pub(crate) const EXPLAIN_PLACEMENT: Route = Route {
+pub const EXPLAIN_PLACEMENT: Route = Route {
     operation_id: "explainPlacement",
     method: "GET",
     path: "/placement",
@@ -1419,7 +1419,7 @@ pub(crate) const EXPLAIN_PLACEMENT: Route = Route {
 };
 
 /// `listGrantCandidates`: `GET /projects/{projectId}/grant-candidates`
-pub(crate) const LIST_GRANT_CANDIDATES: Route = Route {
+pub const LIST_GRANT_CANDIDATES: Route = Route {
     operation_id: "listGrantCandidates",
     method: "GET",
     path: "/projects/{projectId}/grant-candidates",
@@ -1429,7 +1429,7 @@ pub(crate) const LIST_GRANT_CANDIDATES: Route = Route {
 };
 
 /// `watchResources`: `GET /watch`
-pub(crate) const WATCH_RESOURCES: Route = Route {
+pub const WATCH_RESOURCES: Route = Route {
     operation_id: "watchResources",
     method: "GET",
     path: "/watch",
@@ -1439,7 +1439,7 @@ pub(crate) const WATCH_RESOURCES: Route = Route {
 };
 
 /// `getWorkQueue`: `GET /work-queue`
-pub(crate) const GET_WORK_QUEUE: Route = Route {
+pub const GET_WORK_QUEUE: Route = Route {
     operation_id: "getWorkQueue",
     method: "GET",
     path: "/work-queue",
