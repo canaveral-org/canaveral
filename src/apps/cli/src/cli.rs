@@ -475,6 +475,8 @@ pub enum Failure {
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
+    /// A machine did not do what was asked. Holds its receipt.
+    Machine(Value),
     CurrentVersion {
         refusal: Refusal,
         version: u64,
@@ -507,6 +509,9 @@ pub enum Failure {
     /// been applied.
     Uncertain {
         operation_id: Option<Uuid>,
+        /// The start of the machine that the change was for. A repeat must name
+        /// it, or it would be a new change after a restart.
+        boot_id: Option<Uuid>,
         status: Option<u16>,
         refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
@@ -557,6 +562,10 @@ impl Failure {
         match self {
             Self::Command(code) => *code,
             Self::UpgradePreviewIncomplete(_) => 9,
+            Self::Machine(receipt) => match receipt["outcome"].as_str() {
+                Some("undelivered") => 7,
+                _ => 5,
+            },
             Self::UnknownName { .. } => 4,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Local(_)
@@ -591,6 +600,9 @@ impl Failure {
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal) => refusal.json(),
             Self::UpgradePreviewIncomplete(report) => report.clone(),
+            Self::Machine(receipt) => json!({
+                "code": "machine_not_changed", "title": self.to_string(), "outcome": receipt["outcome"],
+            }),
             Self::CurrentVersion { refusal, version } => {
                 let mut problem = refusal.json();
                 problem["etag"] = json!(format!("\"{version}\""));
@@ -609,6 +621,7 @@ impl Failure {
             }
             Self::Uncertain {
                 operation_id,
+                boot_id,
                 status,
                 refusal,
                 named,
@@ -618,6 +631,9 @@ impl Failure {
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
                     "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
                 });
+                if let Some(id) = boot_id {
+                    problem["bootId"] = json!(id);
+                }
                 if let Some(id) = named {
                     problem["resourceId"] = json!(id);
                 }
@@ -669,6 +685,11 @@ impl fmt::Display for Failure {
                 let pretty = serde_json::to_string_pretty(report).map_err(|_| fmt::Error)?;
                 out.write_str(&pretty)
             }
+            Self::Machine(receipt) => out.write_str(
+                receipt["message"]
+                    .as_str()
+                    .unwrap_or("the machine gave an answer that this version does not know"),
+            ),
             Self::LastProjectAdmin(refusal) => write!(
                 out,
                 "A project needs at least one admin ({}). Make someone else an admin first.",
@@ -751,6 +772,7 @@ impl fmt::Display for Failure {
             }),
             Self::Uncertain {
                 operation_id,
+                boot_id,
                 status,
                 refusal,
                 named,
@@ -762,16 +784,20 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match (operation_id, named) {
-                    (Some(operation), Some(id)) => write!(
+                match (operation_id, named, boot_id) {
+                    (Some(id), _, Some(boot_id)) => write!(
+                        out,
+                        "Repeat the same command with --operation-id {id} --boot-id {boot_id}: the machine then does it at most once."
+                    ),
+                    (Some(operation), Some(id), None) => write!(
                         out,
                         "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    (Some(id), None) => write!(
+                    (Some(id), None, None) => write!(
                         out,
                         "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    (None, _) => return out.write_str("Read the current state before you repeat it."),
+                    (None, ..) => return out.write_str("Read the current state before you repeat it."),
                 }?;
                 match (led.organisation, led.project) {
                     (Some(organisation), Some(project)) => write!(
@@ -867,6 +893,7 @@ impl From<Error> for Failure {
                 return Self::Uncertain {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
+                    boot_id: None,
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,

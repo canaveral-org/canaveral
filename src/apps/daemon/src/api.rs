@@ -222,6 +222,11 @@ enum Endpoint {
     NodeUsage,
     NodesMetrics,
     NodeMetrics,
+    NodeSystem,
+    RestartNode,
+    UpdateNodeSystem,
+    NodeUpdateSettings,
+    GoBackNodeSystem,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -808,11 +813,27 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::ControlMembership) {
         cluster::require_membership_operator(&state, credentials.actor).await?;
     }
+    let machine = matches!(
+        endpoint,
+        Endpoint::RestartNode
+            | Endpoint::UpdateNodeSystem
+            | Endpoint::NodeUpdateSettings
+            | Endpoint::GoBackNodeSystem
+    );
+    if machine {
+        crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
+            .await?;
+    }
     let id = auth::single_header(&parts.headers, "operation-id", ErrorCode::InvalidRequest)?
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or(ErrorCode::InvalidRequest)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
+    }
+    if machine {
+        let request = Request::from_parts(parts, body);
+        return cluster::system::change(&state, endpoint, credentials.actor, &ids, id, request)
+            .await;
     }
     let if_match = if matches!(
         endpoint,
