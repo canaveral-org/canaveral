@@ -1922,6 +1922,7 @@ coverage:
         tests:
           - http::tenant_matrix
           - http::hidden_nested_objects_are_indistinguishable_from_missing
+          - http::refused_changes::a_refused_change_never_reaches_the_log
   - capabilities:
       - error:invalid_credentials
     checks:
@@ -16665,6 +16666,21 @@ coverage:
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
+
+  - capabilities:
+      - feature:console-project-blocks
+    checks:
+      - job: core/console
+        tests:
+          - canaveral_console::project_canvas::tests::a_project_becomes_blocks_with_the_lines_that_exist
+          - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
+          - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
+          - canaveral_console::project_canvas::tests::the_worst_copy_decides_how_a_service_does
+          - canaveral_console::project_canvas::tests::a_volume_says_the_worst_of_what_is_wrong_with_it
+          - canaveral_console::project_canvas::tests::the_layout_is_the_same_each_time_and_covers_no_block
+          - canaveral_console::project_canvas::tests::saved_places_stay_and_new_blocks_find_a_free_one
+          - canaveral_console::project_canvas::tests::the_canvas_follows_the_project
+          - canaveral_console::project_canvas::tests::only_what_works_may_be_done_with_a_block
 
   - capabilities:
       - query:RemoteVolumeWork
