@@ -8001,6 +8001,15 @@ coverage:
           - session::a_change_with_an_unknown_outcome_is_sent_again_as_itself
           - session::dropping_a_task_aborts_its_request
   - capabilities:
+      - feature:console-local-service-port
+    checks:
+      - job: core/console
+        tests:
+          - local_ports::an_open_port_reaches_the_service_until_it_is_closed
+          - local_ports::a_port_says_why_it_waits_and_why_it_closed
+          - local_ports::ports_close_when_the_person_signs_out
+          - local_ports::ports_close_when_another_account_or_an_ended_session_follows
+  - capabilities:
       - feature:console-error-wording
     checks:
       - job: core/console

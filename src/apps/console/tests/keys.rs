@@ -76,6 +76,7 @@ async fn a_new_key_is_registered_then_shown_once(cx: &mut TestAppContext) {
     fixture.answer_project();
     let (window, shell) = on_website(cx, &fixture).await;
     new_key(cx, window, &shell, "CI");
+    click(cx, window, "key-may-connect");
     let tree = spoken(cx, window);
     for expected in [
         words::NEW_KEY_INTRO,
@@ -83,13 +84,14 @@ async fn a_new_key_is_registered_then_shown_once(cx: &mut TestAppContext) {
         r#""label": "Read the project""#,
         r#""label": "Request ephemeral machines""#,
         r#""label": "Change permanent workloads""#,
+        r#""label": "Connect to services from a computer""#,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     let created = key(
         "4b000000-0000-4000-8000-000000000002",
         "CI",
-        json!(["project:read"]),
+        json!(["project:read", "client:connect"]),
     );
     fixture
         .api
@@ -111,7 +113,7 @@ async fn a_new_key_is_registered_then_shown_once(cx: &mut TestAppContext) {
     fields.sort_unstable();
     assert_eq!(fields, ["actions", "name", "token"]);
     assert_eq!(body["name"], "CI");
-    assert_eq!(body["actions"], json!(["project:read"]));
+    assert_eq!(body["actions"], json!(["project:read", "client:connect"]));
     let shown = body["token"].as_str().unwrap().to_owned();
     assert!(shown.starts_with("cnv_key_"), "{shown}");
     assert!(sent[0].operation_id.is_some());
