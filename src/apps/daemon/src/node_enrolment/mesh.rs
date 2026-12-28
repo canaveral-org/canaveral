@@ -24,6 +24,8 @@ mod worker;
 pub(crate) use address::Advertise;
 #[cfg(target_os = "linux")]
 pub(super) use guard::ProjectGuard;
+#[cfg(target_os = "linux")]
+pub(crate) use link::link_owner;
 pub(crate) use link::Link;
 pub(crate) use worker::Worker;
 
