@@ -368,7 +368,7 @@ fn plan(
             verifier,
         } => {
             name(new_name)?;
-            if actions.len() > 5
+            if actions.len() > 6
                 || actions
                     .iter()
                     .enumerate()

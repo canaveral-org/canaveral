@@ -9889,7 +9889,7 @@ pub struct ProjectKey {
 
 impl Validate for ProjectKey {
     fn validate(&self) -> Result<(), Invalid> {
-        validate::field(&self.actions, "actions", &[Check::MaxItems(5), Check::UniqueItems])?;
+        validate::field(&self.actions, "actions", &[Check::MaxItems(6), Check::UniqueItems])?;
         self.actions.validate().map_err(|e| e.within("actions"))?;
         self.created_at.validate().map_err(|e| e.within("createdAt"))?;
         self.id.validate().map_err(|e| e.within("id"))?;
@@ -9929,7 +9929,7 @@ pub struct ProjectKeyPut {
 
 impl Validate for ProjectKeyPut {
     fn validate(&self) -> Result<(), Invalid> {
-        validate::field(&self.actions, "actions", &[Check::MaxItems(5), Check::UniqueItems])?;
+        validate::field(&self.actions, "actions", &[Check::MaxItems(6), Check::UniqueItems])?;
         self.actions.validate().map_err(|e| e.within("actions"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.token.validate().map_err(|e| e.within("token"))?;

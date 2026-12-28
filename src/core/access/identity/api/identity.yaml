@@ -1912,7 +1912,7 @@ components:
         actions:
           type: array
           uniqueItems: true
-          maxItems: 5
+          maxItems: 6
           items: {$ref: '#/components/schemas/KeyAction'}
     SetupAudit:
       type: object
@@ -2162,7 +2162,7 @@ components:
         actions:
           type: array
           uniqueItems: true
-          maxItems: 5
+          maxItems: 6
           items: {$ref: '#/components/schemas/KeyAction'}
         token: {$ref: '#/components/schemas/ProjectKeyToken'}
     SetupIssuePut:
