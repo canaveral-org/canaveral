@@ -101,14 +101,15 @@ pub use cluster_records::{
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
     plan_lost, plan_visit, process_arguments_valid, process_items_valid,
-    service_volume_destination_valid, slot_withdrawing, start_arguments_valid, EnvironmentVariable,
-    HealthCheck, ImageName, LostAction, LostPermit, RegistryBlob, RegistryImageDescriptor,
-    RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer,
-    ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage, ServiceImages,
-    ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
-    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
-    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
-    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    service_volume_destination_valid, slot_withdrawing, start_arguments_valid, ClientPrincipal,
+    ClientTarget, EnvironmentVariable, HealthCheck, ImageName, LostAction, LostPermit,
+    RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository,
+    RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage,
+    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
+    VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
+    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    SERVICE_OBSERVATION_STALE_SECONDS,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
