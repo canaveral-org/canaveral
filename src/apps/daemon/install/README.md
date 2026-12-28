@@ -152,25 +152,6 @@ sudo -u canaveral-core /usr/lib/canaveral-core/canaverald join --system < privat
 sudo ./canaverald install
 ```
 
-### The mesh network (Linux)
-
-Add `--managed-mesh` next to `--mode` and the installer also sets up the
-encrypted network between your machines. It needs a joining mode, or
-`enrolment_bind` in the network settings of the first node.
-
-```sh
-sudo ./canaverald install --mode host-join --managed-mesh --stage
-```
-
-The machine needs Linux 6.6 or later with WireGuard, and UDP port 51820 open to
-the other machines. The installer names what is missing and changes nothing
-then. It adds two services that start with the machine:
-
-- `canaveral-network.service` creates the network, as root.
-- `canaveral-mesh.service` runs it, as the service account.
-
-An upgrade keeps the network in place, and `uninstall` removes both.
-
 A control node needs more steps, because the cluster must admit it first:
 
 1. Run `install --mode control-join --stage --network-config JSON`. The JSON
@@ -189,6 +170,25 @@ A control node needs more steps, because the cluster must admit it first:
    second `{"action":"apply","expectedRevision":REVISION}`.
 5. Run `sudo ./canaverald install` again. It checks the admission before it
    starts the service. Wait until the node has caught up before you promote it.
+
+### The mesh network (Linux)
+
+Add `--managed-mesh` next to `--mode` and the installer also sets up the
+encrypted network between your machines. It needs a joining mode, or
+`enrolment_bind` in the network settings of the first node.
+
+```sh
+sudo ./canaverald install --mode host-join --managed-mesh --stage
+```
+
+The machine needs Linux 6.6 or later with WireGuard, and UDP port 51820 open to
+the other machines. The installer names what is missing and changes nothing
+then. It adds two services that start with the machine:
+
+- `canaveral-network.service` creates the network, as root.
+- `canaveral-mesh.service` runs it, as the service account.
+
+An upgrade keeps the network in place, and `uninstall` removes both.
 
 ## Verify a download
 
