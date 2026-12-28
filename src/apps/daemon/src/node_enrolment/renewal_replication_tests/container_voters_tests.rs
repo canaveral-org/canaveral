@@ -10,7 +10,11 @@ use super::{
 use crate::{
     node_enrolment::{
         first_placement,
-        member::{self, HeartbeatWorker},
+        member::{
+            self,
+            host_trust::{Identity, Pin},
+            HeartbeatWorker,
+        },
     },
     remote_placement::submit_at,
 };
@@ -31,11 +35,13 @@ const EPOCH: AuthorityEpoch = AuthorityEpoch::BOOTSTRAP;
 const PATIENCE: Duration = Duration::from_secs(45);
 
 /// A container and its host's half of the lease, as the container worker holds
-/// them. The memory driver stands in for the container runtime.
+/// them. The memory driver stands in for the container runtime. `member` is
+/// the daemon's, and `executor` is what a separate account may use of it.
 struct Container<'a> {
     directory: &'a Path,
     key: &'a KeyPair,
     member: MemberState,
+    executor: Identity,
     contact: Result<(), String>,
     trust: HostRenewalTrust,
     clock: BootClock,
@@ -83,10 +89,10 @@ impl Container<'_> {
         tokio::time::timeout(PATIENCE, async {
             while self.trust.configuration().roster.id.index < position {
                 self.refresh().await;
-                match self
-                    .member
-                    .follow_voters(&mut self.binding, &mut self.trust)
-                {
+                let member = self.executor.member().unwrap();
+                match member.follow_voters(&mut self.trust, |previous, next| {
+                    self.binding.activate_renewal_configuration(previous, next)
+                }) {
                     Some(followed) => followed.unwrap(),
                     None => tokio::time::sleep(Duration::from_millis(100)).await,
                 }
@@ -109,7 +115,7 @@ impl Container<'_> {
             loop {
                 let heartbeat = self.heartbeat();
                 let reply = member::submit_heartbeat(
-                    &self.member,
+                    &self.executor.member().unwrap(),
                     self.key,
                     heartbeat,
                     Some(&self.clock),
@@ -327,6 +333,13 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         &checkpoint,
         vec![endpoints[0]],
     );
+    let queue = host.path().join("queue");
+    crate::private_file::private_state_dir(&queue).unwrap();
+    let account = rustix::process::geteuid().as_raw();
+    Pin::accept(&state, account)
+        .unwrap()
+        .store(&queue, &state, account, false)
+        .unwrap();
     let owner = SupervisorToken::issue();
     let mut authority = ss::FileStore::new(host.path().join("authority"));
     authority
@@ -433,6 +446,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         directory: &state,
         key: &key,
         member,
+        executor: Identity::pinned(state.clone(), account, &queue),
         contact: Ok(()),
         trust,
         clock,

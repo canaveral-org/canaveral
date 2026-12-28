@@ -1010,7 +1010,10 @@ impl RunLoop {
                     }
                 }
                 Action::Activate(handoff) if state == State::Running => {
-                    if self.trust.follow(binding, &handoff).is_ok() {
+                    let followed = self.trust.follow(&handoff, |previous, next| {
+                        binding.activate_renewal_configuration(previous, next)
+                    });
+                    if followed.is_ok() {
                         Reply::Activated
                     } else {
                         Reply::Refused(Refusal::InvalidGrant)

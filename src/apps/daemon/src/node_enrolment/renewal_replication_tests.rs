@@ -22,7 +22,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-#[path = "renewal_replication_tests/container_voters.rs"]
+#[path = "renewal_replication_tests/container_voters_tests.rs"]
 mod container_voters;
 #[path = "renewal_replication_tests/departing_signers.rs"]
 mod departing_signers;

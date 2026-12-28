@@ -2016,7 +2016,10 @@ impl Host {
                 // Control renews only for its current voters. A task whose
                 // voters changed keeps its deadline until it has followed.
                 let member = self.member()?;
-                match member.follow_voters(binding, &mut trust) {
+                let followed = member.follow_voters(&mut trust, |previous, next| {
+                    binding.activate_renewal_configuration(previous, next)
+                });
+                match followed {
                     None => {}
                     Some(Ok(())) => tracing::info!(
                         condition = "host_executor_voters_followed",

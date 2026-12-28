@@ -1,5 +1,7 @@
 use super::*;
 use canaveral_domain::network::MAX_HOST_PROJECT_NETWORKS;
+#[cfg(any(target_os = "linux", test))]
+use canaveral_supervisor::renewal::ConfigurationInput;
 use canaveral_supervisor::{
     renewal::{Heartbeat, Message, VerifiedEnvelope, HEARTBEAT_INTERVAL},
     BootClock, Outcome as SupervisorOutcome,
@@ -191,23 +193,23 @@ impl MemberState {
     }
 
     /// Moves a running execution to the control voters this member verified
-    /// last. `None` when it already has them.
+    /// last, see [`HostRenewalTrust::follow`]. `None` when it already has
+    /// them.
     #[cfg(any(target_os = "linux", test))]
-    pub(super) fn follow_voters<D, S>(
+    pub(super) fn follow_voters(
         &self,
-        binding: &mut canaveral_supervisor::DriverBinding<'_, D, S>,
         trust: &mut HostRenewalTrust,
-    ) -> Option<Result<(), SupervisorOutcome>>
-    where
-        D: canaveral_vm::Driver + 'static,
-        S: canaveral_supervisor::Store,
-    {
+        activate: impl FnMut(
+            ConfigurationInput<'_>,
+            ConfigurationInput<'_>,
+        ) -> Result<(), SupervisorOutcome>,
+    ) -> Option<Result<(), SupervisorOutcome>> {
         let current = self.checkpoint.as_ref()?.position.index;
         if current <= trust.configuration().roster.id.index {
             return None;
         }
         Some(match &self.renewal_handoff {
-            Some(handoff) => trust.follow(binding, handoff),
+            Some(handoff) => trust.follow(handoff, activate),
             None => Err(SupervisorOutcome::WrongRenewalPolicy),
         })
     }
@@ -797,6 +799,18 @@ async fn verify_update(
     Err(unavailable())
 }
 
+/// How much a failed voter tells about why no voter answered. A missing quorum
+/// is the answer only when all of them say so: another failure can mean that
+/// this member needs a new certificate.
+fn tells(failure: &Failure) -> u8 {
+    match failure {
+        Failure::Api(_) => 0,
+        Failure::Local(CONTROL_ENDPOINT_UNREACHABLE) => 1,
+        Failure::Local(CONTROL_TLS_INCOMPLETE) | Failure::Network => 2,
+        _ => 3,
+    }
+}
+
 /// Asks each voter until one can answer. A voter that lost its quorum, or that
 /// a change removed, still completes TLS and then answers `unavailable`. Any
 /// other refusal is final.
@@ -814,9 +828,10 @@ where
                 return Err(Failure::Api(code));
             }
             Err(error) => {
-                // Only when all of them say so is there no quorum. Another
-                // failure can mean that this member needs a new certificate.
-                if failure.is_none() || !matches!(error, Failure::Api(_)) {
+                if failure
+                    .as_ref()
+                    .is_none_or(|kept| tells(&error) >= tells(kept))
+                {
                     failure = Some(error);
                 }
             }
@@ -2889,6 +2904,25 @@ mod tests {
         }
         let (answer, _) = ask([1, 2, 3].map(|_| Err(unavailable()))).await;
         assert!(matches!(answer, Err(Failure::Api(ErrorCode::Unavailable))));
+        // The operator reads the most useful reason, whichever voter gave it.
+        for reasons in [
+            [CONTROL_AUTHENTICATION_FAILED, CONTROL_ENDPOINT_UNREACHABLE],
+            [CONTROL_CERTIFICATE_TIME, CONTROL_TLS_INCOMPLETE],
+            [CONTROL_TLS_INCOMPLETE, CONTROL_ENDPOINT_UNREACHABLE],
+        ] {
+            for turned in [false, true] {
+                let mut order = reasons;
+                if turned {
+                    order.reverse();
+                }
+                let [first, second] = order.map(|reason| Err(local(reason)));
+                let (answer, _) = ask([first, second, Err(unavailable())]).await;
+                match answer {
+                    Err(Failure::Local(reason)) => assert_eq!(reason, reasons[0]),
+                    answer => panic!("{answer:?}"),
+                }
+            }
+        }
     }
 
     #[tokio::test(start_paused = true)]
