@@ -10,7 +10,7 @@ use render::{render, FakeSession, Snapshot, Step};
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
-  --route <name>         The screen, such as nodes or virtual-machines, or
+  --route <name>         The screen, such as cluster or virtual-machines, or
                          placement, organisation, project, service, vm, request
                          or route for one of the fake API's, or node:ID,
                          project:ID/ID and so on for a real one
@@ -21,6 +21,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          sign-in that the application would use [signed-out]
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
+  --machines <number>    So many made-up machines on the Cluster screen
 
 Before the screen is drawn, in the order given:
   --keys <key,key>       Press keys, such as tab,down
@@ -46,6 +47,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         session: FakeSession::SignedOut,
         size: (1280, 800),
         scale: 1.,
+        machines: None,
         steps: Vec::new(),
     };
     while let Some(argument) = arguments.next() {
@@ -90,6 +92,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 );
             }
             "--scale" => snapshot.scale = value.parse().map_err(|_| unknown())?,
+            "--machines" => snapshot.machines = Some(value.parse().map_err(|_| unknown())?),
             "--keys" => snapshot
                 .steps
                 .extend(value.split(',').map(|key| Step::Press(key.into()))),
