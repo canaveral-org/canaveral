@@ -254,6 +254,20 @@ pub fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .child(name.into())
 }
 
+/// A few amounts beside each other, each under what it is of. They go on below
+/// where there is no room.
+pub fn facts(facts: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
+    let facts = facts.into_iter().map(|(name, value)| {
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(quiet(name, cx))
+            .child(div().text_sm().child(value))
+    });
+    div().flex().flex_wrap().gap_x_6().gap_y_2().children(facts)
+}
+
 /// Words that a screen reader reads on their own. Inside a card that opens as a
 /// whole they are part of its name instead.
 pub fn spoken(
@@ -396,6 +410,18 @@ pub fn technical(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    named_technical(id, text::TECHNICAL.into(), content, window, cx)
+}
+
+/// The same with a name of its own for a screen reader, such as on one card of
+/// several.
+pub fn named_technical(
+    id: &'static str,
+    name: String,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let is_open = *open.read(cx);
     let chevron = if is_open {
@@ -433,9 +459,11 @@ pub fn technical(
         .gap_3()
         .child(
             // The words, not the edge of the button, line up with the rest.
-            div().flex().min_w_0().ml(px(-9.)).child(
-                super::pressable("toggle", text::TECHNICAL, surface, toggle).expanded(is_open),
-            ),
+            div()
+                .flex()
+                .min_w_0()
+                .ml(px(-9.))
+                .child(super::pressable("toggle", name, surface, toggle).expanded(is_open)),
         )
         .when(is_open, |this| this.child(content))
 }
