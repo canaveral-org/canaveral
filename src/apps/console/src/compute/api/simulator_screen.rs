@@ -131,8 +131,10 @@ impl Lease {
                 self.id,
                 EphemeralGeneration { generation },
             )
-            .await?;
-        let key = Credentials::lease_key(issued.data.lease_key).map_err(|_| {
+            .await?
+            .value()?
+            .value;
+        let key = Credentials::lease_key(issued.lease_key).map_err(|_| {
             let reason = "the lease key is not one";
             Error::InvalidRequest { reason }
         })?;
@@ -147,7 +149,7 @@ impl Lease {
             Some(session) => session.clone(),
             None => line.session.insert(self.claim().await?).clone(),
         };
-        let channel = session.get_capabilities().await?.data.channel;
+        let channel = session.get_capabilities().await?.value()?.value.channel;
         if line.channel != channel {
             *line = Line {
                 session: line.session.take(),
@@ -348,7 +350,7 @@ fn picture(frame: &DisplayFrame) -> Option<Arc<SimulatorPicture>> {
     let image = image.into_rgba8();
     let (width, height) = image.dimensions();
     let mut pixels = image.into_raw();
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(Arc::new(SimulatorPicture {
@@ -479,8 +481,8 @@ impl SimulatorScreen {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn a_slow_simulator_gets_a_drag_in_fewer_steps_and_is_let_go() {
+    #[test]
+    fn a_slow_simulator_gets_a_drag_in_fewer_steps_and_is_let_go() {
         let acts = Acts::default();
         acts.point((1, 1), false);
         acts.point((2, 2), true);
@@ -490,10 +492,14 @@ mod tests {
         acts.key("KeyA".into(), true);
         acts.point((5, 5), true);
         acts.end();
-        let mut done = Vec::new();
-        while let Some(act) = acts.next().await {
-            done.push(act);
-        }
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let done = runtime.unwrap().block_on(async {
+            let mut done = Vec::new();
+            while let Some(act) = acts.next().await {
+                done.push(act);
+            }
+            done
+        });
         let key = |down| Act::Key {
             code: "KeyA".into(),
             down,

@@ -21,7 +21,9 @@ use common::{
     click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, LAB, LEASED,
     PROJECT, WAITING,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+};
 use serde_json::json;
 
 const DOCS: &str = "9b000000-0000-4000-8000-000000000002";
@@ -398,8 +400,10 @@ fn screen_of(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Entity<Ephemeral
 }
 
 /// Waits until `done`, for what arrives without a request that ends.
+#[track_caller]
 fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
-    for _ in 0..5_000 {
+    let began = std::time::Instant::now();
+    while began.elapsed() < std::time::Duration::from_secs(20) {
         cx.run_until_parked();
         if done(cx) {
             return;
@@ -413,12 +417,17 @@ fn answer_key(fixture: &Fixture) {
     let key = generate_credential(CredentialKind::LeaseKey).unwrap();
     fixture.api.reply(
         "issueLeaseKey",
-        FakeResponse::new(201, json!({ "leaseKey": key })),
+        FakeResponse::new(201, json!({ "leaseKey": key.expose() })),
     );
 }
 
 /// What the simulator answers when its screen opens, and to `changes` after that.
 fn answer_screen(fixture: &Fixture, reopened: bool, changes: usize) -> FakeStream {
+    answer_open(fixture, reopened, changes);
+    fixture.api.accept("streamCapabilities")
+}
+
+fn answer_open(fixture: &Fixture, reopened: bool, changes: usize) {
     let limits = [
         "list_entries",
         "list_bytes",
@@ -436,6 +445,9 @@ fn answer_screen(fixture: &Fixture, reopened: bool, changes: usize) -> FakeStrea
         "absolute_ms",
         "env_entries",
         "env_bytes",
+        "stdin_bytes",
+        "reconnect_ms",
+        "receipts",
     ];
     let limits: serde_json::Map<_, _> = limits
         .map(|name| (name.to_owned(), json!(1)))
@@ -464,7 +476,6 @@ fn answer_screen(fixture: &Fixture, reopened: bool, changes: usize) -> FakeStrea
             .api
             .reply("invokeCapability", FakeResponse::new(200, answer));
     }
-    fixture.api.accept("streamCapabilities")
 }
 
 /// A picture of 4 by 2 red pixels.
@@ -546,10 +557,9 @@ async fn a_borrower_watches_and_controls_their_simulator(cx: &mut TestAppContext
     let tree = spoken(cx, window);
     assert!(tree.contains("Lock") && !tree.contains("Volume up"));
 
-    // Closing it lets go of the key that is still down.
     click(cx, window, "screen");
     common::press(cx, window, &["a"]);
-    until(cx, |_| changes(&fixture).len() == 7);
+    until(cx, |_| changes(&fixture).len() == 8);
     click(cx, window, "close-screen");
     until(cx, |_| {
         let changes = changes(&fixture);
@@ -569,7 +579,7 @@ async fn a_borrower_watches_and_controls_their_simulator(cx: &mut TestAppContext
     );
 
     // The key is given once, so the Console goes on with the one it has.
-    let stream = answer_screen(&fixture, false, 0);
+    let stream = answer_screen(&fixture, false, 1);
     click(cx, window, "open-screen");
     stream.send(json!({ "type": "open" }));
     picture(&stream, 1);
@@ -583,7 +593,7 @@ async fn a_key_that_arrives_after_the_screen_closed_is_kept(cx: &mut TestAppCont
     let answer = common::borrowed_simulator();
     let (window, _) = on_request(cx, &fixture, LEASED, answer, true).await;
     let key = fixture.api.reply_later("issueLeaseKey");
-    let stream = answer_screen(&fixture, false, 0);
+    answer_open(&fixture, false, 0);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("open-screen", cx);
@@ -592,11 +602,13 @@ async fn a_key_that_arrives_after_the_screen_closed_is_kept(cx: &mut TestAppCont
     until(cx, |_| count(&fixture, "issueLeaseKey") == 1);
     click(cx, window, "close-screen");
     let issued = generate_credential(CredentialKind::LeaseKey).unwrap();
-    key.send(FakeResponse::new(201, json!({ "leaseKey": issued })));
+    key.send(FakeResponse::new(
+        201,
+        json!({ "leaseKey": issued.expose() }),
+    ));
     until(cx, |_| changes(&fixture).len() == 1);
-    drop(stream);
 
-    let stream = answer_screen(&fixture, true, 0);
+    let stream = answer_screen(&fixture, true, 1);
     click(cx, window, "open-screen");
     stream.send(json!({ "type": "open" }));
     picture(&stream, 1);
