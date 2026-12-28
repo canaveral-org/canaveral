@@ -93,31 +93,22 @@ pub struct Amounts {
 }
 
 fn amounts(gauge: Gauge, amount: fn(u64) -> String, unit: &str, whole: String) -> Amounts {
-    let used = gauge.used.map(|share| {
-        let part = amount(share.part);
-        format!("{part} of {whole}")
-    });
-    let reserved = gauge.reserved.map(|share| amount(share.part));
-    let first = used.clone().unwrap_or_else(|| USE_UNKNOWN.into());
-    let second = reserved.as_ref();
-    let second = second.map(|part| format!("{part}{unit} reserved"));
-    let said = match (used, reserved) {
-        (Some(used), _) => format!("{used} in use"),
+    let part = |share: Option<Share>| share.map(|share| amount(share.part));
+    let used = part(gauge.used).map(|part| format!("{part} of {whole}"));
+    let reserved = part(gauge.reserved);
+    let short = reserved.as_ref();
+    let short = short.map(|part| format!("{part}{unit} reserved"));
+    let spoken = match (&used, &reserved, &short) {
+        (Some(used), _, Some(short)) => format!("{used} in use, {short}"),
+        (Some(used), ..) => format!("{used} in use"),
         // How much there is stays known.
-        (None, Some(part)) => {
-            return Amounts {
-                spoken: format!("{USE_UNKNOWN}, {part} of {whole} reserved"),
-                drawn: vec![first, second.unwrap_or_default()],
-            }
-        }
-        (None, None) => USE_UNKNOWN.into(),
+        (None, Some(part), _) => format!("{USE_UNKNOWN}, {part} of {whole} reserved"),
+        (None, None, _) => USE_UNKNOWN.into(),
     };
+    let first = used.unwrap_or_else(|| USE_UNKNOWN.into());
     Amounts {
-        spoken: std::iter::once(said)
-            .chain(second.clone())
-            .collect::<Vec<_>>()
-            .join(", "),
-        drawn: std::iter::once(first).chain(second).collect(),
+        drawn: std::iter::once(first).chain(short).collect(),
+        spoken,
     }
 }
 
