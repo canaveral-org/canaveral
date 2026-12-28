@@ -8,7 +8,7 @@
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [[ $# == 1 && -x $1 && -x $(dirname "$1")/canaveral ]] || { echo 'usage: test-linux.sh CANAVERALD' >&2; exit 2; }
-if [[ $EUID != 0 ]]; then exec sudo -n --preserve-env=CNV_HTTPS_RUNTIME bash "$0" "$1"; fi
+if [[ $EUID != 0 ]]; then exec sudo -n --preserve-env=CNV_HTTPS_RUNTIME,CNV_HTTPS_LOG_LINES bash "$0" "$1"; fi
 if [[ ${CNV_HTTPS_INSIDE:-} != 1 ]]; then
   export CNV_HTTPS_INSIDE=1
   exec unshare --mount --pid --fork --kill-child --mount-proc --propagation private bash "$0" "$(realpath "$1")"
