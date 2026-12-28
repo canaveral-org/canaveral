@@ -241,6 +241,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     retype(cx, window, &name, "Rack One");
     fixture.answer_operator();
     fixture.answer_nodes();
+    fixture.answer_unmeasured();
     let mut changed = common::node(NODE_ONE, "Rack Nine", true);
     changed["version"] = json!(6);
     changed["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(5000);

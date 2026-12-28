@@ -99,6 +99,7 @@ pub fn id(kind: u8, number: usize) -> String {
 #[derive(Default)]
 pub struct Shop {
     pub services: Vec<Value>,
+    pub vms: Vec<Value>,
     pub volumes: Vec<Value>,
     pub routes: Vec<Value>,
     /// Where the project keeps its blocks.
@@ -120,8 +121,32 @@ impl Shop {
         shop
     }
 
+    /// Adds a virtual machine in this state, with the volume of this number if
+    /// it has one.
+    pub fn vm(&mut self, name: &str, state: &str, volume: Option<usize>) {
+        let number = self.vms.len() + 1;
+        let volumes: Vec<_> = volume
+            .iter()
+            .map(|volume| json!({ "id": id(0x3c, *volume) }))
+            .collect();
+        self.vms.push(json!({
+            "id": id(0x5d, number), "version": 1, "generation": 1, "state": "desired",
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+            "project": { "organisationId": LAB, "projectId": PROJECT },
+            "observed": [{ "replica": 0, "state": state, "restarts": 0, "exits": 0,
+                           "generation": 1, "permitId": 1, "sequence": 1,
+                           "stopEvidence": null }],
+            "spec": { "name": name, "schemaVersion": 1, "workload": { "kind": "vm",
+                "config": { "architecture": "x86_64",
+                    "boot": { "platform": "linux", "image": { "id": IMAGE } },
+                    "resources": { "cpuMillicores": 2000, "memoryBytes": 4_294_967_296_u64,
+                                   "diskBytes": 42_949_672_960_u64, "gpuMemoryBytes": 0 },
+                    "secrets": [], "volumes": volumes } } },
+        }));
+    }
+
     fn len(&self) -> usize {
-        self.services.len() + self.volumes.len() + self.routes.len()
+        self.services.len() + self.vms.len() + self.volumes.len() + self.routes.len()
     }
 
     fn add(&mut self, number: usize, part: &Part, room: usize) {
@@ -227,6 +252,7 @@ impl Shop {
                 .api
                 .reply("getService", FakeResponse::new(200, service.clone()));
         }
+        fixture.api.reply("listVms", page(&self.vms));
         fixture.api.reply("listVolumes", page(&self.volumes));
         let places = json!({ "places": self.places });
         fixture
@@ -295,6 +321,7 @@ impl Shop {
         for (operation, items) in [
             ("listServices", &self.services),
             ("listRoutes", &self.routes),
+            ("listVms", &self.vms),
             ("listVolumes", &self.volumes),
         ] {
             let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });

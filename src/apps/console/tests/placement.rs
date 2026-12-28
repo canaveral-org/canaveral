@@ -4,14 +4,18 @@ mod common;
 
 use canaveral_console::{
     api::{live, Session},
-    model::{errors, route::Route, text::cluster},
+    model::{
+        errors,
+        route::Route,
+        text::{cluster, compatibility},
+    },
     screens::placement::PlacementScreen,
     shell::Shell,
 };
 use canaveral_sdk::{testing::FakeResponse, ErrorCode};
 use common::{
-    choose, click, click_far, open, operations, press, retype, settle, spoken, visit, Fixture,
-    NODE_ONE, NODE_TWO,
+    choose, click, click_far, contract, known, open, operations, press, retype, settle, spoken,
+    visit, Fixture, NODE_ONE, NODE_TWO,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -78,7 +82,7 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
     assert!(tree.contains(&cluster::placement_intro()[1]), "{tree}");
     let organisation = common::LAB;
     choose(cx, window, "role", "A virtual machine");
-    choose(cx, window, "architecture", "ARM64");
+    choose(cx, window, "architecture", "ARM, 64-bit");
     choose(cx, window, "organisation", "Example Lab");
     choose(cx, window, "required-node", "Node Two");
     fill(cx, window, &shell, &["2000", "4 GB", "20 GiB", "0"]);
@@ -206,6 +210,33 @@ async fn a_chosen_node_that_is_no_longer_listed_is_still_shown(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+async fn a_short_disconnect_keeps_what_was_asked(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_placement(cx, &fixture).await;
+    choose(cx, window, "required-node", "Node Two");
+    no_node(&fixture);
+    click_far(cx, window, "explain");
+    let session = cx.update(|cx| Session::global(cx));
+    fixture.api.disconnect("getMe");
+    session.update(cx, |session, cx| session.retry_connection(cx));
+    settle(cx);
+    assert!(cx.update(|cx| session.read(cx).is_reconnecting()));
+    // The same person goes on, so what they chose and read is still there.
+    fixture.answer_operator();
+    fixture.answer_nodes();
+    fixture.answer_organisations();
+    no_node(&fixture);
+    session.update(cx, |session, cx| session.retry_connection(cx));
+    settle(cx);
+    assert!(cx.update(|cx| session.read(cx).state().me().is_some()));
+    let screen = screen(cx, &shell);
+    assert!(cx.update(|cx| screen.read(cx).answer().is_some()));
+    let tree = spoken(cx, window);
+    let shown = format!("{}, Node Two", cluster::REQUIRED_NODE);
+    assert!(tree.contains(&shown), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn another_installation_starts_without_the_choices_of_the_last(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let work = fixture.save_profile("work", "http://127.0.0.1:9");
@@ -310,4 +341,27 @@ async fn the_form_is_checked_before_anything_is_sent(cx: &mut TestAppContext) {
         assert!(spoken(cx, window).contains(wording.what.as_ref()));
     }
     assert!(!operations(&fixture).contains(&"explainPlacement".to_owned()));
+}
+
+#[gpui_kit::test]
+async fn an_older_installation_that_explains_no_placement_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_placement(cx, &fixture).await;
+    fixture
+        .api
+        .reply("explainPlacement", FakeResponse::problem(404, "not_found"));
+    let contract = contract(known("explainPlacement"));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
+    fill(cx, window, &shell, &["1", "0", "0", "0"]);
+    click_far(cx, window, "explain");
+    settle(cx);
+    let said = spoken(cx, window);
+    let texts = cx.update(|cx| {
+        let session = Session::global(cx).read(cx);
+        compatibility::missing_screen(Route::Placement, session.compatibility().unwrap())
+    });
+    assert!(texts[0].contains("is older than the Console"));
+    assert!(texts.iter().all(|text| said.contains(text)), "{said}");
 }

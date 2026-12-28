@@ -202,3 +202,69 @@ async fn profiles_keep_a_sign_in_per_installation() {
     .await;
     assert_eq!(both.status.code(), Some(2));
 }
+
+/// An API with one organisation and one project that keeps the paths it got.
+async fn serve_places(paths: Arc<Mutex<Vec<String>>>) -> String {
+    let routes = Router::new()
+        .route(
+            "/api/v1/auth/sessions/{id}",
+            put(|| async { Json(json!({"token": token(), "session": {"accountId": "a"}})) }),
+        )
+        .fallback(move |uri: axum::http::Uri| async move {
+            let path = uri.path().trim_start_matches("/api/v1").to_owned();
+            let items = match path.as_str() {
+                "/organisations" => json!([{"id": ORGANISATION, "name": "Acme"}]),
+                path if path.ends_with("/projects") => json!([{"id": PROJECT, "name": "Shop"}]),
+                _ => json!([]),
+            };
+            paths.lock().unwrap().push(path);
+            Json(json!({"items": items, "nextCursor": null, "watchCursor": null}))
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    format!("http://{address}")
+}
+
+const ORGANISATION: &str = "00000000-0000-4000-8000-000000000001";
+const PROJECT: &str = "00000000-0000-4000-8000-000000000002";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remembered_project_never_changes_what_member_and_work_are_about() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let api = serve_places(paths.clone()).await;
+    let password = home.path().join("password");
+    std::fs::write(&password, "secret\n").unwrap();
+    std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let password = password.to_str().unwrap();
+    let run =
+        async |words: &[&str]| canaveral(home.path(), &[&["--api", &api], words].concat()).await;
+    let sign_in = async |account: &str| {
+        let words = ["login", account, "--password-file", password];
+        json(&run(&words).await);
+    };
+
+    sign_in("00000000-0000-4000-8000-000000000007").await;
+    json(&run(&["use", "acme", "shop"]).await);
+    let project = format!("/organisations/{ORGANISATION}/projects/{PROJECT}");
+    for (words, about) in [
+        (&["volume", "list"][..], format!("{project}/volumes")),
+        // Without --project these are about more than one project.
+        (
+            &["member", "list"][..],
+            format!("/organisations/{ORGANISATION}/members"),
+        ),
+    ] {
+        json(&run(words).await);
+        assert_eq!(paths.lock().unwrap().last(), Some(&about));
+    }
+    json(&run(&["work"]).await);
+    let about = paths.lock().unwrap().last().unwrap().clone();
+    assert!(!about.contains("organisations"), "{about}");
+
+    // Another account on the same profile starts without a choice.
+    sign_in("00000000-0000-4000-8000-000000000008").await;
+    let refused = run(&["volume", "list"]).await;
+    assert_eq!(refused.status.code(), Some(2));
+}

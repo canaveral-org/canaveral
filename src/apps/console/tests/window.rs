@@ -24,7 +24,7 @@ use gpui_kit::{
 /// The menus at the top of the window, which come first for Tab. macOS shows
 /// them at the top of the screen instead.
 const MENUS: &[&str] = if cfg!(target_os = "linux") {
-    &[text::APP_NAME, text::GO_MENU]
+    &[text::APP_NAME, text::GO_MENU, text::VIEW_MENU]
 } else {
     &[]
 };
@@ -256,7 +256,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
 
         // Something behind and something ahead enables both.
         press(window, cx, &["secondary-3", "secondary-2", "secondary-["]);
-        let bar = [text::BACK, text::FORWARD, text::TRY_AGAIN];
+        let bar = [text::BACK, text::FORWARD, text::GO_TO_SIGN_IN];
         for expected in bar.iter().chain(MENUS).chain(&["Storage"]) {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), *expected);
@@ -472,4 +472,12 @@ async fn a_screen_reader_gets_every_control_of_the_connection_screen(cx: &mut Te
         4,
         "{tree}"
     );
+}
+
+#[gpui_kit::test]
+async fn a_signed_out_screen_leads_to_the_sign_in(cx: &mut TestAppContext) {
+    let (window, shell) = open(cx).await;
+    common::visit(cx, window, &shell, Route::Projects);
+    common::click(cx, window, "try-again");
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Connection);
 }
