@@ -271,7 +271,7 @@ async fn keep_services_running(
                 }
             )
         }) {
-            return Err(ErrorCode::ServicesNeedOneControlNode.into());
+            return Err(ErrorCode::ParentNotEmpty.into());
         }
         if next_after.is_none() {
             return Ok(());
@@ -550,6 +550,7 @@ mod tests {
             incarnation: 2,
         };
         let inventory = NodeInventory {
+            features: Default::default(),
             platform: HostPlatform::Linux,
             architecture: "aarch64".into(),
             logical_cpus: 1,

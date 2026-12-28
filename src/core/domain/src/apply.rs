@@ -809,15 +809,37 @@ pub enum CommandRules {
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
     AdminsBuild,
+    /// Also recognizes registry images and environment variables in an edit.
+    ServiceInputs,
+    /// Also recognizes a stopped service in an edit.
+    ServiceStop,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::AdminsBuild;
+    pub const CURRENT: Self = Self::ServiceStop;
 
     fn service_volume_destinations(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild => false,
-            Self::ServiceEdit | Self::AdminsBuild => true,
+            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => true,
+        }
+    }
+
+    fn service_inputs(self) -> bool {
+        match self {
+            Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
+            Self::ServiceInputs | Self::ServiceStop => true,
+        }
+    }
+
+    fn service_stop(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs => false,
+            Self::ServiceStop => true,
         }
     }
 
@@ -825,7 +847,9 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild => ProjectRules::AdminsBuild,
+            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => {
+                ProjectRules::AdminsBuild
+            }
         }
     }
 }
@@ -1373,6 +1397,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
+            container::placement::architectures(reader, identity, project)?,
+        ),
         QueryKind::ServicePlacement {
             object,
             replica,
@@ -1496,10 +1523,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     return Err(StoreError::Corrupt.into());
                 };
                 let value = permanent::row(reader, object)?;
+                let retiring = permanent::retiring_replica(reader, object, &value)?;
                 items.push(PermanentReconcileItem {
                     object,
-                    replicas: value.spec.replica_count(),
-                    retiring: permanent::retiring_replica(reader, object, &value)?,
+                    // Replicas of a stopped service retire together.
+                    replicas: match retiring {
+                        Some(last) if value.spec.stopped() => last,
+                        _ => value.visited_slots(),
+                    },
+                    retiring,
                 });
                 next_after = Some(index.id);
             }

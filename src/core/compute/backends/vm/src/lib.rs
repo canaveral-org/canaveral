@@ -12,6 +12,7 @@ pub mod apple_protocol;
 mod engine_store;
 #[path = "../providers/kvm/firecracker.rs"]
 pub mod firecracker;
+pub mod first_boot;
 #[cfg(target_os = "linux")]
 #[path = "../providers/kvm/qemu/mod.rs"]
 pub mod qemu;
@@ -92,6 +93,14 @@ pub enum WindowsPhase {
     Run,
 }
 
+/// Where a guest's disk and firmware settings outlive its instances. The
+/// caller owns this directory and admits one writer at a time. Destroying an
+/// instance leaves it alone.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct LastingBoot {
+    pub directory: PathBuf,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Boot {
     Kernel {
@@ -100,6 +109,9 @@ pub enum Boot {
         command_line: String,
     },
     Efi,
+    /// A Linux guest that boots from a disk it keeps. The spec's pinned disk
+    /// is attached read-only and holds the guest's first-boot settings.
+    Lasting(LastingBoot),
     Windows(Box<WindowsBoot>),
     MacOs,
     MacOsRestore {
@@ -122,6 +134,16 @@ pub enum Network {
     None,
     Isolated,
     NamedAttachment(String),
+    Namespace(NamespaceLink),
+}
+
+/// A tap device inside a network namespace the caller prepared. Only the
+/// hypervisor enters the namespace; the guest uses exactly this address.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NamespaceLink {
+    pub namespace: PathBuf,
+    pub tap: String,
+    pub mac: [u8; 6],
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

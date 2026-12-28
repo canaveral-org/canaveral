@@ -267,8 +267,93 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/image-lookup:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: lookupImage
+      x-domain-binding: "QueryKind::ServiceArchitectures"
+      summary: Look up a public image by name
+      description: Asks the image's registry for its digest and what it needs, without downloading it. Answers are kept for a minute. A project may ask about 20 times a minute; more get 429 with rate_limited and Retry-After in seconds, as does a registry that limits this installation.
+      x-authorization:
+        - action: write_permanent
+          actors: [project_admin, permanent_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - in: query
+          name: image
+          required: true
+          description: The name as people type it, such as nginx:1.29 or ghcr.io/acme/app:v2. Without a registry it is on docker.io. Without a tag or digest it is latest.
+          schema: {type: string, minLength: 1, maxLength: 512}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImageLookup"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
 components:
   schemas:
+    ImageLookup:
+      type: object
+      required: [ image, platforms ]
+      properties:
+        image:
+          description: The image pinned by its digest. Use it unchanged as a container's image.
+          $ref: "#/components/schemas/RegistryImageRef"
+        platforms:
+          description: The image's versions that Canaveral can run.
+          type: array
+          items: { $ref: "#/components/schemas/ImagePlatform" }
+          minItems: 1
+          maxItems: 2
+    ImagePlatform:
+      type: object
+      required: [ architecture, available, downloadBytes, command, args, ports, problems ]
+      properties:
+        architecture: { enum: [ aarch64, x86_64 ] }
+        available: { type: boolean, description: "Whether a node of this architecture takes this project's services." }
+        downloadBytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        command:
+          description: What the image starts, its Entrypoint.
+          type: array
+          items: { type: string }
+        args:
+          description: The arguments the image gives it, its Cmd.
+          type: array
+          items: { type: string }
+        ports:
+          description: The TCP ports the image names.
+          type: array
+          items: { type: integer, minimum: 1, maximum: 65535 }
+          maxItems: 32
+        problems:
+          type: array
+          items: { $ref: "#/components/schemas/ImageProblem" }
+    ImageProblem:
+      description: Something the image needs that a service does not give it.
+      type: object
+      required: [ code, blocking, detail ]
+      properties:
+        code: { enum: [ runs_as_root, privileged_port, working_directory, image_volumes, health_check, start_command, environment, too_large ] }
+        blocking: { type: boolean, description: "Whether the container cannot start as it is." }
+        detail: { type: string, description: "The problem, and what helps, as a sentence for people." }
     PermanentRestartPolicy:
       enum: [ always, on_failure, never ]
     PermanentHealthCheck:
@@ -298,12 +383,34 @@ components:
           minLength: 2
           maxLength: 64
           pattern: "^/[a-z][a-z0-9-]{0,62}$"
+    RegistryImageRef:
+      description: An image on a public registry, pinned by its digest.
+      type: object
+      additionalProperties: false
+      required: [ registry, repository, digest ]
+      properties:
+        registry: { type: string, minLength: 3, maxLength: 253, description: "A DNS name with an optional port, such as docker.io or ghcr.io. Addresses and names without a dot are refused." }
+        repository: { type: string, minLength: 1, maxLength: 253, description: "The full path, such as library/nginx." }
+        digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$", description: "The digest of an image, or of an index that has one for the service's architecture." }
+        tag: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]*$", description: "The tag this digest came from. Shown only. It is never looked up again." }
+    ServiceImage:
+      description: The image a container runs. Name it by registry, repository and digest. An ID works only if the control node's operator bound it to a digest for this project.
+      oneOf:
+        - { $ref: "#/components/schemas/RegistryImageRef" }
+        - { $ref: "#/components/schemas/ImageRef" }
+    EnvironmentVariable:
+      type: object
+      additionalProperties: false
+      required: [ name, value ]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        value: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes without NUL." }
     PermanentContainer:
       type: object
       required: [ name, image, resources, ports, restartPolicy, volumes, secrets ]
       properties:
         name: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }
-        image: { $ref: "#/components/schemas/ImageRef" }
+        image: { $ref: "#/components/schemas/ServiceImage" }
         resources: { $ref: "#/components/schemas/PermanentResourceAmounts" }
         ports:
           type: array
@@ -325,6 +432,12 @@ components:
           items: { $ref: "#/components/schemas/SecretRef" }
           minItems: 0
           maxItems: 8
+        environment:
+          description: Plain settings for the process. They replace variables of the same name from the image. Each name is unique, and all names and values together are at most 16384 bytes. Everyone who may read the service sees the values, so never put a password or key here.
+          type: array
+          items: { $ref: "#/components/schemas/EnvironmentVariable" }
+          minItems: 0
+          maxItems: 64
         command:
           description: Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item is the absolute, normalized executable path of at most 256 bytes. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.
           type: array
@@ -353,7 +466,10 @@ components:
           type: integer
           minimum: 1
           maximum: 32
-          description: Desired count. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
+          description: Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
+        stopped:
+          type: boolean
+          description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
     ServiceReplicaSteps:
       type: object
       additionalProperties: false
@@ -412,7 +528,7 @@ components:
           maxItems: 7
           uniqueItems: true
         replicaSteps:
-          description: Present on a single service read while the service is desired. Absent from pages, watch events and write responses.
+          description: Present on a single service read while the service is desired and not stopped. Absent from pages, watch events and write responses.
           type: array
           items: { $ref: "#/components/schemas/ServiceReplicaSteps" }
           minItems: 1

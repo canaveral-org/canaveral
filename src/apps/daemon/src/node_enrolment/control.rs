@@ -3803,7 +3803,7 @@ mod tests {
                 replicas: 1,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
-                    image: ImageRef { id: image_id },
+                    image: ImageRef { id: image_id }.into(),
                     resources,
                     ports: vec![],
                     health_check: None,
@@ -3812,7 +3812,9 @@ mod tests {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 }],
+                stopped: false,
             }),
         };
         for (command, label) in [
@@ -3957,6 +3959,7 @@ mod tests {
             false,
             controller,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(
@@ -4107,7 +4110,7 @@ mod tests {
                 replicas: 1,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
-                    image: ImageRef { id: image_id },
+                    image: ImageRef { id: image_id }.into(),
                     resources,
                     ports: vec![ServicePort {
                         name: "http".into(),
@@ -4125,7 +4128,9 @@ mod tests {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 }],
+                stopped: false,
             }),
         };
         for (command, label) in [
@@ -4426,6 +4431,7 @@ mod tests {
             false,
             controller,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images.clone()),
@@ -4814,6 +4820,7 @@ mod tests {
         spec: PermanentSpec,
         images: &ServiceImages,
     ) {
+        use crate::remote_placement::submit;
         let slow = Object {
             id: Uuid::from_u128(1),
             ..template
@@ -4881,11 +4888,11 @@ mod tests {
             Some(async move {
                 match wait {
                     Some((wait, completed)) => {
-                        let result = wait.await.ok();
+                        let result = wait.await.map_err(|_| Default::default());
                         completed.send(()).unwrap();
                         result
                     }
-                    None => Some(ready),
+                    None => Ok(ready),
                 }
             })
         };
@@ -4952,11 +4959,61 @@ mod tests {
         let scaled = execution(other, 0).await.unwrap();
         assert!(scaled.retiring_replica.is_none());
         assert!(scaled.permit.is_some());
-        change(
-            Some(scaled.resource.version),
-            Mutation::DeletePermanent { object: other },
-        )
-        .await;
+        let hosts: std::collections::BTreeSet<_> = [&placed, &second]
+            .map(|slot| slot.permit.unwrap().node)
+            .into();
+        // Stopped, started and stopped again through the same loop. Only the
+        // edits change what it does, however often it runs in between.
+        let mut version = scaled.resource.version;
+        for stopped in [true, false, true] {
+            change(
+                Some(version),
+                Mutation::EditPermanent {
+                    object: other,
+                    patch: serde_json::json!({"workload": {"config": {"stopped": stopped}}}),
+                    manager: PermanentManager::Direct,
+                },
+            )
+            .await;
+            for _ in 0..16 {
+                planner
+                    .step_with_resolver(store, false, None, &mut resolve)
+                    .await
+                    .unwrap();
+            }
+            let view = execution(other, 0).await.unwrap();
+            assert_eq!(view.permit.is_some(), !stopped);
+            assert_eq!(view.reservation.is_some(), !stopped);
+            assert_eq!(
+                view.resource
+                    .conditions
+                    .iter()
+                    .any(|condition| condition.kind == PermanentConditionType::Stopped),
+                stopped
+            );
+            version = view.resource.version;
+            // As its hosts do once the project's last replica there is gone.
+            for &host in &hosts {
+                let (networks, _) = store.host_project_networks(host, None).await.unwrap();
+                for network in networks.iter().filter(|network| network.slice.empty) {
+                    let released = submit(
+                        store,
+                        false,
+                        controller,
+                        RemotePlacement::ReleaseNetwork {
+                            project: network.project,
+                            node: host,
+                            generation: network.slice.generation,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(released, Applied::Empty);
+                }
+            }
+        }
+        change(Some(version), Mutation::DeletePermanent { object: other }).await;
         for _ in 0..16 {
             if matches!(execution(other, 0).await, Err(ErrorCode::NotFound)) {
                 break;

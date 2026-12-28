@@ -796,10 +796,6 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The replacement control key is not active yet.",
             "Activate the key, then try again.",
         ),
-        ServicesNeedOneControlNode => w(
-            "Container services run with one control node only.",
-            "Remove the container services before you add or replace a control node.",
-        ),
         LastControlNode => w(
             "An installation needs at least one control node.",
             "Make another node a control node first.",
@@ -964,6 +960,24 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The resource moved or changed while this was sent.",
             "Load it again, then try again.",
         ),
+        // Images.
+        ImageNameInvalid => w(
+            "This is not the name of an image.",
+            "Check it. It looks like nginx:1.29 or ghcr.io/acme/app:v2.",
+        ),
+        ImageNotFound => w(
+            "The registry has no image with this name.",
+            "Check the name and the part after the colon.",
+        ),
+        ImageAccessDenied => w(
+            "This image does not exist, or needs a login.",
+            "Check the name. Canaveral only runs public images for now.",
+        ),
+        ImageUnsupported => w(
+            "This image has no version that Canaveral can run.",
+            "Choose an image for Linux on x86_64 or aarch64.",
+        ),
+        ImageRegistryUnavailable => w("The image's registry did not answer.", TRY_AGAIN),
         // Models.
         ModelNotFound => w(
             "The publisher does not offer this model and revision.",

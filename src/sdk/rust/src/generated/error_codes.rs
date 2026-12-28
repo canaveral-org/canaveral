@@ -116,6 +116,16 @@ pub enum ErrorCode {
     HostnameVerificationLimited,
     /// `hostname_wrapping_key_unavailable`
     HostnameWrappingKeyUnavailable,
+    /// `image_access_denied`
+    ImageAccessDenied,
+    /// `image_name_invalid`
+    ImageNameInvalid,
+    /// `image_not_found`
+    ImageNotFound,
+    /// `image_registry_unavailable`
+    ImageRegistryUnavailable,
+    /// `image_unsupported`
+    ImageUnsupported,
     /// `ingress_address_denied`
     IngressAddressDenied,
     /// `ingress_already_published`
@@ -278,8 +288,6 @@ pub enum ErrorCode {
     RoleHasReservations,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
-    /// `services_need_one_control_node`
-    ServicesNeedOneControlNode,
     /// `shared_web_listener_in_use`
     SharedWebListenerInUse,
     /// `shared_web_listener_required`
@@ -384,6 +392,11 @@ impl ErrorCode {
         Self::HostnameUnavailable,
         Self::HostnameVerificationLimited,
         Self::HostnameWrappingKeyUnavailable,
+        Self::ImageAccessDenied,
+        Self::ImageNameInvalid,
+        Self::ImageNotFound,
+        Self::ImageRegistryUnavailable,
+        Self::ImageUnsupported,
         Self::IngressAddressDenied,
         Self::IngressAlreadyPublished,
         Self::IngressAttachmentUnavailable,
@@ -465,7 +478,6 @@ impl ErrorCode {
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
         Self::ServiceClockUnavailable,
-        Self::ServicesNeedOneControlNode,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
@@ -546,6 +558,11 @@ impl ErrorCode {
             Self::HostnameUnavailable => "hostname_unavailable",
             Self::HostnameVerificationLimited => "hostname_verification_limited",
             Self::HostnameWrappingKeyUnavailable => "hostname_wrapping_key_unavailable",
+            Self::ImageAccessDenied => "image_access_denied",
+            Self::ImageNameInvalid => "image_name_invalid",
+            Self::ImageNotFound => "image_not_found",
+            Self::ImageRegistryUnavailable => "image_registry_unavailable",
+            Self::ImageUnsupported => "image_unsupported",
             Self::IngressAddressDenied => "ingress_address_denied",
             Self::IngressAlreadyPublished => "ingress_already_published",
             Self::IngressAttachmentUnavailable => "ingress_attachment_unavailable",
@@ -627,7 +644,6 @@ impl ErrorCode {
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
-            Self::ServicesNeedOneControlNode => "services_need_one_control_node",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
@@ -711,6 +727,11 @@ impl From<&str> for ErrorCode {
             "hostname_unavailable" => Self::HostnameUnavailable,
             "hostname_verification_limited" => Self::HostnameVerificationLimited,
             "hostname_wrapping_key_unavailable" => Self::HostnameWrappingKeyUnavailable,
+            "image_access_denied" => Self::ImageAccessDenied,
+            "image_name_invalid" => Self::ImageNameInvalid,
+            "image_not_found" => Self::ImageNotFound,
+            "image_registry_unavailable" => Self::ImageRegistryUnavailable,
+            "image_unsupported" => Self::ImageUnsupported,
             "ingress_address_denied" => Self::IngressAddressDenied,
             "ingress_already_published" => Self::IngressAlreadyPublished,
             "ingress_attachment_unavailable" => Self::IngressAttachmentUnavailable,
@@ -792,7 +813,6 @@ impl From<&str> for ErrorCode {
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
-            "services_need_one_control_node" => Self::ServicesNeedOneControlNode,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,

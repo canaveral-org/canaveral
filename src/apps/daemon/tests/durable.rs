@@ -1419,9 +1419,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (60, 47));
+    assert_eq!((schema, raft), (62, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP48");
+    assert_eq!(snapshot, "CNVSNP50");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1955,7 +1955,9 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     };
     let refused = |(status, body): (u16, Value)| {
         assert_eq!(status, 409, "{body}");
-        assert_eq!(body["code"], "services_need_one_control_node", "{body}");
+        assert_eq!(body["code"], "parent_not_empty", "{body}");
+        let detail = body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("Container services"), "{body}");
     };
 
     let organisation = Uuid::new_v4();
@@ -2057,6 +2059,25 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
     refused(prepare(Uuid::new_v4(), &promote).await);
     refused(prepare(Uuid::new_v4(), &replace).await);
+    // The command line passes the explanation on.
+    let request = control.path().join("promote.json");
+    let revision = current().await;
+    let body = json!({"action":"prepare","expectedRevision":revision,"change":promote});
+    std::fs::write(&request, body.to_string()).unwrap();
+    let output = Command::new(common::client_binary())
+        .args(["--api", &daemon.origin(), "--session-file"])
+        .arg(&control.session)
+        .args(["node", "membership"])
+        .arg(&request)
+        .args(["--operation-id", &Uuid::new_v4().to_string()])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    let explained = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{explained}");
+    assert!(explained.contains("Container services"), "{explained}");
     let left = Uuid::new_v4();
     let (status, body) = prepare(left, &json!({"RemoveLearner":{"identity":identity}})).await;
     assert_eq!(status, 200, "{body}");

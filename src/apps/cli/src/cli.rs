@@ -37,6 +37,8 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/service_image.rs"]
+mod service_image;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "storage/volume.rs"]
@@ -254,6 +256,8 @@ pub struct Refusal {
     pub title: String,
     /// JSON Pointer to the invalid field.
     pub field: Option<String>,
+    /// What the API explained beside the code.
+    pub detail: Option<String>,
 }
 
 impl Refusal {
@@ -263,6 +267,7 @@ impl Refusal {
             status,
             title: title.to_owned(),
             field: None,
+            detail: None,
         }
     }
 
@@ -284,6 +289,9 @@ impl Refusal {
         });
         if let Some(field) = &self.field {
             problem["field"] = json!(field);
+        }
+        if let Some(detail) = &self.detail {
+            problem["detail"] = json!(detail);
         }
         problem
     }
@@ -321,7 +329,11 @@ fn decode_known<T: serde::de::DeserializeOwned + serde::Serialize>(value: &Value
 
 impl fmt::Display for Refusal {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} ({})", self.title, self.code)
+        write!(out, "{} ({})", self.title, self.code)?;
+        match &self.detail {
+            Some(detail) => write!(out, ": {detail}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -338,6 +350,8 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// The image can't run as asked. Says what to do about it.
+    Image(String),
     Network,
     /// The API answered a mutation with 408 or a 5xx, so the change may have
     /// been applied.
@@ -351,7 +365,7 @@ pub enum Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) => 2,
+            Self::Local(_) | Self::Image(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
@@ -422,6 +436,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::Image(message) => out.write_str(message),
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Uncertain {
                 operation_id,
@@ -499,6 +514,7 @@ fn refusal(error: &Error) -> Option<Refusal> {
             .clone()
             .unwrap_or_else(|| code.to_string()),
         field: reply.problem.field.clone(),
+        detail: reply.problem.detail.clone(),
         code,
     })
 }

@@ -42,6 +42,8 @@ pub struct Diagnostics<S> {
     pub control_set: Option<Probe<S, ControlSetReport>>,
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
+    /// Without it, an image lookup is unavailable.
+    pub images: Option<Arc<dyn crate::ImageRegistry>>,
     /// Where models are looked up. Without it, a look-up is unavailable.
     pub models: Option<canaveral_image_cache::models::hub::Hub>,
 }
@@ -66,6 +68,7 @@ impl Diagnostics<SqliteStore> {
             control_set: None,
             membership: None,
             output: None,
+            images: None,
             models: None,
         }
     }
@@ -301,6 +304,11 @@ pub(crate) async fn membership<S: Store>(
                 }
                 *state.archive_failure.lock().expect("archive failure lock") = Some(failure);
                 ApiError(refusal.code).with_detail(detail)
+            } else if refusal.code == ErrorCode::ParentNotEmpty {
+                // Only container services hold a membership change back.
+                ApiError(refusal.code).with_detail(
+                    "Container services run with one control node only. Remove them before you add or replace a control node.".into(),
+                )
             } else {
                 ApiError(refusal.code).into_response()
             };
