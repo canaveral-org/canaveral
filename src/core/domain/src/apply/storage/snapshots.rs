@@ -387,7 +387,7 @@ fn delete(
     expected: Option<Version>,
     at: Timestamp,
 ) -> Decision<Plan> {
-    let mut value = row(reader, object)?;
+    let value = row(reader, object)?;
     if expected.ok_or(ErrorCode::PreconditionRequired)? != value.version {
         return Ok(Plan::new(Applied::PermanentVersionConflict {
             version: value.version,
