@@ -139,6 +139,7 @@ pub use remote_service::{
     RemoteVolumeWork, ServiceVolumeCopy,
 };
 pub use store::LocalVolumeCursor;
+pub use store::MAX_OPEN_PERMITS;
 pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
     EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, PasswordChange, Query, QueryKind,
