@@ -3,7 +3,7 @@
 use super::AuthorityError;
 use canaveral_domain::{
     Actor, Applied, Command, CommandV2, HostnameQuery, Mutation, NodeActor, Outcome, Query,
-    QueryKind, Store, Timestamp, View,
+    QueryKind, Store, Timestamp, View, EARLIEST_CERTIFICATE_DATE,
 };
 use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
 use std::future::Future;
@@ -98,15 +98,17 @@ impl OrderControl for LeaderControl<'_> {
 const CLOCK_SLACK_SECONDS: u64 = 10;
 
 /// Commit the leader's time of day once, and again when it moved against the
-/// service clock: after a stop of control, or when the date was set.
+/// service clock: after a stop of control, or when the date was set. Returns
+/// whether the date can be right.
 pub(super) async fn keep_certificate_clock(
     control: &impl OrderControl,
     time_of_day: Timestamp,
-) -> Result<(), AuthorityError> {
+) -> Result<bool, AuthorityError> {
+    let possible = time_of_day >= EARLIEST_CERTIFICATE_DATE;
     let (clock, ahead) = certificate_clock(control).await?;
     let known = ahead.map(|ahead| clock.saturating_add_signed(ahead));
     if known.is_some_and(|known| known.abs_diff(time_of_day) <= CLOCK_SLACK_SECONDS) {
-        return Ok(());
+        return Ok(possible);
     }
     control
         .commit(Mutation::SetCertificateClock { time_of_day })
@@ -118,7 +120,7 @@ pub(super) async fn keep_certificate_clock(
             "the time of day moved against the service clock"
         );
     }
-    Ok(())
+    Ok(possible)
 }
 
 async fn certificate_clock(
