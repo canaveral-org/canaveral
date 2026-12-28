@@ -679,6 +679,7 @@ mod tests {
         assert!(path.exists() && !offered.exists());
 
         assert!(files.keep_offered(one, &one_bytes).is_err());
+        files.keep_offered(two, &two_bytes).unwrap();
         assert!(files.committed_key(one).is_err());
         assert!(files.has(two) && !offered.exists());
     }

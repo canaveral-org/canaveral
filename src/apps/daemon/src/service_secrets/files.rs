@@ -113,6 +113,8 @@ impl KeyFiles {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 private_file::write_durable(&self.offered, &contents(key)[..], true)
             }
+            // Another control node was first to give it.
+            Ok(key) if key.id == id => Ok(()),
             _ => Err(invalid_key("another key file is in its place")),
         }
     }
