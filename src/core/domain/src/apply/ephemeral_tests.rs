@@ -2293,7 +2293,8 @@ fn ephemeral_equal_charge_bounds_hold_for_generated_arrivals() {
                         // the failover reserve (1,000 - 150 millicores).
                         101 + rng.next(max_cpu - 100)
                     };
-                    jobs.push((scope, cpu, rng.next(8) as u8));
+                    // Numbers of one level: a higher level would go first.
+                    jobs.push((scope, cpu, 2 + rng.next(4) as u8));
                 }
             }
         }
@@ -2678,7 +2679,8 @@ fn ephemeral_admission_skips_whole_nonfitting_shapes() {
         let planning = start.elapsed();
         assert_eq!(next.project, other);
         assert_eq!(reader.shapes.get(), 2);
-        assert_eq!(reader.requests.get(), 1);
+        // One for each project to see that it takes part, and the chosen one.
+        assert_eq!(reader.requests.get(), 3);
         let start = std::time::Instant::now();
         let applied = send(
             &mut tx,
@@ -6044,10 +6046,11 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
         seen,
         [issued(1), None, issued(2), None, issued(3), None, issued(4)]
     );
-    // Every stored domain row, as the commit before the handoff left them.
+    // Every stored domain row, as the commit before the handoff left them,
+    // with the queue counting what waits for each level.
     assert_eq!(
         digest,
-        "272fd9b7a89ba419968bce728508b2545178db75e14f72d4afbfe866d5f0cb00"
+        "f6319e4cdd22706edac776abc73b19f03cf9c5b7cf1a2f989a285d4c25117feb"
     );
 }
 

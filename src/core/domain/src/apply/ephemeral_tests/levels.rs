@@ -232,7 +232,7 @@ fn a_project_chooses_levels_up_to_its_maximum() {
     };
     assert_eq!(
         send(&mut tx, owner, 5, START, maximum(Some(CRITICAL))),
-        Applied::Rejected(ErrorCode::Forbidden)
+        Applied::Rejected(ErrorCode::NotFound)
     );
     // A lower maximum also holds for what waits already.
     assert_eq!(
@@ -271,7 +271,7 @@ fn an_operator_changes_the_levels_and_nothing_that_waits_is_lost() {
         }
     }
     for (op, actor, version, code) in [
-        (20, owner, Some(1), ErrorCode::Forbidden),
+        (20, owner, Some(1), ErrorCode::NotFound),
         (21, operator, None, ErrorCode::PreconditionRequired),
         (22, operator, Some(2), ErrorCode::VersionConflict),
     ] {

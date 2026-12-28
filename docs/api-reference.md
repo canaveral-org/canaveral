@@ -45,7 +45,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -95,7 +95,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -135,7 +135,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -182,7 +182,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -229,7 +229,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -276,7 +276,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -321,7 +321,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -366,7 +366,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -412,7 +412,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -458,7 +458,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -505,7 +505,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -552,7 +552,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -599,7 +599,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -647,7 +647,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -695,7 +695,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -743,7 +743,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -789,7 +789,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -834,7 +834,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -880,7 +880,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -926,7 +926,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -972,7 +972,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1021,7 +1021,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1070,7 +1070,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1119,7 +1119,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1169,7 +1169,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1209,7 +1209,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1251,7 +1251,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1299,7 +1299,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1348,7 +1348,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1397,7 +1397,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1446,7 +1446,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1496,7 +1496,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1546,7 +1546,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1597,7 +1597,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1648,7 +1648,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1690,7 +1690,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1740,7 +1740,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1775,7 +1775,7 @@ Errors:
 
 | Status | Error codes |
 | --- | --- |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1837,7 +1837,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1877,7 +1877,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1909,7 +1909,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1949,7 +1949,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -1977,7 +1977,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2011,7 +2011,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2045,7 +2045,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2072,7 +2072,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2107,7 +2107,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2142,7 +2142,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2169,7 +2169,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2246,7 +2246,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2279,7 +2279,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2400,7 +2400,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2433,7 +2433,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2466,7 +2466,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2499,7 +2499,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2537,7 +2537,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2576,7 +2576,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2603,7 +2603,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2638,7 +2638,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2672,7 +2672,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2712,7 +2712,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2747,7 +2747,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2781,7 +2781,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2816,7 +2816,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2844,7 +2844,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2879,7 +2879,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2925,7 +2925,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -2972,7 +2972,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3006,7 +3006,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3039,7 +3039,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3075,7 +3075,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3115,7 +3115,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3155,7 +3155,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3186,7 +3186,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3231,7 +3231,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3280,7 +3280,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3326,7 +3326,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3376,7 +3376,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3424,7 +3424,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3470,7 +3470,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3515,7 +3515,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3561,7 +3561,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3705,7 +3705,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3740,7 +3740,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3781,7 +3781,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3816,7 +3816,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3858,7 +3858,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3900,7 +3900,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3942,7 +3942,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -3983,7 +3983,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4025,7 +4025,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4071,7 +4071,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4116,7 +4116,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4158,7 +4158,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4204,7 +4204,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4281,7 +4281,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4319,7 +4319,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4365,7 +4365,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4416,7 +4416,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4467,7 +4467,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4517,7 +4517,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4556,7 +4556,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4595,7 +4595,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4642,7 +4642,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4692,7 +4692,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4738,7 +4738,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4785,7 +4785,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4829,7 +4829,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4876,7 +4876,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4918,7 +4918,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -4959,7 +4959,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5004,7 +5004,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5050,7 +5050,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5089,7 +5089,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5136,7 +5136,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5175,7 +5175,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5223,7 +5223,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5270,7 +5270,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5316,7 +5316,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5357,7 +5357,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5405,7 +5405,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5452,7 +5452,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5497,7 +5497,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5543,7 +5543,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5588,7 +5588,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5625,7 +5625,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5658,7 +5658,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `101` | none named |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5720,7 +5720,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5767,7 +5767,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5811,7 +5811,7 @@ Errors:
 | --- | --- |
 | `101` | none named |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `426` | `upgrade_required` |
@@ -5863,7 +5863,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
@@ -5911,7 +5911,7 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |

@@ -1224,6 +1224,7 @@ mod tests {
         lines[start + 1..]
             .iter()
             .take_while(|line| **line != "}")
+            .filter(|line| !line.starts_with("///") && !line.starts_with("#["))
             .copied()
             .collect()
     }
@@ -1234,7 +1235,7 @@ mod tests {
     // or write the stored queue and service counters.
     #[test]
     fn stored_counters_are_private_to_environment() {
-        for (name, count) in [("Queue", 4), ("Service", 4)] {
+        for (name, count) in [("Queue", 6), ("Service", 4)] {
             let fields = fields(name);
             assert_eq!(fields.len(), count, "{name}: {fields:?}");
             for line in fields {

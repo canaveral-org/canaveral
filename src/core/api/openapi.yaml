@@ -172,6 +172,7 @@ components:
                   - recovery_key_signature_invalid
                   - permission_denied
                   - ingress_port_not_delegated
+                  - priority_level_not_allowed
                 status:
                   const: 403
       description: Forbidden or origin rejected

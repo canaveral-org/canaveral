@@ -317,7 +317,15 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 path: route.path(&[project.organisation_id, project.project_id]),
             });
         }
-        NoteWaiting { node, .. } => return Ok(cluster::internal_access("waiting", node.node_id)),
+        // The whole list each time, so sending it twice changes nothing.
+        NoteWaiting { .. } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
         AssignPermanent { object, .. } => return permanent::internal_path(object, "assign"),
         WithdrawUnadmittedVm { work } => return permanent::internal_path(work.object, "withdraw"),
         Assign { .. } | Unassign { .. } => {
@@ -952,7 +960,7 @@ fn tenant(
         Some(project) => {
             network::forget_project(&mut plan, project, &removed_members);
             environment::drop_project(&mut plan, reader, project)?;
-            levels::drop_project(&mut plan, project);
+            levels::drop_project(&mut plan, reader, project)?;
         }
         None => {
             for member in removed_members {

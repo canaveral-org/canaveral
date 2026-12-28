@@ -37,8 +37,16 @@ pub(in crate::apply) fn project_maximum(
 }
 
 /// Forgets what a deleted project chose.
-pub(in crate::apply) fn drop_project(plan: &mut Plan, project: ProjectScope) {
-    plan.put(RecordKey::ProjectPriority(project), Record::Pruned);
+pub(in crate::apply) fn drop_project(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    project: ProjectScope,
+) -> StorageResult<()> {
+    let key = RecordKey::ProjectPriority(project);
+    if reader.get(&key)?.is_some() {
+        plan.put(key, Record::Pruned);
+    }
+    Ok(())
 }
 
 /// Since when apps and virtual machines wait, as the scheduler last saw it.

@@ -202,6 +202,7 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Co, F, "maintenance", Composed),
     row(Co, F, "protected_host_failover", Composed),
     row(Co, I, "subject", Composed),
+    row(Co, C, "project_priority", Composed),
     row(Co, C, "subject", Composed),
     row(Co, E, "ephemeral_history", Composed),
     row(Co, E, "ephemeral_policy", Composed),

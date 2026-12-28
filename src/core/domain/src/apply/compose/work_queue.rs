@@ -24,8 +24,6 @@ type Host<'a> = (&'a Node, &'a CapacityLedger, PlacementRequest);
 struct Known {
     work: WorkRef,
     project: ProjectScope,
-    /// The place of its level, 0 for the highest.
-    rank: usize,
     until: Option<Timestamp>,
 }
 
@@ -211,7 +209,7 @@ fn running<R: Reader>(
     let reader = ranks.reader;
     if let Some(value) = environment::assigned(reader, workload)? {
         let rank = ranks.borrowed(&value)?;
-        return Ok(Some(borrowed_work(&value, rank, ranks.shown(rank))));
+        return Ok(Some(borrowed_work(&value, ranks.shown(rank))));
     }
     let Some(slot) = mutation::replacement_reservation(reader, workload)? else {
         return Ok(None);
@@ -226,12 +224,11 @@ fn running<R: Reader>(
         &value,
         slot.replica,
         resources,
-        rank,
         ranks.shown(rank),
     )))
 }
 
-fn borrowed_work(value: &EphemeralRequest, rank: usize, level: WorkPriority) -> Known {
+fn borrowed_work(value: &EphemeralRequest, level: WorkPriority) -> Known {
     Known {
         work: WorkRef {
             kind: match value.spec.kind {
@@ -249,7 +246,6 @@ fn borrowed_work(value: &EphemeralRequest, rank: usize, level: WorkPriority) -> 
             resources: value.spec.resources,
         },
         project: value.project,
-        rank,
         until: Some(
             value
                 .lease
@@ -262,7 +258,6 @@ fn permanent_work(
     value: &PermanentResource,
     replica: u16,
     resources: Resources,
-    rank: usize,
     level: WorkPriority,
 ) -> Known {
     Known {
@@ -280,7 +275,6 @@ fn permanent_work(
             resources,
         },
         project: value.project,
-        rank,
         until: None,
     }
 }
@@ -498,7 +492,7 @@ fn borrowed_waiting<R: Reader>(
             judge.room(&hosts, true, sight)?
         };
         queue.waiting.push(WaitingWork {
-            work: sight.shown(&borrowed_work(&value, entry.rank, ranks.shown(entry.rank)))?,
+            work: sight.shown(&borrowed_work(&value, ranks.shown(entry.rank)))?,
             position: Some(index as u32 + 1),
             since: Some(value.created_at),
             reason,
@@ -552,7 +546,7 @@ fn permanent_waiting<R: Reader>(
         }
         shown += 1;
         let resources = value.spec.replica_resources();
-        let known = permanent_work(&value, replica, resources, rank, ranks.shown(rank));
+        let known = permanent_work(&value, replica, resources, ranks.shown(rank));
         queue.waiting.push(WaitingWork {
             work: sight.shown(&known)?,
             position: None,

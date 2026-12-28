@@ -353,7 +353,7 @@ fn only_a_project_admin_chooses_a_level_and_only_for_what_exists() {
                 node: CONTROL,
                 slots: Vec::new(),
             },
-            ErrorCode::NotFound,
+            ErrorCode::Unauthenticated,
         ),
     ] {
         assert_eq!(sent(&mut tx, actor, mutation), Applied::Rejected(code));
