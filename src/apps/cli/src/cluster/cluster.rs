@@ -101,12 +101,12 @@ pub(super) enum Node {
         port: Option<String>,
         /// The address with the length of its prefix, for example
         /// 192.0.2.5/24. Without it, the network gives one.
-        #[arg(long, value_parser = address, requires = "port")]
+        #[arg(long, value_parser = address, conflicts_with = "automatic")]
         address: Option<String>,
-        #[arg(long, requires = "address")]
+        #[arg(long, requires = "address", conflicts_with = "automatic")]
         router: Option<IpAddr>,
         /// A DNS server. Repeat it for more, at most three.
-        #[arg(long, requires = "port")]
+        #[arg(long, conflicts_with = "automatic")]
         name_server: Vec<IpAddr>,
         /// Let every port ask its network for an address again. This also
         /// drops a Wi-Fi network that was chosen on the machine.
