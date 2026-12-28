@@ -70,6 +70,33 @@ pub(super) fn put_request(plan: &mut Plan, request: EphemeralRequest) -> Decisio
     Ok(())
 }
 
+/// Raise the version of a request that may still run on its node past what the
+/// control node before a restore can have used. The node keeps the last version
+/// it saw and refuses an older one, also to end the lease. `None` when no node
+/// has the request.
+pub(in crate::apply) fn raise_version(
+    reader: &impl Reader,
+    object: Object,
+    margin: u64,
+) -> Decision<Option<Plan>> {
+    let Some(Record::Resource(Resource::Ephemeral(mut value))) =
+        reader.get(&RecordKey::Subject(Subject::Object(object)))?
+    else {
+        return Ok(None);
+    };
+    if value.lease.is_none() || value.state == EphemeralState::Destroyed {
+        return Ok(None);
+    }
+    value.version = value
+        .version
+        .checked_add(margin)
+        .filter(|version| *version <= MAX_API_INTEGER)
+        .ok_or(StoreError::Corrupt)?;
+    let mut plan = Plan::new(Applied::Empty);
+    plan.upsert(Subject::Object(object), Resource::Ephemeral(value));
+    Ok(Some(plan))
+}
+
 pub(in crate::apply) fn internal_command(mutation: &Mutation) -> bool {
     matches!(
         mutation,
@@ -611,11 +638,13 @@ pub(in crate::apply) fn prepare(
             let mut lease = value.lease.ok_or(StoreError::Corrupt)?;
             let expected = match value.state {
                 EphemeralState::Pausing => true,
+                // Its node had not heard from control in time, stopped it and kept
+                // its disk. That is also so after a restore from before the
+                // pause, or if a resumed one stopped just as control heard that
+                // it was ready.
+                EphemeralState::Ready => pause_fits(reader, &value)?,
                 // A resumed environment that cannot start is paused again.
                 EphemeralState::Admitted => lease.resumed_until.is_some(),
-                // Its node did not hear from control in time, stopped it and
-                // kept its disk.
-                EphemeralState::Ready => value.spec.pause_at_end && pause_fits(reader, &value)?,
                 _ => false,
             };
             if !expected {

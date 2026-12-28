@@ -102,6 +102,11 @@ impl Cell {
         Self::new(scalar(value))
     }
 
+    /// The text without its color.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     fn paint(&self, text: &str, style: Style) -> String {
         let code = match self.tone {
             Tone::Good => "32",

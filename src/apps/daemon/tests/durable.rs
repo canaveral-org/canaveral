@@ -14,6 +14,8 @@ mod secrets;
 #[cfg(target_os = "macos")]
 #[path = "durable/simulator_host.rs"]
 mod simulator_host;
+#[path = "durable/state_backup.rs"]
+mod state_backup;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -27,7 +29,7 @@ use std::{
         process::ExitStatusExt,
     },
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Output, Stdio},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -1446,9 +1448,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (70, 47));
+    assert_eq!((schema, raft), (72, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP58");
+    assert_eq!(snapshot, "CNVSNP60");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()

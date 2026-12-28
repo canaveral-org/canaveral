@@ -98,6 +98,21 @@ pub fn routed_project_slices(
     Ok(slices)
 }
 
+/// The assignments that hold an address on this incarnation's slice.
+pub(super) fn assignments(
+    reader: &impl Reader,
+    project: ProjectScope,
+    node: NodeActor,
+) -> StorageResult<Vec<Uuid>> {
+    let network = committed_project_network(reader, project)?;
+    Ok(network
+        .as_ref()
+        .and_then(|network| network.slice(node.node_id))
+        .filter(|(_, slice)| slice.node == node)
+        .map(|(_, slice)| slice.members.keys().copied().collect())
+        .unwrap_or_default())
+}
+
 fn slots(reader: &impl Reader) -> StorageResult<Vec<u8>> {
     match network::network_slots(&OwnerView::reader(reader))? {
         Some(slots) if slots.len() <= 256 => Ok(slots),
@@ -416,12 +431,12 @@ pub(super) fn acknowledge_activation(
     plan: &mut Plan,
     reader: &impl Reader,
     host: &Node,
-    container_eligible: bool,
+    host_eligible: bool,
     project: ProjectScope,
     node: NodeActor,
     generation: Version,
 ) -> Decision<()> {
-    if !container_eligible && !network::may_activate_slice(reader, host, project, generation)? {
+    if !host_eligible && !network::may_activate_slice(reader, host, project, generation)? {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
     activate(plan, reader, project, node, generation)

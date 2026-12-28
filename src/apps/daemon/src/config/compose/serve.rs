@@ -10,16 +10,19 @@ use crate::{
     local,
     local_cli::{Failure, Output},
     local_status::{self, Monitor},
-    node_enrolment, private_file,
+    node_enrolment, private_file, state_backup,
 };
 use canaveral_domain::{ErrorCode, LossTimingProfile};
 use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
 use canaverald::{
-    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, serve_ports, ApiPorts,
-    Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
+    capability_lines::CarriedConnector, control_features::OrdinaryRenewal,
+    initialise_durable_with_loss_policy, serve_ports, ApiPorts, Bootstrap, BoundListener,
+    CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
+use futures_util::{future::Shared, FutureExt};
 use std::{
     fs::File,
+    future::Future,
     io::Read,
     net::SocketAddr,
     path::PathBuf,
@@ -59,6 +62,8 @@ pub(super) struct ResolvedServe {
     enrolment: Result<Enrolment, Failure>,
     installation_name: String,
     node_name: String,
+    backup_dir: Option<PathBuf>,
+    backup_minutes: u64,
 }
 
 struct Enrolment {
@@ -195,6 +200,20 @@ impl ResolvedServe {
             .acme_wrapping_key_file
             .or(file.acme_wrapping_key_file)
             .unwrap_or_else(|| state.join("hostname-wrapping-key"));
+        let backup_dir = flags.backup_dir.or(file.backup_dir);
+        let backup_minutes = flags
+            .backup_minutes
+            .or(file.backup_minutes)
+            .unwrap_or(state_backup::DEFAULT_MINUTES);
+        if !(1..=1_440).contains(&backup_minutes) {
+            return Err(local("backup_minutes must be between 1 and 1440"));
+        }
+        if backup_dir
+            .as_ref()
+            .is_some_and(|folder| !folder.is_absolute())
+        {
+            return Err(local("backup_dir must be an absolute path"));
+        }
         let service_secrets_key_file = flags
             .service_secrets_key_file
             .or(file.service_secrets_key_file)
@@ -265,6 +284,8 @@ impl ResolvedServe {
             enrolment,
             installation_name,
             node_name,
+            backup_dir,
+            backup_minutes,
         })
     }
 }
@@ -365,6 +386,7 @@ pub(super) struct Member {
 }
 
 pub(super) struct Control {
+    backup: Option<state_backup::Settings>,
     state_lock: File,
     signals: Signals,
     acme_directory: canaverald::acme::Directory,
@@ -429,6 +451,8 @@ pub(super) async fn compose(
         enrolment,
         installation_name,
         node_name,
+        backup_dir,
+        backup_minutes,
     } = resolved;
     let state_lock = node_enrolment::lock_state(&state)?;
     let member = if installed_join {
@@ -592,7 +616,17 @@ pub(super) async fn compose(
         }
         (true, _) => return Err(local("lab_settings_require_replicated_control")),
     };
+    let backup = replication.is_some().then(|| state_backup::Settings {
+        state: state.clone(),
+        wrapping_keys: [
+            acme_wrapping_key_file.clone(),
+            service_secrets_key_file.clone(),
+        ],
+        folder: backup_dir,
+        every: Duration::from_secs(backup_minutes * 60),
+    });
     Ok(Composition::Control(Box::new(Control {
+        backup,
         state_lock,
         signals,
         acme_directory,
@@ -642,6 +676,26 @@ pub(super) async fn run(composition: Composition, launch: Launch) -> Result<(), 
     }
 }
 
+/// Start `work` once `held` is over, or never when `stop` comes first.
+async fn unless_stopped(
+    held: impl Future<Output = ()>,
+    mut stop: tokio::sync::watch::Receiver<()>,
+    work: impl Future<Output = ()>,
+) {
+    tokio::select! {
+        biased;
+        _ = stop.changed() => return,
+        () = held => {}
+    }
+    work.await;
+}
+
+/// Start `work` once `held` is over.
+async fn after<T>(held: Shared<impl Future<Output = ()>>, work: impl Future<Output = T>) -> T {
+    held.await;
+    work.await
+}
+
 async fn run_member(role: Member) -> Result<(), Failure> {
     let Member {
         _state_lock,
@@ -668,6 +722,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
 
 async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     let Control {
+        backup,
         state_lock: _state_lock,
         signals,
         acme_directory,
@@ -797,6 +852,25 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             let _ = local_volumes;
             std::future::ready(())
         };
+        let copies = Arc::new(state_backup::copies::Copies::new(
+            &state,
+            store.identity(),
+        ));
+        if backup.is_some() {
+            enrolment.offer_backups(Arc::clone(&copies));
+        }
+        let fence = Arc::new(node_enrolment::Fence::new(&state, enrolment.bound_address()));
+        enrolment.fence_with(Arc::clone(&fence));
+        // After a restore, anything that lets work run waits. The API answers.
+        // It also waits until this node knows that it was not replaced itself.
+        let held = async {
+            if replication.is_some() {
+                fence.clear(&store).await;
+            }
+            state_backup::hold(&state).await;
+        }
+        .shared();
+        let stop = stop_receiver.clone();
         let output_relay = Arc::clone(&enrolment.output);
         let client_relay = Arc::clone(&enrolment.clients);
         let hub = Arc::clone(&enrolment.metrics);
@@ -804,6 +878,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
         let microvms = Arc::clone(&enrolment.microvms);
+        let lines = Arc::clone(&enrolment.lines);
         let agents = Arc::clone(&microvms);
         let transport = node_enrolment::listen(
             enrolment,
@@ -814,6 +889,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             change_signal.clone(),
             stop_receiver,
         );
+        let transport = unless_stopped(held.clone(), stop.clone(), transport);
+        let volumes = unless_stopped(held.clone(), stop, volumes);
         if !system && bootstrap.setup_credential.is_some() {
             use std::io::Write;
             let mut stdout = std::io::stdout();
@@ -829,10 +906,17 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             };
         }
 
+        let (backup_sender, backup_status) = tokio::sync::watch::channel(Default::default());
+        let backups = async {
+            match backup {
+                Some(settings) => state_backup::run(&store, settings, &copies, backup_sender).await,
+                None => std::future::pending().await,
+            }
+        };
         let inventory = async {
             if host {
                 let node = bootstrap.node;
-                node.report(&*store, &state, change_signal.clone(), async || {
+                node.report(&*store, &state, change_signal.clone(), !local_volumes, async || {
                     host_role.is_none()
                         || node_enrolment::reports_from_its_store(&store, node.actor()).await
                 })
@@ -890,11 +974,15 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 let ports = ApiPorts {
                     store: Arc::clone(&store),
                     diagnostics: Some(diagnostics),
-                    // MicroVMs on workers are the only targets that control
-                    // reaches. Calls for any other target are refused.
+                    // MicroVMs and simulators on workers are the only targets
+                    // that control reaches. Calls for any other target are
+                    // refused.
                     capabilities: CapabilityPorts::Local {
                         node: bootstrap.node.actor(),
-                        connector: agents,
+                        connector: Arc::new(CarriedConnector {
+                            targets: lines,
+                            others: agents,
+                        }),
                     },
                 };
                 serve_ports(listener, ports, signals.wait())
@@ -936,7 +1024,10 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                                 &runtime,
                                 renewal,
                                 member_mesh,
-                                Default::default(),
+                                node_enrolment::MemberServices {
+                                    executor_volumes: !local_volumes,
+                                    ..Default::default()
+                                },
                                 std::future::pending(),
                             )
                             .await;
@@ -987,7 +1078,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             };
             let result = tokio::select! {
                 () = store_stopped => Err(local(STORE_STOPPED)),
-                _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled()) => Err(local("local status monitor stopped")),
+                _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled(), &backup_status) => Err(local("local status monitor stopped")),
                 result = control_plane => result,
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
@@ -998,14 +1089,17 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 })) => Err(local("AI model downloads stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
-                _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
+                _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
+                () = backups => Err(local("state backups stopped")),
+                error = fence.stopped() => Err(error),
+                () = fence.watch(&store), if control && replication.is_some() => Err(local("replacement check stopped")),
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
                     if control && replication.is_some() && acme_enabled => Err(local("hostname order worker stopped")),
                 () = crate::remote_placement::activate_vm_dispatch(&store),
                     if control && replication.is_some() && ordinary_renewal.enabled() => Err(local("protected VM dispatch activation stopped")),
-                () = node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile),
+                () = after(held.clone(), node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile)),
                     if control && replication.is_some() => Err(local("protected host detector stopped")),
                 () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms.offers, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
                 () = drive_clock(&store, replication.is_some(), change_signal.as_ref()), if control => Err(local("clock driver stopped")),

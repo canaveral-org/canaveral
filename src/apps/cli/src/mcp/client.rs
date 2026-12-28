@@ -1,17 +1,31 @@
-use super::{Failure, Options};
+use super::{
+    app::App,
+    files::{Arrival, Source},
+    video::Video,
+    Failure, Options,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{
-    ApiResponse, Body, Call, CanaveralClient, CapabilityCall, CapabilitySession, ClientOptions,
-    Credentials, Error,
+    ApiResponse, Body, Call, CanaveralClient, CapabilityCall, CapabilityConnection,
+    CapabilitySession, ClientOptions, Credentials, Error,
 };
 use futures_util::{stream, StreamExt};
+use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, fs::File, io::Read, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
 const MAX_API_BYTES: usize = 512 * 1024;
 const MAX_LEASE_KEYS: usize = 32;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// A simulator can need all of the half minute that a host has for a call.
+const APP_TIMEOUT: Duration = Duration::from_secs(35);
+/// The contract's limit of one part of a file.
+const PART_BYTES: u64 = 32 * 1024;
+/// The contract's limit of a whole file. The target itself says how large its
+/// file is, so without this it could fill the disk of this computer.
+const FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The host decides whether to repeat a tool call, so the client never does.
 pub(in crate::cli) fn limits(options: &mut ClientOptions) {
@@ -464,6 +478,159 @@ impl Target<'_> {
             .await
     }
 
+    /// Make calls on one connection that a simulator may take its time for.
+    /// `id` names a change.
+    async fn calls(&self, channel: Uuid, id: Option<Uuid>) -> Result<Calls> {
+        let connection = self.session.connect().await;
+        let connection = connection.map_err(|error| Problem::from_error(error, None))?;
+        Ok(Calls {
+            connection: connection.with_timeout(APP_TIMEOUT),
+            channel,
+            id,
+        })
+    }
+
+    /// Like [`Self::invoke`], for what takes a device longer.
+    pub async fn invoke_slowly(
+        &self,
+        channel: Uuid,
+        operation: &str,
+        mutation: Option<u64>,
+        arguments: Value,
+        id: Option<Uuid>,
+    ) -> Result<Value> {
+        let result = async {
+            let mut calls = self.calls(channel, id).await?;
+            calls.make(operation, mutation, arguments).await
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
+    /// Bring an app to a simulator and install it.
+    pub async fn install(&self, channel: Uuid, first: u64, app: App, id: Uuid) -> Result<Value> {
+        let to = json!({"path": app.name, "replace": true, "mode": 0o600});
+        self.send(channel, first, app.source, to, true, id).await
+    }
+
+    /// Bring a file to the target.
+    pub async fn upload(
+        &self,
+        channel: Uuid,
+        first: u64,
+        source: Source,
+        to: Value,
+        id: Uuid,
+    ) -> Result<Value> {
+        self.send(channel, first, source, to, false, id).await
+    }
+
+    /// The parts of the file and the steps around them are changes with the
+    /// numbers from `first` up to [`after_upload`].
+    async fn send(
+        &self,
+        channel: Uuid,
+        first: u64,
+        source: Source,
+        to: Value,
+        install: bool,
+        id: Uuid,
+    ) -> Result<Value> {
+        let last = after_upload(first, source.bytes, install) - 1;
+        let result = async {
+            let mut calls = self.calls(channel, Some(id)).await?;
+            let mut begin = to.clone();
+            begin["step"] = json!("begin");
+            begin["manifest"] = json!({"bytes": source.bytes, "sha256": source.sha256});
+            let begun = calls.make("files.upload", Some(first), begin).await?;
+            let transfer = &begun["transfer"];
+            let sent = async {
+                let mut mutation = first;
+                let mut parts = Parts::new(source);
+                while let Some((offset, data)) = parts.next().await? {
+                    mutation += 1;
+                    let part = json!({"step": "chunk", "transfer": transfer, "offset": offset,
+                        "data": STANDARD.encode(data)});
+                    calls.make("files.upload", Some(mutation), part).await?;
+                }
+                let finish = json!({"step": "finish", "transfer": transfer});
+                let finished = calls
+                    .make("files.upload", Some(mutation + 1), finish)
+                    .await?;
+                if !install {
+                    return Ok(finished);
+                }
+                let install = json!({"path": to["path"]});
+                calls
+                    .make("apps.install", Some(mutation + 2), install)
+                    .await
+            }
+            .await;
+            if sent.is_err() && calls.connection.is_usable() {
+                let abort = json!({"step": "abort", "transfer": transfer});
+                let _ = calls.make("files.upload", Some(last), abort).await;
+            }
+            sent
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
+    /// Bring a file from the target to this computer. This takes the numbers
+    /// `first` and the one after it.
+    pub async fn download(
+        &self,
+        channel: Uuid,
+        first: u64,
+        path: &str,
+        arrival: Arrival,
+        id: Uuid,
+    ) -> Result<Manifest> {
+        let result = async {
+            let mut calls = self.calls(channel, Some(id)).await?;
+            let open = json!({"step": "open", "path": path});
+            let opened = calls.make("files.download", Some(first), open).await?;
+            let transfer = &opened["transfer"];
+            let saved = save(&mut calls, &opened, arrival).await;
+            if calls.connection.is_usable() {
+                let close = json!({"step": "close", "transfer": transfer});
+                let _ = calls.make("files.download", Some(first + 1), close).await;
+            }
+            saved
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
+    /// Stop a recording and bring it here.
+    pub async fn recording(
+        &self,
+        channel: Uuid,
+        mutation: u64,
+        id: Option<Uuid>,
+        recording: u64,
+        mut video: Video,
+    ) -> Result<u64> {
+        let result = async {
+            let mut calls = self.calls(channel, id).await?;
+            let stop = json!({"step": "stop", "recording": recording});
+            let ready = calls.make("display.record", Some(mutation), stop).await?;
+            let invalid = || Problem::local("invalid_api_response");
+            let bytes = ready["manifest"]["bytes"].as_u64().ok_or_else(invalid)?;
+            while video.bytes < bytes {
+                let read = json!({"step": "read", "recording": recording,
+                    "offset": video.bytes, "limit": PART_BYTES});
+                let part = calls.make("display.record", None, read).await?;
+                let data = part["data"].as_str().ok_or_else(invalid)?;
+                let data = STANDARD.decode(data).map_err(|_| invalid())?;
+                if data.is_empty() || part["offset"] != video.bytes {
+                    return Err(invalid());
+                }
+                video.append(&data)?;
+            }
+            video.finish(ready["manifest"]["sha256"].as_str().ok_or_else(invalid)?)?;
+            Ok(bytes)
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
     pub async fn inspect(&self, channel: Uuid, arguments: Value) -> Result<Value> {
         let call = CapabilityCall {
             channel,
@@ -480,6 +647,118 @@ impl Target<'_> {
         let result = self.session.capture_display(channel, view).await;
         let result = result.map(|image| image.png).map_err(Problem::from_stream);
         self.evict_if_ended(result, false).await
+    }
+}
+
+struct Calls {
+    connection: CapabilityConnection,
+    channel: Uuid,
+    id: Option<Uuid>,
+}
+
+impl Calls {
+    async fn make(
+        &mut self,
+        operation: &str,
+        mutation: Option<u64>,
+        arguments: Value,
+    ) -> Result<Value> {
+        let call = CapabilityCall {
+            channel: self.channel,
+            operation: operation.into(),
+            mutation,
+            arguments,
+        };
+        let changed = mutation.and(self.id);
+        let answer = self.connection.call(call).await;
+        answer.map_err(|error| Problem::from_error(error, changed))
+    }
+}
+
+/// What the target says about a file before it sends it.
+#[derive(Deserialize)]
+pub(super) struct Manifest {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Part {
+    offset: u64,
+    data: String,
+}
+
+/// Read an opened file part by part into its place on this computer.
+async fn save(calls: &mut Calls, opened: &Value, mut arrival: Arrival) -> Result<Manifest> {
+    let invalid = || Problem::local("invalid_api_response");
+    let manifest = Manifest::deserialize(&opened["manifest"]).map_err(|_| invalid())?;
+    if manifest.bytes > FILE_BYTES {
+        return Err(Problem::local("limit_exceeded"));
+    }
+    let mut offset = 0;
+    while offset < manifest.bytes {
+        let read = json!({"step": "read", "transfer": opened["transfer"], "offset": offset,
+            "limit": PART_BYTES});
+        let part = calls.make("files.download", None, read).await?;
+        let part = Part::deserialize(&part).map_err(|_| invalid())?;
+        let data = STANDARD.decode(&part.data).map_err(|_| invalid())?;
+        let count = data.len() as u64;
+        if part.offset != offset || count == 0 || count > manifest.bytes - offset {
+            return Err(invalid());
+        }
+        offset += count;
+        arrival = blocking(move || arrival.write(&data).map(|()| arrival)).await?;
+    }
+    blocking(move || arrival.keep(&manifest.sha256).map(|()| manifest)).await
+}
+
+/// Work with a file without holding up other calls.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(Problem::transport()))
+}
+
+/// The first number that is free once a file of this size is sent or refused:
+/// one for each part, and one each to begin, finish and give up. An app also
+/// takes one to install it.
+pub(super) fn after_upload(first: u64, bytes: u64, install: bool) -> u64 {
+    first + bytes.div_ceil(PART_BYTES) + 3 + u64::from(install)
+}
+
+/// The parts of a file in their order, read without blocking other calls.
+struct Parts {
+    file: Arc<Mutex<File>>,
+    offset: u64,
+    bytes: u64,
+}
+
+impl Parts {
+    fn new(source: Source) -> Self {
+        Self {
+            file: Arc::new(Mutex::new(source.file)),
+            offset: 0,
+            bytes: source.bytes,
+        }
+    }
+
+    async fn next(&mut self) -> Result<Option<(u64, Vec<u8>)>> {
+        let count = (self.bytes - self.offset).min(PART_BYTES);
+        if count == 0 {
+            return Ok(None);
+        }
+        let file = Arc::clone(&self.file);
+        let read = tokio::task::spawn_blocking(move || {
+            let mut part = vec![0; count as usize];
+            file.blocking_lock().read_exact(&mut part).map(|()| part)
+        });
+        // It has become shorter since it was measured.
+        let changed = |_| Problem::local("file_not_readable");
+        let part = read.await.map_err(|_| Problem::transport())?;
+        let offset = self.offset;
+        self.offset += count;
+        Ok(Some((offset, part.map_err(changed)?)))
     }
 }
 

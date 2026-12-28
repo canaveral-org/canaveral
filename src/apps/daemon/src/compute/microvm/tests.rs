@@ -860,8 +860,8 @@ fn a_resumed_microvm_that_stops_before_control_saw_it_ready_keeps_its_disk() {
     assert_eq!(fx.instance(), instance);
     // Control heard that it was ready after all, and nothing runs any more.
     fx.change(EphemeralState::Ready, |lease| lease.resumed_until = None);
-    assert_eq!(fx.now(24), LeaseProgress::Failed);
-    assert!(fx.provider.engine.list().unwrap().is_empty());
+    assert_eq!(fx.now(24), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
 
     // Its time runs out.
     let (fx, instance) = resumed();
@@ -875,6 +875,44 @@ fn a_resumed_microvm_that_stops_before_control_saw_it_ready_keeps_its_disk() {
     halt(&fx);
     assert_eq!(fx.now(21), LeaseProgress::Failed);
     assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+/// The backup is from before the pause, so the restored control node believes
+/// that the microVM runs.
+#[test]
+fn a_restore_from_before_a_pause_does_not_cost_the_disk() {
+    let mut fx = Fixture::paused();
+    let instance = fx.instance();
+    fx.change(EphemeralState::Ready, |lease| lease.kept_until = None);
+    fx.request.version += 1 << 40;
+    assert_eq!(fx.now(12), LeaseProgress::Kept);
+    assert_eq!(fx.now(12), LeaseProgress::Kept, "control missed the report");
+    assert_eq!(fx.observe().state, VmState::Stopped);
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    fx.resume(30);
+    assert!(matches!(fx.now(30), LeaseProgress::Ready { .. }));
+    assert_eq!(fx.instance(), instance);
+}
+
+/// The node has not seen the renewal when the pause arrives.
+#[test]
+fn a_pause_right_after_a_renewal_can_be_repeated() {
+    let renewed = |lease: &mut EphemeralLease| lease.deadline += 5;
+    let mut fx = Fixture::pausing();
+    renewed(fx.request.lease.as_mut().unwrap());
+    assert_eq!(fx.now(11), LeaseProgress::Kept);
+    assert_eq!(fx.now(11), LeaseProgress::Kept, "control missed the report");
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    assert_eq!(fx.now(12), LeaseProgress::Kept);
+
+    // The disk is away when a resume with its new deadline arrives.
+    fx.lose(Lost {
+        disk: true,
+        ..Lost::default()
+    });
+    fx.resume(30);
+    assert_eq!(fx.now(30), LeaseProgress::Lost);
+    assert_eq!(fx.now(30), LeaseProgress::Lost, "control missed the report");
 }
 
 /// The journals went away while it ran, so its pause ended without its files.
@@ -1039,4 +1077,30 @@ fn a_deadline_during_a_step_does_not_cost_the_disk() {
             usize::from(pause_at_end)
         );
     }
+}
+
+/// A restored control node knows the request from before a renewal. It raises
+/// the version, because this node refuses an older one, also to end the lease.
+#[test]
+fn a_lease_ends_at_an_earlier_deadline_that_a_restored_control_node_knows() {
+    let mut fx = Fixture::new();
+    let runtime = fx.runtime();
+    apply(&runtime, &fx.request, 10).unwrap();
+    let mut restored = fx.request.clone();
+    fx.request.state = EphemeralState::Ready;
+    fx.request.version += 1;
+    fx.request.lease.as_mut().unwrap().deadline = 90;
+    apply(&runtime, &fx.request, 11).unwrap();
+
+    restored.state = EphemeralState::Expired;
+    restored.version += 1;
+    assert!(matches!(
+        apply(&runtime, &restored, 20),
+        Err(LeaseError::StaleRequest)
+    ));
+    restored.version += 1 << 40;
+    assert_eq!(
+        apply(&runtime, &restored, 20).unwrap(),
+        LeaseProgress::Removed
+    );
 }

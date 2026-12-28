@@ -369,6 +369,32 @@ fn a_resumed_environment_that_cannot_start_keeps_its_files() {
     assert_eq!(problem(&world), Some(PauseProblem::StartFailed));
 }
 
+/// A control node that was restored from before the pause has it as ready.
+#[test]
+fn an_environment_that_its_node_paused_before_a_restore_is_paused_again() {
+    let mut world = World::new();
+    let disk = size(0, 100);
+    world.ready(1, size(700, 100));
+    let paused = state(world.stopped(1), EphemeralState::Paused);
+    assert_eq!(world.held(1), (disk, Some(disk)));
+    let lease = paused.lease.unwrap();
+    assert!(lease.kept_until.is_some());
+    assert_eq!(lease.pause_problem, None);
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    world.answer(1);
+    // The part of the disk for paused ones is full.
+    let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
+    world.ready(2, size(100, 150));
+    world.ready(3, size(100, 150));
+    world.paused(2);
+    world.paused(3);
+    assert_eq!(world.stopped(1), refused);
+    // Its end is not undone.
+    state(world.release(1), EphemeralState::Released);
+    assert_eq!(world.stopped(1), refused);
+}
+
 /// The scan for lapsed leases reads a few at a time. A paused environment does
 /// not wait for its page, or a new request would take its room meanwhile.
 #[test]
@@ -558,15 +584,13 @@ fn a_node_that_stopped_it_at_its_end_pauses_it_even_after_a_renewal() {
     // Only its disk is still held, next to all of the other.
     assert_eq!(world.held(1).0, size(100, 200));
     assert_eq!(world.lease(1).pause_problem, None);
-    // Any other that runs is not paused by its node.
-    let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
-    assert_eq!(world.stopped(2), refused);
 
     // The share for paused disks is full.
     let mut world = World::new();
     world.ready(1, size(100, 300));
     world.ready_as(2, size(100, 100), true);
     world.paused(1);
+    let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
     assert_eq!(world.stopped(2), refused);
 }
 

@@ -10,6 +10,11 @@ test('dependency scanner distinguishes Swift imports from embedded interpreter s
  const nativeImport = ['im','port'].join('') + ' os';
  const interpreter = ['py','thon'].join('');
  assert.deepEqual(violations('Helper.swift', nativeImport + '\nimport struct OSLog.Logger'), []);
+ for (const name of ['CoreLocation', 'UserNotifications']) {
+  const line = ['im','port '].join('') + name;
+  assert.deepEqual(violations('Helper.swift', line), []);
+  assert.ok(violations('Helper.txt', line).includes('embedded interpreter source'));
+ }
  assert.ok(violations('Helper.swift', ['im', 'port socket'].join('')).includes('embedded interpreter source'));
  assert.ok(violations('tool.' + ['p','y'].join(''), nativeImport).includes('embedded interpreter source'));
  const heredoc = [interpreter + " <<'SOURCE'", nativeImport, 'SOURCE'];

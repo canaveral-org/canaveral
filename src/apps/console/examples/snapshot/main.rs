@@ -25,15 +25,17 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --session <name>       signed-out, signed-in, connecting, expired or
                          unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
-  --service <name>       How the service does: mixed, healthy, starting,
-                         broken, waiting, stopping or stopped. An image that
-                         is looked up is ready to run with healthy, and is not
-                         found with broken [mixed]
+  --service <name>       How the service does: mixed, healthy, single (one
+                         copy with a volume), starting, broken, waiting,
+                         stopping or stopped. An image that is looked up is
+                         ready to run with healthy, and is not found with
+                         broken [mixed]
   --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
   --blocks <number>      The blocks on the canvas of a project [12]
   --vms <number>         The virtual machines beside those blocks [0]
+  --lone <true|false>    A service and a volume that nothing uses as well [false]
   --machines <number>    So many made-up machines on the Cluster screen
   --projects <number>    So many made-up projects on the Projects screen
 
@@ -73,6 +75,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         steps: Vec::new(),
         blocks: 12,
         vms: 0,
+        lone: false,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -124,6 +127,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 snapshot.service = match value.as_str() {
                     "mixed" => FakeService::Mixed,
                     "healthy" => FakeService::Healthy,
+                    "single" => FakeService::Single,
                     "starting" => FakeService::Starting,
                     "broken" => FakeService::Broken,
                     "waiting" => FakeService::Waiting,
@@ -147,6 +151,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             "--projects" => snapshot.projects = Some(value.parse().map_err(|_| unknown())?),
             "--blocks" => snapshot.blocks = value.parse().map_err(|_| unknown())?,
             "--vms" => snapshot.vms = value.parse().map_err(|_| unknown())?,
+            "--lone" => snapshot.lone = value.parse().map_err(|_| unknown())?,
             "--machines" => snapshot.machines = Some(value.parse().map_err(|_| unknown())?),
             "--keys" => snapshot
                 .steps

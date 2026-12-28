@@ -10,6 +10,10 @@ const RESOURCES: Resources = Resources {
     gpu_memory_bytes: 0,
 };
 
+/// Of the hosts here and of what they run. Control refuses a report that names
+/// another one, and the daemon's own report names the machine's.
+const ARCHITECTURE: &str = std::env::consts::ARCH;
+
 /// The service that [`offer_service`] creates and the image it resolves.
 pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, ServiceImages) {
     let image = ImageRef {
@@ -19,7 +23,7 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
         schema_version: 1,
         name: name.into(),
         workload: PermanentConfig::Service(ServiceSpec {
-            architecture: "aarch64".into(),
+            architecture: ARCHITECTURE.into(),
             replicas: 1,
             containers: vec![ServiceContainer {
                 name: "fixture".into(),
@@ -51,7 +55,11 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
             },
             root: blob.clone(),
             manifest: blob,
-            platform: RegistryPlatform::Arm64,
+            platform: if ARCHITECTURE == "x86_64" {
+                RegistryPlatform::Amd64
+            } else {
+                RegistryPlatform::Arm64
+            },
         },
     )]
     .into();
@@ -137,7 +145,7 @@ pub(in crate::node_enrolment) fn container_inventory() -> NodeInventory {
     NodeInventory {
         features: Default::default(),
         platform: HostPlatform::Linux,
-        architecture: "aarch64".into(),
+        architecture: ARCHITECTURE.into(),
         logical_cpus: 2,
         memory_bytes: 1 << 30,
         gpu_memory_bytes: None,
@@ -164,15 +172,37 @@ pub(in crate::node_enrolment) async fn container_host(
     projects: &[(ProjectScope, &str)],
     time: PlacementTime,
 ) -> (KeyPair, Issued) {
-    let inventory = container_inventory();
+    let kind = (HostRole::Container, &container_inventory());
+    dedicated_host(
+        store,
+        operator,
+        controller,
+        (endpoint, ca),
+        projects,
+        time,
+        kind,
+    )
+    .await
+}
+
+/// The host of [`container_host`], with another role and its own report.
+async fn dedicated_host(
+    store: &SqliteStore,
+    operator: Actor,
+    controller: NodeActor,
+    (endpoint, ca): (SocketAddr, &PublicControlCa),
+    projects: &[(ProjectScope, &str)],
+    time: PlacementTime,
+    (role, inventory): (HostRole, &NodeInventory),
+) -> (KeyPair, Issued) {
     let (key, host) = tests::enrol_host(
         store,
         operator,
-        &inventory,
+        inventory,
         endpoint,
         std::slice::from_ref(ca),
         MESH_KEY,
-        (HostRole::Container, None),
+        (role, None),
     )
     .await;
     let node = host.subject.actor();
@@ -699,4 +729,121 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         .shutdown()
         .await
         .unwrap();
+}
+
+/// A host asks for this over the member connection, and control logs it as a
+/// leader's command.
+#[tokio::test]
+async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
+    let RenewalFixture {
+        directory,
+        store,
+        listener,
+        authority,
+        operator,
+        ..
+    } = RenewalFixture::start_with(CompactionOptions::default(), None, false).await;
+    let endpoint = listener.local_addr().unwrap();
+    let (stop, server) = serve_renewal_listener(
+        listener,
+        store.clone(),
+        directory.path().to_owned(),
+        Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
+    );
+    let project = ProjectScope {
+        organisation_id: Uuid::from_u128(91),
+        project_id: Uuid::from_u128(92),
+    };
+    let time = PlacementTime {
+        boot: Uuid::from_u128(94),
+        elapsed_nanos: 1,
+    };
+    let inventory = NodeInventory {
+        features: [LINUX_VM_FEATURE.to_owned()].into(),
+        ..container_inventory()
+    };
+    let (_key, host) = dedicated_host(
+        &store,
+        operator,
+        authority.node,
+        (endpoint, &authority.certificate),
+        &[(project, "Shop")],
+        time,
+        (HostRole::Vm, &inventory),
+    )
+    .await;
+    let node = host.subject.actor();
+    let object = Object {
+        collection: Collection::Permanent {
+            project,
+            resource_kind: PermanentKind::Vm,
+        },
+        id: Uuid::from_u128(99),
+    };
+    let mutation = Mutation::CreatePermanent {
+        object,
+        spec: Box::new(PermanentSpec {
+            schema_version: 1,
+            name: "build-box".into(),
+            workload: PermanentConfig::Vm(VmSpec {
+                architecture: ARCHITECTURE.into(),
+                resources: RESOURCES,
+                boot: VmBoot::Linux {
+                    image: ImageRef {
+                        id: Uuid::from_u128(95),
+                    },
+                },
+                volumes: Vec::new(),
+                secrets: Vec::new(),
+                stopped: false,
+                ssh_keys: vec![format!("ssh-ed25519 {}", "A".repeat(68))],
+            }),
+        }),
+        manager: PermanentManager::Direct,
+    };
+    let operation = Operation {
+        id: Uuid::new_v4(),
+        fingerprint: Fingerprint::of(object.id.as_bytes()),
+    };
+    propose(store.as_ref(), None, operator, mutation, Some(operation))
+        .await
+        .unwrap();
+    let submit = async |action| {
+        submit_at(&store, true, authority.node, action, None, time)
+            .await
+            .unwrap()
+    };
+    let ledger_revision = fixture_node(&store, node.node_id)
+        .await
+        .cluster
+        .ledger_revision;
+    submit(RemotePlacement::Reserve {
+        object,
+        replica: 0,
+        generation: 1,
+        node,
+        ledger_revision,
+    })
+    .await;
+    let slice = async || {
+        let (networks, _) = store.host_project_networks(node, None).await.unwrap();
+        let [network] = networks.as_slice() else {
+            panic!("expected one project network");
+        };
+        network.slice
+    };
+    let before = slice().await;
+    assert!(!before.routed);
+    let joined = submit(RemotePlacement::ActivateNetwork {
+        project,
+        node,
+        generation: before.generation,
+        range_base: "10.161.0.0".parse().unwrap(),
+        range_prefix: 24,
+    })
+    .await;
+    assert_eq!(joined, Applied::Empty);
+    assert!(slice().await.routed);
+    stop.send(()).unwrap();
+    server.await.unwrap();
 }

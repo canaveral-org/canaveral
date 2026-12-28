@@ -32,9 +32,12 @@ can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
 | Environments | `environment_request`, `environment_status`, `environment_wait`, `environment_renew`, `environment_release`, `environment_cancel`, `environment_list` |
 | Simulators | `simulator_list`, `simulator_borrow` |
 | Discovery | `capabilities_list` |
-| Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete` |
+| Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete`, `files_upload`, `files_download` |
 | Commands | `commands_run`, `commands_inspect`, `commands_cancel` |
-| Display and input | `display_screenshot`, `input_pointer`, `input_keys`, `input_text` |
+| Display and input | `display_screenshot`, `display_record_start`, `display_record_stop`, `input_pointer`, `input_keys`, `input_text`, `input_gestures` |
+| Screen elements | `accessibility_tree`, `accessibility_query`, `accessibility_act` |
+| Apps | `apps_install`, `apps_list`, `apps_launch`, `apps_terminate`, `apps_remove`, `apps_open`, `apps_notify`, `apps_log`, `apps_crashes`, `apps_crash` |
+| Device | `device_controls`, `device_press`, `device_rotation`, `device_appearance`, `device_language`, `device_location`, `device_permission` |
 | Power | `lifecycle_start`, `lifecycle_stop`, `lifecycle_restart` |
 
 Call `capabilities_list` first: a target may not offer every area. There are no
@@ -42,11 +45,13 @@ terminal or network tunnel tools.
 
 ## Limits
 
-- 8 KiB per file read or write, and per command output stream per call
+- 8 KiB per `files_read` or `files_write`, and per command output stream per call
+- `files_upload` and `files_download` copy a whole file between this computer and the target, up to `transfer_bytes` in the limits from discovery and never more than 2 GiB. They take several `mutation` numbers; go on with `nextMutation`, also after an error. A file here is replaced only with `replace`
 - Screenshots up to 4 MiB
 - 256 KiB per input line, 512 KiB per API response
 - 8 calls in progress, 32 lease claims held
-- 10 seconds per exchange; waits up to 30 seconds
+- 10 seconds per exchange, 35 seconds for apps, screen elements and device settings; waits up to 30 seconds
+- Apps up to 2 GiB. `apps_install` reads the file on this computer and takes a `mutation` number for each part; go on with `nextMutation`, also after an error
 
 ## Leases
 
@@ -59,12 +64,13 @@ key, and the process claims the next one after the resume.
 ## Retries
 
 Changing tools need an `operationId` that you choose. Ordered writes (files,
-commands, display and input) also need the `channel` from discovery and a
+commands, display, input, apps and device settings) also need the `channel` from discovery and a
 `mutation` number, starting at 1 on a new channel. Send them one at a time.
 
 | Result | What to do |
 | --- | --- |
 | `outcome_unknown` | The change may have happened. Repeat with the same arguments, operation ID, channel and mutation number. |
+| `capability_conflict` from `files_upload`, `files_download` or `apps_install` | The number was used before. After a repeat, the first call may have finished: look with `files_stat` or `apps_list`. Then go on with a number that is higher than every one you sent and every `nextMutation` you got. |
 | `lease_key_already_issued` | Release the lease and request a new one. |
 | `capability_channel_lost` | Run discovery again before new work. Do not resend an old ordered write as new work. |
 | `ssh_host_key_changed` | Check the host identity with the operator before retrying. |

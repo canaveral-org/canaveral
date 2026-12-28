@@ -59,6 +59,8 @@ pub struct Health {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Volume {
     pub size: Bytes,
+    /// Somebody chose its node. A file cannot say this, and it never changes.
+    pub fixed: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -287,7 +289,7 @@ impl Container {
 
 impl Settings for Volume {
     fn settings(&self) -> Vec<Setting> {
-        let Self { size } = self;
+        let Self { size, fixed: _ } = self;
         let mut rows = Rows::default();
         rows.add("size", size, false);
         rows.0
