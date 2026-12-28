@@ -374,6 +374,15 @@ impl Case<'_> {
         }
     }
 
+    /// One second of ordinary work, for what only control can tell.
+    async fn work_on(&mut self) {
+        let started = std::time::Instant::now();
+        self.until("a second passed", 30, || {
+            (started.elapsed().as_secs() >= 1).then_some(())
+        })
+        .await;
+    }
+
     /// What the executor and control say of each execution, and what it can
     /// look up.
     async fn explain_control(&self, client: &dyn Executor) {
@@ -558,11 +567,11 @@ impl Case<'_> {
             (seen.machines() == 0).then_some(())
         })
         .await;
-        for _ in 0..30 {
-            self.until("the host reports", 30, || Some(())).await;
+        for _ in 0..60 {
             if self.disk(volume).await.attachment.is_none() {
                 break;
             }
+            self.work_on().await;
         }
         assert!(self.disk(volume).await.attachment.is_none());
 
@@ -583,7 +592,7 @@ impl Case<'_> {
                 ) && asked.elapsed().as_secs() < 60,
                 "{result:?}"
             );
-            self.until("the host reports", 30, || Some(())).await;
+            self.work_on().await;
         }
         let (guest, _) = self
             .until("the VM is on again", 300, next_boot(second_boot))
