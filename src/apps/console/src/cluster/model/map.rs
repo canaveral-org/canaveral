@@ -27,6 +27,8 @@ pub struct Work {
     pub services: Vec<ServiceResource>,
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
+    /// The name of each project that these are in.
+    pub projects: HashMap<Id, String>,
     /// How many projects the account cannot see inside.
     pub hidden: u64,
 }
@@ -130,6 +132,8 @@ pub struct Tile {
     pub removing: bool,
     /// The worst of its copies.
     pub tone: Tone,
+    /// The name of its project, because two can have an app of the same name.
+    pub project: Option<String>,
     /// Its own screen, for what has one.
     pub opens: Option<Route>,
 }
@@ -464,6 +468,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             .map(|volume| volume.id),
     );
     let colours = colours(apps.collect());
+    let project = |id: Id| work.projects.get(&id).cloned();
 
     let mut placed: HashMap<Id, Vec<Tile>> = HashMap::new();
     let mut homes: HashMap<Id, Vec<Id>> = HashMap::new();
@@ -477,6 +482,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: None,
             removing: service.state == PermanentState::Deleting,
             tone,
+            project: project(service.project.project_id),
             opens: Some(Route::Service(
                 service.project.organisation_id,
                 service.project.project_id,
@@ -529,6 +535,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: None,
             removing: vm.state == PermanentState::Deleting,
             tone: vm_tone(vm),
+            project: project(vm.project.project_id),
             opens: Some(Route::Vm(
                 vm.project.organisation_id,
                 vm.project.project_id,
@@ -560,6 +567,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: Some(volume.spec.size_bytes),
             removing: volume.state == VolumeState::Deleting,
             tone: volume_tone(volume),
+            project: project(volume.project.project_id),
             opens: None,
         };
         let attached = volume

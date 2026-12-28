@@ -109,6 +109,8 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     );
 
     // What runs there opens, and Back returns to the machine.
+    assert_spoken(&tree, &["Open mailer of Example Website"]);
+    fixture.answer_every_read(1);
     click(cx, window, "open-tile-0");
     let opened = route(cx);
     assert!(matches!(opened, Route::Service(..)), "{opened:?}");

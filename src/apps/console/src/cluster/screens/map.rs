@@ -216,7 +216,7 @@ impl MapView {
         let id = ElementId::Name(format!("open-{}", machine.id).into());
         let name = words::machine_name(machine);
         let surface = surface
-            .when(selected, |this| this.border_color(kit::colors(cx).focus))
+            .when(selected, |this| this.border_color(kit::colors(cx).ink))
             .w(px(layout.card))
             .flex()
             .flex_col()

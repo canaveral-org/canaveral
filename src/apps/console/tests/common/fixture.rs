@@ -1319,9 +1319,11 @@ impl Fixture {
             self.answer_node();
             self.answer_owner_reads();
             // The map of the cluster reads each service of each project.
-            for _ in 0..8 {
+            for index in 0..8 {
+                let mut service = api_service_output();
+                service["spec"]["name"] = json!(format!("example-api-{index}"));
                 self.api
-                    .reply("getService", FakeResponse::new(200, api_service_output()));
+                    .reply("getService", FakeResponse::new(200, service));
             }
             self.answer_project();
             self.answer_vms();

@@ -196,7 +196,10 @@ pub fn tile_name(item: &Tile) -> String {
 
 /// The button that opens what a tile stands for.
 pub fn open_tile(item: &Tile) -> String {
-    format!("Open {}", tile(item))
+    match &item.project {
+        Some(project) => format!("Open {} of {project}", tile(item)),
+        None => format!("Open {}", tile(item)),
+    }
 }
 
 /// All that a card shows, for a screen reader.
