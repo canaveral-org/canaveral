@@ -28,6 +28,7 @@ const nativeSuites = {
   // alone and those of the tests that the plan skips.
   'core/foundation': { packages: ['openssh-server', 'qemu-system-x86'], only: (step, skipped) => step.platform === 'Linux' || skipped.some(name => step.run.includes(name)) },
   'core/vm-linux': { packages: ['swtpm', 'swtpm-tools'] },
+  'core/vm-firecracker': { packages: [], fixture: 'tools/ci/build-firecracker-fixture.sh' },
   'core/host-executor-native': { packages: ['conntrack', 'nftables'] },
   'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'] },
   'core/container-native': { packages: [] },
@@ -39,11 +40,16 @@ const nativeSuites = {
 // Suites that the change selects and that no job runs from start to end.
 export const partialSuites = selected => selected.filter(id => !nativeSuites[id] || nativeSuites[id].only);
 
+// A fixture hands its settings to the steps after it, as a workflow step does.
+const settings = '"$RUNNER_TEMP/fixture.env"';
+const bash = (run, step = {}) => ({ command: 'bash', args: ['-euo', 'pipefail', '-c', run], directory: step['working-directory'] ?? '.', env: step.env ?? {} });
+
 export function nativeGroups(selected, suites, skipped) {
-  return Object.entries(nativeSuites).filter(([id]) => selected.includes(id) && suites[id]).map(([id, { packages, only = () => true }]) => ({
+  return Object.entries(nativeSuites).filter(([id]) => selected.includes(id) && suites[id]).map(([id, { packages, fixture, only = () => true }]) => ({
     id: id.replace('core/', 'native-'), name: `Native: ${id.replace('core/', '')}`, cache: 'daemon-binary', tools: true, packages, prepare: [],
-    checks: suites[id].steps.filter(step => (!step.platform || step.platform === 'Linux') && only(step, skipped))
-      .map(step => ({ command: 'bash', args: ['-euo', 'pipefail', '-c', step.run], directory: step['working-directory'] ?? '.', env: step.env ?? {} })),
+    checks: [...fixture ? [bash(`GITHUB_ENV=${settings} bash ${fixture}`)] : [],
+      ...suites[id].steps.filter(step => (!step.platform || step.platform === 'Linux') && only(step, skipped))
+        .map(step => bash(fixture ? `set -a\n. ${settings}\nset +a\n${step.run}` : step.run, step))],
   }));
 }
 
@@ -109,7 +115,7 @@ const portable = check => ({
 
 const label = ({ command, args, directory, shard }) => {
   const files = args.filter(arg => arg.endsWith('.test.mjs')).length;
-  if (command === 'bash') return args.at(-1).split('\n').find(line => !/^\s*(?:[({#:]|\[\[|set )/.test(line)).trim() + (args.at(-1).includes('\n') ? ' …' : '');
+  if (command === 'bash') return args.at(-1).split('\n').find(line => !/^\s*(?:[({#:]|\. |\[\[|set )/.test(line)).trim() + (args.at(-1).includes('\n') ? ' …' : '');
   const shown = args[0] === '--test' && files > 3 ? ['--test', `(${files} files)`]
     : args.includes('--bins') || args.filter(arg => arg.startsWith('--test=')).length > 3 ? args.map(arg => arg.replace('--test=', '')) : args;
   return (directory === '.' ? '' : `[${directory}] `) + [command, ...shown.filter(arg => arg !== '--locked')].join(' ')

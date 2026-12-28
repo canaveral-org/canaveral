@@ -99,13 +99,15 @@ test('a failed test runs five more times and never counts as a clean pass', asyn
 test('native suites run the steps of the developer list on a machine of their own', async () => {
   const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
   const groups = nativeGroups(Object.keys(suites), suites, skippedTests);
-  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'host-executor-native', 'linux-mesh-wire', 'container-native',
+  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'vm-firecracker', 'host-executor-native', 'linux-mesh-wire', 'container-native',
     'project-network-native', 'microvm-native', 'storage-native'].map(name => 'native-' + name));
   for (const { id, checks } of groups) {
     const { platforms, steps } = suites[id.replace('native-', 'core/')];
     assert.ok(platforms.includes('ubuntu-24.04'), id);
     const own = steps.filter(step => id === 'native-foundation' ? step.platform === 'Linux' || /_smoke\b/.test(step.run) : !step.platform || step.platform === 'Linux');
-    assert.deepEqual(checks.map(check => [check.args.at(-1), check.env]), own.map(step => [step.run, step.env ?? {}]), id);
+    const fixture = id === 'native-vm-firecracker' ? [['GITHUB_ENV="$RUNNER_TEMP/fixture.env" bash tools/ci/build-firecracker-fixture.sh', {}]] : [];
+    const before = fixture.length ? 'set -a\n. "$RUNNER_TEMP/fixture.env"\nset +a\n' : '';
+    assert.deepEqual(checks.map(check => [check.args.at(-1), check.env]), [...fixture, ...own.map(step => [before + step.run, step.env ?? {}])], id);
   }
   assert.ok(skippedTests.length);
   for (const name of skippedTests) assert.equal(groups.flatMap(group => group.checks).filter(check => check.args.at(-1).includes(name)).length, 1, name);
