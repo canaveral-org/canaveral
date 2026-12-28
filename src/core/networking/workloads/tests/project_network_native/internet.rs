@@ -1114,6 +1114,7 @@ pub(super) fn run() {
         assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
     }
     drop(flood);
+    super::nft(&["delete", "table", "inet", "left"]);
     println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
 
     // Closing affects only the workload that asked.
