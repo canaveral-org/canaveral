@@ -1,7 +1,7 @@
 //! The checks of the Databases forms, before anything is sent: a new
 //! database's name and engine, and the service a database is connected to.
 
-use canaveral_sdk::types::{DatabaseEngine, Id};
+use canaveral_sdk::types::{DatabaseEngine, Id, PermanentState, ServiceResource};
 
 use crate::model::{
     errors::{self, Wording},
@@ -25,6 +25,24 @@ pub struct ServiceName {
 pub struct UsedVolume {
     pub id: Id,
     pub folder: Option<String>,
+}
+
+impl From<&ServiceResource> for ServiceName {
+    fn from(service: &ServiceResource) -> Self {
+        let containers = service.spec.workload.config.containers.iter();
+        let volumes = containers.flat_map(|container| &container.volumes);
+        Self {
+            id: service.id,
+            name: service.spec.name.clone(),
+            leaving: service.state == PermanentState::Deleting,
+            volumes: volumes
+                .map(|volume| UsedVolume {
+                    id: volume.id,
+                    folder: Some(volume.destination.clone()),
+                })
+                .collect(),
+        }
+    }
 }
 
 impl ServiceName {

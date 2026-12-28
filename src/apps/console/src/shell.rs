@@ -548,6 +548,7 @@ impl Render for Shell {
 
 fn symbol(area: &Area) -> Symbol {
     match area.main() {
+        Route::Home => Symbol::Home,
         Route::Nodes => Symbol::Cluster,
         Route::Databases => Symbol::Storage,
         Route::Account => Symbol::Account,

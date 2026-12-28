@@ -197,7 +197,7 @@ async fn the_tabs_work_from_the_keyboard(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn back_and_forward_retrace_the_screens(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["secondary-2", "secondary-3"]);
+        press(window, cx, &["secondary-3", "secondary-4"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
 
         window.click("back", cx);
@@ -245,7 +245,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
         assert_eq!(focus(window), "Account");
 
         // Something behind and something ahead enables both.
-        press(window, cx, &["secondary-3", "secondary-2", "secondary-["]);
+        press(window, cx, &["secondary-4", "secondary-3", "secondary-["]);
         for expected in [text::BACK, text::FORWARD, text::TRY_AGAIN, "Storage"] {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), expected);
@@ -261,7 +261,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn the_focus_survives_the_ends_of_the_history(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["secondary-3", "shift-tab"]);
+        press(window, cx, &["secondary-4", "shift-tab"]);
         assert_eq!(focus(window), text::BACK);
         press(window, cx, &["enter"]);
         assert_eq!(shell.read(cx).route(), Route::Connection);
@@ -280,12 +280,12 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
         // A tab, on the way to a place without tabs.
         press(window, cx, &["shift-tab", "right", "right", "enter"]);
         assert_eq!(focus(window), "Organisations");
-        press(window, cx, &["secondary-3"]);
+        press(window, cx, &["secondary-4"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
         assert_eq!(focus(window), "content");
 
         // A tab, on the way to a place with other tabs.
-        press(window, cx, &["secondary-2", "shift-tab"]);
+        press(window, cx, &["secondary-3", "shift-tab"]);
         assert_eq!(focus(window), Route::Nodes.tab());
         press(window, cx, &["secondary-["]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
@@ -295,10 +295,10 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
         press(window, cx, &["secondary-[", "secondary-[", "tab"]);
         assert_eq!(shell.read(cx).route(), Route::Connection);
         assert_eq!(focus(window), text::ACCOUNT_ID);
-        press(window, cx, &["secondary-2"]);
+        press(window, cx, &["secondary-3"]);
         assert_eq!(shell.read(cx).route(), Route::Nodes);
         assert_eq!(focus(window), "content");
-        press(window, cx, &["secondary-4"]);
+        press(window, cx, &["secondary-5"]);
         assert_eq!(shell.read(cx).route(), Route::Account);
     })
     .await;
@@ -316,7 +316,7 @@ async fn the_focus_moves_on_when_its_control_goes_away(cx: &mut TestAppContext) 
         press(window, cx, &["enter"]);
         window.render_frame(cx);
         assert_eq!(focus(window), "content", "the nearest place left");
-        press(window, cx, &["secondary-2"]);
+        press(window, cx, &["secondary-3"]);
         assert_ne!(shell.read(cx).route(), Route::Connection, "keys still work");
     })
     .await;

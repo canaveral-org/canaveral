@@ -35,6 +35,7 @@ fn next(route: Route) -> Option<Route> {
     let id = |id: &str| id.parse().unwrap();
     let (lab, project) = (id(LAB), id(PROJECT));
     Some(match route {
+        Route::Home => Route::Connection,
         Route::Connection => Route::Account,
         Route::Account => Route::Installation,
         Route::Installation => Route::Organisations,
@@ -60,7 +61,7 @@ fn next(route: Route) -> Option<Route> {
 }
 
 fn every_screen() -> impl Iterator<Item = Route> {
-    std::iter::successors(Some(Route::Connection), |route| next(*route))
+    std::iter::successors(Some(Route::Home), |route| next(*route))
 }
 
 async fn signed_in(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entity<Shell>) {

@@ -1,0 +1,106 @@
+//! Home, with a fake API: what it says of everything that runs, and where it
+//! leads.
+
+mod common;
+
+use canaveral_console::{
+    home::text as words,
+    model::{route::Route, text},
+    shell::Shell,
+};
+use canaveral_sdk::testing::FakeResponse;
+use common::{click, machine_id, open, settle, spoken, visit, Fixture, LAB, PROJECT};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use serde_json::json;
+
+async fn at_home(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, Route::Home);
+    settle(cx);
+    (window, shell)
+}
+
+fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
+    cx.update(|cx| shell.read(cx).route())
+}
+
+/// A cluster of five machines, for Home and for the cards on it.
+fn cluster() -> Fixture {
+    let fixture = Fixture::signed_in();
+    for _ in 0..2 {
+        fixture.answer_cluster(5);
+    }
+    let none = json!({ "items": [], "nextCursor": null });
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, none));
+    fixture
+}
+
+#[gpui_kit::test]
+async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
+    let fixture = cluster();
+    let (window, shell) = at_home(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    for expected in [
+        "things need a look",
+        "5 machines · ",
+        // A machine, an app that keeps stopping and one without room.
+        "Maple, Machine, Away for 2 hours",
+        "render, Example Website, 0 of 2 healthy. No machine has enough room left",
+        "Open the cluster. Birch. Runs the cluster",
+        "Open project Example Website",
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    assert!(!tree.contains("Everything is healthy"), "{tree}");
+
+    fixture.answer_machine(5, &machine_id(3));
+    click(cx, window, format!("look-at-{}", machine_id(3)));
+    let maple = Route::Node(machine_id(3).parse().unwrap());
+    assert_eq!(route(cx, &shell), maple);
+}
+
+#[gpui_kit::test]
+async fn the_machines_and_the_projects_open_from_home(cx: &mut TestAppContext) {
+    let fixture = cluster();
+    let (window, shell) = at_home(cx, &fixture).await;
+    fixture.answer_every_read(2);
+    click(cx, window, "open-cluster");
+    assert_eq!(route(cx, &shell), Route::Nodes);
+    visit(cx, window, &shell, Route::Home);
+    click(cx, window, format!("open-{PROJECT}"));
+    let website = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    assert_eq!(route(cx, &shell), website);
+}
+
+#[gpui_kit::test]
+async fn someone_without_machines_sees_only_what_they_run(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_home();
+    let (window, _) = at_home(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::NOTHING), "{tree}");
+    assert!(tree.contains("Open project Example Docs"), "{tree}");
+    let machines = format!(r#""label": "{}""#, words::MACHINES);
+    assert!(!tree.contains(&machines), "{tree}");
+}
+
+/// What could not be read may be broken.
+#[gpui_kit::test]
+async fn home_never_calls_healthy_what_it_could_not_read(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_home();
+    let gone = FakeResponse::problem(500, "internal");
+    fixture.api.reply("listNodes", gone);
+    fixture.answer_metrics(Vec::new());
+    let (window, _) = at_home(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains(text::TRY_AGAIN), "{tree}");
+    for claim in ["is healthy", words::NOTHING] {
+        assert!(!tree.contains(claim), "{tree}");
+    }
+}

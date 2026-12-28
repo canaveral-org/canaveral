@@ -6,6 +6,7 @@ pub mod api;
 pub mod bridge;
 pub mod canvas;
 pub mod desktop;
+pub mod home;
 pub mod kit;
 pub mod model;
 pub mod project_canvas;
