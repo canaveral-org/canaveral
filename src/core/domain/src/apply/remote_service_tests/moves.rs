@@ -350,7 +350,7 @@ impl Cluster {
             } else {
                 0
             };
-            if quiet == 2 {
+            if quiet == 3 {
                 return;
             }
         }
@@ -741,7 +741,16 @@ fn changing_a_service_during_a_drain_finishes_both() {
                 "{change} after {passes}: {applied:?}"
             );
             cluster.settle(0);
-            assert_eq!(cluster.reserved(HOST), 0, "{change} after {passes}");
+            assert_eq!(
+                cluster.reserved(HOST),
+                0,
+                "{change} after {passes}: {:?}, {:?}, next {:?}",
+                cluster.moves(),
+                container::rollout::rollout(&cluster.tx, service),
+                permanent::row(&cluster.tx, service)
+                    .is_ok()
+                    .then(|| cluster.next_move(service)),
+            );
             assert_eq!(cluster.moves(), ServiceMoves::default());
             if change == "delete" {
                 assert!(permanent::row(&cluster.tx, service).is_err());

@@ -184,10 +184,8 @@ fn copies_that_ended_for_good_are_replaced_without_an_extra_copy() {
     assert!(cluster.end(0, 0) && cluster.end(1, 0));
     cluster.settle(0);
     let new = rename(&mut cluster, "renamed");
-    assert_eq!(
-        cluster.next_move(cluster.service()),
-        Some(ServiceMove::Replace { replica: 0 })
-    );
+    assert_eq!(kept(&cluster), 0, "nothing runs, so nothing is kept");
+    assert_eq!(cluster.next_move(cluster.service()), None);
     cluster.settle(0);
     assert_eq!(generations(&cluster, 2), [new; 2]);
     assert_eq!(cluster.moves(), ServiceMoves::default());

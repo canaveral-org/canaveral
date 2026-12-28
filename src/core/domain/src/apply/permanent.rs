@@ -198,7 +198,8 @@ pub(crate) fn slot_resource<'a>(
             Some(version) => {
                 let mut slot = value.clone();
                 slot.generation = version.generation;
-                slot.spec = version.spec;
+                // How many copies there are is never part of a version.
+                slot.spec = version.spec.with_replica_count(value.spec.replica_count());
                 Cow::Owned(slot)
             }
             None => Cow::Borrowed(value),
@@ -2263,8 +2264,7 @@ pub(super) fn execution(
             permit,
             &visible_runs,
         )?,
-        // The stored row, because a slot on earlier settings has another count.
-        retiring_replica: retiring_replica(reader, object, &row(reader, object)?)?,
+        retiring_replica: retiring_replica(reader, object, &resource)?,
         standin: moved.standin,
         withdrawn: moved.withdrawn,
         resource,
