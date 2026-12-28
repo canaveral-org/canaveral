@@ -362,10 +362,16 @@ impl Cgroups {
     }
 }
 
+/// Every container of a replica is created before the first one starts, and
+/// each waiting runtime has several threads. This leaves 16 for each of the
+/// eight containers a service may have.
+const REPLICA_PROCESS_FLOOR: u32 = 128;
+
 /// The processes one replica may have: half of the host's workload budget.
-/// The rest stays available to the other replicas however one behaves.
+/// The rest stays available to the other replicas however one behaves. A
+/// budget too small to share leaves the replica what it always had.
 fn replica_processes(budget: u32) -> u32 {
-    budget.div_ceil(2)
+    budget.div_ceil(2).max(REPLICA_PROCESS_FLOOR).min(budget)
 }
 
 fn open_for_prepare(parent: &File, name: &str) -> Result<File, Error> {
@@ -401,11 +407,17 @@ pub(super) fn empty(group: &File) -> Result<bool, Error> {
 
 #[cfg(test)]
 #[test]
-fn one_replica_never_gets_the_whole_process_budget() {
-    assert_eq!(replica_processes(1), 1);
-    for budget in [2, 3, 64, 129, 65_536] {
-        let share = replica_processes(budget);
-        assert!(share >= 1 && share < budget && budget - share >= budget / 2);
+fn one_replica_never_gets_a_shareable_process_budget() {
+    for (budget, share) in [
+        (1, 1),
+        (64, 64),
+        (128, 128),
+        (129, 128),
+        (256, 128),
+        (257, 129),
+        (65_536, 32_768),
+    ] {
+        assert_eq!(replica_processes(budget), share, "{budget}");
     }
 }
 

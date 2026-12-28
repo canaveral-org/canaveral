@@ -12628,7 +12628,7 @@ coverage:
     checks:
       - job: core/container-native
         tests:
-          - canaveral_container::native::cgroup::one_replica_never_gets_the_whole_process_budget
+          - canaveral_container::native::cgroup::one_replica_never_gets_a_shareable_process_budget
           - containerd_native::pinned_containerd_replica_lifecycle
   - capabilities:
       - container-refusal:Ownership
