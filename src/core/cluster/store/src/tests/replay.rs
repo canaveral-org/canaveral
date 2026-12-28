@@ -287,7 +287,11 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         (64, "", &sealed_schema_64),
         (65, "", &sealed_schema_65),
         (66, "", &sealed_schema_66),
-        (67, "", &sealed_schema_67),
+        (
+            crate::format::before_secrets::SCHEMA_VERSION,
+            "",
+            &sealed_schema_67,
+        ),
         (68, "", &sealed_schema_68),
     ] {
         let directory = tempdir().unwrap();
