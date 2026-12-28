@@ -117,6 +117,7 @@
     "canaveral-domain::testing": "foundation converted",
     "canaveral-domain::wire": "foundation converted",
     "canaverald-bin::config": "composition converted",
+    "canaverald-bin::host_network": "lifecycle",
     "canaverald-bin::install_cli": "lifecycle converted",
     "canaverald-bin::local_cli": "lifecycle",
     "canaverald-bin::local_status": "lifecycle",

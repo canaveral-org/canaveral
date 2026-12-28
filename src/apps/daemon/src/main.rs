@@ -5,6 +5,8 @@
 
 #[cfg(unix)]
 mod config;
+#[cfg(unix)]
+mod host_network;
 #[cfg(any(feature = "installer", all(unix, test)))]
 mod install_cli;
 #[cfg(unix)]

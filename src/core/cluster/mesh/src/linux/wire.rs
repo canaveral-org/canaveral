@@ -272,6 +272,15 @@ pub fn create_link(name: &str, nonce: u32) -> Vec<u8> {
     bytes
 }
 
+/// A link of `kind` with the kernel's own choices for everything else.
+pub fn create_kind(name: &str, kind: &str) -> Vec<u8> {
+    let mut bytes = named_link(name);
+    let mut info = Vec::new();
+    string(&mut info, 1, kind);
+    nested(&mut bytes, 18, &info);
+    bytes
+}
+
 /// The group of a link the host created for the mesh namespace. It tells such
 /// a link from one the adapter created inside, whose group is a random nonce.
 pub const HOST_LINK_GROUP: u32 = 0x6376_6c68;

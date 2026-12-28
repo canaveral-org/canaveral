@@ -14490,6 +14490,18 @@ coverage:
         tests:
           - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
   - capabilities:
+      - daemon:host-network
+      - feature:daemon-host-network-setup-and-removal
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::host_network::tests::only_a_connected_network_inside_the_pool_conflicts
+          - canaverald-bin::host_network::tests::a_port_in_use_is_not_free
+      - job: core/linux-mesh-wire
+        tests:
+          - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
+  - capabilities:
       - feature:linux-mesh-host-created-link
       - feature:linux-mesh-host-socket-discards-queued-packets
     checks:
