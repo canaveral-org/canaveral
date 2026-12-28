@@ -164,6 +164,7 @@ impl Machine {
                 status: None,
                 refusal: None,
                 named: None,
+                led: Default::default(),
             }),
         }
     }
