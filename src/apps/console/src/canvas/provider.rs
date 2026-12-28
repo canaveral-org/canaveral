@@ -157,7 +157,8 @@ pub trait Provider {
 
     /// Ask the provider to remove a connection, described as when it was
     /// submitted. Only the provider's confirmation can remove it from the
-    /// canvas.
+    /// canvas: report it with `id` through `Canvas::finish_removal`. The ID in
+    /// `line` tells which connection it is and takes no reply.
     fn submit_removal(
         &self,
         _id: RemovalSubmissionId,
