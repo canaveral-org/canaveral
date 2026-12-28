@@ -590,6 +590,7 @@ fn controller_can_host_only_with_fresh_admission_and_normal_eligibility() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -685,6 +686,7 @@ fn pin_precedes_every_permit_and_resolution_failure_holds() {
         Applied::Rejected(ErrorCode::PermanentReportAuthority)
     );
     let resolve = |images| RemotePlacement::ResolveImages {
+        failure: None,
         object,
         generation: 1,
         images,
@@ -818,6 +820,7 @@ fn spread_fixture(hosts: &[NodeActor], replicas: u16) -> (MemoryTransaction, Obj
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -1036,6 +1039,7 @@ fn a_retiring_replica_counts_until_its_release() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -1086,6 +1090,7 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -1385,6 +1390,7 @@ fn remote_dispatch_stops_serving_rededicated_reservation() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -1449,6 +1455,7 @@ fn remote_outcome_replays_bind_permit_incarnation_and_enrolled_key() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -1569,6 +1576,7 @@ fn remote_exit_evidence_and_no_executor_refusals_are_durable() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -1639,6 +1647,7 @@ fn committed_terminal_report_retires_only_the_exact_container_admission() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -1824,6 +1833,7 @@ fn an_unobserved_start_can_be_refused_after_a_pending_handoff() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -1929,6 +1939,7 @@ fn a_proven_absence_clears_the_hold_and_releases_the_permit() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -2043,6 +2054,7 @@ fn a_proven_absence_is_not_committed_container_work() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -2089,6 +2101,7 @@ fn deletion_after_lease_loss_retires_the_exact_permit_and_finishes() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -2351,6 +2364,7 @@ fn deletion_finishes_for_terminal_receipts_before_or_after_delete() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -2475,6 +2489,7 @@ fn remote_natural_exit_reoffers_only_after_policy_backoff() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -2644,6 +2659,7 @@ fn a_policy_suppressed_slot_releases_its_reservation() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -2736,6 +2752,7 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
     for field in ["command", "args", "image"] {
         let (mut tx, object, owner, mut spec) = fixture_with_service();
         let resolve = |generation, images| RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation,
             images: Some(images),
@@ -2773,7 +2790,7 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
             "command" => service.containers[0].command = Some(vec!["/bin/hello".into()]),
             "args" => service.containers[0].args = Some(vec!["new".into()]),
             "image" => {
-                service.containers[0].image.id = id(999);
+                service.containers[0].image = ImageRef { id: id(999) }.into();
                 updated_images.insert(id(999), updated_images[&id(990)].clone());
             }
             _ => unreachable!(),
@@ -2909,6 +2926,7 @@ fn remote_scale_down_releases_only_after_cleanup_and_finishes_deletion() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -3156,6 +3174,7 @@ fn status_fixture(hosts: &[NodeActor], replicas: u16) -> (MemoryTransaction, Obj
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -3284,6 +3303,210 @@ fn service_registry_gate_reads_the_quota_fact() {
     assert!(!registry_allowed);
 }
 
+/// Edit the service to name its image by digest and set a variable. This is
+/// generation 2, and these are its pins.
+fn use_new_inputs(tx: &mut MemoryTransaction, object: Object, owner: Actor) -> ServiceImages {
+    let stored = permanent::row(tx, object).ok().unwrap();
+    let mut spec = stored.spec.clone();
+    let mut pins = images();
+    let (_, pin) = pins.pop_first().unwrap();
+    let PermanentConfig::Service(service) = &mut spec.workload else {
+        panic!("not a service")
+    };
+    for container in &mut service.containers {
+        container.image = ServiceImage::Registry(RegistryImageRef {
+            registry: pin.name.registry.clone(),
+            repository: pin.name.repository.clone(),
+            digest: pin.root.digest.clone(),
+            tag: Some("1".into()),
+        });
+        container.environment = Some(vec![EnvironmentVariable {
+            name: "GREETING".into(),
+            value: "hello".into(),
+        }]);
+        pins.insert(container.image.key(), pin.clone());
+    }
+    let edited = resource_reply(run(
+        tx,
+        command(
+            owner,
+            76,
+            Some(stored.version),
+            Mutation::EditPermanent {
+                object,
+                manager: PermanentManager::Direct,
+                patch: serde_json::to_value(&spec).unwrap(),
+            },
+        ),
+    ));
+    assert_eq!((edited.generation, &edited.spec), (2, &spec));
+    pins
+}
+
+fn report_features(tx: &mut MemoryTransaction, host: NodeActor, features: &[&str]) {
+    let mut node = fixture_node(tx, host);
+    node.inventory.features = features.iter().map(|name| (*name).to_owned()).collect();
+    put_node(tx, node);
+}
+
+/// A host that does not report the features a service needs would refuse or
+/// misread it, so the service waits with that reason and is placed once the
+/// host reports them.
+#[test]
+fn a_service_waits_for_a_host_that_understands_it() {
+    let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST], 1, None);
+    let pins = use_new_inputs(&mut tx, object, owner);
+    attest(&mut tx, HOST);
+    let resolve = |images: ServiceImages| RemotePlacement::ResolveImages {
+        object,
+        generation: 2,
+        images: Some(images),
+        failure: None,
+    };
+    // A pin of another image is refused under the right key.
+    let mut other = pins.clone();
+    for pin in other.values_mut() {
+        pin.name.repository = "fixture/other".into();
+    }
+    assert_eq!(
+        remote(&mut tx, CONTROL, resolve(other)),
+        Applied::Rejected(ErrorCode::InvalidRequest)
+    );
+    resource_reply(remote(&mut tx, CONTROL, resolve(pins.clone())));
+
+    for features in [&[][..], &[SERVICE_IMAGE_FEATURE], &["later"]] {
+        report_features(&mut tx, HOST, features);
+        assert_eq!(
+            steps(&tx, owner, object),
+            [blocked(PlacementBlockReason::HostOutdated)],
+            "{features:?}"
+        );
+    }
+    assert!(dispatch(&tx, HOST, None).0.is_none());
+
+    report_features(&mut tx, HOST, &SERVICE_FEATURES);
+    assert_eq!(steps(&tx, owner, object), [PENDING]);
+    assert_eq!(reserve_replica(&mut tx, object, 0), HOST);
+    let offer = RemotePlacement::Offer {
+        object,
+        replica: 0,
+        generation: 2,
+        node: HOST,
+    };
+    // The host can change between the reservation and the offer.
+    report_features(&mut tx, HOST, &[]);
+    assert_eq!(
+        remote(&mut tx, CONTROL, offer.clone()),
+        Applied::Rejected(ErrorCode::PermanentReportAuthority)
+    );
+    report_features(&mut tx, HOST, &SERVICE_FEATURES);
+    assert!(matches!(
+        remote(&mut tx, CONTROL, offer),
+        Applied::PermanentPermit(_)
+    ));
+    let offered = dispatch(&tx, HOST, None).0.unwrap();
+    assert_eq!(offered.images, pins);
+    assert!(matches!(
+        &offered.spec.workload,
+        PermanentConfig::Service(service) if service.containers.iter().all(|container|
+            container.environment.is_some()
+                && matches!(container.image, ServiceImage::Registry(_)))
+    ));
+    // An offer that the host has not answered is withheld again if its
+    // executor is replaced by an earlier one.
+    report_features(&mut tx, HOST, &[]);
+    assert!(dispatch(&tx, HOST, None).0.is_none());
+}
+
+/// The desired spec can be newer than what an earlier host runs. That host
+/// still has to read the dispatch that tells it to clean up.
+#[test]
+fn an_earlier_host_can_read_the_cleanup_of_a_service_edited_past_it() {
+    let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST], 1, None);
+    attest(&mut tx, HOST);
+    resource_reply(remote(
+        &mut tx,
+        CONTROL,
+        RemotePlacement::ResolveImages {
+            object,
+            generation: 1,
+            images: Some(images()),
+            failure: None,
+        },
+    ));
+    place_replica(&mut tx, object, 0);
+    let started = dispatch(&tx, HOST, None).0.unwrap();
+    for (sequence, result) in [(1, RemoteResult::Accepted), (2, RemoteResult::Started)] {
+        remote(
+            &mut tx,
+            CONTROL,
+            RemotePlacement::Report {
+                progress: RemoteProgress {
+                    work: started.work,
+                    sequence,
+                    result,
+                },
+                enrolment_key: HOST_KEY.into(),
+            },
+        );
+    }
+    use_new_inputs(&mut tx, object, owner);
+    attest(&mut tx, HOST);
+    for (features, readable) in [(&[][..], true), (&SERVICE_FEATURES[..], false)] {
+        report_features(&mut tx, HOST, features);
+        let cleanup = dispatch(&tx, HOST, None).0.expect("a cleanup dispatch");
+        assert_eq!(cleanup.work, started.work);
+        assert!(cleanup.images.is_empty());
+        let PermanentConfig::Service(service) = &cleanup.spec.workload else {
+            panic!("not a service")
+        };
+        assert_eq!(service.supported_by(&BTreeSet::new()), readable);
+    }
+}
+
+#[test]
+fn a_failed_resolution_says_why_until_the_images_resolve() {
+    let (mut tx, object, owner, _) = fixture_with_service();
+    let resolve = |images, failure: Option<&str>| RemotePlacement::ResolveImages {
+        object,
+        generation: 1,
+        images,
+        failure: failure.map(Into::into),
+    };
+    let message = |value: &PermanentResource| {
+        let mut told = value
+            .conditions
+            .iter()
+            .filter(|entry| entry.reason == "registry_resolution_unconfirmed");
+        let first = told.next().map(|entry| entry.message.clone());
+        assert!(told.next().is_none(), "one condition at a time");
+        first
+    };
+    let missing = resource_reply(remote(
+        &mut tx,
+        CONTROL,
+        resolve(None, Some("It does not exist.")),
+    ));
+    assert_eq!(message(&missing), Some(Some("It does not exist.".into())));
+    // Repeating the same failure writes nothing.
+    assert_eq!(
+        remote(&mut tx, CONTROL, resolve(None, Some("It does not exist."))),
+        Applied::Empty
+    );
+    let limited = resource_reply(remote(&mut tx, CONTROL, resolve(None, Some("Try later."))));
+    assert_eq!(message(&limited), Some(Some("Try later.".into())));
+    assert_eq!(
+        remote(&mut tx, CONTROL, resolve(None, Some(&"x".repeat(513)))),
+        Applied::Rejected(ErrorCode::InvalidRequest)
+    );
+    assert_eq!(
+        message(&shown(&tx, owner, object)),
+        Some(Some("Try later.".into()))
+    );
+    let pinned = resource_reply(remote(&mut tx, CONTROL, resolve(Some(images()), None)));
+    assert_eq!(message(&pinned), None);
+}
+
 #[test]
 fn placement_status_names_the_host_and_clears_once_placed() {
     let (mut tx, object, owner) = status_fixture(&[HOST, SECOND], 2);
@@ -3386,6 +3609,7 @@ fn image_resolution_pending_and_failure_follow_the_committed_generation() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: None,
@@ -3420,6 +3644,7 @@ fn image_resolution_pending_and_failure_follow_the_committed_generation() {
             &mut tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: None
@@ -3432,6 +3657,7 @@ fn image_resolution_pending_and_failure_follow_the_committed_generation() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 2,
             images: None,
@@ -3445,6 +3671,7 @@ fn image_resolution_pending_and_failure_follow_the_committed_generation() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 2,
             images: Some(images()),
@@ -3659,8 +3886,22 @@ fn every_placement_block_reason_is_reachable_and_shown() {
     shows(&network_fixture, ProjectNetworkCleanupPending);
     reached.insert(ProjectNetworkCleanupPending);
 
-    // A volume on another host: the only qualified host is the wrong one.
+    // A host whose software is older than what the service uses.
     let value = permanent::row(&tx, object).ok().unwrap();
+    let mut named = value.clone();
+    if let PermanentConfig::Service(service) = &mut named.spec.workload {
+        service.containers[0].environment = Some(Vec::new());
+    }
+    let mut newer = tx.clone();
+    put_resource(
+        &mut newer,
+        Subject::Object(object),
+        Resource::Permanent(Box::new(named)),
+    );
+    shows(&newer, HostOutdated);
+    reached.insert(HostOutdated);
+
+    // A volume on another host: the only qualified host is the wrong one.
     let clock = maintenance::clock(&tx).unwrap().at;
     let verdict = |required| {
         host_verdict(
@@ -3739,6 +3980,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: None,
@@ -3752,6 +3994,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -4516,6 +4759,7 @@ fn project_discovery_reads_a_different_service_on_another_host() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object: server,
             generation: 1,
             images: Some(images()),
@@ -4570,6 +4814,7 @@ fn a_service_shows_only_the_newest_refusal_and_none_once_a_later_permit_reports(
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -4658,6 +4903,7 @@ fn a_remote_start_hold_names_its_history_and_replaces_the_generic_reason() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -4774,6 +5020,7 @@ fn reports_of_executing_work_need_standing_not_a_mesh_grant() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),

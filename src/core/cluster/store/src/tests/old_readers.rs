@@ -3,8 +3,8 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_service_stop as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
-    SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_service_inputs, before_service_stop as before_gate, before_volume_destinations, ALPN,
+    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -92,11 +92,42 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
-/// The same for the stop that schema 66 added.
+/// The same for the image and variables that schema 61 added.
+#[tokio::test]
+async fn service_image_and_environment_edits_replay_the_rule_of_the_original_entry() {
+    use canaveral_domain::{EnvironmentVariable, RegistryImageRef, ServiceImage};
+
+    edits_replay_the_rule_of_the_original_entry(
+        "admins_build",
+        before_service_inputs::SCHEMA_VERSION,
+        |service| {
+            service.containers[0].image = ServiceImage::Registry(RegistryImageRef {
+                registry: "docker.io".into(),
+                repository: "library/nginx".into(),
+                digest: format!("sha256:{}", "a".repeat(64)),
+                tag: Some("1.29".into()),
+            });
+        },
+    )
+    .await;
+    edits_replay_the_rule_of_the_original_entry(
+        "admins_build",
+        before_service_inputs::SCHEMA_VERSION,
+        |service| {
+            service.containers[0].environment = Some(vec![EnvironmentVariable {
+                name: "LOG_LEVEL".into(),
+                value: "info".into(),
+            }]);
+        },
+    )
+    .await;
+}
+
+/// The same for the stop that schema 62 added.
 #[tokio::test]
 async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     edits_replay_the_rule_of_the_original_entry(
-        "admins_build",
+        "service_inputs",
         before_gate::SCHEMA_VERSION,
         |service| service.stopped = true,
     )

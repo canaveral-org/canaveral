@@ -2660,7 +2660,7 @@ pub(super) fn prepare_under(
             }
             let mut merged = serde_json::to_value(&value.spec).map_err(|_| StoreError::Corrupt)?;
             crate::permanent::merge_patch(&mut merged, patch);
-            // Before schema 66, `stopped` was an unknown write field. Replay
+            // Before schema 62, `stopped` was an unknown write field. Replay
             // that rejection even if its original receipt was lost.
             if kind == PermanentKind::Service
                 && !rules.service_stop()
@@ -2674,6 +2674,13 @@ pub(super) fn prepare_under(
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.volumes)
                         .any(|volume| volume.destination.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            // Likewise for a registry image or a variable before schema 61.
+            if !rules.service_inputs()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if !service.required_features().is_empty())
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
