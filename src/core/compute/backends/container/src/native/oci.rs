@@ -499,7 +499,7 @@ mod tests {
             working_directory: None,
             command: vec!["/bin/process".into(), "fixture".into()],
             environment: [("LANG".into(), "C".into())].into(),
-            secret_variables: BTreeMap::new(),
+            secret_variables: Default::default(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,

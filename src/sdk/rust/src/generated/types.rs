@@ -5599,7 +5599,7 @@ pub struct PermanentContainer {
     #[serde(rename = "restartPolicy")]
     pub restart_policy: PermanentRestartPolicy,
     #[serde(rename = "secrets")]
-    pub secrets: Vec<SecretRef>,
+    pub secrets: Vec<ServiceSecretRef>,
     #[serde(rename = "volumes")]
     pub volumes: Vec<ServiceVolumeRef>,
 }
@@ -7360,6 +7360,22 @@ impl Fits for ServiceResource {
             && self.spec.fits()
             && self.state.fits()
             && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceSecretRef {
+    #[serde(rename = "environmentVariable", default, skip_serializing_if = "Option::is_none")]
+    pub environment_variable: Option<String>,
+    #[serde(rename = "id")]
+    pub id: Id,
+}
+
+impl Fits for ServiceSecretRef {
+    fn fits(&self) -> bool {
+        true
+            && self.environment_variable.fits()
+            && self.id.fits()
     }
 }
 
@@ -9211,6 +9227,7 @@ pub fn round_trip(
         "ServiceReplicaOutputVariant2State" => again::<ServiceReplicaOutputVariant2State>(value),
         "ServiceReplicaSteps" => again::<ServiceReplicaSteps>(value),
         "ServiceResource" => again::<ServiceResource>(value),
+        "ServiceSecretRef" => again::<ServiceSecretRef>(value),
         "ServiceSpec" => again::<ServiceSpec>(value),
         "ServiceSpecWorkload" => again::<ServiceSpecWorkload>(value),
         "ServiceStreamTail" => again::<ServiceStreamTail>(value),

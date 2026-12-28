@@ -1,6 +1,6 @@
 //! What a service container runs: its image and its environment variables.
 
-use crate::{RegistryImageDescriptor, ServiceSpec};
+use crate::{RegistryImageDescriptor, ServiceContainer, ServiceSpec};
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

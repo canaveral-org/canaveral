@@ -4978,7 +4978,7 @@ components:
         secrets:
           description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           items:
-            $ref: '#/components/schemas/SecretRef'
+            $ref: '#/components/schemas/ServiceSecretRef'
           maxItems: 8
           minItems: 0
           type: array
@@ -6400,6 +6400,20 @@ components:
       - drift
       - observed
       - conditions
+      type: object
+    ServiceSecretRef:
+      description: A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.
+      properties:
+        environmentVariable:
+          description: For programs that read a password only from their environment. Every process that the program starts inherits it, so prefer the file where the program can read one. The name must not be in environment too, and it replaces a variable of the image. The value must not contain a zero byte, or the container does not start.
+          maxLength: 128
+          minLength: 1
+          pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+          type: string
+        id:
+          $ref: '#/components/schemas/Id'
+      required:
+      - id
       type: object
     ServiceSpec:
       properties:
