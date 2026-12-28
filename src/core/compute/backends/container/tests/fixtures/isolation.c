@@ -4,15 +4,21 @@
 #include <linux/netlink.h>
 #include <netinet/in.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/sendfile.h>
+#include <sys/shm.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -83,10 +89,10 @@ static int pids_limited(void) {
     return limited;
 }
 
-static int tmpfs_limited(void) {
+static int tmpfs_limited(const char *path) {
     const size_t mib = 1024 * 1024;
     static char data[1024 * 1024];
-    int file = open("/tmp/write-budget", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    int file = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (file < 0) return 0;
     size_t total = 0;
     int limited = 0;
@@ -100,8 +106,113 @@ static int tmpfs_limited(void) {
         total += (size_t)written;
     }
     close(file);
-    unlink("/tmp/write-budget");
+    unlink(path);
     return limited;
+}
+
+// Without a capability, in the network namespace that the runtime prepared.
+static int low_port(void) {
+    int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(80)};
+    int bound = listener >= 0
+        && bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0
+        && listen(listener, 1) == 0;
+    close(listener);
+    return bound;
+}
+
+// Every place that is writable without a volume. The process may set the
+// bits on a program of its own, and still can't run it from there.
+static int set_user_id_gives_nothing(const char *path) {
+    static char data[1 << 16];
+    int source = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+    int copy = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
+    if (source < 0 || copy < 0) return 0;
+    ssize_t size;
+    while ((size = read(source, data, sizeof(data))) > 0) {
+        if (write(copy, data, (size_t)size) != size) return 0;
+    }
+    struct stat info;
+    const mode_t bits = S_ISUID | S_ISGID;
+    if (size != 0 || fchmod(copy, bits | 0755) != 0 || fstat(copy, &info) != 0
+        || (info.st_mode & bits) != bits || info.st_uid != 65534) return 0;
+    close(source);
+    close(copy);
+    pid_t child = fork();
+    if (child == 0) {
+        execl(path, path, "--executed", (char *)NULL);
+        _exit(errno == EACCES ? 0 : 1);
+    }
+    int status = 1;
+    int refused = child > 0 && waitpid(child, &status, 0) == child && status == 0;
+    return refused && chmod(path, 0600) == 0 && unlink(path) == 0;
+}
+
+static int file_lock(void) {
+    int first = open("/tmp/lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    int second = open("/tmp/lock", O_RDWR | O_CLOEXEC);
+    int locked = first >= 0 && second >= 0 && flock(first, LOCK_EX | LOCK_NB) == 0
+        && flock(second, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK;
+    close(first);
+    close(second);
+    return locked && unlink("/tmp/lock") == 0;
+}
+
+static int truncate_by_path(void) {
+    struct stat info;
+    int file = open("/tmp/dropped", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    int emptied = file >= 0 && write(file, "table", 5) == 5 && truncate("/tmp/dropped", 0) == 0
+        && fstat(file, &info) == 0 && info.st_size == 0;
+    close(file);
+    return emptied && truncate("/isolation", 0) == -1 && (errno == EROFS || errno == EACCES)
+        && unlink("/tmp/dropped") == 0;
+}
+
+// Two processes share it, and it is gone once both have let go.
+static int shared_memory(void) {
+    int segment = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
+    int *value = segment < 0 ? (void *)-1 : shmat(segment, NULL, 0);
+    if (value == (void *)-1 || shmctl(segment, IPC_RMID, NULL) != 0) return 0;
+    pid_t child = fork();
+    if (child == 0) {
+        *value = 7;
+        _exit(shmdt(value) == 0 ? 0 : 1);
+    }
+    int status = 1;
+    int shared = child > 0 && waitpid(child, &status, 0) == child && status == 0 && *value == 7;
+    return shared && shmdt(value) == 0 && shmat(segment, NULL, 0) == (void *)-1;
+}
+
+static int timers_and_signals(void) {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGALRM);
+    if (sigprocmask(SIG_BLOCK, &set, NULL) != 0) return 0;
+    int file = signalfd(-1, &set, SFD_CLOEXEC);
+    struct itimerval soon = {.it_value = {.tv_usec = 1000}};
+    struct signalfd_siginfo info;
+    int told = file >= 0 && setitimer(ITIMER_REAL, &soon, NULL) == 0
+        && read(file, &info, sizeof(info)) == sizeof(info) && info.ssi_signo == SIGALRM;
+    close(file);
+    return told && sigprocmask(SIG_UNBLOCK, &set, NULL) == 0;
+}
+
+static int scheduler_is_read_only(void) {
+    struct sched_param param;
+    int root = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int moved = root >= 0 && fchdir(root) == 0;
+    close(root);
+    // A libc may answer these itself, so ask the kernel.
+    return moved && syscall(SYS_sched_getscheduler, 0) == SCHED_OTHER
+        && syscall(SYS_sched_getparam, 0, &param) == 0
+        && denied(syscall(SYS_sched_setscheduler, 0, SCHED_OTHER, &param))
+        && denied(syscall(SYS_sched_setparam, 0, &param));
+}
+
+static int only_harmless_process_options(void) {
+    return prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && prctl(PR_SET_PDEATHSIG, 0) == 0
+        && denied(prctl(PR_SET_DUMPABLE, 0)) && denied(prctl(PR_SET_KEEPCAPS, 1))
+        && denied(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0));
 }
 
 static int baseline(void) {
@@ -118,6 +229,7 @@ static int baseline(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--baseline") == 0) return baseline();
+    if (argc == 2 && strcmp(argv[1], "--executed") == 0) return 99;
     int data_path_status = data_path();
     if (data_path_status != 0) return data_path_status;
     if (!denied(syscall(SYS_clone3, NULL, 0))) return 34;
@@ -185,7 +297,17 @@ int main(int argc, char **argv) {
     }
     if (!denied(mknod("/tmp/unwanted-device", S_IFCHR | 0600, 0))) return 15;
     if (!pids_limited()) return 16;
-    if (!tmpfs_limited()) return 17;
+    if (!tmpfs_limited("/tmp/write-budget")) return 17;
+    if (!tmpfs_limited("/run/write-budget")) return 37;
+    if (!low_port()) return 38;
+    if (!set_user_id_gives_nothing("/tmp/own")) return 39;
+    if (!set_user_id_gives_nothing("/run/own")) return 40;
+    if (!file_lock()) return 41;
+    if (!only_harmless_process_options()) return 42;
+    if (!shared_memory()) return 43;
+    if (!timers_and_signals()) return 44;
+    if (!scheduler_is_read_only()) return 45;
+    if (!truncate_by_path()) return 46;
     if (!denied(socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_ROUTE))) return 18;
     int uptime = open("/proc/uptime", O_RDONLY | O_CLOEXEC);
     if (uptime < 0) return 19;
