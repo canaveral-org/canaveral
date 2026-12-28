@@ -1,8 +1,9 @@
 use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
     control_relay_allows, eligible_control_learner, remove_control_authority, Actor, Collection,
-    Command, ErrorCode, Node, NodeActor, PermanentKind, PublicControlCa, Query, QueryKind,
-    StorageResult, Store, View, CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE,
+    Command, ErrorCode, Node, NodeActor, Object, PermanentConfig, PermanentKind,
+    PermanentProtection, PublicControlCa, Query, QueryKind, StorageResult, Store, View, VmBoot,
+    CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE,
 };
 use canaveral_store::{
     replication::{
@@ -212,8 +213,8 @@ async fn execute_local(
     }
 }
 
-/// Whether `change` ends the single control node that containers depend on.
-/// A container pins the control configuration it starts under and does not
+/// Whether `change` ends the single control node that containers depend on,
+/// and the machines that run under the same lease. A container pins the control configuration it starts under and does not
 /// follow a change of it, and none starts beside a second voter. With a
 /// learner, hosts already lose the names of a project's services.
 fn ends_sole_control_node(committed: &Configuration, change: &MembershipChange) -> bool {
@@ -229,7 +230,8 @@ fn ends_sole_control_node(committed: &Configuration, change: &MembershipChange) 
 }
 
 /// Refuses to add or replace a control node while the installation has a container
-/// service, which would stop within one lease and could not start again.
+/// service or a virtual machine that stays on its node. They would stop within
+/// one lease and could not start again.
 async fn keep_services_running(
     store: &SqliteStore,
     committed: &Configuration,
@@ -260,21 +262,49 @@ async fn keep_services_running(
         let View::PermanentReconcile { items, next_after } = page.value else {
             return Err(ErrorCode::Internal.into());
         };
-        if items.iter().any(|item| {
-            matches!(
-                item.object.collection,
-                Collection::Permanent {
-                    resource_kind: PermanentKind::Service,
-                    ..
-                }
-            )
-        }) {
-            return Err(ErrorCode::ParentNotEmpty.into());
+        for item in &items {
+            let Collection::Permanent { resource_kind, .. } = item.object.collection else {
+                continue;
+            };
+            let held = match resource_kind {
+                PermanentKind::Service => true,
+                PermanentKind::Vm => stays_on_its_node(store, actor, item.object).await?,
+                PermanentKind::Route => false,
+            };
+            if held {
+                return Err(ErrorCode::ParentNotEmpty.into());
+            }
         }
         if next_after.is_none() {
             return Ok(());
         }
         after = next_after;
+    }
+}
+
+/// Whether the virtual machine `object` runs under the lease of its node's
+/// executor. One that may move to another node has a lease of its own.
+async fn stays_on_its_node(
+    store: &SqliteStore,
+    actor: Actor,
+    object: Object,
+) -> Result<bool, MembershipRefusal> {
+    let read = store
+        .read(Query {
+            actor,
+            at: 0,
+            kind: QueryKind::PermanentExecution { object, replica: 0 },
+        })
+        .await
+        .map_err(|_| ErrorCode::ControlQuorumUnavailable)?;
+    match read.map(|reply| reply.value) {
+        Ok(View::PermanentExecution(view)) => Ok(view.protection == PermanentProtection::Local
+            && matches!(&view.resource.spec.workload,
+                PermanentConfig::Vm(vm) if matches!(vm.boot, VmBoot::Linux { .. }))),
+        // Removed since the list was read.
+        Err(ErrorCode::NotFound) => Ok(false),
+        Ok(_) => Err(ErrorCode::Internal.into()),
+        Err(error) => Err(error.into()),
     }
 }
 

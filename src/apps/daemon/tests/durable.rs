@@ -2023,23 +2023,45 @@ async fn another_control_node_is_refused_while_a_service_exists() {
             Value::Null,
         )
     };
-    let version = read(&service).await.1["version"].as_u64();
+    let remove = async |path: String| {
+        let version = read(&path).await.1["version"].as_u64();
+        let (status, body) = send(
+            reqwest::Method::DELETE,
+            path.clone(),
+            version,
+            Uuid::new_v4(),
+            Value::Null,
+        )
+        .await;
+        assert!((200..300).contains(&status), "{status} {body}");
+        timeout(TIMEOUT, async {
+            while read(&path).await.0 != 404 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("it was not removed");
+    };
+    remove(service).await;
+
+    // A virtual machine that stays on its node depends on it just as much.
+    let machine = format!("{project}/vms/{}", Uuid::new_v4());
+    let spec = json!({"spec":{"schemaVersion":1,"name":"build-box","workload":{"kind":"vm","config":{
+        "architecture":"aarch64","volumes":[],"secrets":[],
+        "resources":{"cpuMillicores":0,"memoryBytes":0,"diskBytes":0,"gpuMemoryBytes":0},
+        "boot":{"platform":"linux","image":{"id":Uuid::new_v4()}}
+    }}}});
     let (status, body) = send(
-        reqwest::Method::DELETE,
-        service.clone(),
-        version,
+        reqwest::Method::PUT,
+        machine.clone(),
+        None,
         Uuid::new_v4(),
-        Value::Null,
+        spec,
     )
     .await;
-    assert!((200..300).contains(&status), "{status} {body}");
-    timeout(TIMEOUT, async {
-        while read(&service).await.0 != 404 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("the service was not removed");
+    assert_eq!(status, 201, "{body}");
+    refused(prepare(Uuid::new_v4(), &learner).await);
+    remove(machine).await;
     let added = Uuid::new_v4();
     let (status, body) = prepare(added, &learner).await;
     assert_eq!(status, 200, "{body}");

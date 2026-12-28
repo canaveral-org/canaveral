@@ -307,9 +307,9 @@ pub(crate) async fn membership<S: Store>(
                 *state.archive_failure.lock().expect("archive failure lock") = Some(failure);
                 ApiError(refusal.code).with_detail(detail)
             } else if refusal.code == ErrorCode::ParentNotEmpty {
-                // Only container services hold a membership change back.
+                // Only what depends on one control node holds a change back.
                 ApiError(refusal.code).with_detail(
-                    "Container services run with one control node only. Remove them before you add or replace a control node.".into(),
+                    "Container services, and virtual machines that stay on one node, run with one control node only. Remove them before you add or replace a control node.".into(),
                 )
             } else {
                 ApiError(refusal.code).into_response()
