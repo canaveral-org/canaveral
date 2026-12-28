@@ -11,7 +11,7 @@ use std::net::Ipv4Addr;
 
 /// The end of the link in the mesh namespace, beside the project bridges.
 /// The mesh gate admits it by this name.
-pub(crate) const LINK: &str = "cvl-wan";
+pub const LINK: &str = "cvl-wan";
 /// The end of the link in the host's namespace.
 pub(crate) const HOST_LINK: &str = "cvl-wan-host";
 /// The nftables table in each namespace.
@@ -179,7 +179,8 @@ fn denied_set(denied: &[Ipv4Addr]) -> String {
     format!("  set denied {{ type ipv4_addr; flags interval; auto-merge; elements = {{ {INTERNAL}{denied} }}; }}\n")
 }
 
-/// The host's side. Without a `way` nothing is forwarded.
+/// The host's side. Without a `way` nothing is forwarded, and no rule makes
+/// the kernel track the machine's connections.
 ///
 /// The first chain runs before connection tracking and Docker's address
 /// translation, so a published container port counts as the host itself. The
@@ -216,7 +217,10 @@ pub(crate) fn host_table(
             guarded = format!("    meta nfproto ipv4 iif {index} oif != {index} counter drop\n");
         }
         nat = format!(
-            "    iifname \"{HOST_LINK}\" oif {index} ip saddr {inside} counter masquerade\n"
+            "  chain translate {{
+    type nat hook postrouting priority srcnat; policy accept;
+    iifname \"{HOST_LINK}\" oif {index} ip saddr {inside} counter masquerade
+  }}\n"
         );
     }
     format!(
@@ -246,10 +250,7 @@ pub(crate) fn host_table(
     oifname \"{HOST_LINK}\" ip protocol icmp icmp type {{ destination-unreachable, time-exceeded }} counter accept
     oifname \"{HOST_LINK}\" counter drop
   }}
-  chain translate {{
-    type nat hook postrouting priority srcnat; policy accept;
-{nat}  }}
-  chain leave {{
+{nat}  chain leave {{
     type filter hook postrouting priority srcnat + 10; policy accept;
     iifname \"{HOST_LINK}\" rt ipsec exists counter drop
   }}
@@ -266,18 +267,36 @@ pub(crate) fn host_table(
 ///
 /// Without `resolvers` the link is closed. This side then refuses everything
 /// by itself: the host's side is gone when someone flushes the host's rules.
+/// It then does not make the kernel track connections either.
 pub(crate) fn mesh_table(
     owner: &str,
     denied: &[Ipv4Addr],
     resolvers: Option<&[Ipv4Addr]>,
 ) -> String {
-    let set = denied_set(denied);
-    let closed = match resolvers {
-        Some(_) => String::new(),
-        None => format!("    oifname \"{LINK}\" counter drop\n"),
+    let Some(resolvers) = resolvers else {
+        return format!(
+            "table inet {TABLE} {{
+  comment \"{owner}\"
+  chain forward {{
+    type filter hook forward priority -105; policy accept;
+    oifname \"{LINK}\" counter drop
+    iifname \"{LINK}\" counter drop
+  }}
+  chain own_input {{
+    type filter hook input priority -105; policy accept;
+    iifname \"{LINK}\" counter drop
+  }}
+  chain own_output {{
+    type filter hook output priority -105; policy accept;
+    oifname \"{LINK}\" counter drop
+  }}
+}}
+"
+        );
     };
+    let set = denied_set(denied);
     let (mut asked, mut answered) = (String::new(), String::new());
-    for resolver in resolvers.unwrap_or_default() {
+    for resolver in resolvers {
         asked += &format!("    oifname \"{LINK}\" ip daddr {resolver} meta l4proto {{ udp, tcp }} th dport 53 counter accept\n");
         answered += &format!("    iifname \"{LINK}\" ip saddr {resolver} meta l4proto {{ udp, tcp }} th sport 53 ct state established counter accept\n");
     }
@@ -287,7 +306,7 @@ pub(crate) fn mesh_table(
 {set}  set workloads {{ type ipv4_addr; size {COUNTED_WORKLOADS}; flags dynamic; }}
   chain forward {{
     type filter hook forward priority -105; policy accept;
-{closed}    oifname \"{LINK}\" iifname != \"cb*\" counter drop
+    oifname \"{LINK}\" iifname != \"cb*\" counter drop
     oifname \"{LINK}\" meta nfproto != ipv4 counter drop
     oifname \"{LINK}\" ip daddr @denied counter drop
     oifname \"{LINK}\" ct state new add @workloads {{ ip saddr ct count over {WORKLOAD_CONNECTIONS} }} counter drop
@@ -542,6 +561,13 @@ mod tests {
         }
     }
 
+    /// Any of these makes the kernel track every connection of the namespace.
+    fn tracks_nothing(table: &str) {
+        for stateful in [" ct ", " nat ", "masquerade"] {
+            assert!(!table.contains(stateful), "{stateful} in {table}");
+        }
+    }
+
     #[test]
     fn a_closed_host_side_forwards_and_translates_nothing() {
         let handoff = Handoff(Ipv4Addr::new(169, 254, 242, 0));
@@ -550,6 +576,7 @@ mod tests {
         let forward = forward.split("\n  }").next().unwrap();
         assert!(!forward.contains("accept\n") && !closed.contains("masquerade"));
         assert!(!closed.contains("meta mark"));
+        tracks_nothing(&closed);
         let open = host_table("owner", handoff, Some(&decided()), &[], true);
         assert!(open.contains(concat!(
             "    iifname \"cvl-wan-host\" ip daddr @denied counter drop\n",
@@ -594,8 +621,10 @@ mod tests {
         ] {
             assert!(table.contains(own), "{own}");
         }
-        assert!(mesh_table("owner", &[], None).contains(
-            "hook forward priority -105; policy accept;\n    oifname \"cvl-wan\" counter drop\n"
+        let closed = mesh_table("owner", &[], None);
+        tracks_nothing(&closed);
+        assert!(closed.contains(
+            "hook forward priority -105; policy accept;\n    oifname \"cvl-wan\" counter drop\n    iifname \"cvl-wan\" counter drop\n  }"
         ));
     }
 

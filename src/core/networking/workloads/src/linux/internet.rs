@@ -27,6 +27,8 @@ const ROUTED_RULE: u32 = 1002;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Internet {
     Open,
+    /// Prepared but not open: there is a way out, and nothing uses it.
+    Ready,
     Closed(InternetBlock),
 }
 
@@ -115,8 +117,34 @@ impl InternetPath {
     /// connection that is not open forwards nothing, also after an error
     /// other than [`Error::InternetNotClosed`].
     pub fn open(&mut self, resolvers: &[Ipv4Addr], denied: &[Ipv4Addr]) -> Result<Internet, Error> {
-        self.reconcile(resolvers, denied)
+        self.checked(resolvers, denied, true)
+    }
+
+    /// Like [`Self::open`], for a machine on which no workload asks: decide
+    /// the way out, and leave the link closed. Opening it makes the kernel
+    /// track every connection of the machine, and can turn on forwarding and
+    /// change Docker's rules. This changes nothing outside the link.
+    pub fn prepare(
+        &mut self,
+        resolvers: &[Ipv4Addr],
+        denied: &[Ipv4Addr],
+    ) -> Result<Internet, Error> {
+        self.checked(resolvers, denied, false)
+    }
+
+    fn checked(
+        &mut self,
+        resolvers: &[Ipv4Addr],
+        denied: &[Ipv4Addr],
+        asked: bool,
+    ) -> Result<Internet, Error> {
+        self.reconcile(resolvers, denied, asked)
             .map_err(|error| self.close().map_or(Error::InternetNotClosed, |()| error))
+    }
+
+    /// Docker and its iptables can come and go while the link stays.
+    pub fn use_iptables(&mut self, iptables: Option<Tool>) {
+        self.tools.iptables = iptables;
     }
 
     /// Stop all traffic at once and undo the changes outside the link.
@@ -198,6 +226,7 @@ impl InternetPath {
         &mut self,
         resolvers: &[Ipv4Addr],
         denied: &[Ipv4Addr],
+        asked: bool,
     ) -> Result<Internet, Error> {
         let ruleset = self.host_ruleset()?;
         self.owned_table(&ruleset)?;
@@ -237,14 +266,16 @@ impl InternetPath {
             .collect();
         let decided = way(&answers, &self.host_links()?, self.mesh.fixture);
         let decided = match decided {
-            Ok(way) if self.firewall_admits(&ruleset, &way)? => Ok(way),
+            Ok(way) if self.firewall_admits(&ruleset, &way, asked)? => Ok(way),
             Ok(_) => Err(InternetBlock::Firewall),
             Err(block) => Err(block),
         };
-        let way = decided.as_ref().ok();
+        let way = decided.as_ref().ok().filter(|_| asked);
         if way.is_none() {
             self.install_mesh(denied, None)?;
             self.docker(None)?;
+            // Before the guard goes, as in `close`.
+            self.restore_forwarding(None)?;
         }
         // A card that forwarded before, or that someone else made forward
         // since, is not ours to guard or to restore.
@@ -269,7 +300,8 @@ impl InternetPath {
             self.install_mesh(denied, Some(resolvers))?;
         }
         Ok(match decided {
-            Ok(_) => Internet::Open,
+            Ok(_) if asked => Internet::Open,
+            Ok(_) => Internet::Ready,
             Err(block) => Internet::Closed(block),
         })
     }
@@ -548,7 +580,9 @@ impl InternetPath {
         tool.run(&command, None).map(Some)
     }
 
-    fn firewall_admits(&self, ruleset: &Value, way: &Way) -> Result<bool, Error> {
+    /// Whether the machine's firewall lets the link through, for Docker's
+    /// with an exception that is only made when the link opens.
+    fn firewall_admits(&self, ruleset: &Value, way: &Way, asked: bool) -> Result<bool, Error> {
         let iptables = self.iptables(&["-S"])?;
         if firewall_blocks(ruleset, iptables.is_some())? {
             return Ok(false);
@@ -558,7 +592,9 @@ impl InternetPath {
         };
         let rules = Iptables::new(&rules)?;
         if rules.docker() && rules.blocks() {
-            self.docker(Some(way))?;
+            if asked {
+                self.docker(Some(way))?;
+            }
             return Ok(true);
         }
         Ok(!rules.blocks())
