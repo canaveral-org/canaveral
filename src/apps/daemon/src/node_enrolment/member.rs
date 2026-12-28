@@ -934,7 +934,7 @@ pub(crate) async fn run_member(
     tokio::select! {
         _ = shutdown => Ok(()),
         _ = report_inventory(&mut state, directory, key, renew_before, observed) => Ok(()),
-        _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), |request| {
+        _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { contact_mesh(&state?, key, request).await }
         }) => Ok(()),

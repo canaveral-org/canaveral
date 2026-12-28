@@ -497,6 +497,7 @@ pub(super) async fn compose(
     let local_enrolment_address = enrolment.bound_address().and_then(|bound| {
         enrolment_advertise.or_else(|| (!bound.ip().is_unspecified()).then_some(bound))
     });
+    let mesh = mesh.on_control(local_enrolment_address)?;
     if ordinary_renewal.enabled() && enrolment.bound_address().is_none() {
         return Err(local("ordinary_renewal_requires_enrolment_listener"));
     }

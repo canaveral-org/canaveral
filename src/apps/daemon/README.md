@@ -83,7 +83,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `replication_bind` | Creates a replica. Fixed at creation (off) |
 | `node_certificate_seconds` | 60 to 86400 (12 hours) |
 | `node_renew_before_seconds` | 15 to 86400 (2 hours) |
-| `mesh_advertise` | WireGuard address. Unset disables the mesh |
+| `mesh_advertise` | WireGuard address, or `auto` for the node's address on its path to control. Unset disables the mesh |
 | `mesh_listen_port`, `mesh_interface` | `51820`, `cnvwg0` |
 | `mesh_socket` | `mesh.sock` in the runtime directory |
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
