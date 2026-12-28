@@ -13024,7 +13024,9 @@ coverage:
       - feature:container-dual-ownership-and-foreign-inventory
     checks:
       - job: core/container
-        tests: [canaveral_container::runtime::tests::ownership_substitutions_and_foreign_objects_are_never_mutated]
+        tests:
+          - canaveral_container::runtime::tests::ownership_substitutions_and_foreign_objects_are_never_mutated
+          - canaveral_container::runtime::tests::a_stop_refused_over_ownership_is_asked_again_and_foreign_objects_stay_refused
   - capabilities:
       - feature:container-cvl-object-names-keep-journaled-cnv-replicas
       - feature:container-object-name-ambiguity-and-collision-refusal
@@ -13066,7 +13068,9 @@ coverage:
       - container-limit:processes
     checks:
       - job: core/container
-        tests: [canaveral_container::runtime::tests::invalid_inputs_and_wrong_phase_have_no_effect]
+        tests:
+          - canaveral_container::runtime::tests::invalid_inputs_and_wrong_phase_have_no_effect
+          - canaveral_container::runtime::tests::a_full_journal_still_stops_and_destroys_what_it_holds
   - capabilities:
       - container-error:Io
       - container-error:Journal
@@ -13916,15 +13920,33 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
   - capabilities:
+      - network-error:InternetNotClosed
+      - feature:internet-link-bounds-connections-per-workload-and-node
       - feature:internet-link-only-for-workloads-that-ask
       - feature:internet-link-refuses-machine-local-mesh-and-control-addresses
       - feature:internet-link-stops-when-the-way-out-changes
       - feature:internet-link-restores-host-settings
+      - feature:internet-link-keeps-the-order-of-vpn-routing-rules
     checks:
       - job: core/project-network
         tests:
           - canaveral_network::internet_rules::tests::a_closed_host_side_forwards_and_translates_nothing
           - canaveral_network::internet_rules::tests::the_handoff_avoids_routes_of_the_machine
+          - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - feature:internet-dns-asks-only-the-configured-resolvers-over-the-link
+      - feature:internet-dns-keeps-local-names-on-the-host
+      - feature:internet-dns-fails-at-once-without-an-answer
+      - feature:internet-dns-shares-exchanges-between-projects
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::resolver::tests::local_names_never_leave_the_host
+          - canaveral_network::resolver::tests::a_public_answer_fits_what_the_client_announced
+          - canaveral_network::forwarder::tests::a_query_without_an_answer_fails_at_once
+          - canaveral_network::forwarder::tests::one_project_leaves_the_others_their_exchanges
           - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
@@ -15030,6 +15052,18 @@ coverage:
         tests:
           - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
   - capabilities:
+      - daemon:host-network
+      - feature:daemon-host-network-setup-and-removal
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::host_network::tests::only_a_connected_network_inside_the_pool_conflicts
+          - canaverald-bin::host_network::tests::a_port_in_use_is_not_free
+      - job: core/linux-mesh-wire
+        tests:
+          - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
+  - capabilities:
       - feature:linux-mesh-host-created-link
       - feature:linux-mesh-host-socket-discards-queued-packets
     checks:
@@ -15141,10 +15175,13 @@ coverage:
       - registry-error:Busy
       - feature:registry-project-access-before-cache
       - feature:registry-no-cross-origin-credentials
+      - feature:registry-sign-in-asks-only-for-its-own-repository
+      - feature:registry-layer-type-from-object-storage
     checks:
       - job: core/container
         tests:
           - canaveral_container::registry::tests::project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect
+          - canaveral_container::registry::tests::a_layer_may_carry_the_names_that_public_registries_send
           - canaveral_container::registry::tests::foreign_challenge_is_ignored_and_login_stays_at_exact_token_url
   - capabilities:
       - registry-error:Redirect
@@ -15178,11 +15215,13 @@ coverage:
       - feature:registry-https-trust-and-native-containerd-start
       - registry-operation:RegistryClient.native_fixture
       - feature:registry-native-tar-ambiguity-refusal
+      - feature:image-file-privileges-have-no-effect
     checks:
       - job: core/container-native
         tests: [containerd_native::https_registry_pull_and_replica_start]
   - capabilities:
       - feature:registry-unambiguous-pax-and-gnu-tar
+      - feature:registry-file-capability-is-the-only-extended-attribute
     checks:
       - job: core/container
         tests:
@@ -15196,6 +15235,8 @@ coverage:
           - canaveral_container::unpack::tests::refuses_entry_after_tar_end_marker
           - canaveral_container::unpack::tests::accepts_local_pax_mtime_for_regular_file
           - canaveral_container::unpack::tests::pax_and_gnu_metadata_are_bounded_and_apply_to_one_entry
+          - canaveral_container::unpack::tests::a_program_may_carry_one_file_capability_and_no_other_attribute
+          - canaveral_container::unpack::tests::a_file_capability_belongs_to_one_entry
           - canaveral_container::unpack::tests::refuses_ambiguous_format_encoding_and_checksum
   - capabilities:
       - feature:committed-clock-issuer-margin
@@ -17510,7 +17551,7 @@ unhosted:
 
 uncovered:
   - capability: feature:project-network-routed-internet-egress
-    reason: The isolated link and its packet tests exist. A DNS path over that link, repeated verification and the host executor that offers it to services are still open.
+    reason: The isolated link, DNS over it and their packet tests exist. Repeated verification and the host executor that offers it to services are still open.
   # These packages remain gated in the lease acceptance table.
   - capability: feature:lease-promises
     reason: Fixed two-voter mixed safety at fixed rate extremes and probe/retry progress from stabilization pass in the models. The authenticated follower-solicited proof, durable retry interface and three-voter and joint composition still need actual transport integration.
