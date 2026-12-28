@@ -6628,6 +6628,22 @@ coverage:
         tests:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
   - capabilities:
+      - daemon:host-runtime
+      - feature:daemon-host-container-runtime
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::host_runtime::linux::tests::a_missing_tool_is_named_with_its_package
+          - canaverald-bin::host_runtime::linux::tests::a_kernel_without_memory_limits_is_refused
+          - canaverald-bin::host_runtime::linux::tests::containers_leave_room_for_the_machine
+          - canaverald-bin::host_runtime::linux::tests::only_mounts_of_this_runtime_are_released
+      - job: core/container
+        tests:
+          - canaveral_container::pinned::tests::a_runtime_is_downloaded_once_and_repaired_when_it_changed
+          - canaveral_container::pinned::tests::only_the_pinned_files_are_installed
+          - canaveral_container::pinned::tests::the_set_of_the_release_before_stays
+  - capabilities:
       - feature:installer-managed-mesh
     checks:
       - job: core/installer

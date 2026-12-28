@@ -3,6 +3,8 @@
 pub(crate) mod document;
 mod network;
 mod roots;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use roots::system as system_roots;
 mod transport;
 
 use network::AccessPolicy;

@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 // Load OS-owned roots directly, so SSL_CERT_FILE and SSL_CERT_DIR cannot
 // select trust material for a node's registry client.
-pub(super) fn system() -> Result<Vec<Certificate>, PullError> {
+pub(crate) fn system() -> Result<Vec<Certificate>, PullError> {
     static ROOTS: OnceLock<Result<Vec<Certificate>, PullError>> = OnceLock::new();
     ROOTS.get_or_init(load).clone()
 }

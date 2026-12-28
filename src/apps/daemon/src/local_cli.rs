@@ -72,6 +72,10 @@ enum Operation {
         about = "Check, set up, close or remove the network a Linux host gives its mesh and project containers"
     )]
     HostNetwork(crate::host_network::HostNetwork),
+    #[command(
+        about = "Check, fetch, run, configure or release the container runtime of a Linux host"
+    )]
+    HostRuntime(crate::host_runtime::HostRuntime),
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
     #[command(
@@ -209,6 +213,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         Operation::MeshLink(link) => link.run().map(Some),
         Operation::HostNetwork(network) => network.run().map(Some),
+        Operation::HostRuntime(runtime) => runtime.run().map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
@@ -285,6 +290,7 @@ mod tests {
             "mesh-worker",
             "mesh-link",
             "host-network",
+            "host-runtime",
             "host-executor",
             "host-executor-clear-namespace",
             "host-executor-trust-control",

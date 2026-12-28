@@ -1,0 +1,624 @@
+//! The container runtime a Linux host runs for Canaveral: containerd and
+//! runc from this release's pins, with storage and a cgroup of their own.
+//! Another runtime on the machine, such as Docker, is neither used nor
+//! touched.
+use crate::Failure;
+use clap::{Args, ValueEnum};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Action {
+    /// Say what this machine lacks, and change nothing.
+    Check,
+    /// Download this release's runtime, if it is not there yet.
+    Fetch,
+    /// Set up storage, then become containerd.
+    Run,
+    /// Write the host executor's settings for this machine.
+    Configure,
+    /// Stop what is left of the containers and take the storage out of use.
+    /// Images and volumes stay on disk.
+    Release,
+}
+
+/// Canaveral's own container runtime on this host. Run it as root.
+#[derive(Args)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) struct HostRuntime {
+    action: Action,
+    /// Programs, images, volumes and the executor's records.
+    #[arg(long, default_value = STATE)]
+    root: PathBuf,
+    /// Directory for containerd's socket.
+    #[arg(long, default_value = "/run/canaveral-containerd")]
+    runtime_dir: PathBuf,
+    /// The daemon's runtime directory, where its mesh report is.
+    #[arg(long, default_value = "/run/canaveral-core")]
+    daemon_runtime_dir: PathBuf,
+    /// The executor's directory, which the mesh worker can read.
+    #[arg(long, default_value = "/run/canaveral-executor")]
+    executor_dir: PathBuf,
+    #[arg(long, default_value = "/run/netns/canaveral")]
+    namespace: PathBuf,
+}
+
+const STATE: &str = "/var/lib/canaveral-containers";
+
+#[cfg(not(target_os = "linux"))]
+impl HostRuntime {
+    pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
+        Err(Failure::Local("containers require a Linux host"))
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use crate::private_file::private_state_dir;
+    use canaveral_container::{install_pinned_runtime, PinnedRuntime};
+    use serde_json::{json, Value};
+    use std::io;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::process::CommandExt;
+    use std::path::Path;
+    use std::process::Command;
+
+    const CGROUP: &str = "/sys/fs/cgroup/canaveral-executor";
+    const GIB: u64 = 1 << 30;
+    /// Every supported distribution keeps its administration tools here.
+    const TOOL_DIRECTORIES: [&str; 4] = ["/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+    /// Each tool, and its package on Debian and Ubuntu, on Fedora, and on Arch.
+    const TOOLS: [(&str, [&str; 3]); 6] = [
+        ("ip", ["iproute2", "iproute", "iproute2"]),
+        ("nft", ["nftables"; 3]),
+        ("nsenter", ["util-linux"; 3]),
+        ("mount", ["mount", "util-linux", "util-linux"]),
+        (
+            "conntrack",
+            ["conntrack", "conntrack-tools", "conntrack-tools"],
+        ),
+        ("mkfs.ext4", ["e2fsprogs"; 3]),
+    ];
+
+    fn failed(error: io::Error) -> Failure {
+        Failure::Startup(format!("container runtime: {error}"))
+    }
+
+    impl HostRuntime {
+        pub(crate) fn run(self) -> Result<Value, Failure> {
+            match self.action {
+                Action::Check => {
+                    check(&self.root)?;
+                    Ok(json!({"ready": true}))
+                }
+                Action::Fetch => {
+                    let runtime = fetch(&self.root)?;
+                    Ok(json!({"version": runtime.version(), "directory": runtime.directory}))
+                }
+                Action::Run => {
+                    check(&self.root)?;
+                    Err(failed(self.become_containerd()))
+                }
+                Action::Configure => {
+                    self.configure().map_err(failed)?;
+                    Ok(json!({"configuration": self.root.join("executor.json")}))
+                }
+                Action::Release => {
+                    self.release().map_err(failed)?;
+                    Ok(json!({"released": true}))
+                }
+            }
+        }
+
+        fn become_containerd(&self) -> io::Error {
+            let prepare = || {
+                let runtime =
+                    fetch(&self.root).map_err(|error| io::Error::other(error.to_string()))?;
+                self.storage()?;
+                std::fs::write(
+                    "/sys/fs/cgroup/cgroup.subtree_control",
+                    "+cpu +memory +pids",
+                )?;
+                present(std::fs::create_dir(CGROUP))?;
+                let config = self.root.join("containerd.toml");
+                replace(
+                    &config,
+                    containerd_config(&self.data("images"), &self.runtime_dir).as_bytes(),
+                )?;
+                Ok((runtime, config))
+            };
+            let (runtime, config) = match prepare() {
+                Ok(prepared) => prepared,
+                Err(error) => return error,
+            };
+            // containerd finds its shim and runc through PATH.
+            let programs = runtime.directory.join("bin");
+            Command::new(programs.join("containerd"))
+                .arg("--config")
+                .arg(config)
+                .env(
+                    "PATH",
+                    format!("{}:{}", programs.display(), TOOL_DIRECTORIES.join(":")),
+                )
+                .exec()
+        }
+
+        fn data(&self, name: &str) -> PathBuf {
+            self.root.join("data").join(name)
+        }
+
+        /// The image cache is a file system of its own with a fixed size, so
+        /// that images never fill the machine's disk.
+        fn storage(&self) -> io::Result<()> {
+            private_state_dir(&self.root)?;
+            for name in [
+                "images",
+                "volumes",
+                "mounts",
+                "runtime",
+                "network",
+                "registry-staging",
+            ] {
+                // Another file system hides the first one once it is mounted.
+                private_state_dir(&self.data(name))?;
+            }
+            private_state_dir(&self.runtime_dir)?;
+            let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
+            let mounted = |path: &Path| mount_points(&mounts, path).any(|point| point == path);
+            let images = self.data("images");
+            if !mounted(&images) {
+                let cache = self.root.join("cache.ext4");
+                if !cache.exists() {
+                    let bytes = cache_bytes(free_space(&self.root)?)
+                        .ok_or_else(|| io::Error::other("not enough free disk space for images"))?;
+                    // Only a complete file system gets the final name.
+                    let new = self.root.join("cache.new");
+                    absent(std::fs::remove_file(&new))?;
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&new)?
+                        .set_len(bytes)?;
+                    run("mkfs.ext4", |command| command.arg("-q").arg(&new))?;
+                    std::fs::rename(&new, &cache)?;
+                }
+                run("mount", |command| {
+                    command
+                        .args(["-o", "loop,nodev,nosuid"])
+                        .arg(&cache)
+                        .arg(&images)
+                })?;
+                private_mode(&images)?;
+            }
+            // Volume mounts must not appear in other mount namespaces, and
+            // systemd shares every mount by default.
+            let volumes = self.data("mounts");
+            if !mounted(&volumes) {
+                rustix::mount::mount_bind(&volumes, &volumes)?;
+            }
+            rustix::mount::mount_change(&volumes, rustix::mount::MountPropagationFlags::PRIVATE)?;
+            Ok(())
+        }
+
+        fn configure(&self) -> io::Result<()> {
+            let runtime = fetch(&self.root).map_err(|error| io::Error::other(error.to_string()))?;
+            self.unmount_volumes()?;
+            let settings = self.settings(&runtime, Machine::read()?)?;
+            replace(
+                &self.root.join("executor.json"),
+                &serde_json::to_vec(&settings)?,
+            )
+        }
+
+        /// A stopped executor's volume mounts keep its disk locks. A mount in
+        /// use stays, and the executor then refuses that disk.
+        fn unmount_volumes(&self) -> io::Result<()> {
+            for entry in std::fs::read_dir(self.data("mounts"))? {
+                let path = entry?.path();
+                let _ = rustix::mount::unmount(&path, rustix::mount::UnmountFlags::NOFOLLOW);
+                let _ = std::fs::remove_dir(&path);
+            }
+            Ok(())
+        }
+
+        fn settings(&self, runtime: &PinnedRuntime, machine: Machine) -> io::Result<Value> {
+            let pinned = |name: &str| {
+                runtime
+                    .program(name)
+                    .map(|(path, sha256)| json!({"path": path, "sha256": sha256}))
+                    .ok_or_else(|| io::Error::other(format!("the container runtime lacks {name}")))
+            };
+            let own = |name: &str| {
+                let path = tool(name)
+                    .ok_or_else(|| io::Error::other(format!("{name} is not installed")))?;
+                let sha256 = sha256(&path)?;
+                Ok::<_, io::Error>(json!({"path": path, "sha256": sha256}))
+            };
+            let cache = std::fs::metadata(self.root.join("cache.ext4"))?.len();
+            Ok(json!({
+                "runtimeRoot": self.data("runtime"),
+                "networkRoot": self.data("network"),
+                "registryStaging": self.data("registry-staging"),
+                "imageRoot": self.data("images"),
+                "imageCacheBytes": cache,
+                "imageBytes": cache / 2,
+                "volumeRoot": self.data("volumes"),
+                "volumeMount": {"root": self.data("mounts"), "mkfs": own("mkfs.ext4")?},
+                "containerdSocket": self.runtime_dir.join("containerd.sock"),
+                "containerdVersion": runtime.version(),
+                "cgroupParent": CGROUP,
+                "cpuMillis": machine.cpu_millis,
+                "memoryBytes": machine.container_memory(),
+                "processLimit": 16_384,
+                // Only the mesh namespace has this network, on every host.
+                "range": {"base": "10.79.0.0", "prefix": 24, "project_prefix": 28},
+                "routedNetwork": {
+                    "namespace": self.namespace,
+                    "interface": "cnvwg0",
+                    "meshRuntime": self.daemon_runtime_dir,
+                    "projectGuard": self.executor_dir.join("project-guard.json"),
+                },
+                "ctr": pinned("ctr")?,
+                "shim": pinned("containerd-shim-runc-v2")?,
+                "runc": pinned("runc")?,
+                "ip": own("ip")?,
+                "nft": own("nft")?,
+                "nsenter": own("nsenter")?,
+                "conntrack": own("conntrack")?,
+            }))
+        }
+
+        fn release(&self) -> io::Result<()> {
+            // The kernel stops every process in the containers at once.
+            absent(std::fs::write(Path::new(CGROUP).join("cgroup.kill"), "1"))?;
+            // What is left of the runtime, such as the shims of containers.
+            let programs = self.root.join("runtime");
+            for entry in std::fs::read_dir("/proc")? {
+                let entry = entry?;
+                let Some(pid) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.parse().ok())
+                    .and_then(rustix::process::Pid::from_raw)
+                else {
+                    continue;
+                };
+                if std::fs::read_link(entry.path().join("exe"))
+                    .is_ok_and(|program| program.starts_with(&programs))
+                {
+                    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                }
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while let Err(error) = self.unmount_all().and_then(|()| remove_cgroups()) {
+                if std::time::Instant::now() >= deadline {
+                    return Err(error);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            // The service leaves it for the containers that outlive a restart.
+            absent(std::fs::remove_dir_all(&self.runtime_dir))
+        }
+
+        /// Never by force: a volume that is still written keeps its mount.
+        fn unmount_all(&self) -> io::Result<()> {
+            let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
+            // A later mount can sit on an earlier one.
+            let mut points: Vec<_> = mount_points(&mounts, &self.root)
+                .chain(mount_points(&mounts, &self.runtime_dir))
+                .collect();
+            points.reverse();
+            for point in points {
+                rustix::mount::unmount(&point, rustix::mount::UnmountFlags::NOFOLLOW)?;
+            }
+            Ok(())
+        }
+    }
+
+    fn check(root: &Path) -> Result<(), Failure> {
+        let mut problems = Vec::new();
+        let controllers =
+            std::fs::read_to_string("/sys/fs/cgroup/cgroup.controllers").unwrap_or_default();
+        problems.extend(missing_controllers(&controllers));
+        let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        problems.extend(missing_tools(&release, |name| tool(name).is_some()));
+        if !root.join("cache.ext4").exists() {
+            let space = free_space(root).map_err(failed)?;
+            if cache_bytes(space).is_none() {
+                problems.push(format!(
+                    "Containers need at least 8 GB of free disk space. {} has {:.1} GB.",
+                    root.display(),
+                    space as f64 / 1e9
+                ));
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(Failure::Startup(format!(
+                "this machine cannot run containers:\n{}",
+                problems.join("\n")
+            )))
+        }
+    }
+
+    /// This release's runtime, downloaded if it is not there yet.
+    fn fetch(root: &Path) -> Result<PinnedRuntime, Failure> {
+        let programs = root.join("runtime");
+        private_state_dir(root)
+            .and_then(|()| private_state_dir(&programs))
+            .and_then(|()| {
+                // The download blocks, and this may be an async thread.
+                std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| install_pinned_runtime(&programs))
+                        .join()
+                        .map_err(|_| io::Error::other("the download stopped"))?
+                })
+            })
+            .map_err(failed)
+    }
+
+    fn containerd_config(images: &Path, runtime: &Path) -> String {
+        format!(
+            "version = 3\nroot = \"{}\"\nstate = \"{}\"\n\
+             disabled_plugins = [\"io.containerd.cri.v1.images\", \"io.containerd.cri.v1.runtime\", \
+             \"io.containerd.nri.v1.nri\"]\n[grpc]\n  address = \"{}\"\n",
+            images.display(),
+            runtime.join("state").display(),
+            runtime.join("containerd.sock").display()
+        )
+    }
+
+    /// A quarter of the free space, between 4 and 200 GB. `None` when the
+    /// machine would keep less than it gives.
+    fn cache_bytes(free: u64) -> Option<u64> {
+        (free >= 8 * GIB).then(|| (free / 4).clamp(4 * GIB, 200 * GIB) & !0xf_ffff)
+    }
+
+    fn free_space(path: &Path) -> io::Result<u64> {
+        let existing = path
+            .ancestors()
+            .find(|path| path.exists())
+            .unwrap_or(Path::new("/"));
+        let space = rustix::fs::statvfs(existing)?;
+        Ok(space.f_bavail.saturating_mul(space.f_frsize))
+    }
+
+    fn missing_controllers(available: &str) -> Option<String> {
+        let missing: Vec<_> = ["cpu", "memory", "pids"]
+            .into_iter()
+            .filter(|name| !available.split_whitespace().any(|have| have == *name))
+            .collect();
+        match missing[..] {
+            [] => None,
+            _ if available.is_empty() => Some(
+                "Containers need control groups version 2, which this system does not use.".into(),
+            ),
+            _ => Some(format!(
+                "This kernel does not limit {} for containers. Turn that on in its boot options, \
+                 for example with \"cgroup_enable=memory\" on a Raspberry Pi.",
+                missing.join(" and ")
+            )),
+        }
+    }
+
+    /// Names the packages with the names this distribution uses.
+    fn missing_tools(os_release: &str, present: impl Fn(&str) -> bool) -> Option<String> {
+        let names: Vec<_> = os_release
+            .lines()
+            .filter_map(|line| line.strip_prefix("ID=").or(line.strip_prefix("ID_LIKE=")))
+            .flat_map(|names| names.trim_matches('"').split_whitespace())
+            .collect();
+        let known = |options: &[&str]| names.iter().any(|name| options.contains(name));
+        let (column, install) = if known(&["fedora", "rhel"]) {
+            (1, "dnf install")
+        } else if known(&["arch"]) {
+            (2, "pacman -S")
+        } else {
+            (0, "apt install")
+        };
+        let missing: Vec<_> = TOOLS.iter().filter(|(name, _)| !present(name)).collect();
+        if missing.is_empty() {
+            return None;
+        }
+        let tools: Vec<_> = missing.iter().map(|(name, _)| *name).collect();
+        let mut packages: Vec<_> = missing.iter().map(|(_, names)| names[column]).collect();
+        packages.dedup();
+        let packages = packages.join(" ");
+        Some(if column > 0 || known(&["debian", "ubuntu"]) {
+            format!(
+                "Containers need {}. Install them with: {install} {packages}",
+                tools.join(", ")
+            )
+        } else {
+            format!(
+                "Containers need {}. Debian has them in the packages {packages}.",
+                tools.join(", ")
+            )
+        })
+    }
+
+    struct Machine {
+        cpu_millis: u32,
+        memory_bytes: u64,
+    }
+
+    impl Machine {
+        fn read() -> io::Result<Self> {
+            let memory = std::fs::read_to_string("/proc/meminfo")?
+                .lines()
+                .find_map(|line| line.strip_prefix("MemTotal:"))
+                .and_then(|value| value.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
+                .ok_or_else(|| io::Error::other("cannot read this machine's memory size"))?;
+            let cpus = std::thread::available_parallelism()?.get();
+            Ok(Self {
+                cpu_millis: u32::try_from(cpus * 1000).unwrap_or(u32::MAX),
+                memory_bytes: memory * 1024,
+            })
+        }
+
+        /// The system, the daemon and containerd keep an eighth, at least
+        /// 512 MB and at most 4 GB.
+        fn container_memory(&self) -> u64 {
+            let kept = (self.memory_bytes / 8).clamp(GIB / 2, 4 * GIB);
+            self.memory_bytes.saturating_sub(kept).max(GIB / 4)
+        }
+    }
+
+    /// The program as root would run it, without links in its path.
+    fn tool(name: &str) -> Option<PathBuf> {
+        TOOL_DIRECTORIES
+            .iter()
+            .filter_map(|directory| Path::new(directory).join(name).canonicalize().ok())
+            .find(|path| {
+                path.metadata()
+                    .is_ok_and(|file| file.is_file() && file.uid() == 0 && file.mode() & 0o111 != 0)
+            })
+    }
+
+    fn run(name: &str, arguments: impl FnOnce(&mut Command) -> &mut Command) -> io::Result<()> {
+        let program =
+            tool(name).ok_or_else(|| io::Error::other(format!("{name} is not installed")))?;
+        let output = arguments(&mut Command::new(program)).output()?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "{name} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+
+    fn sha256(path: &Path) -> io::Result<String> {
+        let digest = ring::digest::digest(&ring::digest::SHA256, &std::fs::read(path)?);
+        Ok(digest
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect())
+    }
+
+    /// The mount points at or below `root`, in the order they were mounted.
+    fn mount_points<'a>(mountinfo: &'a str, root: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+        mountinfo
+            .lines()
+            .filter_map(|line| line.split(' ').nth(4))
+            // The kernel escapes a space in a path, and no path here has one.
+            .map(PathBuf::from)
+            .filter(move |point| point.starts_with(root))
+    }
+
+    fn remove_cgroups() -> io::Result<()> {
+        fn remove(directory: &Path) -> io::Result<()> {
+            for entry in std::fs::read_dir(directory)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    remove(&entry.path())?;
+                }
+            }
+            std::fs::remove_dir(directory)
+        }
+        absent(remove(Path::new(CGROUP)))
+    }
+
+    fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        crate::private_file::write_durable(path, bytes, true)
+    }
+
+    fn private_mode(path: &Path) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+    }
+
+    fn absent(result: io::Result<()>) -> io::Result<()> {
+        result.or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound => Ok(()),
+            _ => Err(error),
+        })
+    }
+
+    fn present(result: io::Result<()>) -> io::Result<()> {
+        result.or_else(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => Ok(()),
+            _ => Err(error),
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_missing_tool_is_named_with_its_package() {
+            let without = |system: &str, missing: &[&str]| {
+                missing_tools(system, |name| !missing.contains(&name))
+            };
+            assert_eq!(without("ID=debian\n", &[]), None);
+            for (system, expected) in [
+                (
+                    "ID=ubuntu\nID_LIKE=debian\n",
+                    "apt install iproute2 conntrack",
+                ),
+                ("ID=fedora\n", "dnf install iproute conntrack-tools"),
+                (
+                    "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n",
+                    "dnf install iproute conntrack-tools",
+                ),
+                ("ID=arch\n", "pacman -S iproute2 conntrack-tools"),
+                ("ID=other\n", "in the packages iproute2 conntrack."),
+            ] {
+                let message = without(system, &["ip", "conntrack"]).unwrap();
+                assert!(
+                    message.starts_with("Containers need ip, conntrack."),
+                    "{message}"
+                );
+                assert!(message.ends_with(expected), "{message}");
+            }
+        }
+
+        #[test]
+        fn a_kernel_without_memory_limits_is_refused() {
+            assert_eq!(missing_controllers("cpuset cpu io memory pids\n"), None);
+            let message = missing_controllers("cpuset cpu io pids\n").unwrap();
+            assert!(message.contains("does not limit memory"), "{message}");
+            assert!(missing_controllers("").unwrap().contains("version 2"));
+        }
+
+        #[test]
+        fn containers_leave_room_for_the_machine() {
+            assert_eq!(cache_bytes(8 * GIB - 1), None);
+            assert_eq!(cache_bytes(8 * GIB), Some(4 * GIB));
+            assert_eq!(cache_bytes(100 * GIB), Some(25 * GIB));
+            assert_eq!(cache_bytes(4000 * GIB), Some(200 * GIB));
+            let memory = |memory_bytes| {
+                Machine {
+                    cpu_millis: 1000,
+                    memory_bytes,
+                }
+                .container_memory()
+            };
+            assert_eq!(memory(GIB), GIB / 2);
+            assert_eq!(memory(16 * GIB), 14 * GIB);
+            assert_eq!(memory(256 * GIB), 252 * GIB);
+        }
+
+        #[test]
+        fn only_mounts_of_this_runtime_are_released() {
+            let mounts = "\
+                1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+                2 1 7:0 / /var/lib/canaveral-containers/data/images rw - ext4 /dev/loop0 rw\n\
+                3 1 0:9 / /var/lib/canaveral-containers-of-others rw - tmpfs tmpfs rw\n\
+                4 2 0:8 / /var/lib/canaveral-containers/data/images/x rw - overlay overlay rw\n";
+            let points: Vec<_> = mount_points(mounts, Path::new(STATE)).collect();
+            assert_eq!(
+                points,
+                [
+                    PathBuf::from("/var/lib/canaveral-containers/data/images"),
+                    PathBuf::from("/var/lib/canaveral-containers/data/images/x"),
+                ]
+            );
+        }
+    }
+}
