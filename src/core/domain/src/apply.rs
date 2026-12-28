@@ -1383,6 +1383,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
+            container::placement::architectures(reader, identity, project)?,
+        ),
         QueryKind::ServicePlacement {
             object,
             replica,

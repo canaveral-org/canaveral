@@ -738,6 +738,16 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
     body: true,
 };
 
+/// `lookupImage`: `GET /organisations/{organisationId}/projects/{projectId}/image-lookup`
+pub(crate) const LOOKUP_IMAGE: Route = Route {
+    operation_id: "lookupImage",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/image-lookup",
+    query: &["image"],
+    versioned: false,
+    body: false,
+};
+
 /// `getIngressDelegation`: `GET /organisations/{organisationId}/projects/{projectId}/ingress-delegation`
 pub(crate) const GET_INGRESS_DELEGATION: Route = Route {
     operation_id: "getIngressDelegation",
@@ -1343,6 +1353,7 @@ pub(crate) const ROUTES: &[Route] = &[
     EXPLAIN_EPHEMERAL,
     RELEASE_EPHEMERAL,
     RENEW_EPHEMERAL,
+    LOOKUP_IMAGE,
     GET_INGRESS_DELEGATION,
     SET_INGRESS_DELEGATION,
     LIST_PROJECT_KEYS,

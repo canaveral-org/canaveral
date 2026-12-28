@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{GetServiceOptions, ListOptions};
+use crate::generated::options::{GetServiceOptions, ListOptions, LookupImageOptions};
 
 crate::operations::operations! {
     /// Get ephemeral queue.
@@ -94,6 +94,12 @@ crate::operations::operations! {
     renew_ephemeral: RENEW_EPHEMERAL
         (organisation_id, project_id, request_id) json [body: crate::types::EphemeralRenew]
         -> crate::types::EphemeralRequest;
+    /// Look up a public image by name.
+    ///
+    /// `lookupImage`: `GET /organisations/{organisationId}/projects/{projectId}/image-lookup`
+    lookup_image: LOOKUP_IMAGE
+        (organisation_id, project_id) query [options: LookupImageOptions]
+        -> crate::types::ImageLookup;
     /// List service resources.
     ///
     /// `listServices`: `GET /organisations/{organisationId}/projects/{projectId}/services`
