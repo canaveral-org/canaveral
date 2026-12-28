@@ -512,28 +512,48 @@ async fn a_source_does_not_wait_on_a_port_that_closed() {
     assert_ne!(*lock(&network.0), first);
 }
 
-/// A half that is still storing data cannot stop at once. Only its own volume
-/// waits for that.
-#[tokio::test]
-async fn a_half_that_cannot_stop_yet_holds_up_only_its_own_volume() {
-    let (_, mut source, _) = pair();
+/// A half that holds its copy until `done` is dropped, as one does that is
+/// still storing data.
+fn stuck(side: VolumeMoveSide, copy: Option<CopyTarget>) -> (SyncSender<()>, Half) {
     let (done, busy) = sync_channel::<()>(1);
-    let volume = source.floor.volume_id;
     let work = std::thread::spawn(move || {
         let _ = busy.recv();
+        drop(copy);
         Ended::Again
     });
     let half = Half {
         id: Uuid::from_u128(1),
-        side: VolumeMoveSide::Source,
-        pass: VolumeMovePass::First,
+        side,
+        pass: VolumeMovePass::Final,
         access: None,
         stop: Arc::default(),
         work: Some(work),
         ended: None,
         accepted: None,
     };
+    (done, half)
+}
+
+fn soon(mut done: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("it did not happen");
+}
+
+/// Only its own volume waits for a half that cannot stop at once.
+#[tokio::test]
+async fn a_half_that_cannot_stop_yet_holds_up_only_its_own_volume() {
+    let (_, mut source, _) = pair();
+    let volume = source.floor.volume_id;
+    let (done, half) = stuck(VolumeMoveSide::Source, None);
     source.moves.halves.insert(volume, half);
+    // Services may come and go while a source is read.
+    assert!(source.moves.unlocked(volume));
+    assert_eq!(source.moves.halves.len(), 1);
     let mut control = Control::new(VolumeMovePass::Final);
     control.access = Some(fingerprint(&[1; 32]));
     // Control wants another half on that volume. The turn does not wait.
@@ -542,13 +562,102 @@ async fn a_half_that_cannot_stop_yet_holds_up_only_its_own_volume() {
         .await
         .unwrap();
     assert!(source.moves.halves.is_empty());
-    assert_eq!(source.moves.ending.len(), 1);
-    source.moves.release(Uuid::from_u128(77));
-    assert_eq!(source.moves.ending.len(), 1);
-    // The engine gets its own volume only once the half has ended.
-    done.send(()).unwrap();
-    source.moves.release(volume);
-    assert!(source.moves.ending.is_empty());
+    assert!(source.moves.release(Uuid::from_u128(77)));
+    assert!(!source.moves.release(volume));
+    drop(done);
+    soon(|| source.moves.release(volume));
+}
+
+/// The engine keeps a refused attach for good, so the volume's service would
+/// never start. It is only asked once the copy is no longer locked.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_moved_volume_gets_its_writer_only_after_the_last_half_ended() {
+    use crate::storage_host::member::{MemberDisk, WriterJob};
+    use canaveral_volume::Outcome;
+    let (_, _, mut target) = pair();
+    let floor = target.floor;
+    let copy = target
+        .driver
+        .fill_copy(floor, floor.copy_id, Pass::Final)
+        .unwrap();
+    let (done, half) = stuck(VolumeMoveSide::Target, Some(copy));
+    target.moves.halves.insert(floor.volume_id, half);
+    let none = &Floors::unplaced();
+    let engine = LocalVolumes::open(&target.root, LIMITS, none).unwrap();
+    let number = |value| NonZeroU64::new(value).unwrap();
+    let attach = EngineRequest {
+        operation: number(2),
+        identity: Identity {
+            volume: VolumeId::try_from(floor.volume_id).unwrap(),
+            copy: CopyId::try_from(floor.copy_id).unwrap(),
+            generation: number(1),
+            epoch: number(2),
+            consumer: ConsumerId::try_from(floor.copy_id).unwrap(),
+        },
+    };
+    let mut disk = MemberDisk::new(target.root.clone()).with_moves(Some(target.moves));
+    disk.driver = target.driver;
+    disk.recovery = None;
+    let project = canaveral_domain::ProjectScope {
+        organisation_id: Uuid::from_u128(20),
+        project_id: Uuid::from_u128(21),
+    };
+    let job = WriterJob {
+        object: canaveral_domain::volume_object(project, floor.volume_id),
+        copy: canaveral_domain::VolumeCopy {
+            id: floor.copy_id,
+            node: NodeActor {
+                node_id: Uuid::from_u128(9),
+                incarnation: 1,
+            },
+            reserved_bytes: SIZE,
+            engine_id: None,
+            engine_generation: 1,
+            engine_consumer: floor.copy_id,
+            provision_started: true,
+            provisioned: true,
+            ownership_uncertain: false,
+            refusal: None,
+            stale: false,
+            answered_epoch: Some(1),
+            observed_bytes: None,
+            observed_sequence: 0,
+            epoch: 2,
+            attachment: None,
+            dispatch: None,
+        },
+        floor,
+    };
+    let mut answer = async || {
+        let mut answer = None;
+        disk.writer_after = None;
+        let apply = |_: &_, _: &_| {
+            let sealed = Exposure::Descriptor(Confinement::OtherUser);
+            answer = Some(engine.attach(attach, sealed, none).unwrap());
+            Err(ErrorCode::VolumeNotReady)
+        };
+        let exchange = async |_| {
+            Ok(Reply::Writer {
+                next_after: Some(floor.volume_id),
+                job: Some(Box::new(job)),
+            })
+        };
+        let _ = disk.writer_turn(apply, exchange).await;
+        answer.map(|reply| reply.outcome)
+    };
+    for _ in 0..3 {
+        assert!(answer().await.is_none());
+    }
+    drop(done);
+    for _ in 0..500 {
+        if let Some(outcome) = answer().await {
+            assert!(matches!(outcome, Outcome::Attached(_)), "{outcome:?}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the volume never got its writer");
 }
 
 #[tokio::test]
@@ -567,7 +676,7 @@ async fn the_engine_gets_a_copy_back_from_a_half_that_waits() {
             .await
             .unwrap();
     }
-    target.moves.release(target.floor.volume_id);
+    soon(|| target.moves.release(target.floor.volume_id));
     let event = target
         .driver
         .call(call(target.floor, 2, VolumeEffect::Delete), target.floor)

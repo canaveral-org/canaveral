@@ -222,9 +222,13 @@ pub struct VolumeMoveStep {
 #[serde(rename_all = "camelCase")]
 pub struct VolumeMovePreview {
     pub block: Option<VolumeMoveBlock>,
-    pub size_bytes: u64,
+    /// Neither this nor `services` is told to a key that cannot read the
+    /// project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
     /// The services that stop, by ID.
-    pub services: Vec<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<Uuid>>,
     /// The first copy, with the services running.
     pub copy_seconds: u64,
     /// From the stop of the services until they may start again.

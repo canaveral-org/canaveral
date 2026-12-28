@@ -12127,8 +12127,10 @@ pub struct VolumeMovePreview {
     pub block: Option<VolumeMoveBlock>,
     pub copy_seconds: u64,
     pub downtime_seconds: u64,
-    pub services: Vec<Id>,
-    pub size_bytes: VolumeBytes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<Id>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<VolumeBytes>,
 }
 
 impl Validate for VolumeMovePreview {

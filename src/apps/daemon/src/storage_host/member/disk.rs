@@ -5,23 +5,25 @@ use super::super::{
     VolumeDriver, FLOOR_PAGE,
 };
 use super::{Moves, Reply, Request, Work};
+#[cfg(target_os = "linux")]
+use super::{WriterJob, WriterReceipt};
 use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor};
 use std::path::PathBuf;
 use uuid::Uuid;
 
 pub struct MemberDisk {
-    driver: LocalVolumeDriver,
-    recovery: Option<Recovery>,
+    pub(super) driver: LocalVolumeDriver,
+    pub(super) recovery: Option<Recovery>,
     after: Option<Uuid>,
     moves: Option<Moves>,
     #[cfg(target_os = "linux")]
-    writer_after: Option<Uuid>,
+    pub(super) writer_after: Option<Uuid>,
     #[cfg(target_os = "linux")]
     turn: u8,
 }
 
 #[derive(Default)]
-struct Recovery {
+pub(super) struct Recovery {
     revision: Option<Version>,
     floors: Vec<VolumeEngineFloor>,
 }
@@ -66,7 +68,7 @@ impl MemberDisk {
         &mut self,
         writers: Option<&super::ServiceWriters>,
         runtime: &std::sync::Mutex<canaveral_container::Runtime>,
-        mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
+        exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<(), ErrorCode> {
         let Some(writers) = writers.filter(|_| self.recovery.is_none()) else {
             return self.step(exchange).await;
@@ -77,6 +79,20 @@ impl MemberDisk {
             2 => return self.move_step(exchange).await,
             _ => {}
         }
+        let apply = |driver: &_, job: &_| writers.apply(driver, runtime, job);
+        match self.writer_turn(apply, exchange).await? {
+            Some(job) => writers.reported(&job),
+            None => Ok(()),
+        }
+    }
+
+    /// The next attach or detach. Returns the one that control has recorded.
+    #[cfg(target_os = "linux")]
+    pub(super) async fn writer_turn(
+        &mut self,
+        apply: impl FnOnce(&LocalVolumeDriver, &WriterJob) -> Result<WriterReceipt, ErrorCode>,
+        mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
+    ) -> Result<Option<WriterJob>, ErrorCode> {
         let after = self.writer_after;
         let Reply::Writer { next_after, job } = exchange(Request::Writer {
             after,
@@ -90,8 +106,18 @@ impl MemberDisk {
             return Err(ErrorCode::VolumeNotReady);
         }
         self.writer_after = next_after;
-        let Some(job) = job else { return Ok(()) };
-        let receipt = writers.apply(&self.driver, runtime, &job)?;
+        let Some(job) = job else { return Ok(None) };
+        // A copy that is still being filled is locked. The engine would keep
+        // that refusal for good, so the job waits for a later turn.
+        let volume = job.floor.volume_id;
+        if self
+            .moves
+            .as_mut()
+            .is_some_and(|moves| !moves.unlocked(volume))
+        {
+            return Ok(None);
+        }
+        let receipt = apply(&self.driver, &job)?;
         if !matches!(
             exchange(Request::Writer {
                 after,
@@ -102,7 +128,7 @@ impl MemberDisk {
         ) {
             return Err(ErrorCode::VolumeNotReady);
         }
-        writers.reported(&job)
+        Ok(Some(*job))
     }
 
     /// One recovery page or one detached step. The caller runs this off
@@ -166,8 +192,14 @@ impl MemberDisk {
         {
             return Err(held);
         }
-        if let Some(moves) = &mut self.moves {
-            moves.release(call.volume);
+        // What still runs on this volume must not hold up the others.
+        if self
+            .moves
+            .as_mut()
+            .is_some_and(|moves| !moves.release(call.volume))
+        {
+            self.after = next_after;
+            return Ok(());
         }
         let event = match self.driver.call(call, floor) {
             Ok(event) => event,

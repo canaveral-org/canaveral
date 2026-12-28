@@ -140,10 +140,30 @@ impl Moves {
         }
     }
 
-    /// End what runs on a volume before the engine handles that volume.
-    pub(super) fn release(&mut self, volume: Uuid) {
-        self.halves.remove(&volume);
-        self.ending.retain(|(ending, _)| *ending != volume);
+    /// End what runs on a volume before the engine handles that volume. A
+    /// half that cannot stop at once makes this false until it has ended.
+    pub(super) fn release(&mut self, volume: Uuid) -> bool {
+        self.end(volume);
+        !self.ends(|ending, _| ending == volume)
+    }
+
+    /// The same for a volume that gets or loses its writer. Only a target
+    /// locks its copy. A source reads on while services come and go.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn unlocked(&mut self, volume: Uuid) -> bool {
+        let target = |half: &Half| half.side == VolumeMoveSide::Target;
+        if self.halves.get(&volume).is_some_and(target) {
+            self.end(volume);
+        }
+        !self.ends(|ending, half| ending == volume && target(half))
+    }
+
+    /// Forget the halves that have ended, and look for one that has not.
+    fn ends(&mut self, wanted: impl Fn(Uuid, &Half) -> bool) -> bool {
+        self.ending.retain(|(_, half)| half.runs());
+        self.ending
+            .iter()
+            .any(|(volume, half)| wanted(*volume, half))
     }
 
     /// End what runs on a volume without waiting for it.
@@ -169,7 +189,6 @@ impl Moves {
         driver: &LocalVolumeDriver,
         mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<(), ErrorCode> {
-        self.ending.retain(|(_, half)| half.runs());
         let mut listed = BTreeSet::new();
         let mut moves = BTreeSet::new();
         let mut after = None;
@@ -282,7 +301,7 @@ impl Moves {
             }
             self.end(volume);
         }
-        if self.ending.iter().any(|(ending, _)| *ending == volume) {
+        if self.ends(|ending, _| ending == volume) {
             return None;
         }
         let stop = Arc::new(Stop::default());

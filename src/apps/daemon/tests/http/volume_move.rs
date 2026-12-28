@@ -435,7 +435,15 @@ async fn a_volume_move_is_for_those_who_may_change_the_volume() {
         let now = version().await;
         for (method, path) in requests(pair.volume.id, number) {
             let waits = path.ends_with("previous-copy");
+            let previews = method == Method::GET;
             let reply = send(actor, method, &path, now).await;
+            if previews {
+                // This key can write but not read the project.
+                let (told, json) = (actor == "project_admin", reply.json());
+                assert_eq!(json.get("sizeBytes").is_some(), told);
+                assert_eq!(json.get("services").is_some(), told);
+                assert_eq!(json["downtimeSeconds"], 31);
+            }
             if waits {
                 reply.code(ErrorCode::VolumeMoving);
             } else {

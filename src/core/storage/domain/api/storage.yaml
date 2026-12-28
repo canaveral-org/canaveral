@@ -1229,7 +1229,7 @@ components:
     VolumeMovePreview:
       type: object
       additionalProperties: false
-      required: [block, sizeBytes, services, copySeconds, downtimeSeconds]
+      required: [block, copySeconds, downtimeSeconds]
       properties:
         block:
           anyOf:
@@ -1237,7 +1237,7 @@ components:
             - type: "null"
         sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
         services:
-          description: The services that stop for the move.
+          description: The services that stop for the move. A key that cannot read the project gets neither these nor sizeBytes.
           type: array
           items: {$ref: '#/components/schemas/Id'}
         copySeconds: {type: integer, minimum: 0, maximum: 9007199254740991}

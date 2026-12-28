@@ -7045,7 +7045,7 @@ components:
           minimum: 0
           type: integer
         services:
-          description: The services that stop for the move.
+          description: The services that stop for the move. A key that cannot read the project gets neither these nor sizeBytes.
           items:
             $ref: '#/components/schemas/Id'
           type: array
@@ -7053,8 +7053,6 @@ components:
           $ref: '#/components/schemas/VolumeBytes'
       required:
       - block
-      - sizeBytes
-      - services
       - copySeconds
       - downtimeSeconds
       type: object

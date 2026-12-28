@@ -8045,10 +8045,10 @@ pub struct VolumeMovePreview {
     pub copy_seconds: u64,
     #[serde(rename = "downtimeSeconds")]
     pub downtime_seconds: u64,
-    #[serde(rename = "services")]
-    pub services: Vec<Id>,
-    #[serde(rename = "sizeBytes")]
-    pub size_bytes: VolumeBytes,
+    #[serde(rename = "services", default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<Id>>,
+    #[serde(rename = "sizeBytes", default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<VolumeBytes>,
 }
 
 impl Fits for VolumeMovePreview {
