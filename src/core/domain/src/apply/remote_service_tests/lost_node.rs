@@ -291,3 +291,28 @@ fn a_volume_on_a_removed_node_holds_its_service_until_the_copy_is_given_up() {
     let ledger = mutation::cluster_view::ledger(&OwnerView::reader(&f.tx), SECOND.node_id).unwrap();
     assert!(ledger.reservations.is_empty() && ledger.volume_copies.is_empty());
 }
+
+#[test]
+fn a_restore_lets_go_of_a_replica_that_control_had_just_settled() {
+    for deleted in [false, true] {
+        let (mut tx, object, owner, works) = running();
+        if deleted {
+            delete(&mut tx, owner, object);
+        } else {
+            stop(&mut tx, owner, object, 50);
+        }
+        remove(&mut tx, HOST);
+        // The replica is settled, and its permit not cleaned up yet.
+        settle(&mut tx, object, 0);
+        let fence = RecordKey::PermanentExecutionFence(works[0].permit.id);
+        assert!(tx.get(&fence).unwrap().is_some());
+        super::restored_control::restore(&mut tx);
+        assert_invariants(&tx, &"a restore after a settled replica");
+        attest(&mut tx, SECOND);
+        drive(&mut tx, object);
+        assert_eq!(tx.get(&fence), Ok(None));
+        assert_invariants(&tx, &"its clean-up");
+        assert_eq!(held(&tx, object), 0);
+        assert_eq!(permanent::row(&tx, object).is_err(), deleted);
+    }
+}

@@ -6,7 +6,7 @@ use crate::persistence::supersede_predecessor;
 
 const MARGIN: u64 = 1 << 40;
 
-fn restore(tx: &mut MemoryTransaction) -> crate::persistence::Superseded {
+pub(super) fn restore(tx: &mut MemoryTransaction) -> crate::persistence::Superseded {
     let keys = tx.rows().keys().cloned().collect();
     supersede_predecessor(tx, keys, MARGIN).unwrap()
 }

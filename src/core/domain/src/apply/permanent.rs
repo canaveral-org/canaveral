@@ -890,6 +890,11 @@ pub(super) fn clean_retired_remote_run(
         RecordKey::PermanentPermit(work.object, work.replica),
         Record::Pruned,
     );
+    // Control fenced it if it settled the replica of a removed node.
+    plan.put(
+        RecordKey::PermanentExecutionFence(work.permit.id),
+        Record::Pruned,
+    );
     publish(plan, work.object, value)
 }
 

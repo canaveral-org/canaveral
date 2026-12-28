@@ -46,6 +46,7 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
     let mut projects = Vec::new();
     let mut volumes = Vec::new();
     let mut services = Vec::new();
+    let mut environments = Vec::new();
     let mut executed = Vec::new();
     for key in keys {
         match key {
@@ -59,6 +60,7 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
                     resource_kind: PermanentKind::Service,
                     ..
                 } => services.push(object),
+                Collection::Ephemeral { .. } => environments.push(object),
                 _ => {}
             },
             RecordKey::VolumeCopy(key) => volumes.push(key.get()),
@@ -125,6 +127,11 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
     }
     for object in services {
         if let Some(plan) = container::placement::raise_generation(tx, object, margin)? {
+            replace_vm::write_plan(tx, plan)?;
+        }
+    }
+    for object in environments {
+        if let Some(plan) = environment::raise_version(tx, object, margin)? {
             replace_vm::write_plan(tx, plan)?;
         }
     }

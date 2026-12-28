@@ -4722,6 +4722,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_deleted_service_does_not_stop_a_restore
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_second_restore_moves_on_from_the_first
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_host_that_used_later_permits_accepts_the_restored_ones
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_restore_lets_go_of_a_replica_that_control_had_just_settled
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_restored_lease_ends_although_its_node_saw_it_renewed
           - canaveral_store::backup::tests::a_restored_node_continues_past_everything_the_lost_one_did
           - canaveral_store::backup::tests::an_image_holds_applied_state_only
           - canaveral_store::backup::tests::a_restored_node_can_hand_its_state_to_another
@@ -4732,6 +4734,7 @@ coverage:
           - durable::state_backup::a_lost_control_node_comes_back_on_a_new_machine
           - canaveral-bin::cli::backup::tests::unlocks_what_the_control_node_sealed
           - canaverald-bin::node_enrolment::executor::tests::work_of_a_restored_control_node_does_not_meet_used_permits
+          - canaverald::compute::microvm::tests::a_lease_ends_at_an_earlier_deadline_that_a_restored_control_node_knows
           - canaverald-bin::node_enrolment::executor::worker::routed::tests::only_a_network_that_stays_unlisted_is_left_over
           - canaverald-bin::state_backup::tests::keeps_the_newest_and_the_last_of_each_day
           - canaverald-bin::state_backup::tests::removes_only_old_backups_of_this_installation
