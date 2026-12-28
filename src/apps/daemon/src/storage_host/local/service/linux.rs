@@ -17,7 +17,7 @@ use canaveral_domain::{
     permanent_assignment, NodeActor, Object, PermanentWork, Store, VolumeCopy, VolumeEngineFloor,
     VolumeEvent, VolumeUsage,
 };
-use canaveral_volume::{linux, snapshot, Attachment, CopyFloor, Outcome};
+use canaveral_volume::{linux, snapshot, Attachment, CopyFloor, Outcome, Refusal};
 use rustix::{
     fs::{self, AtFlags, Mode, OFlags, StatxFlags},
     mount::{self, MountFlags, UnmountFlags},
@@ -163,6 +163,7 @@ impl ServiceVolumeDriver for LocalVolumeDriver {
             .map_err(fault)?
         {
             Outcome::Grown(usage, _) if usage.logical == size => {}
+            Outcome::Refused(Refusal::NoRoom) => return Err(VolumeFault::Full),
             other => return Err(diverged(other)),
         }
         holder.fill().map_err(io_fault)?;
@@ -569,7 +570,7 @@ fn io_fault(error: io::Error) -> VolumeFault {
 /// Needs root, loop devices, `mke2fs` and a mount namespace of its own.
 #[cfg(all(test, feature = "native-host-fixture"))]
 mod native {
-    use super::{attach_request, fault, format_ext4, io_fault, ServiceMount, ServiceVolume};
+    use super::{attach_request, format_ext4, io_fault, ServiceMount, ServiceVolume};
     use crate::storage_host::{
         local::service::tests::{attach_in, fixture},
         VolumeFault,
@@ -578,7 +579,7 @@ mod native {
     use canaveral_volume::{
         linux,
         snapshot::{Freeze, SnapshotId, Snapshots},
-        Exposure, Floors, Identity, Limits, LocalVolumes, Outcome, Request,
+        Exposure, Floors, Identity, Limits, LocalVolumes, Outcome, Refusal, Request,
     };
     use ring::digest::{digest, SHA256};
     use rustix::{
@@ -861,11 +862,10 @@ mod native {
             },
         };
 
-        // Another volume does not fit. That is said before it is recorded, so
-        // the same request works for a size that does.
-        let refused = engine.provision(request(1), 24 * MIB, &none);
-        assert_eq!(fault(refused.unwrap_err()), VolumeFault::Full);
-        let made = engine.provision(request(1), 6 * MIB, &none).unwrap();
+        // Another volume does not fit. That holds up nothing else.
+        let refused = engine.provision(request(1), 24 * MIB, &none).unwrap();
+        assert_eq!(refused, Outcome::Refused(Refusal::NoRoom));
+        let made = engine.provision(request(2), 6 * MIB, &none).unwrap();
         assert!(matches!(made, Outcome::Provisioned(..)), "{made:?}");
         // Make it one from before space was reserved, on a disk with less room
         // than it misses. It is attached and leaves that room to the others.
@@ -880,7 +880,7 @@ mod native {
         data.sync_all().unwrap();
         disk.fill(4 * MIB);
         let before = disk.free();
-        let attached = engine.attach(request(2), Exposure::Path, &none).unwrap();
+        let attached = engine.attach(request(3), Exposure::Path, &none).unwrap();
         assert!(attached.attachment.is_some(), "{:?}", attached.outcome);
         assert!(disk.free() + MIB > before, "{} of {before}", disk.free());
         drop((attached, data, engine));

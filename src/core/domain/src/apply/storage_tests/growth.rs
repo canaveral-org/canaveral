@@ -432,3 +432,55 @@ fn a_volume_says_that_its_node_is_full_until_there_is_room() {
     assert_eq!(f.complete(volume, VolumeEvent::NoRoom), stale);
     assert_eq!(f.complete(volume, VolumeEvent::Deleted), Applied::Empty);
 }
+
+#[test]
+fn growth_without_room_does_not_keep_a_service_from_starting() {
+    let mut f = Volumes::new();
+    let (volume, work) = f.in_use();
+    f.begin(volume, ATTACH);
+    f.complete(volume, VolumeEvent::Attached);
+    f.grow(volume, 8192);
+    f.begin(volume, VolumeOperation::Grow);
+    f.complete(volume, VolumeEvent::NoRoom);
+    f.stop(work);
+    let Applied::VolumeDispatch(detach) = f.begin(volume, VolumeOperation::Detach) else {
+        panic!("a growth without room held the detach")
+    };
+    let proof_id = detach.proof_id;
+    f.complete(volume, VolumeEvent::Detached { proof_id });
+    let waits = [VolumeCondition::NodeFull, VolumeCondition::GrowthPending];
+    assert_eq!(f.volume(volume).conditions, waits);
+
+    // Its node tries again without a writer. The next copy of the service does
+    // not wait for that either, and a late answer changes nothing.
+    f.begin(volume, VolumeOperation::Grow);
+    assert_eq!(f.complete(volume, VolumeEvent::NoRoom), Applied::Empty);
+    let late = Mutation::ReportVolume {
+        object: volume,
+        report: f.report(volume, VolumeEvent::Grown { size_bytes: 8192 }),
+    };
+    let mut host = fixture_node(&f.tx, HOST);
+    host.cluster.budgets.permanent.disk_bytes = 8192;
+    put_node(&mut f.tx, host);
+    let workload = f.workload(volume, 1);
+    let next = f.grant(workload, 0);
+    let grant = Mutation::GrantVolumeAttachments { work: next };
+    assert_eq!(f.send(Actor::Node(HOST), None, grant), Applied::Empty);
+    assert_eq!(
+        f.send(Actor::Node(HOST), None, late),
+        Applied::Rejected(ErrorCode::VolumeReportStale)
+    );
+    assert!(matches!(
+        f.begin(volume, ATTACH),
+        Applied::VolumeDispatch(_)
+    ));
+    assert_eq!(f.access(next), VolumeAccess::RequiresAttachment);
+    f.complete(volume, VolumeEvent::Attached);
+    assert_eq!(f.access(next), VolumeAccess::Ready);
+    assert_eq!(f.volume(volume).conditions, waits);
+
+    // Once there is room, it grows under that service.
+    f.begin(volume, VolumeOperation::Grow);
+    f.complete(volume, VolumeEvent::Grown { size_bytes: 8192 });
+    assert!(f.volume(volume).conditions.is_empty());
+}

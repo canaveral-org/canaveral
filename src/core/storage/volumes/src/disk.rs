@@ -26,8 +26,11 @@ pub(super) const ROOT_MARKER: &str = "user.canaveral.root-v2";
 pub(super) const STAGE_MARKER: &str = "user.canaveral.stage-v2";
 pub(super) const STAGE_PREFIX: &str = ".pending-";
 const ATTRIBUTE_BYTES: usize = 4096;
-/// What a new or larger volume leaves free, for the filesystem's own records
-/// of the file and for the markers that the engine writes after it.
+/// The part of the disk, one in this many, that volumes and snapshots leave
+/// free for everything else that the machine keeps there.
+pub(super) const MARGIN: u64 = 20;
+/// At least this much stays free, also on a small disk, for the filesystem's own
+/// records and for the markers that the engine writes after it takes space.
 const SPARE_BYTES: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -333,6 +336,9 @@ pub(super) struct Root {
     pub(super) hooks: std::cell::RefCell<Vec<(Hook, Box<dyn FnOnce()>)>>,
     #[cfg(test)]
     pub(super) faults: std::cell::RefCell<Vec<Hook>>,
+    /// Another part of the machine has filled the disk.
+    #[cfg(test)]
+    pub(super) full: std::cell::Cell<bool>,
 }
 
 impl Root {
@@ -380,6 +386,8 @@ impl Root {
             hooks: Default::default(),
             #[cfg(test)]
             faults: Default::default(),
+            #[cfg(test)]
+            full: Default::default(),
         })
     }
 
@@ -682,14 +690,18 @@ impl Root {
         self.sync_data(file)
     }
 
-    /// Refuse new space before anything is recorded: an operation that is
-    /// recorded and cannot finish would hold every volume of this root.
-    pub(super) fn room_for(&self, bytes: u64) -> Result<(), Error> {
-        let disk = fs::fstatvfs(&self.directory)?;
-        if disk.f_bavail.saturating_mul(disk.f_frsize) < bytes.saturating_add(SPARE_BYTES) {
-            return Err(Errno::NOSPC.into());
+    /// Whether the disk has this much room beside what stays free. Ask before an
+    /// operation is started: one that cannot finish would hold every volume of
+    /// this root.
+    pub(super) fn has_room(&self, bytes: u64) -> Result<bool, Error> {
+        #[cfg(test)]
+        if self.full.get() {
+            return Ok(false);
         }
-        Ok(())
+        let disk = fs::fstatvfs(&self.directory)?;
+        let free = disk.f_bavail.saturating_mul(disk.f_frsize);
+        let kept = disk.f_blocks.saturating_mul(disk.f_frsize) / MARGIN;
+        Ok(free >= bytes.saturating_add(kept.max(SPARE_BYTES)))
     }
 
     /// Take all the space of a volume now, so that a full disk cannot fail a
@@ -702,7 +714,7 @@ impl Root {
         // for everyone else. So look before trying.
         #[cfg(target_os = "linux")]
         if usage(file).is_ok_and(|usage| {
-            usage.allocated < size && self.room_for(size - usage.allocated).is_ok()
+            usage.allocated < size && self.has_room(size - usage.allocated).is_ok_and(|room| room)
         }) {
             let _ = fs::fallocate(file, fs::FallocateFlags::empty(), 0, size);
         }

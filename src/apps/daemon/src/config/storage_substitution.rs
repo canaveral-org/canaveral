@@ -1454,6 +1454,56 @@ async fn a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room(root
     );
 }
 
+async fn a_volume_that_never_fitted_can_be_deleted(root: impl Root) {
+    use crate::storage_host::{fake::DISK_BYTES, VolumeEffect};
+
+    /// The disk has room for less than any volume asks for.
+    struct Small<D>(D);
+    impl<D: VolumeDriver> VolumeDriver for Small<D> {
+        fn open(&mut self, floors: &[VolumeEngineFloor]) -> Result<(), VolumeFault> {
+            self.0.open(floors)
+        }
+        fn call(
+            &mut self,
+            mut call: VolumeCall,
+            floor: VolumeEngineFloor,
+        ) -> Result<VolumeEvent, VolumeFault> {
+            if let VolumeEffect::Provision { size_bytes } = &mut call.effect {
+                *size_bytes = 2 * DISK_BYTES;
+            }
+            self.0.call(call, floor)
+        }
+    }
+    let f = Fixture::new().await;
+    let host = || storage_host(f.node, Small(root.driver_with_limit(2 * DISK_BYTES)));
+    let mut first = host();
+    assert!(matches!(
+        first.allocate(&f.store, f.object).await.unwrap(),
+        StorageStep::Allocated { .. }
+    ));
+    for _ in 0..2 {
+        assert_eq!(
+            first.step(&f.store, f.object).await.unwrap(),
+            StorageStep::Held(VolumeHold::Fault(VolumeFault::Full))
+        );
+    }
+    drop(first);
+    f.delete().await;
+    let mut second = host();
+    assert_eq!(
+        second.step(&f.store, f.object).await.unwrap(),
+        StorageStep::Reported {
+            operation: VolumeOperation::Delete,
+            event: VolumeEvent::Deleted,
+        }
+    );
+    assert_eq!(
+        second.step(&f.store, f.object).await.unwrap(),
+        StorageStep::Gone
+    );
+    assert!(root.data_files().is_none_or(|files| files == 0));
+}
+
 macro_rules! both {
     ($($test:ident),* $(,)?) => {
         mod fake {
@@ -1490,6 +1540,7 @@ both!(
     failed_delete_replays_the_same_dispatch_and_keeps_the_reservation,
     detached_observation_checks_epoch_and_consumer,
     a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room,
+    a_volume_that_never_fitted_can_be_deleted,
 );
 
 /// Cases that need the real root's directory, where the fake has no

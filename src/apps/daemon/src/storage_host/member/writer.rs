@@ -335,7 +335,8 @@ fn done(operation: VolumeOperation, volume: &Volume, copy: &VolumeCopy) -> Resul
     if attachment.attached && copy.dispatch.is_none() {
         return Ok(true);
     }
-    if current {
+    // Without room to grow, it starts at the size it has.
+    if current || copy.no_room {
         Ok(false)
     } else {
         Err(HELD)
@@ -369,7 +370,7 @@ mod tests {
 
     #[test]
     fn a_volume_that_grows_while_its_service_starts_lets_the_others_attach() {
-        let turn = |operation, desired: u64, attached: bool| {
+        let waiting = |operation, desired: u64, attached: bool, no_room: bool| {
             let id = Uuid::from_u128(1);
             let node = json!({ "nodeId": id, "incarnation": 1 });
             let project = json!({ "organisationId": id, "projectId": id });
@@ -396,15 +397,18 @@ mod tests {
                     "exposure": null, "held": false,
                 },
                 "dispatch": null,
+                "noRoom": no_room,
             }))
             .unwrap();
             done(operation, &volume, &copy)
         };
+        let turn = |operation, desired, attached| waiting(operation, desired, attached, false);
         assert_eq!(turn(ATTACH, 4096, false), Ok(false));
         assert_eq!(turn(ATTACH, 4096, true), Ok(true));
         assert_eq!(turn(ATTACH, 8192, true), Ok(true));
-        // It first grows without a writer.
+        // It first grows without a writer, unless its node has no room.
         assert_eq!(turn(ATTACH, 8192, false), Err(HELD));
+        assert_eq!(waiting(ATTACH, 8192, false, true), Ok(false));
         assert_eq!(turn(VolumeOperation::Grow, 8192, true), Ok(false));
         assert_eq!(turn(VolumeOperation::Grow, 4096, true), Ok(true));
         assert_eq!(turn(VolumeOperation::Grow, 8192, false), Err(HELD));

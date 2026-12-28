@@ -585,8 +585,12 @@ impl VolumeAuthority {
         // A volume that waits for room on a full disk can still be deleted. The
         // delete replaces an operation that changed nothing yet. If it did after
         // all, with its report lost, then the delete finds and removes the copy.
-        let waits = copy.no_room && volume.state == VolumeState::Deleting;
-        let dispatch = match copy.dispatch.filter(|_| !waits) {
+        let waits = |dispatch: &VolumeDispatch| {
+            copy.no_room
+                && volume.state == VolumeState::Deleting
+                && effect(dispatch).is_some_and(VolumeEffect::takes_room)
+        };
+        let dispatch = match copy.dispatch.filter(|dispatch| !waits(dispatch)) {
             Some(dispatch) => dispatch,
             None => {
                 let operation = match next(&volume, &copy) {

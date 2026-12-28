@@ -1739,24 +1739,77 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
 }
 
 #[test]
-fn a_volume_without_room_is_refused_before_it_is_recorded() {
-    const TOO_MUCH: u64 = 1 << 43;
-    let (_dir, engine) = fixture_with(Limits {
-        max_logical_bytes: TOO_MUCH,
-        ..LIMITS
-    });
-    let no_room = |result: Result<Outcome, Error>| {
-        let full = result.as_ref().is_err_and(no_space);
-        assert!(full, "{result:?}");
-    };
-    no_room(engine.provision(req(1, 1), TOO_MUCH, NO));
+fn a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room() {
+    let (_dir, engine) = fixture();
+    let no_room = Outcome::Refused(Refusal::NoRoom);
+    let journal = |engine: &LocalVolumes| std::fs::read(engine.root.path.join(JOURNAL)).unwrap();
+    engine.root.full.set(true);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
     assert!(known(&engine).is_none());
-    // Nothing is left half done, so the same request works once it fits.
-    provision(&engine);
-    no_room(engine.grow(req(2, 1), TOO_MUCH, NO));
-    assert_eq!(known(&engine).unwrap().usage.unwrap().logical, 8 * BLOCK);
-    let grown = engine.grow(req(3, 1), 16 * BLOCK, NO).unwrap();
+    // A repeat asks again and writes nothing, so waiting costs no space.
+    let waits = journal(&engine);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert_eq!(journal(&engine), waits);
+    assert_eq!(
+        engine.provision(req(1, 1), 2 * BLOCK, NO).unwrap(),
+        Outcome::Refused(Refusal::OperationConflict)
+    );
+    let engine = reopen(&engine).unwrap();
+    let made = engine.provision(req(1, 1), BLOCK, NO).unwrap();
+    assert!(matches!(made, Outcome::Provisioned(..)), "{made:?}");
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), made);
+
+    engine.root.full.set(true);
+    let before = journal(&engine);
+    assert_eq!(engine.grow(req(2, 1), 2 * BLOCK, NO).unwrap(), no_room);
+    assert_eq!(journal(&engine), before);
+    engine.root.full.set(false);
+    let grown = engine.grow(req(2, 1), 2 * BLOCK, NO).unwrap();
     assert!(matches!(grown, Outcome::Grown(..)), "{grown:?}");
+}
+
+#[test]
+fn a_volume_that_never_fitted_can_be_deleted() {
+    let (_dir, engine) = fixture();
+    let no_room = Outcome::Refused(Refusal::NoRoom);
+    engine.root.full.set(true);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert_eq!(
+        engine.delete(req(2, 1), NO).unwrap(),
+        Outcome::Refused(Refusal::Missing)
+    );
+    let engine = reopen(&engine).unwrap();
+    // A late repeat must not make the volume that its delete found absent.
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert!(!path(&engine).exists());
+    assert!(engine.confirms_unprovisioned_delete(req(2, 1), NO).unwrap());
+}
+
+#[test]
+fn a_provision_that_waited_for_room_survives_a_crash_at_any_step() {
+    for step in 0.. {
+        let (_dir, engine) = fixture();
+        engine.root.full.set(true);
+        engine.provision(req(1, 1), BLOCK, NO).unwrap();
+        engine.root.full.set(false);
+        engine.cut.set(Some(step));
+        if engine.provision(req(1, 1), BLOCK, NO).is_ok() {
+            assert!(step > 4);
+            break;
+        }
+        // Afterwards the volume is there, or its delete can prove it is not.
+        let engine = reopen(&engine).unwrap();
+        let there = path(&engine).exists();
+        let deleted = engine.delete(req(2, 1), NO).unwrap();
+        if there {
+            assert!(matches!(deleted, Outcome::Deleted(_)), "{step} {deleted:?}");
+        } else {
+            assert_eq!(deleted, Outcome::Refused(Refusal::Missing), "{step}");
+            let confirmed = engine.confirms_unprovisioned_delete(req(2, 1), NO);
+            assert!(confirmed.unwrap(), "{step}");
+        }
+        assert!(!path(&engine).exists());
+    }
 }
 
 /// Volumes from before space was reserved have holes.

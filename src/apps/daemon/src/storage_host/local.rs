@@ -55,7 +55,6 @@ fn fault(error: Error) -> VolumeFault {
     match error {
         Error::JournalBehind => VolumeFault::Behind,
         Error::Busy => VolumeFault::Busy,
-        Error::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => VolumeFault::Full,
         other => VolumeFault::Engine(other.to_string()),
     }
 }
@@ -125,6 +124,7 @@ fn refusal(value: Refusal) -> Option<VolumeRefusal> {
         | Refusal::Interrupted
         | Refusal::OperationConflict
         | Refusal::OperationRetired
+        | Refusal::NoRoom
         | Refusal::InvalidCompaction => None,
     }
 }
@@ -234,6 +234,7 @@ impl VolumeDriver for LocalVolumeDriver {
                 })
             }
             (VolumeEffect::Observe, other) => Err(diverged(other)),
+            (_, Outcome::Refused(Refusal::NoRoom)) => Err(VolumeFault::Full),
             (_, Outcome::Refused(reason)) => match refusal(reason) {
                 Some(reason) => Ok(VolumeEvent::Refused { reason }),
                 None => Err(diverged(reason)),

@@ -31,14 +31,31 @@ pub struct ServiceWriters {
     usage: Mutex<Measured>,
 }
 
-/// How often this worker looks at the space in its mounted volumes.
+/// How often this worker looks at the space in its mounted volumes, and the
+/// shortest time between two reports about one of them.
 const MEASURE_EVERY: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct Measured {
     due: Option<Instant>,
-    /// What control has per volume, and for which attachment.
-    told: BTreeMap<Uuid, (Version, VolumeUsage)>,
+    /// What control has per volume, for which attachment, and since when.
+    told: BTreeMap<Uuid, (Version, VolumeUsage, Instant)>,
+}
+
+impl Measured {
+    /// Start with the volume that was reported longest ago, so that one whose
+    /// use keeps changing does not hide the others.
+    fn in_turn(&self, volumes: impl Iterator<Item = Uuid>) -> Vec<Uuid> {
+        let mut volumes: Vec<_> = volumes.collect();
+        volumes.sort_by_key(|volume| self.told.get(volume).map(|(_, _, at)| *at));
+        volumes
+    }
+
+    fn wants(&self, volume: Uuid, epoch: Version, usage: &VolumeUsage, now: Instant) -> bool {
+        self.told.get(&volume).is_none_or(|(told, last, at)| {
+            *told != epoch || (now >= *at + MEASURE_EVERY && is_news(last, usage))
+        })
+    }
 }
 
 /// Every report is a committed change. Send one only when it tells people
@@ -82,17 +99,15 @@ impl ServiceWriters {
         }
         let slots = self.slots.lock().ok()?;
         measured.told.retain(|volume, _| slots.contains_key(volume));
-        let news = slots.iter().find_map(|(&volume, slot)| {
-            let writer = slot.writer.as_ref()?;
+        let turns = measured.in_turn(slots.keys().copied());
+        let news = turns.into_iter().find_map(|volume| {
+            let writer = slots.get(&volume)?.writer.as_ref()?;
             let (copy, _, epoch) = writer.copy;
             let usage = (writer.state == WriterState::Mounted)
                 .then(|| writer.holder.usage().ok())
                 .flatten()?;
-            let known = measured
-                .told
-                .get(&volume)
-                .is_some_and(|(told, last)| *told == epoch && !is_news(last, &usage));
-            (!known).then_some(UsageReport {
+            let wanted = measured.wants(volume, epoch, &usage, now);
+            wanted.then_some(UsageReport {
                 volume,
                 copy,
                 epoch,
@@ -111,7 +126,7 @@ impl ServiceWriters {
             return;
         };
         if accepted {
-            let told = (report.epoch, report.usage);
+            let told = (report.epoch, report.usage, now);
             measured.told.insert(report.volume, told);
         } else {
             measured.due = Some(now + MEASURE_EVERY);
@@ -271,7 +286,9 @@ impl ServiceWriters {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_news, VolumeUsage};
+    use super::{is_news, Measured, VolumeUsage, MEASURE_EVERY};
+    use std::time::{Duration, Instant};
+    use uuid::Uuid;
 
     fn used(used_bytes: u64) -> VolumeUsage {
         VolumeUsage {
@@ -279,6 +296,26 @@ mod tests {
             used_bytes,
             available_bytes: 10_000 - used_bytes,
         }
+    }
+
+    #[test]
+    fn a_volume_that_keeps_changing_does_not_hide_the_others() {
+        let [busy, quiet] = [1, 2].map(Uuid::from_u128);
+        let start = Instant::now();
+        let mut measured = Measured::default();
+        assert_eq!(measured.in_turn([busy, quiet].into_iter()), [busy, quiet]);
+        assert!(measured.wants(busy, 1, &used(500), start));
+        measured.told.insert(busy, (1, used(500), start));
+        assert_eq!(measured.in_turn([busy, quiet].into_iter()), [quiet, busy]);
+        // It is reported again after a while, or at once for a new attachment.
+        let soon = start + MEASURE_EVERY - Duration::from_secs(1);
+        assert!(!measured.wants(busy, 1, &used(9_500), soon));
+        assert!(measured.wants(busy, 2, &used(500), soon));
+        let later = start + MEASURE_EVERY;
+        assert!(measured.wants(busy, 1, &used(9_500), later));
+        assert!(!measured.wants(busy, 1, &used(501), later));
+        measured.told.insert(quiet, (1, used(500), soon));
+        assert_eq!(measured.in_turn([busy, quiet].into_iter()), [busy, quiet]);
     }
 
     #[test]
