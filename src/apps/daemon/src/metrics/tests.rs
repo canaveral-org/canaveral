@@ -272,7 +272,11 @@ fn a_copy_that_does_not_run_says_so() {
             ..Sample::default()
         };
         own.record(None, vec![(slot(0), used.unwrap_or(empty))], now);
-        send(&hub, actor(1), vec![sample(now, 1)]);
+        let machine = Batch {
+            machine: vec![sample(now, 1)],
+            ..Batch::default()
+        };
+        hub.record(actor(1), machine, now);
         let (after, _) = hub.wanted(actor(1), Part::Copies, now, now);
         hub.record(actor(1), own.after(Part::Copies, after), now);
         let mut holder = node(1);

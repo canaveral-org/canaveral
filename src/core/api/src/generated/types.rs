@@ -4234,6 +4234,8 @@ pub enum ErrorCode {
     MembershipFanoutExceeded,
     #[serde(rename = "last_owner")]
     LastOwner,
+    #[serde(rename = "last_admin")]
+    LastAdmin,
     #[serde(rename = "cursor_expired")]
     CursorExpired,
     #[serde(rename = "version_conflict")]
@@ -4377,7 +4379,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -4467,6 +4469,7 @@ impl ErrorCode {
             Self::ParentNotEmpty => "parent_not_empty",
             Self::MembershipFanoutExceeded => "membership_fanout_exceeded",
             Self::LastOwner => "last_owner",
+            Self::LastAdmin => "last_admin",
             Self::CursorExpired => "cursor_expired",
             Self::VersionConflict => "version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
@@ -6171,12 +6174,16 @@ pub enum MetricsReason {
     Unreachable,
     #[serde(rename = "not_received")]
     NotReceived,
+    #[serde(rename = "not_running")]
+    NotRunning,
+    #[serde(rename = "wrong_clock")]
+    WrongClock,
     #[serde(rename = "not_placed")]
     NotPlaced,
 }
 
 impl MetricsReason {
-    pub const ALL: &'static [Self] = &[Self::Starting, Self::NotMeasured, Self::UnsupportedPlatform, Self::Unreachable, Self::NotReceived, Self::NotPlaced];
+    pub const ALL: &'static [Self] = &[Self::Starting, Self::NotMeasured, Self::UnsupportedPlatform, Self::Unreachable, Self::NotReceived, Self::NotRunning, Self::WrongClock, Self::NotPlaced];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -6186,6 +6193,8 @@ impl MetricsReason {
             Self::UnsupportedPlatform => "unsupported_platform",
             Self::Unreachable => "unreachable",
             Self::NotReceived => "not_received",
+            Self::NotRunning => "not_running",
+            Self::WrongClock => "wrong_clock",
             Self::NotPlaced => "not_placed",
         }
     }
@@ -9266,29 +9275,91 @@ impl Validate for ProjectPut {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ProjectRole {
-    #[serde(rename = "owner")]
-    Owner,
+    #[serde(rename = "admin")]
+    Admin,
     #[serde(rename = "member")]
     Member,
-    #[serde(rename = "viewer")]
-    Viewer,
 }
 
 impl ProjectRole {
-    pub const ALL: &'static [Self] = &[Self::Owner, Self::Member, Self::Viewer];
+    pub const ALL: &'static [Self] = &[Self::Admin, Self::Member];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Owner => "owner",
+            Self::Admin => "admin",
             Self::Member => "member",
-            Self::Viewer => "viewer",
         }
     }
 }
 
 impl Validate for ProjectRole {
     fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRoleChange {
+    pub changed_at: Timestamp,
+    pub changed_by: ProjectRoleChangeActor,
+    #[serde(deserialize_with = "validate::present")]
+    pub display_name: Option<Name>,
+    #[serde(deserialize_with = "validate::present")]
+    pub from: Option<ProjectRole>,
+    pub id: Id,
+    pub organisation_member_id: Id,
+    pub project: ProjectScope,
+    #[serde(deserialize_with = "validate::present")]
+    pub to: Option<ProjectRole>,
+}
+
+impl Validate for ProjectRoleChange {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.changed_at.validate().map_err(|e| e.within("changedAt"))?;
+        self.changed_by.validate().map_err(|e| e.within("changedBy"))?;
+        self.display_name.validate().map_err(|e| e.within("displayName"))?;
+        self.from.validate().map_err(|e| e.within("from"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.organisation_member_id.validate().map_err(|e| e.within("organisationMemberId"))?;
+        self.project.validate().map_err(|e| e.within("project"))?;
+        self.to.validate().map_err(|e| e.within("to"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRoleChangeActor {
+    #[serde(deserialize_with = "validate::present")]
+    pub display_name: Option<Name>,
+    pub organisation_member_id: Id,
+}
+
+impl Validate for ProjectRoleChangeActor {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.display_name.validate().map_err(|e| e.within("displayName"))?;
+        self.organisation_member_id.validate().map_err(|e| e.within("organisationMemberId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRoleChangePage {
+    pub items: Vec<ProjectRoleChange>,
+    #[serde(deserialize_with = "validate::present")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(deserialize_with = "validate::present")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Validate for ProjectRoleChangePage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.items.validate().map_err(|e| e.within("items"))?;
+        self.next_cursor.validate().map_err(|e| e.within("nextCursor"))?;
+        self.watch_cursor.validate().map_err(|e| e.within("watchCursor"))?;
         Ok(())
     }
 }

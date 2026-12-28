@@ -211,6 +211,7 @@ enum Endpoint {
     Projects,
     Project,
     ProjectMembers,
+    ProjectRoleChanges,
     ProjectMember,
     GrantCandidates,
     Keys,
@@ -625,6 +626,9 @@ impl Endpoint {
                 organisation_id: ids.organisation()?,
             },
             Self::ProjectMember | Self::ProjectMembers => Collection::ProjectMembers {
+                project: ids.project()?,
+            },
+            Self::ProjectRoleChanges => Collection::ProjectRoleChanges {
                 project: ids.project()?,
             },
             Self::Key | Self::Keys => Collection::ProjectKeys {

@@ -9,7 +9,7 @@ paths:
       summary: List service resources
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -48,15 +48,15 @@ paths:
       summary: Read service resource
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
         - action: read_service_output
-          actors: [project_owner, project_key]
+          actors: [project_admin, project_key]
           scope: project
       parameters:
         - in: query
           name: output
-          description: Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output, which members and viewers do not have.
+          description: Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
           schema: {type: string, enum: [last_exit, running]}
       security:
         - sessionCookie: []
@@ -88,10 +88,10 @@ paths:
       operationId: createService
       x-domain-binding: "Mutation::CreatePermanent"
       summary: Create service resource
-      description: Writes normally come from the direct manager. A stack assertion requires a project owner.
+      description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -133,10 +133,10 @@ paths:
       operationId: editService
       x-domain-binding: "Mutation::EditPermanent"
       summary: Edit desired state for service resource
-      description: Writes normally come from the direct manager. A stack assertion requires a project owner.
+      description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -183,7 +183,7 @@ paths:
       summary: Mark for deletion service resource
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -231,7 +231,7 @@ paths:
       description: What every copy really uses now and used in the last hour. A change of the service starts new copies, whose numbers start again.
       x-authorization:
         - action: read_service_output
-          actors: [project_owner, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -271,7 +271,7 @@ paths:
       summary: Set management for service resource
       x-authorization:
         - action: manage_permanent
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
