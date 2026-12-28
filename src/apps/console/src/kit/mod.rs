@@ -375,6 +375,7 @@ pub fn pressable(
         surface,
         expanded: None,
         focus: None,
+        on_point: None,
         chosen: None,
         on_press: Box::new(on_press),
     }
