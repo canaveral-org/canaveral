@@ -1,7 +1,7 @@
 use crate::{
     mutation::{self, Progress},
     secret::Body as Secret,
-    transport::{Request, Response, Socket, Transport, Upgrade},
+    transport::{MachineKeys, Request, Response, Socket, Transport, Upgrade},
     ApiError, Credentials, Decoded, Error, InvalidResponseError, Problem, Route, Url,
 };
 use serde::{de::DeserializeOwned, Serialize};
@@ -103,6 +103,10 @@ pub struct ClientOptions {
     /// Without it the system's public authorities are trusted, as in a
     /// browser.
     pub ca_certificate: Option<Vec<u8>>,
+    /// Reach one machine with Canaveral OS itself, without its cluster. Then
+    /// only these keys count, and only the operations on the system of that
+    /// machine exist.
+    pub machine: Option<MachineKeys>,
     /// Limit of one HTTP exchange or one request on a capability stream.
     /// Defaults to 30 seconds.
     pub timeout: Duration,
@@ -122,6 +126,7 @@ impl ClientOptions {
             origin,
             credentials,
             ca_certificate: None,
+            machine: None,
             timeout: Duration::from_secs(30),
             max_response_bytes: None,
             read_retries: 1,
@@ -162,6 +167,7 @@ impl CanaveralClient {
         let transport = Transport::http(
             &options.origin,
             options.ca_certificate.as_deref(),
+            options.machine.as_ref(),
             options.timeout,
         )?;
         Ok(Self::with_transport(options, transport))

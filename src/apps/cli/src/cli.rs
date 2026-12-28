@@ -20,6 +20,8 @@ use uuid::Uuid;
 mod cluster;
 #[path = "storage/database.rs"]
 mod database;
+#[path = "cluster/direct.rs"]
+mod direct;
 #[path = "compute/ephemeral.rs"]
 mod ephemeral;
 #[path = "networking/ingress_client.rs"]
@@ -112,6 +114,12 @@ enum Operation {
     #[command(about = "Serve project-scoped MCP tools over stdio")]
     Mcp(mcp::Options),
     Node {
+        /// Reach a machine with Canaveral OS itself at this address, for
+        /// example when its cluster is down. This needs the keys that its
+        /// installation left on this computer, and the id of the machine from
+        /// then instead of the node id.
+        #[arg(long, value_name = "ADDRESS", value_parser = direct::address)]
+        direct: Option<std::net::SocketAddr>,
         #[command(subcommand)]
         command: cluster::Node,
     },
@@ -295,7 +303,7 @@ impl Args {
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
-            Operation::Node { command } => command.listing(),
+            Operation::Node { command, .. } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
             Operation::Environment { command, .. } => command.listing(),
             Operation::Org { command } => command.listing(),
@@ -420,6 +428,9 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// Why a machine cannot be reached without its cluster.
+    Direct(String),
+    Unreachable(std::net::SocketAddr),
     /// The image can't run as asked. Says what to do about it.
     Image(String),
     Network,
@@ -440,13 +451,16 @@ pub enum Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) | Self::Image(_) => 2,
+            Self::Local(_) | Self::Image(_) | Self::Direct(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Machine(receipt) => match receipt["outcome"].as_str() {
                 Some("undelivered") => 7,
                 _ => 5,
             },
-            Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
+            Self::Network
+            | Self::Certificate(_)
+            | Self::ControlLeader(_)
+            | Self::Unreachable(_) => 7,
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
@@ -479,7 +493,9 @@ impl Failure {
             Self::ControlLeader(address) => {
                 json!({"code": "control_leader_required", "leader": address})
             }
-            Self::Network => json!({"code": "network_error", "title": self.to_string()}),
+            Self::Network | Self::Unreachable(_) => {
+                json!({"code": "network_error", "title": self.to_string()})
+            }
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
             }
@@ -533,7 +549,12 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
-            Self::Image(message) => out.write_str(message),
+            Self::Image(message) | Self::Direct(message) => out.write_str(message),
+            Self::Unreachable(address) => write!(
+                out,
+                "no answer from {address} that proves to be this machine. It may be off or have \
+                 another address, or it no longer knows the key on this computer"
+            ),
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {
@@ -709,6 +730,8 @@ struct Api {
     operation_id: Option<Uuid>,
     /// Whether a person reads the result, for whom a list may read more.
     person: bool,
+    /// This is one machine, which knows the key of the operator.
+    direct: bool,
 }
 
 /// The profile that a command signs in to.
@@ -765,6 +788,7 @@ impl Api {
             store,
             operation_id,
             person: false,
+            direct: false,
         })
     }
 
@@ -774,6 +798,9 @@ impl Api {
 
     /// Send a call with the stored session.
     async fn send<R: 'static>(&self, call: Call<R>) -> Result<Value, Failure> {
+        if self.direct {
+            return self.send_signed_out(call).await;
+        }
         self.send_signed_out(call.credentials(self.session()?))
             .await
     }
@@ -831,6 +858,16 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
+    if let Operation::Node {
+        direct: Some(address),
+        command,
+    } = args.command
+    {
+        return command
+            .run_direct(address, args.operation_id)
+            .await
+            .map(Some);
+    }
     let (store, url, signing) = match (args.session_file, args.profile) {
         (Some(file), _) => (SessionStore::new(file), args.api, None),
         (None, named) => {
@@ -858,7 +895,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     let client = &api.client;
     let result = match args.command {
         Operation::Mcp(_) => unreachable!(),
-        Operation::Node { command } => command.run(&api).await?,
+        Operation::Node { command, .. } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
         Operation::Setup {

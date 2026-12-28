@@ -247,7 +247,11 @@ async fn report(api: &Api, node: Uuid, path: &Path) -> Result<Value, Failure> {
         Err(failure) => json!({ "problem": failure.json() }),
     };
     let report = json!({
-        "node": part(api.send(client.get_node(node)).await),
+        "node": match api.direct {
+            // Only the cluster knows it.
+            true => Value::Null,
+            false => part(api.send(client.get_node(node)).await),
+        },
         "system": part(api.send(client.get_node_system(node)).await),
         "services": part(api.send(client.list_node_services(node)).await),
         "hardware": part(api.send(client.get_node_hardware(node)).await),
@@ -497,6 +501,40 @@ fn role_names(roles: &Value) -> String {
 impl Node {
     pub(super) fn listing(&self) -> Option<&'static Listing> {
         matches!(self, Self::List { .. }).then_some(&NODES)
+    }
+
+    /// The machine that this is about, for what that machine does itself.
+    fn machine(&self) -> Option<Uuid> {
+        match self {
+            Self::System { node_id }
+            | Self::Services { node_id }
+            | Self::RestartService { node_id, .. }
+            | Self::Log { node_id, .. }
+            | Self::Hardware { node_id }
+            | Self::Report { node_id, .. } => Some(*node_id),
+            Self::Restart(machine)
+            | Self::ShutDown(machine)
+            | Self::UpdateSystem(machine)
+            | Self::UpdateSettings { machine, .. }
+            | Self::GoBack { machine, .. } => Some(machine.node_id),
+            _ => None,
+        }
+    }
+
+    /// Without the cluster.
+    pub(super) async fn run_direct(
+        self,
+        address: SocketAddr,
+        operation_id: Option<Uuid>,
+    ) -> Result<Value, Failure> {
+        let machine = self.machine().ok_or(local(
+            "only the cluster can do this, so it does not work with --direct",
+        ))?;
+        let api = super::direct::open(address, machine, operation_id)?;
+        self.run(&api).await.map_err(|failure| match failure {
+            Failure::Network => Failure::Unreachable(address),
+            failure => failure,
+        })
     }
 
     pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {

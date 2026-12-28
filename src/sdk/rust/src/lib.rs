@@ -62,6 +62,7 @@ pub use operations::{routes, Route};
 pub use pages::{collect_pages, pages, Collected, Page};
 pub use secret::Secret;
 pub use stream::EventStream;
+pub use transport::MachineKeys;
 pub use url::Url;
 pub use uuid::Uuid;
 pub use watch::{WatchEvent, WatchKind, WatchMessage, WatchScope, WatchSubject};

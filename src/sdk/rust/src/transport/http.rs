@@ -88,6 +88,7 @@ impl Http {
     pub fn new(
         origin: &ApiOrigin,
         ca_certificate: Option<&[u8]>,
+        machine: Option<&super::MachineKeys>,
         timeout: Duration,
     ) -> Result<Self, ConfigError> {
         let mut builder = reqwest::Client::builder()
@@ -107,6 +108,10 @@ impl Http {
             let root = reqwest::Certificate::from_pem(pem)
                 .map_err(|_| ConfigError::InvalidCaCertificate)?;
             builder = builder.add_root_certificate(root);
+        }
+        if let Some(keys) = machine {
+            let tls = super::machine::tls(keys).map_err(|_| ConfigError::Unavailable)?;
+            builder = builder.use_preconfigured_tls(tls).https_only(true);
         }
         Ok(Self {
             client: builder.build().map_err(|_| ConfigError::Unavailable)?,

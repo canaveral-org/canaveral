@@ -2,6 +2,7 @@
 //! transport can be added here without touching an operation.
 
 mod http;
+mod machine;
 
 #[cfg(feature = "testing")]
 use crate::testing::{FakeApi, FakeSocket};
@@ -11,6 +12,8 @@ use std::{
     time::Duration,
 };
 use zeroize::Zeroizing;
+
+pub use machine::MachineKeys;
 
 /// A request below `/api/v1`, complete and ready to be sent again.
 pub(crate) struct Request {
@@ -64,9 +67,10 @@ impl Transport {
     pub fn http(
         origin: &ApiOrigin,
         ca_certificate: Option<&[u8]>,
+        machine: Option<&MachineKeys>,
         timeout: Duration,
     ) -> Result<Self, ConfigError> {
-        http::Http::new(origin, ca_certificate, timeout).map(Self::Http)
+        http::Http::new(origin, ca_certificate, machine, timeout).map(Self::Http)
     }
 
     pub async fn send(
