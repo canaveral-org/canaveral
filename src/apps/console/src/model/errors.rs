@@ -1343,6 +1343,27 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
         ),
+        // Settings.
+        SettingUnknown => w(
+            "The installation does not know this setting.",
+            "Load the settings again. If it is still there, check that the Console and the installation are up to date.",
+        ),
+        SettingLevel => w(
+            "This setting cannot be changed here.",
+            "Change it for the whole cluster instead.",
+        ),
+        SettingType => w(
+            "This is not the kind of value that the setting takes.",
+            "Read what is allowed, then enter it again.",
+        ),
+        SettingOutOfRange => w(
+            "The value is outside what the setting allows.",
+            "Read what is allowed, then enter a value within it.",
+        ),
+        SettingOutsideLimits => w(
+            "The value is outside what the cluster allows here.",
+            "Choose a value within the limits, or ask the operator to change them.",
+        ),
         _ => return None,
     })
 }

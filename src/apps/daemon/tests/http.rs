@@ -2663,8 +2663,10 @@ async fn tenant_matrix() {
                     // actor to avoid baking state changes into the matrix.
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
-                        | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement" | "setNodeDefaults"
-                        | "changeSetting" | "changeNodeSetting" => f.auth("operator"),
+                        | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
+                        | "setNodeDefaults" | "changeSetting" | "changeNodeSetting" => {
+                            f.auth("operator")
+                        }
                         "editProjectMember"
                         | "deleteProjectMember"
                         | "deleteProjectKey"

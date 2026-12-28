@@ -93,6 +93,7 @@
     "canaveral-domain::apply::mutation": "unsplit composition identity cluster CVRL-94",
     "canaveral-domain::apply::mutation::cluster": "cluster",
     "canaveral-domain::apply::mutation::recovery_key": "cluster",
+    "canaveral-domain::apply::mutation::settings": "cluster",
     "canaveral-domain::apply::network": "network converted",
     "canaveral-domain::apply::permanent": "unsplit compute container network storage CVRL-103",
     "canaveral-domain::apply::ports": "foundation",
