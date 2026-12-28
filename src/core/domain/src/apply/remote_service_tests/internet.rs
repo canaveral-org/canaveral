@@ -108,6 +108,9 @@ fn a_service_that_did_not_ask_needs_no_connection() {
     ask(&mut tx, owner, object, 51, false);
     report(&mut tx, first, 3, RemoteResult::Absent);
     drive(&mut tx, object);
+    confirm_network_cleanup(&mut tx, object, HOST);
+    attest(&mut tx, HOST);
+    drive(&mut tx, object);
     assert_eq!(steps(&tx, owner, object), [placed(HOST)]);
     assert_eq!(work(&tx, object, 0).permit.generation, 3);
 }
