@@ -4439,7 +4439,7 @@ fn custom_internal_receipt_uses_its_budget_once() {
 /// admission and the receipt invariants both see a full budget.
 fn fill_budget(tx: &mut MemoryTransaction, budget: ReceiptBudget, at: Timestamp) {
     let principal = match budget {
-        ReceiptBudget::Ordinary(principal) => principal,
+        ReceiptBudget::Ordinary(principal) | ReceiptBudget::Canvas(principal) => principal,
         ReceiptBudget::Scheduler(node)
         | ReceiptBudget::Observation(node)
         | ReceiptBudget::Terminal(node) => ReceiptPrincipal::Node(node),
