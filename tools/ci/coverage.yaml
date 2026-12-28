@@ -12602,6 +12602,23 @@ coverage:
         tests:
           - http::volume_snapshot_cli_says_the_cost_and_restores
   - capabilities:
+      - command:CreateVolumeSnapshotCopy
+      - command:DeleteVolumeSnapshotCopy
+      - command:ReportVolumeSnapshotCopy
+      - feature:volume-snapshot-copies-on-other-nodes
+      - feature:volume-snapshot-survives-its-node
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::copies::a_copy_is_charged_to_its_own_node_until_that_removed_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::copies::a_copy_needs_another_node_that_can_keep_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::copies::a_copy_needs_the_key_of_the_installation
+          - canaveral_domain::apply::cluster_tests::storage_tests::copies::a_snapshot_survives_its_node_in_a_copy
+          - canaveral_domain::apply::cluster_tests::storage_tests::copies::a_copy_that_was_not_whole_is_lost_with_the_original
+          - canaveral_domain::apply::cluster_tests::storage_tests::copies::a_lost_or_damaged_copy_leaves_the_snapshot
+          - canaveral_domain::apply::cluster_tests::storage_tests::copies::a_snapshot_whose_last_part_is_lost_can_still_be_deleted
+          - command_roundtrip::command_roundtrip
+  - capabilities:
       - command:SetVolumeSnapshotSchedule
       - command:RunVolumeSnapshotSchedule
       - feature:volume-snapshot-schedule

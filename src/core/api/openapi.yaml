@@ -7338,6 +7338,53 @@ components:
       - node_full
       - over_quota
       type: string
+    VolumeSnapshotCopy:
+      additionalProperties: false
+      description: A sealed copy on another node. It counts as a copy once it is ready.
+      properties:
+        checkedAt:
+          anyOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: When the node last opened all of it and compared it.
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        failure:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotCopyFailure'
+          - type: 'null'
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        state:
+          $ref: '#/components/schemas/VolumeSnapshotCopyState'
+        storedBytes:
+          anyOf:
+          - minimum: 0
+            type: integer
+          - type: 'null'
+          description: The room it counts for, once it is whole.
+      required:
+      - nodeId
+      - state
+      - createdAt
+      - storedBytes
+      - checkedAt
+      - failure
+      type: object
+    VolumeSnapshotCopyFailure:
+      enum:
+      - no_room
+      - damaged
+      - node_failed
+      - node_lost
+      type: string
+    VolumeSnapshotCopyState:
+      enum:
+      - copying
+      - ready
+      - failed
+      - removing
+      type: string
     VolumeSnapshotCreate:
       additionalProperties: false
       properties:
@@ -7436,6 +7483,11 @@ components:
     VolumeSnapshotResource:
       additionalProperties: false
       properties:
+        copies:
+          items:
+            $ref: '#/components/schemas/VolumeSnapshotCopy'
+          maxItems: 3
+          type: array
         createdAt:
           $ref: '#/components/schemas/Timestamp'
         failure:
@@ -7446,6 +7498,9 @@ components:
           $ref: '#/components/schemas/Id'
         nodeId:
           $ref: '#/components/schemas/Id'
+        nodeLost:
+          description: The node that made it is gone. Only its copies on other nodes are left.
+          type: boolean
         project:
           $ref: '#/components/schemas/ProjectScope'
         result:
@@ -7475,6 +7530,8 @@ components:
       - result
       - failure
       - scheduled
+      - nodeLost
+      - copies
       type: object
     VolumeSnapshotResult:
       additionalProperties: false

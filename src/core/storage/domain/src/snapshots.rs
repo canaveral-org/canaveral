@@ -5,9 +5,12 @@
 //! work until control has the answer: making and removing a snapshot are
 //! idempotent under the snapshot's engine ID.
 
-use crate::{engine_uuid, NodeActor, Object, ProjectScope, Timestamp, Version};
+use crate::{
+    engine_uuid, NodeActor, Object, ProjectScope, Timestamp, Version, VolumeSnapshotCopy,
+    VolumeSnapshotCopyData,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// A node with this inventory feature can make, restore and remove snapshots.
@@ -143,6 +146,11 @@ pub struct VolumeSnapshot {
     /// The schedule of the volume made it, and removes it in time.
     #[serde(default)]
     pub scheduled: bool,
+    /// The node that made it is gone. It lives on in its copies.
+    #[serde(default)]
+    pub node_lost: bool,
+    #[serde(default)]
+    pub copies: Vec<VolumeSnapshotCopy>,
 }
 
 /// What control keeps beside a snapshot for as long as its data exists.
@@ -155,6 +163,13 @@ pub struct VolumeSnapshotData {
     pub reserved_bytes: u64,
     /// The volumes being filled from it. It stays until they are.
     pub restores: BTreeSet<Uuid>,
+    /// The node that made it has nothing of it any more, and is charged
+    /// nothing for it. Only copies are left.
+    #[serde(default)]
+    pub removed: bool,
+    /// By the node that keeps each.
+    #[serde(default)]
+    pub copies: BTreeMap<Uuid, VolumeSnapshotCopyData>,
 }
 
 /// The longest that a snapshot may hold back the writes of a service. A
@@ -211,6 +226,15 @@ pub enum VolumeSnapshotTask {
         copy_id: Uuid,
     },
     Remove,
+    /// Fetch a sealed copy from the node that has the snapshot, and check it.
+    Receive {
+        copy_id: Uuid,
+        source: NodeActor,
+    },
+    /// Remove a copy, or what there is of it.
+    Discard {
+        copy_id: Uuid,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

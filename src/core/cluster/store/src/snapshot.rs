@@ -3170,6 +3170,8 @@ async fn a_member_catches_up_while_a_volume_snapshot_exists() {
         result: None,
         failure: None,
         scheduled: true,
+        node_lost: false,
+        copies: Vec::new(),
     }));
     let db = Connection::open(&path).unwrap();
     for collection in [

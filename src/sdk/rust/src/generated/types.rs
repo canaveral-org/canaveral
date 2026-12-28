@@ -8497,6 +8497,52 @@ string_enum! {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotCopy {
+    #[serde(rename = "checkedAt")]
+    pub checked_at: Option<Timestamp>,
+    #[serde(rename = "createdAt")]
+    pub created_at: Timestamp,
+    #[serde(rename = "failure")]
+    pub failure: Option<VolumeSnapshotCopyFailure>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "state")]
+    pub state: VolumeSnapshotCopyState,
+    #[serde(rename = "storedBytes")]
+    pub stored_bytes: Option<u64>,
+}
+
+impl Fits for VolumeSnapshotCopy {
+    fn fits(&self) -> bool {
+        true
+            && self.checked_at.fits()
+            && self.created_at.fits()
+            && self.failure.fits()
+            && self.node_id.fits()
+            && self.state.fits()
+            && self.stored_bytes.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotCopyFailure {
+        NoRoom => "no_room",
+        Damaged => "damaged",
+        NodeFailed => "node_failed",
+        NodeLost => "node_lost",
+    }
+}
+
+string_enum! {
+    VolumeSnapshotCopyState {
+        Copying => "copying",
+        Ready => "ready",
+        Failed => "failed",
+        Removing => "removing",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeSnapshotCreate {
     #[serde(rename = "volumeId")]
     pub volume_id: Id,
@@ -8588,6 +8634,8 @@ impl Fits for VolumeSnapshotProblem {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeSnapshotResource {
+    #[serde(rename = "copies")]
+    pub copies: Vec<VolumeSnapshotCopy>,
     #[serde(rename = "createdAt")]
     pub created_at: Timestamp,
     #[serde(rename = "failure")]
@@ -8596,6 +8644,8 @@ pub struct VolumeSnapshotResource {
     pub id: Id,
     #[serde(rename = "nodeId")]
     pub node_id: Id,
+    #[serde(rename = "nodeLost")]
+    pub node_lost: bool,
     #[serde(rename = "project")]
     pub project: ProjectScope,
     #[serde(rename = "result")]
@@ -8615,10 +8665,12 @@ pub struct VolumeSnapshotResource {
 impl Fits for VolumeSnapshotResource {
     fn fits(&self) -> bool {
         true
+            && self.copies.fits()
             && self.created_at.fits()
             && self.failure.fits()
             && self.id.fits()
             && self.node_id.fits()
+            && self.node_lost.fits()
             && self.project.fits()
             && self.result.fits()
             && self.scheduled.fits()
@@ -9717,6 +9769,9 @@ pub fn round_trip(
         "VolumeRef" => again::<VolumeRef>(value),
         "VolumeResource" => again::<VolumeResource>(value),
         "VolumeSnapshotBlock" => again::<VolumeSnapshotBlock>(value),
+        "VolumeSnapshotCopy" => again::<VolumeSnapshotCopy>(value),
+        "VolumeSnapshotCopyFailure" => again::<VolumeSnapshotCopyFailure>(value),
+        "VolumeSnapshotCopyState" => again::<VolumeSnapshotCopyState>(value),
         "VolumeSnapshotCreate" => again::<VolumeSnapshotCreate>(value),
         "VolumeSnapshotFailure" => again::<VolumeSnapshotFailure>(value),
         "VolumeSnapshotPage" => again::<VolumeSnapshotPage>(value),

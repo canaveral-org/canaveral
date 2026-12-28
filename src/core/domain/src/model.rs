@@ -352,6 +352,22 @@ pub enum Mutation {
         object: Object,
         report: crate::VolumeSnapshotReport,
     },
+    /// Keep a sealed copy of the snapshot on another node.
+    CreateVolumeSnapshotCopy {
+        object: Object,
+        node_id: Uuid,
+        copy_id: Uuid,
+    },
+    DeleteVolumeSnapshotCopy {
+        object: Object,
+        node_id: Uuid,
+    },
+    /// What the node made of its work on a copy.
+    ReportVolumeSnapshotCopy {
+        object: Object,
+        copy_id: Uuid,
+        report: crate::VolumeSnapshotCopyReport,
+    },
     /// Turn the volume's own snapshots on, change them or turn them off.
     SetVolumeSnapshotSchedule {
         object: Object,

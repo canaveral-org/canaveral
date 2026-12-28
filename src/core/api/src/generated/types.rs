@@ -12666,6 +12666,97 @@ impl Validate for VolumeSnapshotBlock {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotCopy {
+    #[serde(deserialize_with = "validate::present")]
+    pub checked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    #[serde(deserialize_with = "validate::present")]
+    pub failure: Option<VolumeSnapshotCopyFailure>,
+    pub node_id: Id,
+    pub state: VolumeSnapshotCopyState,
+    #[serde(deserialize_with = "validate::present")]
+    pub stored_bytes: Option<u64>,
+}
+
+impl Validate for VolumeSnapshotCopy {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.checked_at.validate().map_err(|e| e.within("checkedAt"))?;
+        self.created_at.validate().map_err(|e| e.within("createdAt"))?;
+        self.failure.validate().map_err(|e| e.within("failure"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        validate::field(&self.stored_bytes, "storedBytes", &[Check::Minimum(Num::Int(0))])?;
+        self.stored_bytes.validate().map_err(|e| e.within("storedBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum VolumeSnapshotCopyFailure {
+    #[serde(rename = "no_room")]
+    NoRoom,
+    #[serde(rename = "damaged")]
+    Damaged,
+    #[serde(rename = "node_failed")]
+    NodeFailed,
+    #[serde(rename = "node_lost")]
+    NodeLost,
+}
+
+impl VolumeSnapshotCopyFailure {
+    pub const ALL: &'static [Self] = &[Self::NoRoom, Self::Damaged, Self::NodeFailed, Self::NodeLost];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoRoom => "no_room",
+            Self::Damaged => "damaged",
+            Self::NodeFailed => "node_failed",
+            Self::NodeLost => "node_lost",
+        }
+    }
+}
+
+impl Validate for VolumeSnapshotCopyFailure {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum VolumeSnapshotCopyState {
+    #[serde(rename = "copying")]
+    Copying,
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "removing")]
+    Removing,
+}
+
+impl VolumeSnapshotCopyState {
+    pub const ALL: &'static [Self] = &[Self::Copying, Self::Ready, Self::Failed, Self::Removing];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Copying => "copying",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+            Self::Removing => "removing",
+        }
+    }
+}
+
+impl Validate for VolumeSnapshotCopyState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSnapshotCreate {
     pub volume_id: Id,
 }
@@ -12784,11 +12875,13 @@ impl Validate for VolumeSnapshotProblem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSnapshotResource {
+    pub copies: Vec<VolumeSnapshotCopy>,
     pub created_at: Timestamp,
     #[serde(deserialize_with = "validate::present")]
     pub failure: Option<VolumeSnapshotFailure>,
     pub id: Id,
     pub node_id: Id,
+    pub node_lost: bool,
     pub project: ProjectScope,
     #[serde(deserialize_with = "validate::present")]
     pub result: Option<VolumeSnapshotResult>,
@@ -12801,10 +12894,13 @@ pub struct VolumeSnapshotResource {
 
 impl Validate for VolumeSnapshotResource {
     fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.copies, "copies", &[Check::MaxItems(3)])?;
+        self.copies.validate().map_err(|e| e.within("copies"))?;
         self.created_at.validate().map_err(|e| e.within("createdAt"))?;
         self.failure.validate().map_err(|e| e.within("failure"))?;
         self.id.validate().map_err(|e| e.within("id"))?;
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.node_lost.validate().map_err(|e| e.within("nodeLost"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.result.validate().map_err(|e| e.within("result"))?;
         self.scheduled.validate().map_err(|e| e.within("scheduled"))?;

@@ -1709,6 +1709,29 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::CreateVolumeSnapshotCopy {
+                object: snapshot,
+                node_id: id,
+                copy_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteVolumeSnapshotCopy {
+                object: snapshot,
+                node_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeSnapshotCopy {
+                object: snapshot,
+                copy_id: id,
+                report: VolumeSnapshotCopyReport::Stored { stored_bytes: 4096 },
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::EditVolume {
                 object: volume,
                 name: Some("orders".into()),
@@ -1932,6 +1955,15 @@ fn samples() -> Golden {
             result: Some(snapshot_result),
             failure: None,
             scheduled: true,
+            node_lost: false,
+            copies: vec![VolumeSnapshotCopy {
+                node_id: id,
+                state: VolumeSnapshotCopyState::Ready,
+                created_at: 100,
+                stored_bytes: Some(4096),
+                checked_at: Some(100),
+                failure: None,
+            }],
         })),
         Resource::Volume(Box::new(Volume {
             restored_from: Some(id),

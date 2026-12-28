@@ -2003,6 +2003,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::DeleteVolumeSnapshot { .. }
         | Mutation::SetVolumeSnapshotSchedule { .. }
         | Mutation::RunVolumeSnapshotSchedule { .. }
+        | Mutation::CreateVolumeSnapshotCopy { .. }
+        | Mutation::DeleteVolumeSnapshotCopy { .. }
+        | Mutation::ReportVolumeSnapshotCopy { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }

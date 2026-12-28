@@ -479,6 +479,9 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::DeleteVolumeSnapshot { .. }
         | M::SetVolumeSnapshotSchedule { .. }
         | M::RunVolumeSnapshotSchedule { .. }
+        | M::CreateVolumeSnapshotCopy { .. }
+        | M::DeleteVolumeSnapshotCopy { .. }
+        | M::ReportVolumeSnapshotCopy { .. }
         | M::ReportVolumeSnapshot { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }

@@ -9,6 +9,7 @@ use super::keys::{
     ActiveSnapshotKey, LiveSnapshotKey, SnapshotDataKey, SnapshotKey, SnapshotWorkKey,
 };
 use super::*;
+use std::collections::BTreeMap;
 
 /// Careful speeds, those of a slow SD card, until a node measured its own.
 const READ_BYTES_PER_SECOND: u64 = 60_000_000;
@@ -104,7 +105,7 @@ fn forget(plan: &mut Plan, object: Object, value: &VolumeSnapshot) -> Decision<(
     Ok(())
 }
 
-fn publish(plan: &mut Plan, object: Object, mut value: VolumeSnapshot) -> Decision<()> {
+pub(super) fn publish(plan: &mut Plan, object: Object, mut value: VolumeSnapshot) -> Decision<()> {
     value.version = value.version.checked_add(1).ok_or(StoreError::Corrupt)?;
     let live = live_key(&value);
     let value = Resource::VolumeSnapshot(Box::new(value));
@@ -350,6 +351,8 @@ pub(super) fn create(
         copy_id: copy.id,
         reserved_bytes: bytes,
         restores: BTreeSet::new(),
+        removed: false,
+        copies: BTreeMap::new(),
     };
     stage(&mut plan, SnapshotDataKey::new(object), Some(kept));
     stage(&mut plan, ActiveSnapshotKey(volume), Some(object));
@@ -370,6 +373,8 @@ pub(super) fn create(
         result: None,
         failure: None,
         scheduled: asker.is_none(),
+        node_lost: false,
+        copies: Vec::new(),
     };
     publish(&mut plan, object, snapshot)?;
     Ok(plan)
@@ -389,36 +394,94 @@ fn deactivate(
     Ok(())
 }
 
-/// Give back everything the snapshot was charged and forget its data.
+/// Take the snapshot itself off its node's ledger, for `settle`.
 fn release(
+    plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
     value: &VolumeSnapshot,
-    kept: &VolumeSnapshotData,
+    kept: &mut VolumeSnapshotData,
     at: Timestamp,
-) -> Decision<Plan> {
+) -> Decision<u64> {
     // A node that is gone or came back empty still has its ledger.
     let Resource::Node(node) = required(reader, obj(Collection::Nodes, kept.node.node_id))? else {
         return Err(StoreError::Corrupt.into());
     };
     let engine_id = volume_snapshot_engine_id(object);
-    let mut plan = Plan::new(Applied::Empty);
-    ClusterReservations::new(reader, at).release_volume(
-        &mut plan,
-        &node,
-        engine_id,
-        kept.reserved_bytes,
-    )?;
-    quota(&mut plan, reader, value.project, kept.reserved_bytes, 0)?;
-    stage(
-        &mut plan,
-        CopyIdentityKey::new(engine_id),
-        CopyOwner::Retired,
-    );
-    stage(&mut plan, SnapshotDataKey::new(object), None);
-    stage(&mut plan, work_key(node.id, object), None);
-    deactivate(&mut plan, reader, object, value)?;
-    Ok(plan)
+    let bytes = std::mem::take(&mut kept.reserved_bytes);
+    ClusterReservations::new(reader, at).release_volume(plan, &node, engine_id, bytes)?;
+    stage(plan, CopyIdentityKey::new(engine_id), CopyOwner::Retired);
+    stage(plan, work_key(node.id, object), None);
+    deactivate(plan, reader, object, value)?;
+    kept.removed = true;
+    Ok(bytes)
+}
+
+/// Give the project its room back and keep only what still exists. Returns
+/// whether that is nothing. The usage is read once, so this comes once in a
+/// plan.
+fn settle(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    project: ProjectScope,
+    kept: VolumeSnapshotData,
+    freed: u64,
+) -> Decision<bool> {
+    quota(plan, reader, project, freed, 0)?;
+    let gone = kept.removed && kept.copies.is_empty();
+    stage(plan, SnapshotDataKey::new(object), (!gone).then_some(kept));
+    Ok(gone)
+}
+
+/// The node that made it no longer has it. Rows from before there were
+/// copies only say so in their failure.
+fn original_lost(value: &VolumeSnapshot) -> bool {
+    value.node_lost
+        || (value.copies.is_empty() && value.failure == Some(VolumeSnapshotFailure::NodeLost))
+}
+
+/// A node removed its part. In a snapshot that goes, the parts of lost nodes
+/// go with it, and the row goes with the last part.
+pub(super) fn ending(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    mut value: VolumeSnapshot,
+    mut kept: VolumeSnapshotData,
+    mut freed: u64,
+    at: Timestamp,
+) -> Decision<()> {
+    let goes = value.state == VolumeSnapshotState::Deleting;
+    if goes {
+        freed += copies::sweep(plan, reader, &mut value, &mut kept, at)?;
+        if original_lost(&value) && !kept.removed {
+            freed += release(plan, reader, object, &value, &mut kept, at)?;
+        }
+    }
+    let project = value.project;
+    if settle(plan, reader, object, project, kept, freed)? && goes {
+        return forget(plan, object, &value);
+    }
+    publish(plan, object, value)
+}
+
+/// A snapshot without a part that is whole or still being removed has failed.
+pub(super) fn judge(value: &mut VolumeSnapshot, kept: &VolumeSnapshotData) {
+    let original = !kept.removed && !original_lost(value);
+    let any = |states: &[VolumeSnapshotCopyState]| {
+        value.copies.iter().any(|copy| states.contains(&copy.state))
+    };
+    let alive = original
+        || match value.state {
+            VolumeSnapshotState::Ready => any(&[VolumeSnapshotCopyState::Ready]),
+            VolumeSnapshotState::Deleting => any(&[VolumeSnapshotCopyState::Removing]),
+            _ => false,
+        };
+    if !alive {
+        value.state = VolumeSnapshotState::Failed;
+        value.failure = Some(VolumeSnapshotFailure::NodeLost);
+    }
 }
 
 fn delete(
@@ -427,7 +490,7 @@ fn delete(
     expected: Option<Version>,
     at: Timestamp,
 ) -> Decision<Plan> {
-    let value = row(reader, object)?;
+    let mut value = row(reader, object)?;
     if expected.ok_or(ErrorCode::PreconditionRequired)? != value.version {
         return Ok(Plan::new(Applied::PermanentVersionConflict {
             version: value.version,
@@ -439,28 +502,23 @@ fn delete(
     {
         return Err(ErrorCode::VolumeSnapshotInUse.into());
     }
+    let mut plan = Plan::new(Applied::Empty);
     match (value.state, kept) {
-        (VolumeSnapshotState::Failed, kept) => {
-            let mut plan = match kept {
-                Some(kept) => release(reader, object, &value, &kept, at)?,
-                None => Plan::new(Applied::Empty),
-            };
-            forget(&mut plan, object, &value)?;
-            Ok(plan)
+        (VolumeSnapshotState::Failed, None) => forget(&mut plan, object, &value)?,
+        (VolumeSnapshotState::Failed, Some(kept)) => {
+            value.state = VolumeSnapshotState::Deleting;
+            ending(&mut plan, reader, object, value, kept, 0, at)?;
         }
-        (VolumeSnapshotState::Deleting, Some(_)) => Ok(Plan::new(Applied::Resource(
-            Resource::VolumeSnapshot(Box::new(value)),
-        ))),
-        (_, Some(kept)) => {
-            let mut plan = Plan::new(Applied::Empty);
-            remove(&mut plan, object, value, &kept)?;
-            Ok(plan)
+        (VolumeSnapshotState::Deleting, Some(_)) => {
+            plan.outcome = Applied::Resource(Resource::VolumeSnapshot(Box::new(value)));
         }
-        (_, None) => Err(StoreError::Corrupt.into()),
+        (_, Some(kept)) => remove(&mut plan, object, value, &kept)?,
+        (_, None) => return Err(StoreError::Corrupt.into()),
     }
+    Ok(plan)
 }
 
-/// Have the node remove the data. The row stays until it has.
+/// Have the nodes remove the data. The row stays until they have.
 pub(super) fn remove(
     plan: &mut Plan,
     object: Object,
@@ -468,7 +526,10 @@ pub(super) fn remove(
     kept: &VolumeSnapshotData,
 ) -> Decision<()> {
     value.state = VolumeSnapshotState::Deleting;
-    stage(plan, work_key(kept.node.node_id, object), Some(object));
+    if !original_lost(&value) {
+        stage(plan, work_key(kept.node.node_id, object), Some(object));
+    }
+    copies::discard(plan, object, &mut value, kept, |_| true)?;
     publish(plan, object, value)
 }
 
@@ -480,7 +541,8 @@ fn report(
     at: Timestamp,
 ) -> Decision<Plan> {
     let mut value = row(reader, object)?;
-    let Some(mut kept) = data(reader, object)?.filter(|kept| kept.node == node) else {
+    let Some(mut kept) = data(reader, object)?.filter(|kept| kept.node == node && !kept.removed)
+    else {
         return Err(ErrorCode::VolumeReportAuthority.into());
     };
     let mut plan = Plan::new(Applied::Empty);
@@ -518,7 +580,8 @@ fn report(
             publish(&mut plan, object, value)?;
         }
         (VolumeSnapshotState::Creating, VolumeSnapshotReport::Failed { failure }) => {
-            plan = release(reader, object, &value, &kept, at)?;
+            let freed = release(&mut plan, reader, object, &value, &mut kept, at)?;
+            settle(&mut plan, reader, object, value.project, kept, freed)?;
             if value.scheduled {
                 // The volume says why, and a row for each hour helps nobody.
                 schedule::finished(&mut plan, reader, &value, Some(failure), at)?;
@@ -531,8 +594,8 @@ fn report(
             publish(&mut plan, object, value)?;
         }
         (VolumeSnapshotState::Deleting, VolumeSnapshotReport::Removed) => {
-            plan = release(reader, object, &value, &kept, at)?;
-            forget(&mut plan, object, &value)?;
+            let freed = release(&mut plan, reader, object, &value, &mut kept, at)?;
+            ending(&mut plan, reader, object, value, kept, freed, at)?;
         }
         // The same answer again, or one from before a delete.
         (VolumeSnapshotState::Ready, VolumeSnapshotReport::Created { .. }) => {}
@@ -569,16 +632,21 @@ pub(in crate::apply) fn work(
     };
     let value = row(reader, object)?;
     let kept = data(reader, object)?.ok_or(StoreError::Corrupt)?;
-    let task = match value.state {
-        VolumeSnapshotState::Creating => VolumeSnapshotTask::Create {
-            volume: volume_object(value.project, value.volume.id),
-            copy_id: kept.copy_id,
-        },
-        VolumeSnapshotState::Deleting => VolumeSnapshotTask::Remove,
-        _ => return Err(StoreError::Corrupt.into()),
+    let (keeper, task) = if index.id != volume_snapshot_engine_id(object) {
+        copies::task(&value, &kept, index.id)?
+    } else {
+        let task = match value.state {
+            VolumeSnapshotState::Creating => VolumeSnapshotTask::Create {
+                volume: volume_object(value.project, value.volume.id),
+                copy_id: kept.copy_id,
+            },
+            VolumeSnapshotState::Deleting => VolumeSnapshotTask::Remove,
+            _ => return Err(StoreError::Corrupt.into()),
+        };
+        (kept.node, task)
     };
     // An earlier life of the node left the data, and this one has none.
-    let job = (kept.node == node).then_some(VolumeSnapshotJob { object, task });
+    let job = (keeper == node).then_some(VolumeSnapshotJob { object, task });
     Ok(View::VolumeSnapshotWork {
         job,
         next_after: Some(index.id),
@@ -586,34 +654,65 @@ pub(in crate::apply) fn work(
     })
 }
 
-/// The node is gone, or came back without what it had.
+/// The node is gone, or came back without what it had. The snapshot goes on
+/// for as long as there is a whole copy of it somewhere else.
 pub(super) fn mark_lost(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
     node: NodeActor,
+    engine_id: Uuid,
 ) -> Decision<()> {
-    let mut value = row(reader, object)?;
-    if value.failure == Some(VolumeSnapshotFailure::NodeLost) {
+    if is_lost(reader, object, engine_id)? {
         return Ok(());
     }
+    let mut value = row(reader, object)?;
     let kept = data(reader, object)?.ok_or(StoreError::Corrupt)?;
-    if kept.node != node {
+    if engine_id != volume_snapshot_engine_id(object) {
+        copies::mark_lost(plan, &mut value, &kept, node, engine_id)?;
+        judge(&mut value, &kept);
+        return publish(plan, object, value);
+    }
+    if kept.node != node || kept.removed {
         return Err(StoreError::Corrupt.into());
     }
     stage(plan, work_key(node.node_id, object), None);
     deactivate(plan, reader, object, &value)?;
-    value.state = VolumeSnapshotState::Failed;
-    value.failure = Some(VolumeSnapshotFailure::NodeLost);
+    value.node_lost = true;
+    // One that is not whole can no longer be finished.
+    copies::discard(plan, object, &mut value, &kept, |copy| {
+        copy.state == VolumeSnapshotCopyState::Copying
+    })?;
+    judge(&mut value, &kept);
     publish(plan, object, value)
 }
 
-pub(super) fn is_lost(reader: &impl Reader, object: Object) -> Decision<bool> {
-    Ok(row(reader, object)?.failure == Some(VolumeSnapshotFailure::NodeLost))
+pub(super) fn is_lost(reader: &impl Reader, object: Object, engine_id: Uuid) -> Decision<bool> {
+    let value = row(reader, object)?;
+    if engine_id == volume_snapshot_engine_id(object) {
+        return Ok(original_lost(&value));
+    }
+    let kept = data(reader, object)?.ok_or(StoreError::Corrupt)?;
+    let data = kept.copies.values().find(|copy| copy.id == engine_id);
+    let node_id = data.ok_or(StoreError::Corrupt)?.node.node_id;
+    Ok(value.copies.iter().any(|copy| {
+        copy.node_id == node_id && copy.failure == Some(VolumeSnapshotCopyFailure::NodeLost)
+    }))
+}
+
+/// The nodes that can fill a volume from the snapshot, its own one first.
+fn sources(value: &VolumeSnapshot, kept: &VolumeSnapshotData) -> Vec<NodeActor> {
+    let original = (!kept.removed && !original_lost(value)).then_some(kept.node);
+    let ready = value
+        .copies
+        .iter()
+        .filter(|copy| copy.state == VolumeSnapshotCopyState::Ready)
+        .filter_map(|copy| kept.copies.get(&copy.node_id).map(|data| data.node));
+    original.into_iter().chain(ready).collect()
 }
 
 /// Let a new volume be filled from a snapshot, which then stays until it is.
-/// The volume is placed on the node of the snapshot, the only one that can.
+/// The volume is placed on a node that has the snapshot or a copy of it.
 pub(super) fn claim(
     plan: &mut Plan,
     reader: &impl Reader,
@@ -628,16 +727,29 @@ pub(super) fn claim(
     let (VolumeSnapshotState::Ready, Some(mut kept)) = (value.state, kept) else {
         return Err(ErrorCode::VolumeSnapshotNotReady.into());
     };
-    if spec.size_bytes != value.size_bytes
-        || matches!(spec.placement, VolumePlacement::Local { node_id } if node_id != value.node_id)
-    {
+    let mut sources = sources(&value, &kept);
+    if let VolumePlacement::Local { node_id } = spec.placement {
+        sources.retain(|source| source.node_id == node_id);
+    }
+    if spec.size_bytes != value.size_bytes || sources.is_empty() {
         return Err(ErrorCode::InvalidRequest.into());
+    }
+    let mut source = sources[0];
+    for other in sources {
+        match mutation::cluster_view::node_at(reader, other) {
+            Ok(node) if node.cluster.state == NodeState::Active => {
+                source = other;
+                break;
+            }
+            Ok(_) | Err(Failure::Rejected(_)) => {}
+            Err(error) => return Err(error),
+        }
     }
     if kept.restores.len() >= MAX_SNAPSHOT_RESTORES {
         return Err(ErrorCode::VolumeSnapshotInUse.into());
     }
     spec.placement = VolumePlacement::Local {
-        node_id: value.node_id,
+        node_id: source.node_id,
     };
     kept.restores.insert(volume);
     stage(plan, SnapshotDataKey::new(snapshot), Some(kept));
@@ -679,7 +791,7 @@ pub(super) fn out_of_reach(
 }
 
 /// Whether the node can hold the volume: one that is filled from a snapshot
-/// only fits where the snapshot is. Software that knows no snapshots would
+/// only fits where the snapshot or a copy of it is. Software that knows no snapshots would
 /// make an empty volume and call it done.
 pub(super) fn fits_source(
     reader: &impl Reader,
@@ -689,10 +801,18 @@ pub(super) fn fits_source(
     let Some(id) = volume.restored_from else {
         return Ok(true);
     };
-    let source = data(reader, volume_snapshot_object(volume.project, id))?;
-    Ok(source.is_some_and(|source| {
-        source.node.node_id == node.id
-            && source.node.incarnation == node.cluster.incarnation
-            && node.inventory.features.contains(VOLUME_SNAPSHOT_FEATURE)
-    }))
+    let Some(kept) = data(reader, volume_snapshot_object(volume.project, id))? else {
+        return Ok(false);
+    };
+    let current = NodeActor {
+        node_id: node.id,
+        incarnation: node.cluster.incarnation,
+    };
+    let features = &node.inventory.features;
+    if kept.node == current && !kept.removed {
+        return Ok(features.contains(VOLUME_SNAPSHOT_FEATURE));
+    }
+    let copy = kept.copies.get(&node.id);
+    Ok(copy.is_some_and(|copy| copy.node == current)
+        && features.contains(VOLUME_SNAPSHOT_COPY_FEATURE))
 }

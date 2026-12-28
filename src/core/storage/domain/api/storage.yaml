@@ -1843,7 +1843,7 @@ components:
     VolumeSnapshotResource:
       type: object
       additionalProperties: false
-      required: [id, project, version, volume, nodeId, sizeBytes, state, createdAt, result, failure, scheduled]
+      required: [id, project, version, volume, nodeId, sizeBytes, state, createdAt, result, failure, scheduled, nodeLost, copies]
       properties:
         id: {$ref: '#/components/schemas/Id'}
         project: {$ref: '#/components/schemas/ProjectScope'}
@@ -1862,6 +1862,40 @@ components:
             - {$ref: '#/components/schemas/VolumeSnapshotFailure'}
             - type: "null"
         scheduled: {type: boolean, description: The schedule of the volume made it and removes it in time.}
+        nodeLost: {type: boolean, description: The node that made it is gone. Only its copies on other nodes are left.}
+        copies:
+          type: array
+          maxItems: 3
+          items: {$ref: '#/components/schemas/VolumeSnapshotCopy'}
+    VolumeSnapshotCopy:
+      type: object
+      description: A sealed copy on another node. It counts as a copy once it is ready.
+      additionalProperties: false
+      required: [nodeId, state, createdAt, storedBytes, checkedAt, failure]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        state: {$ref: '#/components/schemas/VolumeSnapshotCopyState'}
+        createdAt: {$ref: '#/components/schemas/Timestamp'}
+        storedBytes:
+          description: The room it counts for, once it is whole.
+          anyOf:
+            - {type: integer, minimum: 0}
+            - type: "null"
+        checkedAt:
+          description: When the node last opened all of it and compared it.
+          anyOf:
+            - {$ref: '#/components/schemas/Timestamp'}
+            - type: "null"
+        failure:
+          anyOf:
+            - {$ref: '#/components/schemas/VolumeSnapshotCopyFailure'}
+            - type: "null"
+    VolumeSnapshotCopyState:
+      type: string
+      enum: [copying, ready, failed, removing]
+    VolumeSnapshotCopyFailure:
+      type: string
+      enum: [no_room, damaged, node_failed, node_lost]
     VolumeSnapshotScheduleInput:
       type: object
       additionalProperties: false

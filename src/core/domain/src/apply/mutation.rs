@@ -285,7 +285,15 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             let route = route(OperationId::DeleteVolumeSnapshot);
             return storage::snapshots::access(object, route, false);
         }
-        ReportVolumeSnapshot { object, .. } => return storage::snapshots::report_access(object),
+        ReportVolumeSnapshot { object, .. } | ReportVolumeSnapshotCopy { object, .. } => {
+            return storage::snapshots::report_access(object)
+        }
+        CreateVolumeSnapshotCopy {
+            object, node_id, ..
+        }
+        | DeleteVolumeSnapshotCopy { object, node_id } => {
+            return storage::copies::access(object, node_id)
+        }
         SetVolumeSnapshotSchedule { object, times } => {
             let operation = match times {
                 Some(_) => OperationId::SetVolumeSnapshotSchedule,
@@ -749,6 +757,11 @@ pub(super) fn prepare_under(
         | Mutation::DeleteVolumeSnapshot { .. }
         | Mutation::ReportVolumeSnapshot { .. } => {
             storage::snapshots::prepare(reader, identity, command)
+        }
+        Mutation::CreateVolumeSnapshotCopy { .. }
+        | Mutation::DeleteVolumeSnapshotCopy { .. }
+        | Mutation::ReportVolumeSnapshotCopy { .. } => {
+            storage::copies::prepare(reader, identity, command)
         }
         Mutation::SetVolumeSnapshotSchedule { .. } | Mutation::RunVolumeSnapshotSchedule { .. } => {
             storage::schedule::prepare(reader, identity, command)

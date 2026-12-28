@@ -3,6 +3,7 @@ use mutation::Access;
 use ports::{CapacityReservations, ClusterReservations};
 use std::collections::BTreeSet;
 
+pub(in crate::apply) mod copies;
 pub(super) mod database;
 mod images;
 pub(in crate::apply) mod keys;
@@ -136,7 +137,7 @@ pub(in crate::apply) fn mark_node_copies_stale(
             return Err(StoreError::Corrupt.into());
         };
         if matches!(object.collection, Collection::VolumeSnapshots { .. }) {
-            snapshots::mark_lost(plan, reader, object, node)?;
+            snapshots::mark_lost(plan, reader, object, node, copy_id)?;
             continue;
         }
         let mut copy = copy(reader, object)?.ok_or(StoreError::Corrupt)?;
@@ -169,7 +170,7 @@ pub(in crate::apply) fn live_node_copies(
             return Err(StoreError::Corrupt.into());
         };
         if matches!(object.collection, Collection::VolumeSnapshots { .. }) {
-            if !snapshots::is_lost(reader, object)? {
+            if !snapshots::is_lost(reader, object, copy_id)? {
                 live.push(copy_id);
             }
             continue;

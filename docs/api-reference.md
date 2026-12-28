@@ -7099,6 +7099,9 @@ Messages: to the API none, from the API none.
 | `VolumeRef` | `canaveral_sdk::types::VolumeRef` |
 | `VolumeResource` | `canaveral_sdk::types::VolumeResource` |
 | `VolumeSnapshotBlock` | `canaveral_sdk::types::VolumeSnapshotBlock` |
+| `VolumeSnapshotCopy` | `canaveral_sdk::types::VolumeSnapshotCopy` |
+| `VolumeSnapshotCopyFailure` | `canaveral_sdk::types::VolumeSnapshotCopyFailure` |
+| `VolumeSnapshotCopyState` | `canaveral_sdk::types::VolumeSnapshotCopyState` |
 | `VolumeSnapshotCreate` | `canaveral_sdk::types::VolumeSnapshotCreate` |
 | `VolumeSnapshotFailure` | `canaveral_sdk::types::VolumeSnapshotFailure` |
 | `VolumeSnapshotPage` | `canaveral_sdk::types::VolumeSnapshotPage` |

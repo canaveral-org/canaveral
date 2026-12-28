@@ -86,6 +86,8 @@ impl Member<'_> {
         if let (Some(job), Some(id)) = (job, next_after) {
             let task = match job.task {
                 VolumeSnapshotTask::Remove => Some(SnapshotTask::Remove),
+                // No node says yet that it can do this.
+                VolumeSnapshotTask::Receive { .. } | VolumeSnapshotTask::Discard { .. } => None,
                 VolumeSnapshotTask::Create { volume, copy_id } => {
                     let volume_id = volume_engine_id(volume);
                     let owner = VolumeAuthority { node: self.host };

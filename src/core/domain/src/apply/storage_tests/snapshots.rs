@@ -62,7 +62,7 @@ impl Volumes {
         self.send(self.owner, Some(version), delete)
     }
 
-    fn job(&self, node: NodeActor) -> Option<VolumeSnapshotJob> {
+    pub(super) fn job(&self, node: NodeActor) -> Option<VolumeSnapshotJob> {
         let kind = QueryKind::VolumeSnapshotWork { after: None };
         match read_as(&self.tx, Actor::Node(node), kind).unwrap() {
             View::VolumeSnapshotWork { job, .. } => job,
@@ -104,7 +104,7 @@ impl Volumes {
         self.ledger(HOST).volume_copies.get(&engine_id).copied()
     }
 
-    fn used(&self) -> u64 {
+    pub(super) fn used(&self) -> u64 {
         let scope = EphemeralScope::Project {
             project: self.project,
         };
@@ -488,7 +488,7 @@ fn a_node_that_follows_the_writes_promises_a_short_pause() {
     let row = Record::Resource(Resource::Volume(Box::new(value)));
     f.tx.put(RecordKey::Subject(Subject::Object(volume)), row)
         .unwrap();
-    let mut follow = |f: &mut Volumes, follows: bool| {
+    let follow = |f: &mut Volumes, follows: bool| {
         let mut host = fixture_node(&f.tx, HOST);
         let feature = VOLUME_SNAPSHOT_FOLLOW_FEATURE.to_owned();
         match follows {
@@ -504,10 +504,14 @@ fn a_node_that_follows_the_writes_promises_a_short_pause() {
 
     // Once it is measured, only reading everything takes longer for more data.
     let snapshot = f.take(500, volume).0;
-    let mut result = NONE;
-    result.stored_bytes = 64 << 20;
-    let made = VolumeSnapshotReport::Created { result };
-    assert_eq!(f.tell(snapshot, HOST, made), Applied::Empty);
+    assert_eq!(f.tell(snapshot, HOST, done()), Applied::Empty);
+    let mut value = f.snapshot(snapshot);
+    // Control counts no more than the volume, which is small in this fixture.
+    value.result.as_mut().unwrap().stored_bytes = 64 << 20;
+    let live = Collection::LiveVolumeSnapshots { project: f.project };
+    let key = RecordKey::Subject(Subject::Object(obj(live, snapshot.id)));
+    let row = Record::Resource(Resource::VolumeSnapshot(Box::new(value)));
+    f.tx.put(key, row).unwrap();
     assert_eq!(follow(&mut f, true), (Some(1), true));
     assert_eq!(follow(&mut f, false), (Some(7), true));
 }

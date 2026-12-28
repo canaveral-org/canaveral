@@ -2,6 +2,8 @@ use super::*;
 use crate::apply::storage::keys::testing as storage_keys;
 use crate::persistence::check_snapshot_row;
 
+#[path = "storage_tests/copies.rs"]
+mod copies;
 #[path = "storage_tests/growth.rs"]
 mod growth;
 #[path = "storage_tests/schedule.rs"]
