@@ -486,6 +486,7 @@ pub(crate) async fn sign_in<S: Store + 'static>(
     let Applied::Session(session) = *outcome else {
         return Err(ErrorCode::Internal.into());
     };
+    state.unknown_callers.accepted(verifier);
     let mut response = match input.delivery {
         Delivery::Bearer => (
             StatusCode::CREATED,

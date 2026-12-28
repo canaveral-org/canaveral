@@ -30,14 +30,16 @@ pub const NEW_JSON: &str = "New from JSON";
 pub const EDIT: &str = "Edit";
 pub const EDIT_JSON: &str = "Edit as JSON";
 pub const SAVE: &str = "Save";
-pub const SPEC_JSON: &str = "Spec, as JSON";
-pub const NEW_JSON_INTRO: &str = "Paste the spec as the command canaveral permanent create takes it in a file. A field that this Console does not know is refused, as the command refuses it.";
-pub const EDIT_JSON_INTRO: &str = "This is the spec as the installation sent it, with every field. What you save replaces it, as canaveral permanent edit does.";
+pub const SPEC_JSON: &str = "Description, as JSON";
+pub const NEW_JSON_INTRO: &str =
+    "Paste the file that you would give to the command canaveral permanent create.";
+pub const EDIT_JSON_INTRO: &str =
+    "This is everything the installation has saved about it. What you save replaces it.";
 pub const MANAGE: &str = "Change management";
 pub const MANAGE_TITLE: &str = "Change who manages it";
 pub const MANAGE_INTRO: &str = "Someone who changes a resource of a stack directly stops the stack from changing it. Here you give it back to its stack, or release it for direct changes.";
 pub const MANAGED_BY_CHOICE: &str = "Managed by";
-pub const DIRECT: &str = "Direct changes";
+pub const DIRECT: &str = "People and keys, directly";
 pub const STACK: &str = "A stack";
 pub const STACK_ID: &str = "Stack ID (for a stack)";
 pub const MANAGE_SUBMIT: &str = "Change";
@@ -46,28 +48,38 @@ pub const DELETE_SUBMIT: &str = "Delete";
 
 pub const STATE: &str = "State";
 pub const MANAGED_BY: &str = "Managed by";
-pub const DRIFT: &str = "Drift";
+pub const DRIFT: &str = "Changed outside it by";
 pub const VERSION: &str = "Version";
 pub const GENERATION: &str = "Generation";
 pub const ID: &str = "ID";
-pub const CONDITIONS: &str = "Conditions";
-pub const NO_CONDITIONS: &str = "None";
-pub const REPLICAS: &str = "Replicas";
+pub const CONDITIONS: &str = "Needs attention";
+pub const NO_CONDITIONS: &str = "Nothing";
+pub const REPLICAS: &str = "Copies";
 pub const NOT_REPORTED: &str = "Not reported yet";
 
 /// The words of a resource's state.
 pub fn state(state: &PermanentState) -> String {
     match state {
-        PermanentState::Desired => "Desired".into(),
+        PermanentState::Desired => "Saved".into(),
         PermanentState::Deleting => "Being deleted".into(),
         PermanentState::Unknown(other) => format!("Other state ({other})"),
     }
 }
 
+/// What manages a resource and, only when it happened, what else changed it.
+pub fn management(
+    managed_by: &PermanentManager,
+    drift: Option<&PermanentManager>,
+) -> Vec<(&'static str, String)> {
+    let mut rows = vec![(MANAGED_BY, manager(managed_by))];
+    rows.extend(drift.map(|other| (DRIFT, manager(other))));
+    rows
+}
+
 /// Who manages a resource, or what drifted from it.
 pub fn manager(manager: &PermanentManager) -> String {
     match manager {
-        PermanentManager::Direct(_) => "Direct changes".into(),
+        PermanentManager::Direct(_) => DIRECT.into(),
         PermanentManager::Stack(stack) => format!("Stack {}", stack.id),
         PermanentManager::Gitops(gitops) => format!("GitOps source {}", gitops.id),
         PermanentManager::Terraform(terraform) => format!("Terraform state {}", terraform.id),
@@ -78,30 +90,30 @@ pub fn manager(manager: &PermanentManager) -> String {
 pub fn block_reason(reason: &PlacementBlockReason) -> String {
     use PlacementBlockReason::*;
     let text = match reason {
-        NoEligibleHost => "no node can take it",
-        TenancyNotDedicated => "it needs a node of its own, and none is dedicated",
-        PlatformUnsupported => "no node runs its platform",
-        RoleMissing => "no node has the host role it needs",
-        HostJoining => "the node is still joining",
-        HostRemoved => "the node was removed",
-        HostFenced => "the node is fenced",
-        HostDraining => "the node is draining",
-        HostNotEnrolled => "the node is not enrolled",
-        HostOutdated => "the node runs an earlier version that cannot run it",
-        MeshAdmissionMissing => "the node is not admitted to the mesh",
+        NoEligibleHost => "no machine can take it",
+        TenancyNotDedicated => "it needs a machine of its own, and none is dedicated",
+        PlatformUnsupported => "no machine runs its platform",
+        RoleMissing => "no machine has the host role it needs",
+        HostJoining => "the machine is still joining",
+        HostRemoved => "the machine was removed",
+        HostFenced => "the machine is fenced",
+        HostDraining => "the machine is draining",
+        HostNotEnrolled => "the machine is not enrolled",
+        HostOutdated => "the machine runs an earlier version that cannot run it",
+        MeshAdmissionMissing => "the machine is not admitted to the mesh",
         ProjectNetworkPoolExhausted => "the project's network addresses are used up",
-        ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",
-        ProjectHostAddressesExhausted => "the project's addresses on the node are used up",
-        HostProjectNetworkLimit => "the node holds as many project networks as it may",
+        ProjectHostSlicesExhausted => "the project's network slices on machines are used up",
+        ProjectHostAddressesExhausted => "the project's addresses on the machine are used up",
+        HostProjectNetworkLimit => "the machine holds as many project networks as it may",
         ProjectNetworkCleanupPending => {
-            "the project's network on the node is still being cleaned up"
+            "the project's network on the machine is still being cleaned up"
         }
-        VolumeHostMismatch => "its volumes are on another node",
-        CapacityHeld => "the capacity it needs is held",
-        ArchitectureMismatch => "no node has its architecture",
-        InsufficientBudget => "no node has enough of its budget free",
+        VolumeHostMismatch => "its volumes are on another machine",
+        CapacityHeld => "the room it needs is held",
+        ArchitectureMismatch => "no machine has the processor it needs",
+        InsufficientBudget => "no machine has enough room left",
         ImageSourceNotAllowed => "its image source is not allowed",
-        ImagesUnresolved => "its images are not resolved yet",
+        ImagesUnresolved => "looking up its image",
         VolumeUnavailable => "a volume it needs is unavailable",
         Unknown(other) => return format!("a reason this Console does not know ({other})"),
     };
@@ -121,22 +133,30 @@ pub fn condition(condition: &PermanentCondition) -> String {
         ReferenceUnresolved => "A reference is not resolved",
         VolumeNotReady => "A volume is not ready",
         VolumeWriterBusy => "A volume is in use by another writer",
-        VolumeDetachHeld => "A volume is still held by its old node",
-        PublicationPending => "Its publication is pending",
-        ReadinessPending => "Its readiness is pending",
+        VolumeDetachHeld => "A volume is still held by its old machine",
+        PublicationPending => "It is not published yet",
+        ReadinessPending => "It is not ready yet",
         NotReady => "Not ready",
-        HostUncertain => "Its node's state is uncertain",
-        ManagementDrift => "It drifted from its manager",
-        DeletionPending => "Its deletion is pending",
+        HostUncertain => "Its machine's state is uncertain",
+        ManagementDrift => "It was changed outside what manages it",
+        DeletionPending => "It is being deleted",
         ScalingDown => "Scaling down",
         // Their messages are whole sentences, and neither is a fault.
         Stopping => return condition.message.clone().unwrap_or("Stopping.".into()),
         Stopped => return condition.message.clone().unwrap_or("Stopped.".into()),
         Unknown(other) => return format!("Condition {other}: {}.", condition.reason),
     };
-    match &condition.message {
-        Some(message) => format!("{what} ({}): {message}.", condition.reason),
-        None => format!("{what} ({}).", condition.reason),
+    // These reasons repeat what the condition says. Another one is named, so
+    // that it can be looked up.
+    let known = matches!(
+        condition.reason.as_str(),
+        "observation_pending" | "ingress_pending"
+    );
+    match (&condition.message, known) {
+        (Some(message), true) => format!("{what}: {message}."),
+        (None, true) => format!("{what}."),
+        (Some(message), false) => format!("{what} ({}): {message}.", condition.reason),
+        (None, false) => format!("{what} ({}).", condition.reason),
     }
 }
 
@@ -176,7 +196,8 @@ fn replica_state(state: &PermanentReplicaState) -> String {
     }
 }
 
-/// What the nodes report of the replicas, one sentence each.
+/// What the machines report of the copies, one sentence each. The API counts
+/// them from 0.
 pub fn replicas(observed: &[PermanentReplicaReport]) -> String {
     if observed.is_empty() {
         return NOT_REPORTED.into();
@@ -185,10 +206,11 @@ pub fn replicas(observed: &[PermanentReplicaReport]) -> String {
         .iter()
         .map(|report| {
             format!(
-                "Replica {} is {}, after {} restarts.",
-                report.replica,
+                "Copy {} is {}, after {} restart{}.",
+                report.replica.saturating_add(1),
                 replica_state(&report.state),
-                report.restarts
+                report.restarts,
+                if report.restarts == 1 { "" } else { "s" }
             )
         })
         .collect::<Vec<_>>()
@@ -236,11 +258,11 @@ mod tests {
         };
         assert_eq!(
             condition(&blocked),
-            "Placement blocked: no node has enough of its budget free."
+            "Placement blocked: no machine has enough room left."
         );
         assert_eq!(
             placement_blocked(std::slice::from_ref(&blocked)).as_deref(),
-            Some("placement blocked, no node has enough of its budget free")
+            Some("placement blocked, no machine has enough room left")
         );
         let later = PermanentCondition {
             reason: "later_reason".into(),
@@ -256,8 +278,16 @@ mod tests {
         };
         assert_eq!(
             condition(&drift),
-            "It drifted from its manager (manager_mismatch): edited outside its stack."
+            "It was changed outside what manages it (manager_mismatch): edited outside its stack."
         );
+        let waiting = PermanentCondition {
+            message: None,
+            reason: "observation_pending".into(),
+            r#type: PermanentConditionType::ReadinessPending,
+            choices: None,
+            since: None,
+        };
+        assert_eq!(condition(&waiting), "It is not ready yet.");
         assert_eq!(conditions(&[]), NO_CONDITIONS);
         assert_eq!(
             state(&PermanentState::Unknown("paused".into())),

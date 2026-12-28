@@ -398,15 +398,17 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
 }
 
-#[path = "remote_service_tests/databases.rs"]
-mod databases;
 #[path = "remote_service_tests/vm.rs"]
 mod vm;
+
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
+
+#[path = "remote_service_tests/lost_node.rs"]
+mod lost_node;
 
 struct ServiceWithVolume {
     tx: MemoryTransaction,

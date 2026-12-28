@@ -266,6 +266,7 @@ impl<'a> Machine<'a> {
             grant_revision: running.observed_revision,
             grant_replicated: running.observed_replicated,
             needs_operator: None,
+            internet_link: None,
         }
     }
 
@@ -1206,6 +1207,72 @@ fn project_prefix_projection_is_versioned_and_binds_the_exact_incarnation() {
     assert!(candidate.for_request(subject, nonce).is_err());
 }
 
+/// The executor makes the internet link only beside a worker whose gate admits
+/// it, removes it beside one that closes the mesh over it, and does neither
+/// while no worker answers.
+#[test]
+fn internet_link_needs_a_worker_that_admits_it() {
+    let own = rustix::process::geteuid().as_raw();
+    let runtime = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let time = Cell::new(Duration::from_secs(100));
+    let clock = Clock::manual(&time);
+    let read = |internet_link: Option<bool>, condition: Condition| {
+        let peer = |node: u128, endpoint: &str| PeerStatus {
+            node_id: Uuid::from_u128(node),
+            node_incarnation: 1,
+            overlay_address: overlay_address(Uuid::from_u128(1), Uuid::from_u128(node)),
+            revision_applied: 10,
+            last_handshake_age_ms: None,
+            direct_path_verified: false,
+            project_prefixes: Vec::new(),
+            endpoint: Some(endpoint.parse().unwrap()),
+            underlay_route_missing: false,
+        };
+        let report = StatusReport {
+            state_directory: state.path().canonicalize().unwrap(),
+            observed_at: now(),
+            fresh_until: Some((clock.boot_id(), Duration::from_secs(101))),
+            status: Status {
+                condition,
+                peers: vec![peer(3, "192.0.2.3:51820"), peer(4, "[2001:db8::4]:51820")],
+                internet_link,
+                ..Status::unavailable()
+            },
+        };
+        crate::private_file::write(
+            &runtime.path().join(STATUS_FILE),
+            &serde_json::to_vec(&report).unwrap(),
+            true,
+        )
+        .unwrap();
+        internet_link_at(runtime.path(), state.path(), own, &clock)
+    };
+    let nodes = BTreeSet::from(["192.0.2.3".parse().unwrap()]);
+    for (field, condition, expected) in [
+        (None, Condition::MeshUnavailable, InternetLink::Unknown),
+        (Some(false), Condition::MeshEnforced, InternetLink::Refused),
+        (
+            Some(true),
+            Condition::AwaitingMeshAdmission,
+            InternetLink::Admitted(None),
+        ),
+        (
+            Some(true),
+            Condition::MeshEnforced,
+            InternetLink::Admitted(Some(nodes)),
+        ),
+    ] {
+        assert_eq!(read(field, condition), expected);
+    }
+    time.set(Duration::from_secs(101));
+    assert_eq!(
+        internet_link_at(runtime.path(), state.path(), own, &clock),
+        InternetLink::Unknown,
+        "a stale report says nothing"
+    );
+}
+
 /// The resolver and the ingress grant use a report only while the daemon
 /// keeps refreshing it: a gate the worker closed reaches both within the
 /// report's freshness even though the kernel deadline it last reported is
@@ -1245,6 +1312,7 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
                 grant_revision: Some(12),
                 grant_replicated: false,
                 needs_operator: None,
+                internet_link: None,
             },
         };
         crate::private_file::write(
@@ -1317,7 +1385,17 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
     );
     // Control never grants this long, so the daemon made it up.
     time.set(Duration::from_secs(99));
+    let early = time.get() + REPORT_FRESHNESS;
+    write(GateState::Open, Some((boot, early)));
+    assert_eq!(read(), expected);
     assert_eq!(grant(2), None, "a grant longer than control gives");
+    // Nor does it refresh a report this far ahead.
+    write(
+        GateState::Open,
+        Some((boot, early + Duration::from_nanos(1))),
+    );
+    assert!(read().is_empty());
+    write(GateState::Open, fresh);
     time.set(Duration::from_secs(100));
     // A refresh that stops leaves the report stale before the grant ends.
     time.set(Duration::from_secs(100) + REPORT_FRESHNESS);
@@ -1433,6 +1511,7 @@ fn a_missing_underlay_route_is_named_and_marks_its_paths_unverified() {
         grant_revision: None,
         grant_replicated: false,
         needs_operator: None,
+        internet_link: None,
     };
     let owned = HostRoute {
         prefix: 32,
@@ -1597,7 +1676,10 @@ enum Answer {
     Plan(u64, &'static [u128]),
     /// The same, but only after the challenge's grant window has passed.
     Late(u64, &'static [u128]),
-    Fail,
+    /// Control is there and refuses.
+    Refuse,
+    /// Nothing answers, which takes this many seconds to find out.
+    Lost(u64),
 }
 
 /// Runs the daemon's contact rounds against the worker state machine until
@@ -1633,7 +1715,11 @@ async fn fetches(script: &[Answer]) -> Vec<(Duration, Option<u64>)> {
                     time.set(time.get() + GRANT_DURATION);
                     (revision, peers)
                 }
-                Some(Answer::Fail) => return Err(unavailable()),
+                Some(Answer::Refuse) => return Err(Failure::Api(ErrorCode::RateLimited)),
+                Some(Answer::Lost(seconds)) => {
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                    return Err(Failure::Network);
+                }
                 None => std::future::pending().await,
             };
             let peers: Vec<_> = peers.iter().map(|&node| Uuid::from_u128(node)).collect();
@@ -1692,13 +1778,13 @@ async fn an_enforced_exclusion_is_read_back_at_once_and_only_once() {
 
 #[tokio::test(start_paused = true)]
 async fn a_refused_plan_or_failed_read_back_keeps_the_normal_cadence() {
-    use Answer::{Fail, Late, Plan};
+    use Answer::{Late, Plan, Refuse};
     let fetches = fetches(&[
         Plan(10, &[3, 4]),
         Late(11, &[4]),
         Plan(12, &[4]),
-        Fail,
-        Fail,
+        Refuse,
+        Refuse,
         Plan(13, &[4]),
     ])
     .await;
@@ -1715,6 +1801,40 @@ async fn a_refused_plan_or_failed_read_back_keeps_the_normal_cadence() {
             (25, Some(13)),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_contact_that_does_not_reach_control_is_tried_again_soon() {
+    use Answer::{Lost, Plan};
+    // Control is back 1.5 s after the first loss: a grant of 20 s that was
+    // renewed 5 s before is still there.
+    let short = fetches(&[Plan(10, &[3]), Lost(0), Lost(0), Plan(11, &[3])]).await;
+    assert_eq!(
+        schedule(&short),
+        [
+            (0, None),
+            (5, Some(10)),
+            (6, Some(10)),
+            (7, Some(10)),
+            (12, Some(11)),
+        ]
+    );
+    // Dropped packets take as long to notice as the ordinary pace: no faster.
+    let slow = fetches(&[Plan(10, &[3]), Lost(4), Plan(11, &[3])]).await;
+    assert_eq!(
+        schedule(&slow),
+        [(0, None), (5, Some(10)), (10, Some(10)), (15, Some(11))]
+    );
+    // A long outage returns to the ordinary pace, and a success ends the count.
+    let mut script = vec![Lost(0); 22];
+    script.extend([Plan(10, &[3]), Lost(0)]);
+    let long: Vec<_> = fetches(&script)
+        .await
+        .iter()
+        .map(|f| f.0.as_secs())
+        .collect();
+    let expected: Vec<_> = (0..=20).chain([25, 30, 35, 36]).collect();
+    assert_eq!(long, expected);
 }
 
 #[test]

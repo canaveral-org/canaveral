@@ -366,7 +366,11 @@ impl ConnectionScreen {
     /// The cluster in use while nothing is saved for it here.
     fn unsaved_card(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);
-        let (title, address) = (session.title().to_owned(), session.address().to_owned());
+        let title = session.title().to_owned();
+        let address = match session.address() {
+            "" => text::ADDRESS_LOST.to_owned(),
+            address => address.to_owned(),
+        };
         let signed_in = session.state().me().is_some();
         let name = format!("{title}, {address}");
         let mut content =
@@ -672,11 +676,18 @@ impl ConnectionScreen {
     fn signed_in(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);
         let said = text::connection(session.state(), session.title(), session.profile());
+        let difference = session
+            .compatibility()
+            .map(text::compatibility::difference)
+            .unwrap_or_default();
         div()
             .flex()
             .flex_col()
             .gap_6()
             .child(kit::paragraphs("connection", said, cx))
+            .when(!difference.is_empty(), |this| {
+                this.child(kit::paragraphs("other-version", difference, cx))
+            })
             .child(kit::action(
                 "sign-out",
                 if sending {
@@ -707,15 +718,8 @@ impl Render for ConnectionScreen {
             *session.state() == model::Session::Connecting && session.profile().is_none();
         let first = session.profiles().is_empty() && !self.has_place(cx);
         let page = self.start.read(cx).page();
-        let problem = self.problem(cx).map(|wording| {
-            div()
-                .child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-said", wording.what.to_string()))
-        });
+        let problem = self.problem(cx);
+        let problem = problem.map(|wording| kit::problem("problem", &wording, cx));
         let screen = div().flex().flex_col().gap_6().children(problem);
         if starting {
             let connecting = vec![text::CONNECTING.into()];

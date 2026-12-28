@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { groupChecks, ownTests, parseTests, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
+import { skippedTests } from './check-stack.mjs';
+import { consoleCoverage, groupChecks, nativeGroups, ownTests, parseTests, partialSuites, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
 
 const cargo = (...args) => ({ command: 'cargo', args, directory: '.' });
 const quiet = async work => {
@@ -39,6 +40,20 @@ test('the round runs each planned check once and builds started programs first',
     const starts = group.checks.some(({ args }) => args[0] === 'test' && /canaverald|domain-access/.test(args.join()));
     assert.deepEqual(group.prepare, starts ? builds : [], group.id);
   }
+  // The round saves no cache, so each one it asks for is saved by a job of core.
+  const { jobs } = parse(readFileSync(new URL('../../.github/workflows/core.yaml', import.meta.url), 'utf8'));
+  const saved = Object.values(jobs).filter(job => JSON.stringify([job['runs-on'], job.strategy?.matrix]).includes('"ubuntu-24.04"')).flatMap(job => job.steps.map(step => step.with?.build));
+  const native = nativeGroups(['core/vm-linux'], { 'core/vm-linux': { steps: [] } }, []);
+  assert.equal(native.length, 2);
+  for (const { id, cache } of [...groups, ...native]) assert.ok(!cache || saved.includes(cache), `${id}: ${cache}`);
+});
+
+test('a change of the Console compares the map with its compiled tests', () => {
+  const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
+  assert.deepEqual(consoleCoverage(['core/sdk'], suites), []);
+  const [{ prepare: [build], checks: [check] }] = consoleCoverage(['core/console'], suites);
+  assert.deepEqual([build.args.at(-1), build.directory], ['cargo test --locked --features daemon-integration --no-run', 'src/apps/console']);
+  assert.deepEqual([check.args.at(-1), check.directory], ['node tools/ci/check-coverage.mjs --job core/console', '.']);
 });
 
 test('the parts of a divided suite run every test once', () => {
@@ -89,12 +104,52 @@ test('a failed test runs five more times and never counts as a clean pass', asyn
   assert.deepEqual([uncompiled.status, uncompiled.note], ['failed', 'does not compile: error[E0425]: cannot find value']);
 });
 
+test('native suites run the steps of the developer list on a machine of their own', async () => {
+  const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
+  const groups = nativeGroups(Object.keys(suites), suites, skippedTests);
+  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'vm-firecracker', 'host-executor-native', 'linux-mesh-wire', 'container-native',
+    'project-network-native', 'microvm-native', 'storage-native', 'vm-linux-arm', 'host-executor-native-arm', 'linux-mesh-wire-arm', 'container-native-arm',
+    'project-network-native-arm', 'storage-native-arm'].map(name => 'native-' + name));
+  for (const { id, name, cache, checks, arm } of groups) {
+    assert.equal(arm === true, id.endsWith('-arm'), id);
+    if (!arm) continue;
+    const other = groups.find(group => group.id === id.replace(/-arm$/, ''));
+    assert.deepEqual([checks, cache], [other.checks, ''], id);
+    assert.notEqual(name, other.name);
+  }
+  for (const { id, checks } of groups.filter(group => !group.arm)) {
+    const { platforms, steps } = suites[id.replace('native-', 'core/')];
+    assert.ok(platforms.includes('ubuntu-24.04'), id);
+    const own = steps.filter(step => id === 'native-foundation' ? step.platform === 'Linux' || /_smoke\b/.test(step.run) : !step.platform || step.platform === 'Linux');
+    const fixture = id === 'native-vm-firecracker' ? [['GITHUB_ENV="$RUNNER_TEMP/fixture.env" bash tools/ci/build-firecracker-fixture.sh', {}]] : [];
+    const before = fixture.length ? 'set -a\n. "$RUNNER_TEMP/fixture.env"\nset +a\n' : '';
+    assert.deepEqual(checks.map(check => [check.args.at(-1), check.env]), [...fixture, ...own.map(step => [before + step.run, step.env ?? {}])], id);
+  }
+  assert.ok(skippedTests.length);
+  for (const name of skippedTests) assert.equal(groups.flatMap(group => group.checks).filter(check => check.args.at(-1).includes(name)).length, 1, name);
+  assert.deepEqual(nativeGroups(['core/sdk', 'core/vm-linux'], suites, skippedTests).map(group => group.id), ['native-vm-linux', 'native-vm-linux-arm']);
+  assert.deepEqual(partialSuites(['core/foundation', 'core/sdk', 'core/vm-linux', 'core/microvm-native']), ['core/foundation', 'core/sdk', 'core/microvm-native']);
+  const [check] = groups[1].checks;
+  const program = result => '\nrunning 4 tests\n' + result;
+  const run = (ok, output) => runCheck(check, async (command, args, directory, silent, env) => {
+    assert.deepEqual([command, env], ['bash', { CANAVERAL_REQUIRE_SWTPM: '1' }]);
+    return { ok, output };
+  });
+  const failed = await run(false, program(failing('one')) + program(passing(4)));
+  assert.deepEqual([failed.status, failed.tests, failed.failed], ['failed', 8, [{ name: 'one' }]]);
+  const stopped = await run(false, program(passing(4)) + program(''));
+  assert.deepEqual([stopped.status, stopped.note], ['failed', 'see the log']);
+  assert.equal((await run(true, program(passing(4)))).status, 'passed');
+});
+
 test('the summary fails on missing results and says when tests were repeated', () => {
   const checks = [cargo('test', '-p', 'one'), cargo('clippy', '-p', 'two')];
   const plan = { base: 'b', head: 'h', groups: [{ id: 'one', name: 'One', checks }] };
   const result = (step, extra) => ({ step, status: 'passed', seconds: 65, tests: null, failed: [], note: '', ...extra });
   const both = extra => [{ id: 'one', results: [result('cargo test -p one', { tests: 9, ...extra }), result('cargo clippy -p two')] }];
   assert.equal(summarize(plan, both(), 1).status, 'passed');
+  assert.doesNotMatch(summarize({ ...plan, partial: [] }, both(), 1).text, /in full/);
+  assert.match(summarize({ ...plan, partial: ['core/sdk', 'core/mcp'] }, both(), 1).text, /did not run in full: `core\/sdk`, `core\/mcp`\./);
   const repeated = summarize(plan, both({ status: 'repeated', failed: [{ name: 'slow', passed: 5, runs: 5 }] }), 600);
   assert.equal(repeated.status, 'passed with repeats');
   assert.match(repeated.text, /\| One \| `cargo test -p one` \| 1:05 \| passed on repeat \| 9 \| `slow` \(repeat: 5 of 5 passed\) \|/);
@@ -116,7 +171,7 @@ test('the round can cost nothing and reaches no key or shared cache', () => {
   for (const [name, job] of Object.entries(jobs)) {
     // An absent visibility is not 'public', so an event without one runs nothing.
     assert.ok(job.if.split(' && ').includes("github.event.repository.visibility == 'public'") && !job.if.includes('||'), name);
-    assert.equal(job['runs-on'], 'ubuntu-24.04', name);
+    assert.equal(job['runs-on'], name === 'arm' ? 'ubuntu-24.04-arm' : 'ubuntu-24.04', name);
     assert.ok(job['timeout-minutes'] <= 45, name);
     assert.equal(job.permissions, undefined, name);
     for (const step of job.steps) if (step.uses?.startsWith('actions/upload-artifact@')) assert.ok(step.with['retention-days'] <= 3, name);

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::{
     px,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Bounds, Point, Role, TestAppContext,
+    AnyWindowHandle, AppContext as _, Bounds, Point, TestAppContext,
 };
 use serde_json::Value;
 
@@ -55,12 +55,16 @@ pub struct Node {
     pub id: String,
     pub role: String,
     pub name: String,
+    pub description: String,
+    /// Whether it shows what is in it, for something that can.
+    pub expanded: Option<bool>,
+    pub level: Option<u64>,
     /// The id of the element, for a test that acts on it.
     pub element: String,
     parent: Option<String>,
-    actions: Vec<String>,
+    pub actions: Vec<String>,
     has_state: bool,
-    selected: bool,
+    pub selected: bool,
 }
 
 impl Node {
@@ -69,7 +73,7 @@ impl Node {
     }
 
     /// A disabled control offers nothing to do.
-    fn is_enabled(&self) -> bool {
+    pub fn is_enabled(&self) -> bool {
         self.actions
             .iter()
             .any(|action| action == "Click" || action == "Focus")
@@ -84,6 +88,9 @@ impl Node {
 pub struct Tree {
     pub nodes: Vec<Node>,
     pub focus: Option<String>,
+    /// What the arrow keys mark in the element with the focus, which a screen
+    /// reader reads as if that had the focus.
+    pub marked: Option<String>,
     tab_stops: usize,
 }
 
@@ -104,6 +111,7 @@ impl Tree {
         Self {
             nodes,
             focus: id("gpui_focus"),
+            marked: id("active_descendant_focus"),
             tab_stops: json["frame"]["tab_stop_count"].as_u64().unwrap_or(0) as usize,
         }
     }
@@ -175,6 +183,9 @@ fn collect(nodes: &Value, short: &str, parent: Option<&str>, out: &mut Vec<Node>
         id: id.clone(),
         role: text(&aria["role"]),
         name: text(&aria["label"]),
+        description: text(&aria["description"]),
+        expanded: aria["expanded"].as_bool(),
+        level: aria["level"].as_u64(),
         element: text(&node["element_id"]),
         parent: parent.map(str::to_owned),
         actions: aria["on_action"]
@@ -211,14 +222,15 @@ fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<Stri
             return Some("nothing on the screen has the focus".to_owned());
         };
         let bounds = focused.bounds();
-        // What scrolls is cut off at the edge of its area, not of the window.
+        // What scrolls is cut off at the edge of its area, and that one can be
+        // in another.
         let area = elements
             .iter()
-            .filter(|it| it.role() == Some(Role::ScrollView))
-            .find(|it| focused.path().starts_with(it.path()))
-            .map_or_else(
-                || Bounds::new(Point::default(), window.viewport_size()),
-                |it| it.bounds(),
+            .filter(|it| it.path().last() == Some(&"scroll-area".into()))
+            .filter(|it| focused.path().starts_with(it.path()))
+            .fold(
+                Bounds::new(Point::default(), window.viewport_size()),
+                |seen, it| seen.intersect(&it.bounds()),
             );
         // A card can be taller than the area.
         let fits = bounds.size.height <= area.size.height;
@@ -232,6 +244,22 @@ fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<Stri
                 focused.label()
             )
         })
+    })
+    .unwrap()
+}
+
+/// The areas that scroll and show too little at a time to read in.
+pub fn too_low(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let least = window.viewport_size().height / 4.;
+        let areas = window.elements().into_iter();
+        areas
+            .filter(|it| it.path().last() == Some(&"scroll-area".into()))
+            .map(|it| it.bounds().size.height)
+            .filter(|height| *height < least)
+            .map(|height| format!("only {height:?} of what scrolls is in sight"))
+            .collect()
     })
     .unwrap()
 }
@@ -462,10 +490,12 @@ fn same_name(tree: &Tree) -> Vec<String> {
     let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
     for node in tree.usable() {
         if node.is_control() && !node.name.is_empty() {
-            // The name of the group they are in tells them apart as well.
-            let group = match GROUPED.contains(&node.role.as_str()) {
-                true => node.parent.as_deref().unwrap_or_default(),
-                false => tree.group_of(node),
+            // The group they are in tells options apart, and its name tells
+            // fields apart. A button is also in a list without its group.
+            let group = match node.role.as_str() {
+                role if GROUPED.contains(&role) => node.parent.as_deref().unwrap_or_default(),
+                role if role.ends_with("Input") => tree.group_of(node),
+                _ => "",
             };
             *seen.entry((&node.role, &node.name, group)).or_default() += 1;
         }
