@@ -105,11 +105,11 @@ fn public_answer(resolver: u8, query: &[u8], tcp: bool) -> Option<Vec<u8>> {
 }
 
 /// Sends to `address` without a pause until it is stopped.
-pub(super) fn flood(address: Ipv4Addr) {
+pub(super) fn flood(address: Ipv4Addr, ports: std::ops::Range<u16>) {
     let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
     println!("ready");
     loop {
-        for port in 20_000..20_016 {
+        for port in ports.clone() {
             // An ICMP answer to an earlier packet shows up here.
             let _ = socket.send_to(b"flood", (address, port));
         }
@@ -423,6 +423,9 @@ pub(super) fn run() {
     ip(&["addr", "add", &format!("{HOST_PUBLIC}/24"), "dev", CARD]);
     let neighbour = format!("{ON_LINK}/24");
     ip(&["-n", router.0, "addr", "add", &neighbour, "dev", "lan"]);
+    // A card that is off has an address, and no broadcast address.
+    ip(&["link", "add", "spare", "type", "dummy"]);
+    ip(&["addr", "add", "203.0.113.2/24", "dev", "spare"]);
     default_route("192.168.7.1", CARD);
     ip(&["tuntap", "add", "dev", "vpn0", "mode", "tun"]);
     ip(&["addr", "add", "100.64.0.2/32", "dev", "vpn0"]);
@@ -1200,6 +1203,16 @@ pub(super) fn run() {
     iptables(&["-P", "FORWARD", "ACCEPT"]);
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+    // The machine's own public address, when the rules go while the link is
+    // open: others reach the machine there, a workload does not.
+    super::nft(&["flush", "ruleset"]);
+    assert_eq!(reached(Some(&router), &[HOST_PUBLIC]), [HOST_PUBLIC]);
+    assert_eq!(
+        reached(Some(&ask), &[HOST_PUBLIC]),
+        [""; 0],
+        "the machine itself, after a flush"
+    );
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     // Someone flushes everything while a VPN takes over and the workload
     // never stops sending: before the link noticed the VPN, and afterwards
     // together with the routing rules.
@@ -1265,6 +1278,38 @@ pub(super) fn run() {
     println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
 
     changes_trigger_the_check(&mut path, &resolvers, &denied);
+
+    // Someone on the network keeps sending to the port of the probes.
+    let stranger = Server::start_as(&["--flood", HOST_PUBLIC, "266"], Some(&router));
+    for _ in 0..10 {
+        assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    }
+    drop(stranger);
+    let taken = std::net::UdpSocket::bind("0.0.0.0:266").unwrap();
+    assert!(matches!(
+        path.open(&resolvers, &denied),
+        Err(Error::InternetProbePort(_))
+    ));
+    drop(taken);
+
+    // Probes that never arrive prove nothing: the link closes.
+    super::nft(&["add table inet early; add chain inet early arrive { type filter hook prerouting priority -400; policy accept; }; add rule inet early arrive iifname cvl-wan-host ip daddr 10.0.0.0/8 drop"]);
+    assert!(matches!(
+        path.open(&resolvers, &denied),
+        Err(Error::InternetNotIsolated { .. })
+    ));
+    assert_eq!(
+        reached(Some(&ask), &[PUBLIC]),
+        [""; 0],
+        "not proven isolated"
+    );
+    assert!(matches!(
+        path.prepare(&resolvers, &denied),
+        Err(Error::InternetNotIsolated { .. })
+    ));
+    super::nft(&["delete", "table", "inet", "early"]);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    println!("native packet proof: the link opens only after every probe to a denied address was seen and refused");
 
     // Closing affects only the workload that asked. The mesh side refuses by
     // itself, also when the link comes up again.

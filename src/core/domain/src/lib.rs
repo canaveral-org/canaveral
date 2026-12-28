@@ -58,9 +58,10 @@ pub use canaveral_domain_cluster::{
     MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
 pub use canaveral_domain_environment::{
-    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralKind, EphemeralLease,
-    EphemeralNotice, EphemeralPolicy, EphemeralPreemption, EphemeralRequest, EphemeralScope,
-    EphemeralSpec, EphemeralState, ImageSource, LeaseScope, LeaseTarget, NetworkAccess,
+    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralImage, EphemeralKind,
+    EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy, EphemeralPreemption,
+    EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState, ImageSource, LeaseScope,
+    LeaseTarget, NetworkAccess,
 };
 pub use canaveral_domain_identity::{
     authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
@@ -109,13 +110,13 @@ pub use container::{
     plan_lost, plan_visit, process_arguments_valid, process_items_valid,
     service_volume_destination_valid, slot_withdrawing, start_arguments_valid, ClientPrincipal,
     ClientTarget, EnvironmentVariable, HealthCheck, ImageName, LostAction, LostPermit,
-    RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository,
-    RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage,
-    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
-    VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS,
+    ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
+    RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
+    ServiceEndpointPage, ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec,
+    ServiceVolumeRef, VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES,
+    MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
+    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
