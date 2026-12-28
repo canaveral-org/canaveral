@@ -7511,6 +7511,7 @@ coverage:
       - job: core/sdk
         tests:
           - stack_wire::what_is_sent_reads_back_as_the_same_stack
+          - stack_wire::internet_access_is_sent_and_read_back_and_taken_away
           - stack_wire::a_reference_without_an_id_gives_no_body
           - stack_wire::what_a_file_cannot_hold_is_kept_with_the_reason
           - stack_wire::a_resource_says_who_has_it_and_whether_it_can_change
