@@ -4487,6 +4487,136 @@ components:
       - active
       - removed
       type: string
+    NodeSystem:
+      additionalProperties: false
+      properties:
+        message:
+          description: What a person should know when state is not current.
+          type: string
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        now:
+          $ref: '#/components/schemas/Timestamp'
+        reportedAt:
+          $ref: '#/components/schemas/Timestamp'
+        state:
+          description: current was reported at most 60 seconds ago, outdated is older, and none means that this control node heard nothing.
+          enum:
+          - current
+          - outdated
+          - none
+        system:
+          $ref: '#/components/schemas/NodeSystemReport'
+      required:
+      - nodeId
+      - now
+      - state
+      type: object
+    NodeSystemReceipt:
+      additionalProperties: false
+      properties:
+        message:
+          description: The outcome in plain words.
+          type: string
+        outcome:
+          description: accepted means that the machine does it. changed means that it restarted since, and nothing was done. unsupported means that its system cannot do this. busy means that it is restarting already. refused means that it could not start it. undelivered means that it did not collect the request, and nothing was done. unknown means that it collected the request and did not answer, so that it may do it.
+          enum:
+          - accepted
+          - changed
+          - unsupported
+          - busy
+          - refused
+          - undelivered
+          - unknown
+      required:
+      - outcome
+      - message
+      type: object
+    NodeSystemReport:
+      additionalProperties: false
+      properties:
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: Names the present start of the machine. A restart or update names it, so that a late or repeated request does nothing.
+        health:
+          additionalProperties: false
+          properties:
+            message:
+              maxLength: 512
+              type: string
+            state:
+              description: What the check after the last start of the machine found. checking means that it has not finished.
+              enum:
+              - checking
+              - healthy
+              - failed
+          required:
+          - state
+          type: object
+        name:
+          description: The operating system.
+          maxLength: 64
+          type: string
+        restarting:
+          description: True when the machine is about to restart.
+          type: boolean
+        updates:
+          $ref: '#/components/schemas/NodeSystemUpdates'
+          description: Absent when this version of the system cannot update itself.
+        version:
+          maxLength: 64
+          type: string
+      required:
+      - name
+      - version
+      - bootId
+      - health
+      - restarting
+      type: object
+    NodeSystemRequest:
+      additionalProperties: false
+      properties:
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: The bootId that getNodeSystem returned.
+      required:
+      - bootId
+      type: object
+    NodeSystemUpdates:
+      additionalProperties: false
+      properties:
+        checkedAt:
+          $ref: '#/components/schemas/Timestamp'
+        install:
+          description: When a new version is installed.
+          maxLength: 64
+          type: string
+        message:
+          description: The last result in plain words.
+          maxLength: 512
+          type: string
+        onTrial:
+          description: True until the present version has proved that it works.
+          type: boolean
+        pendingVersion:
+          description: The version that waits to be installed or started.
+          maxLength: 64
+          type: string
+        previousVersion:
+          description: The version that the machine can return to.
+          maxLength: 64
+          type: string
+        state:
+          description: What the updater does now, for example idle, checking, downloading, waiting, restart-needed or failed. More states can be added.
+          maxLength: 64
+          type: string
+        track:
+          description: Where new versions come from, for example dev, nightly or stable.
+          maxLength: 64
+          type: string
+      required:
+      - state
+      type: object
     NodeTenancy:
       oneOf:
       - additionalProperties: false
@@ -9445,6 +9575,139 @@ paths:
         - operator
         scope: installation
       x-domain-binding: Mutation::SetSharedWebListeners
+  /nodes/{nodeId}/system:
+    get:
+      description: The version, health and updates of a machine that runs Canaveral OS, as it last reported them. The answering control node keeps this in memory only. A machine whose operating system Canaveral does not manage reports nothing.
+      operationId: getNodeSystem
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystem'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the operating system of one machine
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: visible
+      x-domain-binding: NodeLocal::NodeSystem
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+  /nodes/{nodeId}/system/restart:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Restarts a machine that runs Canaveral OS. Work on it stops and is not moved away first; drain the machine for that. Sending the same Operation-Id again does not restart it twice.
+      operationId: restartNode
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeSystemRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Restart one machine
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
+  /nodes/{nodeId}/system/update:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Lets a machine that runs Canaveral OS look for a newer version of its track and install it now, whatever its install rule says. It restarts when there is one, and returns to the present version by itself when the new one does not work.
+      operationId: updateNodeSystem
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeSystemRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Install the newest version on one machine now
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
   /nodes/{nodeId}/usage:
     get:
       operationId: getNodeUsage

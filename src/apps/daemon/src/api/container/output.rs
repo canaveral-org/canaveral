@@ -468,6 +468,7 @@ mod tests {
                 membership: None,
                 output: Some(relay.clone()),
                 metrics: Arc::default(),
+                systems: Arc::default(),
                 images: None,
                 models: None,
             }),

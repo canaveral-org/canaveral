@@ -1808,7 +1808,8 @@ pub(super) async fn exchange(
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
             | Reply::OutputOfferV1 { .. }
-            | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
+            | Reply::MetricsOfferV1 { .. }
+            | Reply::SystemOfferV1 { .. } => Err(crypto_error()),
         }
     })
     .await
