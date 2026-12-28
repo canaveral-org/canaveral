@@ -22,7 +22,9 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
   --service <name>       How the service does: mixed, healthy, starting,
-                         broken, waiting, stopping or stopped [mixed]
+                         broken, waiting, stopping or stopped. An image that
+                         is looked up is ready to run with healthy, and is not
+                         found with broken [mixed]
   --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
