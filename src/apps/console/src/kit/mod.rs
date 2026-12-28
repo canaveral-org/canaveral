@@ -54,8 +54,9 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 pub use arrows::between_cards;
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, large_cards, most_beside, person, quiet,
-    quiet_name, side_panel, side_panel_of, small_cards, spoken, technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, columns, empty, large_cards, most_beside,
+    person, quiet, quiet_name, side_panel, side_panel_of, small_cards, spoken, technical,
+    uneven_cards,
 };
 pub use charts::{copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
