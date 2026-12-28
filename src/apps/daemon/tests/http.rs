@@ -2805,9 +2805,6 @@ async fn tenant_matrix() {
                         | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
                         | "setNodeDefaults" | "changeSetting" | "changeNodeSetting"
                         | "setModelNodes" | "removeModel" => f.auth("operator"),
-                        "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
-                            f.auth("project_admin")
-                        }
                         "editProjectMember"
                         | "deleteProjectMember"
                         | "deleteProjectKey"

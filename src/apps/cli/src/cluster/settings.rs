@@ -118,7 +118,7 @@ impl Change {
             Some(version) => version,
             None => list["version"].as_u64().ok_or(Failure::Network)?,
         };
-        let known_version = self.version.is_some();
+        let looked_up = self.version.is_none().then_some(version);
         let body = body(setting)?;
         let limits = [&body["limits"], &setting["limits"]]
             .into_iter()
@@ -145,13 +145,7 @@ impl Change {
                 })
             }
             // Repeating with the ID alone would read a newer version.
-            Err(Failure::Uncertain {
-                status, refusal, ..
-            }) if !known_version => Err(Failure::Uncertain {
-                operation_id: None,
-                status,
-                refusal,
-            }),
+            Err(failure) => Err(failure.of(None, looked_up)),
             result => result,
         }
     }
@@ -240,6 +234,7 @@ fn parse(setting: &Value, text: &str) -> Result<Value, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
 
     #[test]
     fn a_value_is_read_by_the_type_of_its_setting() {
@@ -262,5 +257,40 @@ mod tests {
         let list = json!({"items": [{"key": "a.b"}], "version": 1});
         assert!(find(&list, "a.b").is_ok());
         assert!(matches!(find(&list, "a.c"), Err(Failure::Local(_))));
+    }
+
+    #[tokio::test]
+    async fn a_lost_answer_names_the_version_for_the_repeat() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = crate::cli::fake_api(&fake, directory.path());
+        let reset = |version| Settings::Reset {
+            key: "a.b".into(),
+            change: Change {
+                level: Level {
+                    node: None,
+                    organisation: None,
+                    project: None,
+                },
+                version,
+            },
+        };
+        let list = json!({"items": [{"key": "a.b"}], "version": 6});
+        for (given, named) in [(None, json!(6)), (Some(5), Value::Null)] {
+            fake.reply("listSettings", FakeResponse::new(200, list.clone()));
+            fake.disconnect("changeSetting");
+            let failure = reset(given).run(&api).await.unwrap_err();
+            assert_eq!(failure.exit_code(), 8);
+            assert_eq!(failure.json()["version"], named);
+            assert!(failure.to_string().contains("--operation-id"));
+            let sent = fake.requests().pop().unwrap();
+            assert_eq!(sent.expected_version, Some(given.unwrap_or(6)));
+        }
+
+        // A repeat that would read a newer version is refused before it asks.
+        api.operation_id = Some(Uuid::from_u128(7));
+        let before = fake.requests().len();
+        assert_eq!(reset(None).run(&api).await.unwrap_err().exit_code(), 2);
+        assert_eq!(fake.requests().len(), before);
     }
 }
