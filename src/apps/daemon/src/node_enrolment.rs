@@ -36,6 +36,7 @@ mod member;
 pub(crate) mod mesh;
 pub(crate) mod metrics;
 pub(crate) mod microvm;
+mod microvm_agents;
 #[cfg(target_os = "linux")]
 mod microvm_host;
 pub(crate) mod models;
@@ -298,6 +299,10 @@ enum Request {
     MicroVmV1 {
         poll: microvm::Poll,
     },
+    /// The connection carries the agent's bytes after the reply.
+    MicroVmAgentV1 {
+        ticket: Uuid,
+    },
     ModelsV1 {
         request: models::Request,
     },
@@ -317,6 +322,7 @@ impl Request {
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
             | Self::OutputPollV2 { .. }
+            | Self::MicroVmAgentV1 { .. }
             | Self::MicroVmV1 { .. }
             | Self::ClientPollV1
             | Self::MetricsV1 { .. }
@@ -409,6 +415,7 @@ enum Reply {
     MicroVmV1 {
         leases: microvm::Leases,
     },
+    MicroVmAgentV1 {},
     ModelsV1 {
         reply: models::Reply,
     },
