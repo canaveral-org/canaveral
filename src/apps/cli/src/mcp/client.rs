@@ -20,9 +20,9 @@ use uuid::Uuid;
 const MAX_API_BYTES: usize = 512 * 1024;
 const MAX_LEASE_KEYS: usize = 32;
 const MAX_PORTS: usize = 8;
-/// The API accepts four streams at a time for a lease. One stays free for
-/// files and commands.
-const PORT_CONNECTIONS: usize = 3;
+/// The API accepts twelve connections at a time for a lease. Two stay free for
+/// the check of a port that opens. A browser opens six to one website.
+const PORT_CONNECTIONS: usize = 10;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A simulator can need all of the half minute that a host has for a call.
 const APP_TIMEOUT: Duration = Duration::from_secs(35);
@@ -244,9 +244,18 @@ impl Client {
 
     /// Says whether it was open.
     pub async fn close_port(&self, request: Uuid, lease: Uuid, port: u16) -> bool {
-        let mut leases = self.leases.lock().await;
-        let claim = leases.get_mut(&(request, lease));
-        claim.is_some_and(|claim| claim.ports.open.remove(&port).is_some())
+        let open = {
+            let mut leases = self.leases.lock().await;
+            let claim = leases.get_mut(&(request, lease));
+            claim.and_then(|claim| claim.ports.open.remove(&port))
+        };
+        match open {
+            Some(open) => {
+                open.local.close().await;
+                true
+            }
+            None => false,
+        }
     }
 
     pub async fn status(&self, request: Uuid) -> Result<Value> {
@@ -496,16 +505,20 @@ impl Target<'_> {
             if let Some(open) = same {
                 return Ok(Err(open.describe(port)));
             }
-            ports.open.remove(&port);
+            let old = ports.open.remove(&port);
             if ports.open.len() >= MAX_PORTS {
                 return Err(Problem::local("port_limit"));
             }
-            Ok(Ok(Arc::clone(&ports.connections)))
+            Ok(Ok((Arc::clone(&ports.connections), old)))
         });
-        let connections = match known.await?? {
-            Ok(connections) => connections,
+        let (connections, old) = match known.await?? {
+            Ok(new) => new,
             Err(open) => return Ok(open),
         };
+        // The new one can ask for the same port here.
+        if let Some(old) = old {
+            old.local.close().await;
+        }
         let target = TargetPortAddress {
             session: self.session.clone(),
             channel,

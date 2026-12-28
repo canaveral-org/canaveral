@@ -236,9 +236,12 @@ async fn a_port_of_a_target_carries_a_few_connections_at_a_time_until_the_lease_
     other.write_all(b"two").await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(second.try_receive(), None);
-    drop(local);
+    // The target closes its side. The local program does not, and still the
+    // place comes free.
     first.half_close();
-    first.finished();
+    assert_eq!(local.read(&mut [0; 1]).await.unwrap(), 0);
+    let closed = timeout(LIMIT, first.receive()).await.unwrap();
+    assert_eq!(closed, Some(json!({"type": "close"})));
     assert_eq!(second.receive().await, Some(asked));
     assert_eq!(second.receive_binary().await.unwrap(), b"two");
     assert!(!port.ended());
@@ -263,6 +266,15 @@ async fn a_port_of_a_target_carries_a_few_connections_at_a_time_until_the_lease_
     .await
     .unwrap();
     assert!(TcpStream::connect(port.address()).await.is_err());
+
+    // A port that was closed can be opened again at once.
+    let mut wanted = 0;
+    for _ in 0..3 {
+        let _checked = accept();
+        let port = LocalPort::open_target(target(), wanted).await.unwrap();
+        wanted = port.address().port();
+        port.close().await;
+    }
 
     let lost = api.accept_network();
     lost.problem(503, "capability_channel_lost");

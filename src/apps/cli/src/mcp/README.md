@@ -64,7 +64,9 @@ one. The same applies if access to the project is lost and then restored. The
 server never renews a lease and does not release it on exit.
 
 The ports of `ports_open` close with the process, when the lease ends or pauses,
-and when its channel is lost. Run discovery and open them again then.
+and when its channel is lost. A channel ends after five minutes without a call or
+an open connection. Run discovery and open the ports again then. A lease has up to
+10 connections at a time through its ports; more of them wait.
 
 ## Retries
 

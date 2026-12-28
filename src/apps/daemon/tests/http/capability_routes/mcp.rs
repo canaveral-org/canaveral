@@ -827,7 +827,24 @@ async fn mcp_opens_a_port_of_the_target_on_this_computer() {
         assert_eq!(&answer, b"hello");
         local
     };
-    let open = [hello().await, hello().await, hello().await];
+    // A browser keeps connections that it does not use now, and opens more.
+    let mut open = Vec::new();
+    for _ in 0..10 {
+        open.push(hello().await);
+    }
+    // One more waits for its turn.
+    let late = tokio::spawn({
+        let address = address.to_owned();
+        async move {
+            let mut local = tokio::net::TcpStream::connect(address).await.unwrap();
+            local.write_all(b"late").await.unwrap();
+            let mut answer = [0; 4];
+            tokio::io::AsyncReadExt::read_exact(&mut local, &mut answer)
+                .await
+                .unwrap();
+            answer
+        }
+    });
     // They leave room for other work on the target.
     agent
         .success(
@@ -835,6 +852,9 @@ async fn mcp_opens_a_port_of_the_target_on_this_computer() {
             args(scope.clone(), json!({"path":"","limit":1})),
         )
         .await;
+    assert!(!late.is_finished());
+    drop(open.remove(0));
+    assert_eq!(&timeout(RPC_WAIT, late).await.unwrap().unwrap(), b"late");
     drop(open);
     hello().await;
     // The same port keeps its address.

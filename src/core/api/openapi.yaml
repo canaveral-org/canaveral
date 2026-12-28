@@ -13594,7 +13594,8 @@ paths:
         acknowledged cursor when reconnecting on the same channel. A disconnected in-flight
         mutation may have completed. Retry it with its original channel and mutation number.
         Only text requests refresh the five-minute idle deadline. The daemon accepts at most
-        four sockets per lease and 32 in total. Remote targets are refused before upgrading.
+        four sockets per lease, 16 per organisation and 32 in total. Remote targets are
+        refused before upgrading.
         Server-initiated ends send a problem frame and then Close. Code 4400 means correct the
         request or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop
         using the ended or revoked credential. Code 4412 means rediscover the channel before
@@ -13609,8 +13610,9 @@ paths:
         its tickets and waits for the guest to close the listener and its connections.
         Close on a data stream cancels it. Problem frames precede abnormal closes, including
         cancellation and channel loss. Tickets are single use and scoped to their live lease and channel.
-        Network shares the same socket admission and live lease checks. Network streams
-        have no Operation-Id, resume cursor, or replay.
+        Network has the same live lease checks and socket limits of its own: twelve sockets
+        per lease, 64 per organisation and 128 in total. Network streams have no
+        Operation-Id, resume cursor, or replay.
         For Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame
         within five seconds. Wait for open and grant 4194304 bytes to receive one current
         image. Buffer the binary chunks after frame and present the PNG only after frame_end

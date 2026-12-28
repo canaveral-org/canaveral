@@ -30,9 +30,20 @@ use std::{
 use tokio::time::{timeout, timeout_at, Instant};
 use uuid::Uuid;
 
-const MAX_CAPABILITY_SOCKETS: usize = 32;
-const MAX_CAPABILITY_SOCKETS_PER_ORGANISATION: usize = MAX_CAPABILITY_SOCKETS / 2;
-const MAX_SOCKETS_PER_LEASE: usize = 4;
+/// Sockets for files, commands, terminals and the display.
+const CALL_SOCKETS: SocketLimits = SocketLimits {
+    total: 32,
+    organisation: 16,
+    lease: 4,
+};
+/// Sockets that each carry one TCP connection. They have places of their own,
+/// so that a website in a browser cannot take those of other work. The guest
+/// agent has 16 streams for a target, and four of them stay free.
+const NETWORK_SOCKETS: SocketLimits = SocketLimits {
+    total: 128,
+    organisation: 64,
+    lease: 12,
+};
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(300);
 pub(super) const SOCKET_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const SUBPROTOCOL: &str = "canaveral.capability.v1";
@@ -206,45 +217,71 @@ fn check_path(path: &str, operation: Operation) -> ApiResult<()> {
     }
 }
 
+struct SocketLimits {
+    total: usize,
+    organisation: usize,
+    lease: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum SocketKind {
+    Call,
+    Network,
+}
+
+impl SocketKind {
+    fn of(protocol: &str) -> Self {
+        if protocol == super::capability_network::SUBPROTOCOL {
+            Self::Network
+        } else {
+            Self::Call
+        }
+    }
+
+    const fn limits(self) -> SocketLimits {
+        match self {
+            Self::Call => CALL_SOCKETS,
+            Self::Network => NETWORK_SOCKETS,
+        }
+    }
+}
+
 #[derive(Default)]
-pub(crate) struct SocketAdmission(Mutex<BTreeMap<TargetKey, usize>>);
+pub(crate) struct SocketAdmission(Mutex<BTreeMap<(SocketKind, TargetKey), usize>>);
 
 impl SocketAdmission {
-    fn take(self: &Arc<Self>, key: TargetKey) -> ApiResult<SocketPermit> {
+    fn take(self: &Arc<Self>, kind: SocketKind, key: TargetKey) -> ApiResult<SocketPermit> {
+        let limits = kind.limits();
         let mut sockets = self.0.lock().map_err(|_| ErrorCode::Internal)?;
-        if sockets.values().sum::<usize>() >= MAX_CAPABILITY_SOCKETS {
+        let (mut total, mut organisation) = (0, 0);
+        for ((_, active), count) in sockets.iter().filter(|((active, _), _)| *active == kind) {
+            total += count;
+            if active.organisation() == key.organisation() {
+                organisation += count;
+            }
+        }
+        let lease = sockets.get(&(kind, key)).copied().unwrap_or_default();
+        if total >= limits.total || organisation >= limits.organisation || lease >= limits.lease {
             return Err(ErrorCode::CapabilityBusy.into());
         }
-        if sockets
-            .iter()
-            .filter(|(active, _)| active.organisation() == key.organisation())
-            .map(|(_, count)| count)
-            .sum::<usize>()
-            >= MAX_CAPABILITY_SOCKETS_PER_ORGANISATION
-        {
-            return Err(ErrorCode::CapabilityBusy.into());
-        }
-        let count = sockets.entry(key).or_default();
-        if *count >= MAX_SOCKETS_PER_LEASE {
-            return Err(ErrorCode::CapabilityBusy.into());
-        }
-        *count += 1;
+        sockets.insert((kind, key), lease + 1);
         Ok(SocketPermit {
             admission: self.clone(),
-            key,
+            place: (kind, key),
         })
     }
 }
 
 struct SocketPermit {
     admission: Arc<SocketAdmission>,
-    key: TargetKey,
+    place: (SocketKind, TargetKey),
 }
 
 impl Drop for SocketPermit {
     fn drop(&mut self) {
         if let Ok(mut sockets) = self.admission.0.lock() {
-            if let std::collections::btree_map::Entry::Occupied(mut entry) = sockets.entry(self.key)
+            if let std::collections::btree_map::Entry::Occupied(mut entry) =
+                sockets.entry(self.place)
             {
                 if *entry.get() == 1 {
                     entry.remove();
@@ -339,7 +376,9 @@ async fn upgrade<S: Store + 'static>(
             return Err(ErrorCode::CapabilityRemote.into());
         }
     }
-    let permit = state.capability_sockets.take(caller.key)?;
+    let permit = state
+        .capability_sockets
+        .take(SocketKind::of(protocol), caller.key)?;
     let connection = parts.extensions.remove::<Arc<ConnectionPermit>>();
     let changes = state.config.change_signal.subscribe();
     Ok(ws.protocols([protocol])
@@ -527,29 +566,44 @@ mod tests {
                 lease_id: Uuid::from_u128(lease),
             })
         };
-        let mut permits: Vec<_> = (0..4).map(|_| sockets.take(scope(1, 1)).unwrap()).collect();
-        let busy = |scope| {
-            assert_eq!(
-                sockets.take(scope).err().unwrap().0,
-                ErrorCode::CapabilityBusy
-            )
-        };
+        let take = |scope| sockets.take(SocketKind::Call, scope);
+        let mut permits: Vec<_> = (0..4).map(|_| take(scope(1, 1)).unwrap()).collect();
+        let busy = |scope| assert_eq!(take(scope).err().unwrap().0, ErrorCode::CapabilityBusy);
         busy(scope(1, 1));
         drop(permits.pop());
-        permits.push(sockets.take(scope(1, 1)).unwrap());
+        permits.push(take(scope(1, 1)).unwrap());
         for lease in 2..=13 {
-            permits.push(sockets.take(scope(1, lease)).unwrap());
+            permits.push(take(scope(1, lease)).unwrap());
         }
         busy(scope(1, 14));
-        permits.push(sockets.take(scope(2, 1)).unwrap());
+        permits.push(take(scope(2, 1)).unwrap());
         drop(permits.remove(0));
-        permits.push(sockets.take(scope(1, 14)).unwrap());
+        permits.push(take(scope(1, 14)).unwrap());
         for lease in 2..=16 {
-            permits.push(sockets.take(scope(2, lease)).unwrap());
+            permits.push(take(scope(2, lease)).unwrap());
         }
         busy(scope(3, 1));
         drop(permits.pop());
-        assert!(sockets.take(scope(3, 1)).is_ok());
+        assert!(take(scope(3, 1)).is_ok());
+
+        // Network streams have places of their own, whatever else is full.
+        let tunnel = |scope| sockets.take(SocketKind::Network, scope);
+        let full = |scope| assert_eq!(tunnel(scope).err().unwrap().0, ErrorCode::CapabilityBusy);
+        let mut tunnels: Vec<_> = (0..12).map(|_| tunnel(scope(1, 1)).unwrap()).collect();
+        full(scope(1, 1));
+        for lease in 2..=53 {
+            tunnels.push(tunnel(scope(1, lease)).unwrap());
+        }
+        full(scope(1, 54));
+        for lease in 1..=64 {
+            tunnels.push(tunnel(scope(2, lease)).unwrap());
+        }
+        full(scope(3, 1));
+        permits.clear();
+        assert!(take(scope(1, 1)).is_ok());
+        full(scope(3, 1));
+        tunnels.clear();
+        assert!(sockets.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

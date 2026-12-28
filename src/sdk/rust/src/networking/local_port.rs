@@ -24,6 +24,9 @@ use uuid::Uuid;
 /// when the service moves to another machine.
 const PATIENCE: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_millis(500);
+/// How long a connection to a target stays after the target sent its last and
+/// nothing moves any more. Its place is then free for another one.
+const QUIET: Duration = Duration::from_secs(5);
 /// How long a program that has the port already may take to answer.
 const PROBE: Duration = Duration::from_secs(1);
 
@@ -44,8 +47,8 @@ pub struct TargetPortAddress {
     pub channel: Uuid,
     pub port: u16,
     /// How many connections may be open at a time; more of them wait. The API
-    /// accepts four streams at a time for one lease, so share this between its
-    /// ports and leave some for the other operations.
+    /// accepts twelve at a time for one lease, so share this between its ports.
+    /// Opening a port needs one more for a moment.
     pub connections: Arc<Semaphore>,
 }
 
@@ -150,6 +153,12 @@ impl LocalPort {
         self.address
     }
 
+    /// Closes the port. When this returns, another program can use it.
+    pub async fn close(mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
     /// Whether the port has closed by itself.
     pub fn ended(&self) -> bool {
         self.task.is_finished()
@@ -248,12 +257,12 @@ impl Target {
     /// Carries one local connection. An error ends the local port.
     async fn carry(&self, mut local: TcpStream) -> Result<(), Error> {
         let _ = local.set_nodelay(true);
-        let _turn = match &self.place {
-            Place::Service(..) => None,
-            Place::Target(target) => target.connections.acquire().await.ok(),
+        let (_turn, quiet) = match &self.place {
+            Place::Service(..) => (None, None),
+            Place::Target(target) => (target.connections.acquire().await.ok(), Some(QUIET)),
         };
         let end = match self.connect().await {
-            Ok(stream) => stream.relay(&mut local).await,
+            Ok(stream) => stream.relay_until_quiet(&mut local, quiet).await,
             Err(error) => Err(error),
         };
         let Err(error) = end else {
