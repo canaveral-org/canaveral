@@ -176,7 +176,10 @@ for i in "${hosts[@]}"; do
   operator set-shared-web-listeners "$id" --address "$(address "$i")" --port 80 --port 443
 done
 # A worker takes containers once its mesh is open and control has seen that,
-# which control renews every few seconds. All three share the app from the start.
+# which control renews every few seconds. Control must also know that it can run
+# them. A worker says so when it starts and then every 15 seconds, and its first
+# report can go out before its executor is up. All three share the app from the
+# start.
 on_host() { # INDEX COMMAND...: a command among the mounts of that machine
   local i=$1
   shift
@@ -188,6 +191,8 @@ gate_open() {
 }
 for i in "${hosts[@]}"; do wait_for "the mesh gate of host $i" 90 gate_open "$i"; done
 sleep 5
+takes_containers() { cli node show "$1" | jq -e '.inventory.features // [] | index("service_image")' >/dev/null; }
+for i in "${hosts[@]}"; do wait_for "control to know what host $i can run" 60 takes_containers "${nodes[i]}"; done
 say three_workers_joined
 
 # ---- an app from a stack file --------------------------------------------------------
