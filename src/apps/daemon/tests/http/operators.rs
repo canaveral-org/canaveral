@@ -253,9 +253,8 @@ async fn a_busy_session_cannot_block_the_password_change() {
     let server = f.serve().await;
     // Two sessions of one account: the second one stands for a stolen one.
     let (own, stolen) = (f.auth("operator"), f.auth("operator_member"));
-    let first = get(&server, "/me", own).await.json()["version"]
-        .as_u64()
-        .unwrap();
+    let me = get(&server, "/me", own).await.json();
+    let first = me["account"]["version"].as_u64().unwrap();
     let edit = |auth, version| {
         let body = Some(json!({"displayName": "Busy name"}));
         server.send(Method::PATCH, "/me", auth, body, Some(version))
