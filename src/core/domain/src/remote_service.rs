@@ -3,6 +3,7 @@ use canaveral_domain_cluster::{NodeActor, PermanentWork};
 use canaveral_domain_container::ServiceImages;
 pub use canaveral_domain_container::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 use canaveral_domain_foundation::{Object, ProjectScope, Version};
+use canaveral_domain_storage::OwnImageSpec;
 use serde::{de::Error, Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -14,6 +15,10 @@ pub struct RemoteDispatch {
     pub assignment_id: Uuid,
     pub spec: PermanentSpec,
     pub images: ServiceImages,
+    /// The project's own system image that a VM starts from. The host knows
+    /// the listed ones itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_image: Option<Box<OwnImageSpec>>,
     pub progress: Option<RemoteProgress>,
 }
 

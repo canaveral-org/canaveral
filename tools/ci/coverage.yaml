@@ -4289,6 +4289,15 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host
   - capabilities:
+      - feature:linux-vm-starts-from-an-own-image
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_vm_brings_the_address_of_its_own_image_to_its_host
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::an_own_image_is_known_only_to_the_project_that_added_it
+  - capabilities:
       - feature:linux-vm-runs-on-an-enrolled-host
       - feature:linux-vm-keeps-its-disk
       - feature:linux-vm-reaches-its-project

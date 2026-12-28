@@ -1672,6 +1672,11 @@ pub(in crate::apply) fn dispatch(
         } else {
             launch_images(reader, work.object, &view.resource.spec, work.generation())?
         };
+        let own_image = if cleanup_only {
+            None
+        } else {
+            own_image(reader, work.object, &view.resource.spec)?
+        };
         let mut spec = view.resource.spec;
         // The desired spec can be newer than this permit. An earlier host
         // that could not read it would never finish cleaning up.
@@ -1686,6 +1691,7 @@ pub(in crate::apply) fn dispatch(
                 assignment_id: permanent_assignment(work.object, work.replica),
                 spec,
                 images,
+                own_image,
                 progress: previous,
             })
         })
@@ -1696,6 +1702,25 @@ pub(in crate::apply) fn dispatch(
         dispatch,
         next_after: Some(index.id),
     })
+}
+
+/// What the VM's host has to know about an image that its project added. None
+/// for a listed image, or one that nobody knows: the host then refuses it.
+fn own_image(
+    reader: &impl Reader,
+    vm: Object,
+    spec: &PermanentSpec,
+) -> Decision<Option<Box<OwnImageSpec>>> {
+    let (PermanentConfig::Vm(vm_spec), Some(project)) = (&spec.workload, vm.collection.project())
+    else {
+        return Ok(None);
+    };
+    let image = own_image_object(project, vm_spec.boot.image().id);
+    match object_resource(reader, image)? {
+        Some(Resource::OwnImage(image)) => Ok(Some(Box::new(image.spec))),
+        None => Ok(None),
+        Some(_) => Err(StoreError::Corrupt.into()),
+    }
 }
 
 fn nested(command: &CommandV2, mutation: Mutation) -> CommandV2 {

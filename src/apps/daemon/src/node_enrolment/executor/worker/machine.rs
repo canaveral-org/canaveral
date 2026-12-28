@@ -4,11 +4,11 @@
 //! receipts. Only what runs differs. Its disk lives in the volume it names
 //! and stays there when the machine ends.
 use super::*;
-use canaveral_domain::{VmBoot, VmSpec};
+use canaveral_domain::{OwnImageFormat, OwnImageSpec, VmBoot, VmSpec};
 use canaveral_image_cache::{
     system::{
         listed::listed,
-        node::{NodeImages, Source, Sources},
+        node::{NodeImages, Packing, Source, Sources},
         ImageFiles, ImageProblem, ImageState,
     },
     Limits, MediaKind, ProjectLimits,
@@ -36,17 +36,62 @@ pub(super) type GetEngine = fn(&Path) -> std::io::Result<Engine>;
 pub(super) struct Machines {
     hypervisor: Arc<Hypervisor>,
     images: NodeImages,
+    own: OwnImages,
 }
 
-struct ListedImages;
+/// The images that projects added, by project and image, as control sent them
+/// with the work that uses them. The intents on disk keep them for the next
+/// executor, and an image never changes, so one that stays here is no harm.
+#[derive(Clone, Default)]
+struct OwnImages(Arc<Mutex<BTreeMap<(Uuid, Uuid), Source>>>);
 
-impl Sources for ListedImages {
-    fn find(&self, _: Uuid, image: Uuid) -> Option<Source> {
+impl OwnImages {
+    fn learn(&self, intent: &Intent) {
+        let project = intent.dispatch.work.object.collection.project();
+        let (Some(project), Some(image), Some(own)) = (
+            project,
+            system_image(intent),
+            intent.dispatch.own_image.as_deref(),
+        ) else {
+            return;
+        };
+        let Some(source) = own_source(project.project_id, own) else {
+            tracing::warn!(condition = "host_executor_machine_image_unknown", %image,
+                "this host cannot read where a system image comes from");
+            return;
+        };
+        self.lock().insert((project.project_id, image), source);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(Uuid, Uuid), Source>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Sources for OwnImages {
+    fn find(&self, project: Uuid, image: Uuid) -> Option<Source> {
         listed()
             .iter()
             .find(|listed| listed.id == image)
             .map(|listed| listed.source())
+            .or_else(|| self.lock().get(&(project, image)).cloned())
     }
+}
+
+fn own_source(project: Uuid, image: &OwnImageSpec) -> Option<Source> {
+    Some(Source {
+        project: Some(project),
+        url: image.source.clone(),
+        checksum: image.checksum.parse().ok()?,
+        size: image.download_bytes,
+        packing: match image.format {
+            OwnImageFormat::Raw => Packing::Plain,
+            OwnImageFormat::Qcow2 => Packing::Qcow2,
+        },
+        media: MediaKind::RawDisk,
+    })
 }
 
 impl Settings {
@@ -91,6 +136,7 @@ impl Settings {
             cgroup: subtree,
         })
         .map_err(|error| unavailable("hypervisor")(&error))?;
+        let own = OwnImages::default();
         let images = NodeImages::open(
             &self.image_root,
             Limits {
@@ -103,7 +149,7 @@ impl Settings {
                 ..Limits::default()
             },
             IMAGES_KEEP_FREE,
-            ListedImages,
+            own.clone(),
             io.clone(),
         )
         .map_err(|error| unavailable("images")(&error))?;
@@ -111,7 +157,11 @@ impl Settings {
         if let Err(error) = engine.use_now() {
             tracing::warn!(%error, "an older QEMU could not be removed");
         }
-        Ok(Machines { hypervisor, images })
+        Ok(Machines {
+            hypervisor,
+            images,
+            own,
+        })
     }
 
     fn engine(
@@ -193,6 +243,7 @@ impl Machines {
 
     /// An executor that stopped during the copy still holds the image.
     pub(super) fn let_go(&self, intent: &Intent) {
+        self.own.learn(intent);
         let project = intent.dispatch.work.object.collection.project();
         if let (Some(project), Some(image)) = (project, system_image(intent)) {
             self.let_go_of(project.project_id, image, intent.generation);
@@ -308,6 +359,7 @@ impl Host {
             .ok_or_else(|| local("host_executor_workload_unsupported"))?;
         let image =
             system_image(intent).ok_or_else(|| local("host_executor_workload_unsupported"))?;
+        machines.own.learn(intent);
         let [volume] = spec.volumes.as_slice() else {
             return Err(local("host_executor_workload_unsupported"));
         };
@@ -413,6 +465,45 @@ mod tests {
         assert_eq!(tries.load(Ordering::Relaxed), 11);
         // 5, 10, 20, 40, 80 and 160 seconds, then every five minutes.
         assert_eq!(started.elapsed().as_secs(), 315 + 5 * 300);
+    }
+
+    #[test]
+    fn an_own_image_is_known_only_to_the_project_that_added_it() {
+        let own = OwnImages::default();
+        let [project, other, image] = [1, 2, 3].map(Uuid::from_u128);
+        let checksum = format!("sha256:{}", "ab".repeat(32));
+        let mut spec = OwnImageSpec {
+            name: "Our base".into(),
+            architecture: "aarch64".into(),
+            source: "https://images.example.com/base.raw".into(),
+            checksum: checksum.clone(),
+            download_bytes: Some(4096),
+            format: OwnImageFormat::Raw,
+        };
+        let source = own_source(project, &spec).unwrap();
+        assert_eq!(
+            source,
+            Source {
+                project: Some(project),
+                url: spec.source.clone(),
+                checksum: checksum.parse().unwrap(),
+                size: Some(4096),
+                packing: Packing::Plain,
+                media: MediaKind::RawDisk,
+            }
+        );
+        own.lock().insert((project, image), source.clone());
+        assert_eq!(own.find(project, image), Some(source.clone()));
+        assert_eq!(own.find(other, image), None);
+        // A listed image stays the listed one, whatever a project says.
+        let listed = &listed()[0];
+        own.lock().insert((project, listed.id), source);
+        assert_eq!(own.find(project, listed.id), Some(listed.source()));
+
+        spec.format = OwnImageFormat::Qcow2;
+        assert_eq!(own_source(project, &spec).unwrap().packing, Packing::Qcow2);
+        spec.checksum = "latest".into();
+        assert_eq!(own_source(project, &spec), None);
     }
 
     #[test]
