@@ -71,7 +71,22 @@ pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
 /// The spec features, and what this executor can do with a volume.
 #[cfg(any(target_os = "linux", test))]
 fn features() -> Vec<&'static str> {
-    [&SERVICE_FEATURES[..], &[VOLUME_SNAPSHOT_FEATURE]].concat()
+    let mut features = [&SERVICE_FEATURES[..], &[VOLUME_SNAPSHOT_FEATURE]].concat();
+    if traces_disks(std::path::Path::new("/sys/block")) {
+        features.push(VOLUME_SNAPSHOT_FOLLOW_FEATURE);
+    }
+    features
+}
+
+/// The kernel can say what is written to a disk. Not every kernel is built
+/// with that.
+#[cfg(any(target_os = "linux", test))]
+fn traces_disks(disks: &std::path::Path) -> bool {
+    std::fs::read_dir(disks).is_ok_and(|disks| {
+        disks
+            .flatten()
+            .any(|disk| disk.path().join("trace").is_dir())
+    })
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -1184,6 +1199,16 @@ pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::placement::Executor;
     use crate::node_enrolment::private_scratch;
+
+    #[test]
+    fn only_a_kernel_that_traces_disks_can_follow_a_volume() {
+        let disks = private_scratch();
+        assert!(!traces_disks(&disks.path().join("none")));
+        std::fs::create_dir_all(disks.path().join("loop0/queue")).unwrap();
+        assert!(!traces_disks(disks.path()));
+        std::fs::create_dir(disks.path().join("loop0/trace")).unwrap();
+        assert!(traces_disks(disks.path()));
+    }
 
     #[test]
     fn a_namespace_clear_needs_the_stopped_executor_and_names_each_refusal() {
