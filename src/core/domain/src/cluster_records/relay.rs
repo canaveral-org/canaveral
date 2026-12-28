@@ -364,6 +364,7 @@ mod tests {
             node_id: actor.node_id,
             incarnation: actor.incarnation,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,

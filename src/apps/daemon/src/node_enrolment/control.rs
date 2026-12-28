@@ -3803,7 +3803,7 @@ mod tests {
                 replicas: 1,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
-                    image: ImageRef { id: image_id },
+                    image: ImageRef { id: image_id }.into(),
                     resources,
                     ports: vec![],
                     health_check: None,
@@ -3812,6 +3812,7 @@ mod tests {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 }],
             }),
         };
@@ -3957,6 +3958,7 @@ mod tests {
             false,
             controller,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(
@@ -4107,7 +4109,7 @@ mod tests {
                 replicas: 1,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
-                    image: ImageRef { id: image_id },
+                    image: ImageRef { id: image_id }.into(),
                     resources,
                     ports: vec![ServicePort {
                         name: "http".into(),
@@ -4125,6 +4127,7 @@ mod tests {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 }],
             }),
         };
@@ -4426,6 +4429,7 @@ mod tests {
             false,
             controller,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images.clone()),
@@ -4881,11 +4885,11 @@ mod tests {
             Some(async move {
                 match wait {
                     Some((wait, completed)) => {
-                        let result = wait.await.ok();
+                        let result = wait.await.map_err(|_| None);
                         completed.send(()).unwrap();
                         result
                     }
-                    None => Some(ready),
+                    None => Ok(ready),
                 }
             })
         };
