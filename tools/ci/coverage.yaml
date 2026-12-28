@@ -12597,10 +12597,13 @@ coverage:
           - snapshot_native::a_busy_ext4_volume_is_copied_with_a_pause
           - snapshot_native::a_busy_volume_is_cloned_where_the_filesystem_can
   - capabilities:
+      - snapshot-error:Unused
       - feature:volume-snapshot-and-transfer-exclude-each-other
     checks:
       - job: core/storage-local
-        tests: [canaveral_volume::local::snapshot::tests::a_transfer_and_a_restore_never_mix_on_one_volume]
+        tests:
+          - canaveral_volume::local::snapshot::tests::a_transfer_and_a_restore_never_mix_on_one_volume
+          - canaveral_volume::local::snapshot::tests::a_snapshot_never_takes_the_lock_that_a_writer_needs
   - capabilities:
       - snapshot-error:Stopped
       - snapshot-error:Busy
@@ -12625,6 +12628,7 @@ coverage:
       - job: core/storage-native
         tests:
           - snapshot_native::a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume
+          - snapshot_native::data_written_during_the_copy_does_not_use_room_promised_to_a_volume
   - capabilities:
       - snapshot-operation:verify
       - snapshot-error:Damaged

@@ -70,8 +70,12 @@ fn request(operation: u64, volume: u128, epoch: u64) -> Request {
 }
 
 fn provision(engine: &LocalVolumes, operation: u64, volume: u128) {
+    provision_sized(engine, operation, volume, SIZE);
+}
+
+fn provision_sized(engine: &LocalVolumes, operation: u64, volume: u128, size: u64) {
     let made = engine
-        .provision(request(operation, volume, 1), SIZE, NO)
+        .provision(request(operation, volume, 1), size, NO)
         .unwrap();
     assert!(matches!(made, Outcome::Provisioned(..)), "{made:?}");
 }
@@ -300,10 +304,49 @@ fn a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume() {
         .unwrap();
     assert!(!snapshots.plan(&source).unwrap().fits());
 
+    // The snapshots can still be opened to remove one.
+    drop(snapshots);
+    let snapshots = Snapshots::open(&root, LIMITS).unwrap();
+
     // With room again the volume still works, and so does a snapshot.
     std::fs::remove_file(other).unwrap();
     volume.before_pause = Box::new(|| {});
     std::fs::write(volume.path.join("after"), b"still here").unwrap();
     volume.snapshot(&engine, &snapshots, id).unwrap();
     snapshots.verify(id, &RUN).unwrap();
+}
+
+/// The disk is not full here. What is left was promised to another volume.
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn data_written_during_the_copy_does_not_use_room_promised_to_a_volume() {
+    let root = fixture("promised");
+    let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
+    provision(&engine, 1, 1);
+    let mut volume = Mounted::new(&engine, 2, 1, true);
+    let snapshots = Snapshots::open(&root, LIMITS).unwrap();
+    let id = SnapshotId::try_from(Uuid::from_u128(9)).unwrap();
+    let plan = || {
+        let source = engine.snapshot_source(volume.writer.identity(), NO);
+        snapshots.plan(&source.unwrap()).unwrap()
+    };
+    // Leave room for what the volume holds now and one small change.
+    let now = plan();
+    let promised = (now.available - now.needed - (10 << 20)) & !4095;
+    provision_sized(&engine, 3, 2, promised);
+    let tight = plan();
+    assert!(tight.fits(), "{tight:?}");
+
+    let data = volume.path.join("data");
+    volume.before_pause = Box::new(move || {
+        let new = File::create(&data).unwrap();
+        new.write_all_at(&vec![7; 24 << 20], 0).unwrap();
+        new.sync_all().unwrap();
+    });
+    let refused = volume.snapshot(&engine, &snapshots, id);
+    assert!(
+        matches!(refused, Err(SnapshotError::NoRoom { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(snapshots.list().unwrap(), []);
 }

@@ -1,7 +1,7 @@
 use super::super::tests::{attach_as, fixture_with, id, req, LIMITS, NO};
 use super::*;
 use crate::local::VolumeId;
-use crate::{Attachment, Exposure, Outcome, Pass, Request};
+use crate::{Attachment, Confinement, Exposure, Outcome, Pass, Request};
 use std::sync::Mutex;
 
 static RUN: AtomicBool = AtomicBool::new(false);
@@ -40,11 +40,20 @@ fn content(engine: &LocalVolumes, identity: Identity) -> Vec<u8> {
     bytes
 }
 
+/// Give the volume its first writer, at epoch 2, and take it away again.
+fn used(engine: &LocalVolumes) {
+    let sealed = Exposure::Descriptor(Confinement::OtherUser);
+    let mut holder = attach_as(engine, req(40, 2), sealed);
+    let released = engine.detach(req(41, 2), Some(&mut holder), None, NO);
+    assert!(matches!(released, Ok(Outcome::Detached(_))), "{released:?}");
+}
+
 /// Data at the start, across a chunk border and in the short last chunk.
 /// The third chunk stays a hole.
 fn filled() -> (tempfile::TempDir, LocalVolumes, Snapshots) {
     let (dir, engine) = fixture_with(LIMITS);
     made(&engine, 1, id(1), SIZE);
+    used(&engine);
     let file = disk(&engine, id(1));
     file.write_all_at(b"start", 0).unwrap();
     file.write_all_at(&[7; 9000], CHUNK - 4096).unwrap();
@@ -55,7 +64,7 @@ fn filled() -> (tempfile::TempDir, LocalVolumes, Snapshots) {
 }
 
 fn create(engine: &LocalVolumes, snapshots: &Snapshots, value: u128) -> Result<Snapshot> {
-    let source = engine.snapshot_source(id(1), NO)?;
+    let source = engine.snapshot_source(id(2), NO)?;
     snapshots.create(number(value), &source, 1_000, None, PAUSE, &RUN)
 }
 
@@ -72,6 +81,7 @@ fn left_behind(snapshots: &Snapshots) -> usize {
 struct Writer<'a> {
     during: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
     calls: Mutex<Vec<&'static str>>,
+    freezing: Duration,
     thaw: fn() -> io::Result<()>,
 }
 
@@ -80,6 +90,7 @@ impl<'a> Writer<'a> {
         Self {
             during: Mutex::new(Some(Box::new(during))),
             calls: Mutex::default(),
+            freezing: Duration::ZERO,
             thaw: || Ok(()),
         }
     }
@@ -92,6 +103,7 @@ impl Freeze for Writer<'_> {
     }
     fn freeze(&self) -> io::Result<()> {
         self.calls.lock().unwrap().push("freeze");
+        std::thread::sleep(self.freezing);
         Ok(())
     }
     fn thaw(&self) -> io::Result<()> {
@@ -101,7 +113,7 @@ impl Freeze for Writer<'_> {
 }
 
 fn attached(engine: &LocalVolumes) -> Attachment {
-    attach_as(engine, req(2, 2), Exposure::Path)
+    attach_as(engine, req(42, 3), Exposure::Path)
 }
 
 fn create_attached(
@@ -110,7 +122,7 @@ fn create_attached(
     writer: &Writer<'_>,
     pause: Duration,
 ) -> Result<Snapshot> {
-    let source = engine.snapshot_source(id(2), NO)?;
+    let source = engine.snapshot_source(id(3), NO)?;
     snapshots.create(number(1), &source, 1_000, Some(writer), pause, &RUN)
 }
 
@@ -196,6 +208,15 @@ fn a_service_is_released_at_the_limit_and_the_snapshot_fails() {
     ));
     assert_eq!(*writer.calls.lock().unwrap(), ["freeze", "thaw"]);
 
+    // Writes already wait while the filesystem completes itself.
+    let mut slow = Writer::new(|| {});
+    slow.freezing = Duration::from_millis(300);
+    let limit = Duration::from_millis(250);
+    assert!(matches!(
+        create_attached(&engine, &snapshots, &slow, limit),
+        Err(SnapshotError::PauseTooLong)
+    ));
+
     let mut stuck = Writer::new(|| {});
     stuck.thaw = || Err(io::Error::other("still frozen"));
     assert!(matches!(
@@ -206,7 +227,7 @@ fn a_service_is_released_at_the_limit_and_the_snapshot_fails() {
     assert!(matches!(
         snapshots.create(
             number(1),
-            &engine.snapshot_source(id(2), NO).unwrap(),
+            &engine.snapshot_source(id(3), NO).unwrap(),
             1_000,
             None,
             PAUSE,
@@ -220,17 +241,27 @@ fn a_service_is_released_at_the_limit_and_the_snapshot_fails() {
 #[test]
 fn a_writer_that_arrives_during_the_copy_makes_it_fail() {
     let (_dir, engine, snapshots) = filled();
-    let source = engine.snapshot_source(id(1), NO).unwrap();
+    let source = engine.snapshot_source(id(2), NO).unwrap();
     let _holder = attached(&engine);
     assert!(matches!(
         snapshots.create(number(1), &source, 1_000, None, PAUSE, &RUN),
         Err(SnapshotError::Changed)
     ));
     assert!(matches!(
-        engine.snapshot_source(id(1), NO),
+        engine.snapshot_source(id(2), NO),
         Err(SnapshotError::Refused(Refusal::Stale))
     ));
     assert_eq!(left_behind(&snapshots), 0);
+}
+
+/// An attach that finds the disk locked is refused for good. A snapshot of a
+/// stopped service must therefore never lock it, not even for a moment.
+#[test]
+fn a_snapshot_never_takes_the_lock_that_a_writer_needs() {
+    let (_dir, engine, snapshots) = filled();
+    let writer = disk(&engine, id(1));
+    assert!(try_exclusive(&writer).unwrap());
+    create(&engine, &snapshots, 1).unwrap();
 }
 
 #[test]
@@ -322,20 +353,18 @@ fn a_transfer_and_a_restore_never_mix_on_one_volume() {
         .fill_copy(other(2), Pass::Final, NO)
         .unwrap()
         .unwrap();
-    let source = engine.snapshot_source(other(2), NO).unwrap();
-    for result in [
-        restore(&engine, &snapshots, 1).err(),
-        snapshots
-            .create(number(2), &source, 1_000, None, PAUSE, &RUN)
-            .err(),
-        snapshots.unchanged(&source).err(),
-    ] {
-        assert!(
-            matches!(result, Some(SnapshotError::Refused(Refusal::Busy))),
-            "{result:?}"
-        );
-    }
+    assert!(matches!(
+        restore(&engine, &snapshots, 1),
+        Err(SnapshotError::Refused(Refusal::Busy))
+    ));
+    let unused = || {
+        let source = engine.snapshot_source(other(2), NO);
+        matches!(source, Err(SnapshotError::Unused))
+    };
+    assert!(unused());
+    // One that broke off looks the same as one that never began.
     drop(filling);
+    assert!(unused());
 
     // A final read that began before the restore did.
     let early = read(Pass::Final).unwrap();
@@ -373,7 +402,7 @@ fn an_interrupted_removal_is_finished_and_never_listed() {
 #[test]
 fn a_stopped_copy_leaves_nothing_and_a_busy_root_refuses_a_second() {
     let (_dir, engine, snapshots) = filled();
-    let source = engine.snapshot_source(id(1), NO).unwrap();
+    let source = engine.snapshot_source(id(2), NO).unwrap();
     let stop = AtomicBool::new(true);
     assert!(matches!(
         snapshots.create(number(1), &source, 1_000, None, PAUSE, &stop),
@@ -395,9 +424,10 @@ fn room_promised_to_volumes_is_not_used_for_snapshots() {
     };
     let (_dir, engine) = fixture_with(limits);
     made(&engine, 1, id(1), SIZE);
+    used(&engine);
     disk(&engine, id(1)).write_all_at(&[1; 8192], 0).unwrap();
     let snapshots = Snapshots::open(&engine.root.path, limits).unwrap();
-    let source = engine.snapshot_source(id(1), NO).unwrap();
+    let source = engine.snapshot_source(id(2), NO).unwrap();
     let plan = snapshots.plan(&source).unwrap();
     assert!(plan.fits() && plan.needed >= 8192 && !plan.measured);
     assert_eq!(plan.pause, None);
@@ -416,7 +446,7 @@ fn room_promised_to_volumes_is_not_used_for_snapshots() {
 fn a_plan_uses_the_speed_the_last_snapshot_measured() {
     let (_dir, engine, snapshots) = filled();
     let _holder = attached(&engine);
-    let source = engine.snapshot_source(id(2), NO).unwrap();
+    let source = engine.snapshot_source(id(3), NO).unwrap();
     let assumed = snapshots.plan(&source).unwrap();
     assert!(!assumed.measured && assumed.pause.is_some());
     create_attached(&engine, &snapshots, &Writer::new(|| {}), PAUSE).unwrap();
@@ -483,15 +513,10 @@ fn a_restore_never_overwrites_a_volume_that_holds_data() {
         snapshots.restore(number(1), &target, &RUN),
         Err(SnapshotError::Refused(Refusal::InvalidSize))
     ));
-    drop(attached_as_used(&engine));
     assert!(matches!(
         engine.restore_target(id(2), NO),
         Err(SnapshotError::Refused(Refusal::Existing))
     ));
-}
-
-fn attached_as_used(engine: &LocalVolumes) -> Attachment {
-    attach_as(engine, req(4, 2), Exposure::Path)
 }
 
 /// Pins the manifest bytes: the magic with its NUL, the SHA-256 of the

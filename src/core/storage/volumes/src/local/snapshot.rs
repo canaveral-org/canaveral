@@ -15,8 +15,7 @@ use super::{
     MarkerState, Refusal, Root,
 };
 use crate::disk::{
-    exclusive, full_sync, marker, private, read_attribute, read_attributes, try_exclusive,
-    write_attribute,
+    full_sync, marker, private, read_attribute, read_attributes, try_exclusive, write_attribute,
 };
 use rustix::{
     fs::{self, AtFlags, FlockOperation, Mode, OFlags, SeekFrom, XattrFlags},
@@ -25,6 +24,7 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs::File,
     io::{self, Read, Write},
@@ -56,8 +56,8 @@ const MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_SNAPSHOTS: usize = 4096;
 
 const CHUNK: u64 = 4 << 20;
-/// Room is measured again after this many chunks.
-const ROOM_CHUNKS: usize = 16;
+/// Room is measured again after this many bytes were written.
+const ROOM_STEP: u64 = 16 * CHUNK;
 /// Part of the filesystem that no snapshot may use, as a divisor.
 const MARGIN: u64 = 20;
 /// Assumed speeds, those of a slow SD card, until a snapshot measured them.
@@ -77,7 +77,9 @@ id!(SnapshotId);
 pub trait Freeze: Sync {
     /// Write out what is pending, without holding anything back yet.
     fn flush(&self) -> io::Result<()>;
-    /// Complete the filesystem on its disk and make later writes wait.
+    /// Complete the filesystem on its disk and make later writes wait. Writes
+    /// can wait from the start of this call, and nothing can cut it short: a
+    /// slow disk can take it past the limit, and the snapshot then fails.
     fn freeze(&self) -> io::Result<()>;
     /// Let writes continue. An error when they were not held back.
     fn thaw(&self) -> io::Result<()>;
@@ -97,6 +99,8 @@ pub enum SnapshotError {
     PauseTooLong,
     /// The writes of the service could not be let through again.
     StillPaused(io::Error),
+    /// Nothing has used the volume yet, so there is nothing to keep.
+    Unused,
     /// The volume got another writer or size while it was copied.
     Changed,
     /// The stored snapshot no longer matches its digests.
@@ -142,6 +146,7 @@ impl std::fmt::Display for SnapshotError {
             Self::StillPaused(error) => {
                 write!(out, "the volume could not be released again: {error}")
             }
+            Self::Unused => out.write_str("the volume has never been used"),
             Self::Changed => out.write_str("the volume changed hands or size during the copy"),
             Self::Damaged => out.write_str("the snapshot is damaged"),
             Self::Missing => out.write_str("the snapshot does not exist"),
@@ -211,18 +216,6 @@ pub struct Source {
     file: File,
 }
 
-impl Source {
-    /// Filling a new volume locks it and leaves no other trace, so without
-    /// this a snapshot could hold half of what is being put there.
-    fn unlocked(&self) -> Result<()> {
-        if self.attached || exclusive(&self.file)?.is_some() {
-            Ok(())
-        } else {
-            Err(SnapshotError::Refused(Refusal::Busy))
-        }
-    }
-}
-
 /// A new volume that never had a writer, locked until it is filled.
 pub struct Target {
     logical: u64,
@@ -284,11 +277,18 @@ impl LocalVolumes {
     }
 
     /// Open the volume for a snapshot. `id` names its latest writer, or its
-    /// provision before one.
+    /// provision when it was restored and not used since.
+    ///
+    /// A volume without either is refused: a transfer may be filling it, or
+    /// may have stopped halfway, and nothing on the disk tells.
     pub fn snapshot_source(&self, id: Identity, floors: &Floors) -> Result<Source> {
         let (entry, file) = self.live_entry(id, floors)?;
-        if unfinished(&file)? {
-            return Err(SnapshotError::Refused(Refusal::Busy));
+        match restored(&file)? {
+            Some(restore) if !restore.done => {
+                return Err(SnapshotError::Refused(Refusal::Busy));
+            }
+            None if entry.last_holder.is_none() => return Err(SnapshotError::Unused),
+            _ => {}
         }
         Ok(Source {
             identity: id,
@@ -364,7 +364,11 @@ impl Snapshots {
             for name in snapshots.names(PENDING)? {
                 snapshots.remove_directory(&name)?;
             }
-            snapshots.clones = snapshots.probe_clone()?;
+            snapshots.clones = match snapshots.probe_clone() {
+                // Removing snapshots is what makes room again.
+                Err(SnapshotError::Volume(ref full)) if no_space(full) => false,
+                probed => probed?,
+            };
         }
         Ok(snapshots)
     }
@@ -490,8 +494,8 @@ impl Snapshots {
     }
 
     /// Copy `source` as it is at one moment. While a service uses the volume,
-    /// `freeze` holds back its writes for at most `pause`. Repeating a
-    /// finished call returns the same snapshot.
+    /// `freeze` holds back its writes, and there is no snapshot if that took
+    /// longer than `pause`. Repeating a finished call returns the same one.
     pub fn create(
         &self,
         id: SnapshotId,
@@ -557,15 +561,26 @@ impl Snapshots {
         let mut digests = vec![ZEROS; source.logical.div_ceil(CHUNK) as usize];
         self.boundary()?;
 
-        let live = |index: usize| {
-            going(stop)?;
-            if index.is_multiple_of(ROOM_CHUNKS) && self.available(room)? == 0 {
-                return Err(SnapshotError::NoRoom {
-                    needed: 0,
-                    available: 0,
-                });
+        // Room to write before the filesystem is asked again. It counts in
+        // both passes: a service can write a lot during the first.
+        let left = Cell::new(0);
+        let take = |bytes: u64| {
+            if bytes > left.get() {
+                let available = self.available(room)?;
+                if bytes > available {
+                    return Err(SnapshotError::NoRoom {
+                        needed: bytes,
+                        available,
+                    });
+                }
+                left.set(available.min(ROOM_STEP));
             }
+            left.set(left.get() - bytes);
             Ok(())
+        };
+        let to = To {
+            file: &disk,
+            take: &take,
         };
         let pause = match freeze {
             None if self.clones => {
@@ -573,12 +588,12 @@ impl Snapshots {
                 None
             }
             None => {
-                copy(&source.file, Some(&disk), &mut digests, live)?;
+                copy(&source.file, Some(&to), &mut digests, |_| going(stop))?;
                 None
             }
             Some(freeze) => {
                 if !self.clones {
-                    copy(&source.file, Some(&disk), &mut digests, live)?;
+                    copy(&source.file, Some(&to), &mut digests, |_| going(stop))?;
                 }
                 self.boundary()?;
                 freeze.flush()?;
@@ -590,7 +605,7 @@ impl Snapshots {
                         return clone_file(&disk, &source.file);
                     }
                     // What changed since the first pass, and nothing else.
-                    copy(&source.file, Some(&disk), &mut digests, |_| {
+                    copy(&source.file, Some(&to), &mut digests, |_| {
                         if expired.load(Ordering::Relaxed) {
                             return Err(SnapshotError::PauseTooLong);
                         }
@@ -607,6 +622,13 @@ impl Snapshots {
         self.boundary()?;
         full_sync(&disk)?;
         if self.clones {
+            // It takes nothing yet, and all of this once the volume has been
+            // rewritten. The volume can have grown since the first check.
+            let needed = usage(&disk)?.allocated;
+            let available = self.available(room)?;
+            if needed > available {
+                return Err(SnapshotError::NoRoom { needed, available });
+            }
             copy(&disk, None, &mut digests, |_| going(stop))?;
         } else {
             // Read what the disk kept, not what memory still holds.
@@ -654,10 +676,7 @@ impl Snapshots {
             let entry = journal.entries[slot];
             !entry.deleted && entry.marker() == source.marker
         });
-        if !same {
-            return Err(SnapshotError::Changed);
-        }
-        source.unlocked()
+        same.then_some(()).ok_or(SnapshotError::Changed)
     }
 
     fn journal(&self) -> Result<Journal> {
@@ -935,7 +954,8 @@ impl Drop for Pending<'_> {
 }
 
 /// Run `work` while writes are held back. Another thread lets them continue
-/// at the limit, also when a read of the disk hangs, and after a panic.
+/// at the limit, also when a read of the disk hangs, and after a panic. The
+/// limit covers the freeze itself, during which writes already wait.
 fn frozen<T>(
     freeze: &dyn Freeze,
     limit: Duration,
@@ -956,7 +976,8 @@ fn frozen<T>(
                 if !held {
                     return Ok(());
                 }
-                if is_finished.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+                let left = limit.saturating_sub(started.elapsed());
+                if is_finished.recv_timeout(left) == Err(RecvTimeoutError::Timeout) {
                     expired.store(true, Ordering::Relaxed);
                 }
                 freeze.thaw()
@@ -972,7 +993,7 @@ fn frozen<T>(
         let pause = started.elapsed();
         thawed.map_err(SnapshotError::StillPaused)?;
         // The limit can pass between the last read and the release.
-        if expired.load(Ordering::Relaxed) {
+        if expired.load(Ordering::Relaxed) || pause > limit {
             return Err(SnapshotError::PauseTooLong);
         }
         Ok((result, pause))
@@ -1035,11 +1056,17 @@ fn digest(chunk: &[u8]) -> Digest {
     }
 }
 
+/// A copy being written. `take` is asked before each write.
+struct To<'a> {
+    file: &'a File,
+    take: &'a dyn Fn(u64) -> Result<()>,
+}
+
 /// Bring `digests`, and `to` with them, up to date with `from`. Only chunks
 /// with another digest are written.
 fn copy(
     from: &File,
-    to: Option<&File>,
+    to: Option<&To<'_>>,
     digests: &mut [Digest],
     mut before: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
@@ -1067,9 +1094,12 @@ fn copy(
         }
         if let Some(to) = to {
             if *known != ZEROS {
-                clear(to, start, CHUNK.min(length - start))?;
+                clear(to.file, start, CHUNK.min(length - start))?;
             }
-            write_data(to, start, chunk)?;
+            if now != ZEROS {
+                (to.take)(chunk.len() as u64)?;
+                write_data(to.file, start, chunk)?;
+            }
         }
         *known = now;
     }
