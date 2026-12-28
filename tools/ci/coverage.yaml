@@ -13288,6 +13288,10 @@ coverage:
       - command:CreateVolumeSnapshotCopy
       - command:DeleteVolumeSnapshotCopy
       - command:ReportVolumeSnapshotCopy
+      - state:VolumeSnapshotCopyState.copying
+      - state:VolumeSnapshotCopyState.ready
+      - state:VolumeSnapshotCopyState.failed
+      - state:VolumeSnapshotCopyState.removing
       - feature:volume-snapshot-copies-on-other-nodes
       - feature:volume-snapshot-survives-its-node
     checks:
