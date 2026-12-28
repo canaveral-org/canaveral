@@ -8415,15 +8415,19 @@ coverage:
           - databases::a_database_is_connected_to_a_chosen_service
           - databases::a_binding_conflict_requires_reopening_on_the_refreshed_version
           - databases::a_database_is_disconnected_with_an_explicit_null
+          - databases::a_database_is_stopped_and_started_again
+          - databases::a_database_is_deleted_only_after_its_name_is_typed
           - canaveral_console::model::volumes::tests::a_volume_goes_by_its_folder_and_names_who_uses_it
           - canaveral_console::model::volumes::tests::a_volume_that_goes_or_has_trouble_says_so
           - canaveral_console::model::volumes::tests::a_volume_that_something_else_holds_is_not_called_unused
           - canaveral_console::model::volumes::tests::a_volume_does_not_claim_to_be_unused_before_the_services_are_read
           - canaveral_console::model::databases::tests::a_database_name_is_a_dns_label
+          - canaveral_console::model::databases::tests::a_deletion_needs_the_name_typed_out
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
           - canaveral_console::model::text::databases::tests::a_database_with_a_server_says_what_it_does_and_where
+          - canaveral_console::model::text::databases::tests::a_database_that_does_not_run_says_why_and_which_version_it_is
   - capabilities:
       - feature:console-app-bundle
     checks:

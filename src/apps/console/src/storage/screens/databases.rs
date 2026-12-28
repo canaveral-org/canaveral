@@ -1,10 +1,11 @@
 //! What a project keeps: its managed databases and its volumes, each with the
 //! service that it belongs to. The screen creates a PostgreSQL or SQLite
-//! database, and connects one to a service of the same project or disconnects
-//! it. Volumes come and go with what the services ask for.
+//! database, starts, stops and deletes one, and connects one to a service of
+//! the same project or disconnects it. Volumes come and go with what the
+//! services ask for.
 //!
-//! A connection is saved intent: the screen shows what the API keeps, never
-//! whether the database runs or the service uses it, and no credential.
+//! A connection is saved intent: the screen shows whether the database runs,
+//! never whether the service uses it, and no credential.
 
 use std::rc::Rc;
 
@@ -19,6 +20,7 @@ use crate::{
     kit::{self, MainAction, Symbol},
     model::{
         databases::{self, ServiceName},
+        errors,
         live::LiveState,
         look::Kind,
         text::{databases as words, volumes as volume_words},
@@ -92,8 +94,7 @@ impl DatabasesScreen {
         self.chosen.as_ref().map(|chosen| &chosen.services)
     }
 
-    /// The dialog that creates, connects or disconnects a database, while it
-    /// is open.
+    /// The dialog that changes a database, while it is open.
     pub fn dialog(&self) -> Option<Entity<ChangeDialog>> {
         self.dialog.as_ref()?.upgrade()
     }
@@ -308,6 +309,92 @@ impl DatabasesScreen {
         self.dialog = Some(dialog.downgrade());
     }
 
+    /// Opens the dialog that starts database `id`, or stops it when it was
+    /// last asked to run.
+    pub fn run(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((organisation, project)) = self.chosen.as_ref().map(|chosen| chosen.key) else {
+            return;
+        };
+        let Some((database, _)) = self.read(id, cx) else {
+            return;
+        };
+        let Some(running) = databases::can_run(&database) else {
+            return;
+        };
+        let (title, intro, submit) = if running {
+            (words::START_TITLE, words::START_INTRO, words::START)
+        } else {
+            (words::STOP_TITLE, words::STOP_INTRO, words::STOP)
+        };
+        let reload = reload_databases(organisation, project);
+        let version = database.version;
+        let change = Change::new(
+            title,
+            intro,
+            Vec::new(),
+            submit,
+            Box::new(move |_, cx| {
+                let reload = reload.clone();
+                api::set_database_running(
+                    (organisation, project, id),
+                    version,
+                    running,
+                    move |cx| reload(cx),
+                    cx,
+                )
+            }),
+        );
+        self.open(&database, change, window, cx);
+    }
+
+    /// Opens the dialog that deletes database `id` and its data, once its
+    /// name is typed.
+    pub fn delete(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((organisation, project)) = self.chosen.as_ref().map(|chosen| chosen.key) else {
+            return;
+        };
+        let Some((database, _)) = self.read(id, cx) else {
+            return;
+        };
+        let reload = reload_databases(organisation, project);
+        let version = database.version;
+        let name = database.spec.name.clone();
+        let mut change = Change::new(
+            words::DELETE_TITLE,
+            words::DELETE_INTRO,
+            vec![field("database-name", words::DELETE_NAME, String::new())],
+            words::DELETE_SUBMIT,
+            Box::new(move |values, cx| {
+                databases::confirmed(&values.text[0], &name)?;
+                let reload = reload.clone();
+                api::delete_database(
+                    (organisation, project, id),
+                    version,
+                    move |cx| reload(cx),
+                    cx,
+                )
+            }),
+        );
+        change.describe = errors::describe_database_deletion;
+        self.open(&database, change, window, cx);
+    }
+
+    /// Opens the dialog of a change to `database`, which it names.
+    fn open(
+        &mut self,
+        database: &DatabaseResource,
+        change: Change,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form {
+            note: vec![words::of_database(database)],
+            ..Form::default()
+        };
+        let dialog = change_dialog::open_versioned(change, form, window, cx);
+        self.dialog = Some(dialog.downgrade());
+    }
+
     fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chosen = self.chosen.as_ref()?;
         let databases = chosen.databases.read(cx).state();
@@ -482,9 +569,34 @@ fn loaded_services(state: &LiveState<Vec<ServiceName>>) -> Option<Vec<ServiceNam
     }
 }
 
+/// A button on the card of `database`: its id, its words, whether it can be
+/// used and what it opens.
+fn action(
+    id: &str,
+    label: &'static str,
+    database: &DatabaseResource,
+    enabled: bool,
+    this: &WeakEntity<DatabasesScreen>,
+    open: fn(&mut DatabasesScreen, Id, &mut Window, &mut Context<DatabasesScreen>),
+) -> AnyElement {
+    let this = this.clone();
+    let database_id = database.id;
+    kit::action(
+        ElementId::Name(format!("{id}-{database_id}").into()),
+        label,
+        Some(words::action_name(label, database)),
+        enabled,
+        move |_, window, cx| {
+            let _ = this.update(cx, |this, cx| open(this, database_id, window, cx));
+        },
+    )
+    .into_any_element()
+}
+
 /// One database, what its server does, and the service it is meant for, joined
-/// by a line. With Connect or Change
-/// service, and Disconnect while it is connected.
+/// by a line. With Connect or Change service, Disconnect while it is
+/// connected, Start or Stop when it has a server, and Delete. One that is
+/// being deleted has no buttons.
 fn card(
     database: &DatabaseResource,
     services: Option<&[ServiceName]>,
@@ -493,37 +605,51 @@ fn card(
     cx: &App,
 ) -> AnyElement {
     let id = database.id;
-    let connected = database.service_id.is_some();
-    let connect = if connected {
-        words::CHANGE_SERVICE
-    } else {
-        words::CONNECT
-    };
-    let on_connect = this.clone();
-    let mut actions = vec![kit::action(
-        ElementId::Name(format!("connect-{id}").into()),
-        connect,
-        Some(words::action_name(connect, database)),
-        can_connect,
-        move |_, window, cx| {
-            let _ = on_connect.update(cx, |this, cx| this.connect(id, window, cx));
-        },
-    )
-    .into_any_element()];
-    if connected {
-        let on_disconnect = this.clone();
-        actions.push(
-            kit::action(
-                ElementId::Name(format!("disconnect-{id}").into()),
+    let mut actions = Vec::new();
+    if !databases::deleting(database) {
+        let connected = database.service_id.is_some();
+        let connect = if connected {
+            words::CHANGE_SERVICE
+        } else {
+            words::CONNECT
+        };
+        actions.push(action(
+            "connect",
+            connect,
+            database,
+            can_connect,
+            this,
+            DatabasesScreen::connect,
+        ));
+        if connected {
+            actions.push(action(
+                "disconnect",
                 words::DISCONNECT,
-                Some(words::action_name(words::DISCONNECT, database)),
+                database,
                 true,
-                move |_, window, cx| {
-                    let _ = on_disconnect.update(cx, |this, cx| this.disconnect(id, window, cx));
-                },
-            )
-            .into_any_element(),
-        );
+                this,
+                DatabasesScreen::disconnect,
+            ));
+        }
+        if let Some(start) = databases::can_run(database) {
+            let label = if start { words::START } else { words::STOP };
+            actions.push(action(
+                "run",
+                label,
+                database,
+                true,
+                this,
+                DatabasesScreen::run,
+            ));
+        }
+        actions.push(action(
+            "delete",
+            words::DELETE,
+            database,
+            true,
+            this,
+            DatabasesScreen::delete,
+        ));
     }
     let service = words::service(database, services);
     let nothing = service.as_ref().err().copied().unwrap_or_default();
@@ -534,7 +660,7 @@ fn card(
     let mut parts = vec![kit::card_head(
         Symbol::Kind(Kind::Database),
         database.spec.name.clone(),
-        words::engine(&database.spec.engine),
+        words::version(database),
         cx,
     )
     .into_any_element()];

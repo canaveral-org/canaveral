@@ -835,6 +835,19 @@ pub fn cache() -> Value {
     managed_database(CACHE, "cache", "sqlite", None)
 }
 
+/// The orders database with a server that was last asked to be `state` and
+/// is in `phase`.
+pub fn served_orders(state: &str, phase: &str, service: Option<&str>) -> Value {
+    let mut database = managed_database(ORDERS, "orders", "postgresql", service);
+    database["runtime"] = json!({
+        "state": state, "engineVersion": "18.7",
+        "nodeId": "1a000000-0000-4000-8000-0000000000d1",
+        "serviceId": "2c000000-0000-4000-8000-0000000000d1",
+    });
+    database["status"] = json!({ "phase": phase });
+    database
+}
+
 /// The databases of Example Website, as `listDatabases` answers.
 pub fn databases() -> Value {
     json!({ "items": [orders(), cache()], "nextCursor": null, "watchCursor": "d1" })
