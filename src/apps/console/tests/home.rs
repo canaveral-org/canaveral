@@ -116,3 +116,19 @@ async fn home_never_calls_healthy_what_it_could_not_read(cx: &mut TestAppContext
         assert!(!tree.contains(claim), "{tree}");
     }
 }
+
+/// The cards say it too, but nobody hears a card that they are not at.
+#[gpui_kit::test]
+async fn home_says_aloud_which_projects_it_could_not_read(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    for _ in 0..8 {
+        let gone = FakeResponse::problem(500, "internal");
+        fixture.api.reply("listRoutes", gone);
+    }
+    fixture.answer_home();
+    let (window, _) = at_home(cx, &fixture).await;
+    let aloud = common::said_aloud(cx, window);
+    let once = "Could not read what is in 2 projects";
+    assert!(aloud.iter().any(|said| said == once), "{aloud:?}");
+}

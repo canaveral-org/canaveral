@@ -8332,6 +8332,8 @@ coverage:
           - home::the_machines_and_the_projects_open_from_home
           - home::someone_without_machines_sees_only_what_they_run
           - home::home_never_calls_healthy_what_it_could_not_read
+          - home::home_says_aloud_which_projects_it_could_not_read
+          - canaveral_console::home::model::tests::what_was_on_a_removed_machine_is_not_forgotten
           - canaveral_console::home::model::tests::what_needs_a_look_says_what_it_is_and_opens
           - canaveral_console::home::model::tests::the_headline_claims_no_more_than_is_known
           - canaveral_console::home::model::tests::an_address_counts_as_much_as_a_service

@@ -23,7 +23,7 @@ use crate::{
     model::{
         live::LiveState,
         look::Tone,
-        map::{self, ClusterMap, Condition, Machine, Work},
+        map::{ClusterMap, Machine, Work},
         route::Route,
         text::map as map_words,
     },
@@ -115,11 +115,7 @@ impl HomeScreen {
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);
         let clock = clock.map_or(0, |time| time.as_secs());
         let metrics = metrics.unwrap_or(&unmeasured);
-        let mut map = map::map(nodes, &HashMap::new(), metrics, Some(work), clock);
-        // The map keeps one that was removed. It is not part of how things are.
-        let machines = &mut map.machines;
-        machines.retain(|machine| machine.condition != Condition::Removed);
-        map
+        model::map(nodes, metrics, work, clock)
     }
 
     fn open(&self, route: Route) -> kit::OnSelect {
