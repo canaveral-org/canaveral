@@ -1630,30 +1630,25 @@ fn retire_admission(
     Ok(())
 }
 
-/// End a remote service execution whose lease lapsed with the control node a
-/// restore replaces, as if its host had reported it absent. Cleanup and the
-/// replacement then follow their usual path. An exit that is recorded already
-/// decides now whether the service runs again, as its cleanup would have:
-/// that looks at the generation, which a restore raises. `None` when nothing
-/// is left to record, or when the run is not a remote service's.
+/// End an execution on a host's executor whose lease lapsed with the control
+/// node a restore replaces, as if its host had reported it absent. Cleanup
+/// and the replacement then follow their usual path. An exit that is recorded
+/// already decides now whether the workload runs again, as its cleanup would
+/// have: that looks at the generation, which a restore raises. `None` when
+/// nothing is left to record, or when control did not place the run.
 pub(in crate::apply) fn end_lapsed(
     reader: &impl Reader,
     run: PermanentRun,
 ) -> Decision<Option<Plan>> {
     let work = run.work;
-    if work.permit.reservation_revision.is_none()
-        || !matches!(
-            work.object.collection,
-            Collection::Permanent {
-                resource_kind: PermanentKind::Service,
-                ..
-            }
-        )
-    {
+    if work.permit.reservation_revision.is_none() {
+        return Ok(None);
+    }
+    let mut value = permanent::row(reader, work.object)?;
+    if !for_executor(reader, work.object, &value)? {
         return Ok(None);
     }
     let previous = progress(reader, work)?;
-    let mut value = permanent::row(reader, work.object)?;
     let mut plan = Plan::new(Applied::Empty);
     let previous = match previous {
         // Offered but never acknowledged. The host may have taken it since.
@@ -1699,11 +1694,12 @@ pub(in crate::apply) fn end_lapsed(
     Ok(Some(plan))
 }
 
-/// Move a service `margin` generations on without changing what it runs. Its
+/// Move a workload `margin` generations on without changing what it runs. Its
 /// images stay the ones it was resolved to, so a tag that moved since changes
 /// nothing and no registry has to answer. A replica that finished for good
 /// stays finished, and one in back-off waits it out. None is ready until its
-/// host says so. `None` when the service is deleted or on its way out.
+/// host says so. `None` when it is deleted or on its way out, and when no
+/// executor runs it.
 pub(in crate::apply) fn raise_generation(
     reader: &impl Reader,
     object: Object,
@@ -1715,7 +1711,7 @@ pub(in crate::apply) fn raise_generation(
         return Ok(None);
     };
     let mut value = *value;
-    if value.state != PermanentState::Desired {
+    if value.state != PermanentState::Desired || !for_executor(reader, object, &value)? {
         return Ok(None);
     }
     let mut plan = Plan::new(Applied::Empty);
