@@ -1,13 +1,19 @@
-//! Install media for Canaveral OS. Works without a cluster, because the first
-//! machine of a cluster needs one too.
+//! Installs Canaveral OS on a machine. Works without a cluster, because the
+//! first machine of a cluster needs it too.
 
 mod disks;
+mod link;
+mod machine;
 mod medium;
 
 use super::{Failure, ProfileStore};
 use clap::Subcommand;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::{
+    io::Read,
+    net::IpAddr,
+    path::{Path, PathBuf},
+};
 
 #[derive(Subcommand)]
 pub(super) enum Os {
@@ -30,6 +36,31 @@ pub(super) enum Os {
         /// another program that writes disks.
         #[arg(long)]
         file: Option<PathBuf>,
+    },
+    /// List the machines on this network that started from a medium of yours,
+    /// with their disks. This changes nothing on them.
+    Machines {
+        /// Look at this address only, also outside this network.
+        #[arg(long)]
+        address: Option<IpAddr>,
+    },
+    /// Install Canaveral OS on one disk of one machine, and restart it.
+    Install {
+        /// The approval of the disk, from `canaveral os machines`. It is valid
+        /// until the machine starts again or the disk changes.
+        approval: String,
+        /// What to call the machine.
+        #[arg(long)]
+        name: String,
+        /// Agree to lose everything on that disk.
+        #[arg(long)]
+        erase: bool,
+        /// Join a cluster with the code in this file, or - for standard input.
+        /// `canaveral join-token create` makes one.
+        #[arg(long)]
+        join_code_file: Option<PathBuf>,
+        #[arg(long)]
+        address: Option<IpAddr>,
     },
 }
 
@@ -54,8 +85,44 @@ impl Os {
                 };
                 medium::create(&image, target, &media()?)
             }
+            Self::Machines { address } => machine::list(&media()?, address),
+            Self::Install {
+                approval,
+                name,
+                erase,
+                join_code_file,
+                address,
+            } => {
+                let join = join_code_file.as_deref().map(join_code).transpose()?;
+                let order = machine::Order {
+                    approval,
+                    name,
+                    erase,
+                    join,
+                    address,
+                };
+                machine::install(&media()?, &order)
+            }
         }
     }
+}
+
+fn join_code(path: &Path) -> Result<String, Failure> {
+    let mut text = String::new();
+    let read = if path == Path::new("-") {
+        std::io::stdin().take(1 << 20).read_to_string(&mut text)
+    } else {
+        std::fs::File::open(path).and_then(|file| file.take(1 << 20).read_to_string(&mut text))
+    };
+    read.map_err(|error| problem(format!("cannot read the join code: {error}")))?;
+    let code = text.trim();
+    if !code.starts_with("cnv1.") {
+        return Err(problem(
+            "this is not a join code. Use the `joinString` of `canaveral join-token create`"
+                .to_owned(),
+        ));
+    }
+    Ok(code.to_owned())
 }
 
 /// Where this user keeps the keys of the media they made.
