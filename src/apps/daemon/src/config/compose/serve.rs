@@ -1022,7 +1022,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
 /// executor, those of a joined host belong to that executor, also before the
 /// host role runs. This process keeps serving the first voter's, and those of
 /// a joined host that an earlier version already served here.
-fn serves_volumes(joined: bool, executor: bool, state: &Path) -> bool {
+fn serves_volumes(joined: bool, executor: bool, state: &std::path::Path) -> bool {
     !(joined && executor) || state.join("volumes").exists()
 }
 
