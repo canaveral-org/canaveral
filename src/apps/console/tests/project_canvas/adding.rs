@@ -1,6 +1,8 @@
 //! A new service from the canvas: where the form opens, and where the block
 //! of the service goes.
 
+use std::thread;
+
 use canaveral_console::screens::new_service::NewServiceScreen;
 use gpui_kit::{
     point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
@@ -36,15 +38,20 @@ fn name_image(
     press(cx, window, &["enter"]);
 }
 
-/// Creates the service of the form, and shows the canvas with it.
-fn create(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, shop: &mut Shop) {
-    let answer = fixture.api.reply_later("createService");
+/// Clicks a control, and does not wait for what is asked of the API.
+fn tap(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("create", cx);
+        window.click(id, cx);
     })
     .unwrap();
     cx.run_until_parked();
+}
+
+/// Creates the service of the form, and shows the canvas with it.
+fn create(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, shop: &mut Shop) {
+    let answer = fixture.api.reply_later("createService");
+    tap(cx, window, "create");
     shop.create(fixture, answer);
     // The form leaves when it is drawn again, and then all is read.
     for _ in 0..2 {
@@ -292,23 +299,21 @@ async fn the_next_service_waits_until_the_last_one_has_its_spot(cx: &mut TestApp
 
     let routes = fixture.api.reply_later("listRoutes");
     let answer = fixture.api.reply_later("createService");
-    click(cx, window, "create");
+    tap(cx, window, "create");
     shop.create(&fixture, answer);
-    for _ in 0..2 {
-        settle(cx);
-        spoken(cx, window);
-    }
-    assert!(
-        !spoken(cx, window).contains("Look up"),
-        "the form is closed"
-    );
-    click(cx, window, "add-service");
+    let closed = (0..5_000).any(|_| {
+        thread::sleep(Duration::from_millis(1));
+        cx.run_until_parked();
+        !spoken(cx, window).contains("Look up")
+    });
+    assert!(closed, "the form is still open");
+    tap(cx, window, "add-service");
     let tree = spoken(cx, window);
     assert!(!tree.contains("Look up"), "the form is open again: {tree}");
     assert_eq!(positions(cx, &screen), shown, "its block still stands");
 
-    let none = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
-    routes.send(FakeResponse::new(200, none));
+    let page = json!({ "items": shop.routes, "nextCursor": null, "watchCursor": "c1" });
+    routes.send(FakeResponse::new(200, page));
     for _ in 0..2 {
         settle(cx);
         spoken(cx, window);
@@ -328,9 +333,13 @@ async fn a_service_made_while_nobody_looks_gets_its_spot(cx: &mut TestAppContext
     name_image(cx, &fixture, window, &form);
     let shown = positions(cx, &screen);
     let answer = fixture.api.reply_later("createService");
-    click(cx, window, "create");
+    tap(cx, window, "create");
     // They go elsewhere before the answer, and stay there after it.
-    visit(cx, window, &shell, Route::Account);
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(Route::Account, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
     shop.create(&fixture, answer);
     settle(cx);
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Account);

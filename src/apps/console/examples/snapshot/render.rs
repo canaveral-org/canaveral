@@ -414,21 +414,22 @@ fn answer_projects(fixture: &Fixture, count: usize) {
         if index == 6 {
             reply("listRoutes", FakeResponse::problem(403, "forbidden"));
         } else {
-            let shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
-            shop.answer(fixture);
+            let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
+            if shop.services.is_empty() {
+                // There is nothing to place, so nobody asks for the places.
+                shop.answer_lists(fixture);
+                continue;
+            }
             // Somebody put the services of every other project under each other.
-            let below = |(row, service): (usize, &serde_json::Value)| {
-                serde_json::json!({
-                    "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
-                })
-            };
-            let services = shop.services.iter().enumerate();
-            let places: Vec<_> = match index % 2 {
-                0 => services.map(below).collect(),
-                _ => Vec::new(),
-            };
-            let places = serde_json::json!({ "places": places });
-            reply("getProjectCanvas", FakeResponse::new(200, places));
+            if index % 2 == 0 {
+                let below = |(row, service): (usize, &serde_json::Value)| {
+                    serde_json::json!({
+                        "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
+                    })
+                };
+                shop.places = shop.services.iter().enumerate().map(below).collect();
+            }
+            shop.answer(fixture);
         }
     }
 }
