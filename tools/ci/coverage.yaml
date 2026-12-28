@@ -6913,6 +6913,16 @@ coverage:
         tests:
           - canaveral_mesh::linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again
   - capabilities:
+      - feature:installer-container-keeper
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::a_container_host_starts_its_runtime_and_takes_everything_back
+          - canaveral_install::tests::a_rollback_to_a_release_without_the_keeper_removes_its_service
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::host_keeper::native::the_installed_service_ends_every_replica_when_its_keeper_stops
+  - capabilities:
       - installer-cli:install --adopt
       - installer-cli:uninstall --give-back
       - trait:Host.rename
@@ -16020,8 +16030,11 @@ coverage:
   - capabilities:
       - daemon:host-keeper
       - container-operation:StopWatchdog.group
+      - container-operation:StopWatchdog.unfenced
       - feature:host-keeper-ends-containers-without-an-executor
+      - feature:host-keeper-silence-ends-no-container
       - feature:host-keeper-loss-ends-every-container
+      - feature:host-keeper-end-is-no-exit
     checks:
       - job: core/foundation
         tests:
@@ -16031,6 +16044,7 @@ coverage:
           - canaverald-bin::host_keeper::native::the_keeper_ends_a_replica_that_nobody_renews
           - canaverald-bin::host_keeper::native::a_lost_keeper_ends_every_replica_and_its_successor_knows_none
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit
   - capabilities:
       - container-keeper-call:Open
       - container-keeper-call:Register

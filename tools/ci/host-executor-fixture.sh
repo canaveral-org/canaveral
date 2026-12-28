@@ -33,6 +33,7 @@ for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped
 do
   # Match the fixture's distinct owner even if a later case fails.
@@ -45,6 +46,8 @@ do
       namespace=org-00000000000000000000000000000004 ;;
     *::enrolled_container_ends_at_its_deadline_without_an_executor)
       namespace=org-00000000000000000000000000000005 ;;
+    *::enrolled_container_that_its_keeper_ended_reports_no_exit)
+      namespace=org-00000000000000000000000000000006 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
@@ -82,6 +85,8 @@ sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --tes
 # The keeper as root, with groups and processes of its own.
 sudo -n "$test_bin" host_keeper::native::the_keeper_ --ignored
 sudo -n "$test_bin" host_keeper::native::a_lost_keeper_ --ignored
+# With the guest's own systemd.
+sudo -n "$test_bin" host_keeper::native::the_installed_service_ --ignored
 
 # The executor as root, with callers under other accounts.
 sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored
