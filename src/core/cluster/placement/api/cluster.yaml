@@ -476,6 +476,345 @@ paths:
         "408": {$ref: '#/components/responses/Problem408'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: getNodeSystem
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the operating system of one machine
+      description: The version, health and updates of a machine that runs Canaveral OS, as it last reported them. The answering control node keeps this in memory only. A machine whose operating system Canaveral does not manage reports nothing.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystem'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/restart:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: restartNode
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Restart one machine
+      description: Restarts a machine that runs Canaveral OS. Work on it stops and is not moved away first; drain the machine for that. Send the same Operation-Id and the same bootId again to repeat a request without a second restart.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeSystemRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/update:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: updateNodeSystem
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Install the newest version on one machine now
+      description: Lets a machine that runs Canaveral OS look for a newer version of its track and install it now, whatever its install rule says. It restarts when there is one, and returns to the present version by itself when the new one does not work.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeSystemRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/update-settings:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    put:
+      operationId: setNodeUpdateSettings
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Choose which versions one machine installs and when
+      description: Replaces the track, the install rule and the night hours of a machine that runs Canaveral OS. The machine keeps them, also without its cluster. It then looks for a new version, and may restart when the rule allows that. An update that is being installed at that moment starts only when the new settings allow it too. A version that was installed before still starts at the next restart.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeUpdateSettings'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/go-back:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: goBackNodeSystem
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Start the previous version of one machine again
+      description: Restarts a machine that runs Canaveral OS into the version it had before. It does not install the present version again by itself. Work on it stops and is not moved away first; drain the machine for that.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeGoBackRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/shut-down:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: shutDownNode
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Shut down one machine
+      description: Turns off a machine that runs Canaveral OS. Canaveral cannot turn it on again. Work on it stops and is not moved away first; drain the machine for that.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeSystemRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/services:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: listNodeServices
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the system services of one machine
+      description: The services of the operating system of a machine that runs Canaveral OS, asked from the machine now. Containers and databases are not among them.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeServices'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/restart-service:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: restartNodeService
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Restart one system service of one machine
+      description: Restarts a service that listNodeServices marks as restartable. Containers, databases and virtual machines keep running when canaveral-core.service restarts, but the API of that machine is away for a moment.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeServiceRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/log:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: readNodeLog
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the newest lines of the system log of one machine
+      description: The log of the operating system since its last start, asked from the machine now. Control does not keep it. Long logs are cut to the newest lines.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - in: query
+          name: service
+          description: Only the lines of this service, for example canaveral-core.service.
+          schema: {type: string, minLength: 9, maxLength: 128}
+        - in: query
+          name: lines
+          description: How many lines at most, 100 when absent.
+          schema: {type: integer, minimum: 1, maximum: 500}
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeLog'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/hardware:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: getNodeHardware
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the hardware, disks and network ports of one machine
+      description: What the operating system of a machine that runs Canaveral OS found in it, asked from the machine now.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeHardware'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /nodes/{nodeId}/usage:
     parameters:
       - {$ref: '#/components/parameters/nodeId'}
@@ -983,6 +1322,212 @@ components:
         diskBytes: {type: array, maxItems: 361, items: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}}
         networkReceiveBytesPerSecond: {type: array, maxItems: 361, items: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}}
         networkSendBytesPerSecond: {type: array, maxItems: 361, items: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}}
+    NodeSystem:
+      type: object
+      additionalProperties: false
+      required: [nodeId, now, state]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        now: {$ref: '#/components/schemas/Timestamp'}
+        state:
+          description: current was reported at most 60 seconds ago, outdated is older, and none means that this control node heard nothing.
+          enum: [current, outdated, none]
+        reportedAt: {$ref: '#/components/schemas/Timestamp'}
+        message: {type: string, description: What a person should know when state is not current.}
+        system: {$ref: '#/components/schemas/NodeSystemReport'}
+    NodeSystemReport:
+      type: object
+      additionalProperties: false
+      required: [name, version, bootId, health, restarting, actions]
+      properties:
+        name: {type: string, maxLength: 64, description: The operating system.}
+        version: {type: string, maxLength: 64}
+        bootId:
+          description: Names the present start of the machine. A restart or update names it, so that a late or repeated request does nothing.
+          $ref: '#/components/schemas/Id'
+        health:
+          type: object
+          additionalProperties: false
+          required: [state]
+          properties:
+            state:
+              description: What the check after the last start of the machine found. checking means that it has not finished.
+              enum: [checking, healthy, failed]
+            message: {type: string, maxLength: 512}
+        restarting: {type: boolean, description: True when the machine is about to restart or to shut down.}
+        actions:
+          description: What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, restart-service, services, log or hardware. More can be added.
+          type: array
+          maxItems: 32
+          items: {type: string, maxLength: 64}
+        updates:
+          description: Absent when this version of the system cannot update itself.
+          $ref: '#/components/schemas/NodeSystemUpdates'
+    NodeSystemUpdates:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        track: {type: string, maxLength: 64, description: "Where new versions come from, for example dev, nightly or stable."}
+        install: {type: string, maxLength: 64, description: "When a new version is installed, for example at-once, night or approval."}
+        nightHours: {$ref: '#/components/schemas/NodeNightHours'}
+        state: {type: string, maxLength: 64, description: "What the updater does now, for example idle, checking, downloading, waiting, restart-needed or failed. More states can be added."}
+        message: {type: string, maxLength: 512, description: The last result in plain words.}
+        checkedAt: {$ref: '#/components/schemas/Timestamp'}
+        previousVersion: {type: string, maxLength: 64, description: The version that the machine can return to.}
+        pendingVersion: {type: string, maxLength: 64, description: The version that waits to be installed or started.}
+        onTrial: {type: boolean, description: True until the present version has proved that it works.}
+    NodeSystemRequest:
+      type: object
+      additionalProperties: false
+      required: [bootId]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+    NodeUpdateSettings:
+      type: object
+      additionalProperties: false
+      required: [bootId, track]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+        track:
+          description: Where new versions come from. With none, the machine looks for no new version.
+          enum: [none, dev, nightly, stable]
+        install:
+          description: When a new version is installed. approval waits for updateNodeSystem. Without this, the track decides. Not allowed with the track none.
+          enum: [at-once, night, approval]
+        nightHours:
+          description: Only with the install rule night. Without this, the machine uses its own hours.
+          $ref: '#/components/schemas/NodeNightHours'
+        takeOlder:
+          description: Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. It counts for nothing when the track is not behind. Not allowed with the track none.
+          type: boolean
+    NodeNightHours:
+      type: object
+      additionalProperties: false
+      description: Full hours in UTC. They can cross midnight, and must differ.
+      required: [from, to]
+      properties:
+        from: {type: integer, minimum: 0, maximum: 23}
+        to: {type: integer, minimum: 0, maximum: 23}
+    NodeGoBackRequest:
+      type: object
+      additionalProperties: false
+      required: [bootId, version]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+        version:
+          description: The previousVersion that getNodeSystem returned. A machine that has another one by now does nothing.
+          type: string
+          minLength: 1
+          maxLength: 64
+    NodeServiceRequest:
+      type: object
+      additionalProperties: false
+      required: [service]
+      properties:
+        service: {type: string, minLength: 9, maxLength: 128, description: "The name that listNodeServices returned, for example canaveral-core.service."}
+        startId: {type: string, maxLength: 64, description: "The startId that listNodeServices returned, so that a late or repeated request does nothing. Leave it out for a service without one."}
+    NodeLookOutcome:
+      description: answered means that the machine answered. unsupported means that its system cannot do this. refused means that it could not look. undelivered means that it did not get the question, because it is silent or did not collect it. unknown means that it got the question and did not answer in time.
+      enum: [answered, unsupported, refused, undelivered, unknown]
+    NodeServices:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        services: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeService'}}
+    NodeService:
+      type: object
+      additionalProperties: false
+      required: [name, description, state, restartable]
+      properties:
+        name: {type: string, maxLength: 128}
+        description: {type: string, maxLength: 256}
+        state: {type: string, maxLength: 256, description: "The word of systemd, for example active, inactive or failed."}
+        reason: {type: string, maxLength: 256, description: "Why it failed, in the word of systemd, for example exit-code."}
+        startedAt: {$ref: '#/components/schemas/Timestamp'}
+        startId: {type: string, maxLength: 256, description: Names the last start of the service.}
+        restartable: {type: boolean, description: Whether restartNodeService takes it.}
+    NodeLog:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        lines: {type: array, maxItems: 500, description: The oldest first., items: {$ref: '#/components/schemas/NodeLogLine'}}
+    NodeLogLine:
+      type: object
+      additionalProperties: false
+      required: [at, text]
+      properties:
+        at: {$ref: '#/components/schemas/Timestamp'}
+        from: {type: string, maxLength: 256, description: "The service, or the program when it is none."}
+        level: {type: integer, minimum: 0, maximum: 7, description: From 0 for an emergency to 7 for a detail.}
+        text: {type: string, maxLength: 2000}
+    NodeHardware:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        hardware: {$ref: '#/components/schemas/NodeHardwareReport'}
+    NodeHardwareReport:
+      type: object
+      additionalProperties: false
+      required: [threads, memoryBytes, spaceBytes, freeBytes, disks, networks]
+      properties:
+        model: {type: string, maxLength: 512}
+        firmware: {type: string, maxLength: 256}
+        processor: {type: string, maxLength: 256}
+        threads: {type: integer, minimum: 0, maximum: 4294967295}
+        memoryBytes: {type: integer, minimum: 0, maximum: 9007199254740991}
+        spaceBytes: {type: integer, minimum: 0, maximum: 9007199254740991, description: "The room for everything that the machine keeps, used and free."}
+        freeBytes: {type: integer, minimum: 0, maximum: 9007199254740991}
+        disks: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeDisk'}}
+        networks: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeNetworkPort'}, description: "Empty when the machine could not read them. Its log says why then."}
+    NodeDisk:
+      type: object
+      additionalProperties: false
+      required: [name, bytes, removable]
+      properties:
+        name: {type: string, maxLength: 256}
+        model: {type: string, maxLength: 256}
+        bytes: {type: integer, minimum: 0, maximum: 9007199254740991}
+        removable: {type: boolean}
+    NodeNetworkPort:
+      type: object
+      additionalProperties: false
+      required: [name, kind, state, addresses, gateways, nameServers]
+      properties:
+        name: {type: string, maxLength: 256}
+        kind: {type: string, maxLength: 256, description: "The word of systemd-networkd, for example ether or wlan."}
+        state: {type: string, maxLength: 256, description: "The word of systemd-networkd, for example routable, carrier or no-carrier."}
+        hardwareAddress: {type: string, maxLength: 256}
+        addresses: {type: array, maxItems: 256, items: {type: string, maxLength: 256}, description: With the length of the prefix.}
+        gateways: {type: array, maxItems: 256, items: {type: string, maxLength: 256}}
+        nameServers: {type: array, maxItems: 256, items: {type: string, maxLength: 256}}
+    NodeSystemReceipt:
+      type: object
+      additionalProperties: false
+      required: [outcome, message]
+      properties:
+        outcome:
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          enum: [accepted, changed, unsupported, busy, refused, undelivered, unknown]
+        message: {type: string, description: The outcome in plain words.}
     NodeUsage:
       type: object
       additionalProperties: false

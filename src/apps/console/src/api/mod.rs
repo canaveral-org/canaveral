@@ -59,7 +59,7 @@ pub use ingress::{
 };
 pub use live::{Live, WithSpec};
 pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
-pub use map::{cluster_work, node_metrics, node_usages, service_uses};
+pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
@@ -255,6 +255,19 @@ impl Connection {
                 self.picked = true;
             }
         }
+    }
+
+    /// Where this person's size of text is kept: beside the profiles, not
+    /// with one of them. `None` where no profiles are in use.
+    pub fn text_size_file(&self) -> Option<PathBuf> {
+        let profiles = match &self.source {
+            Source::Settings(settings) => match &settings.profiles_root {
+                Some(root) => root.clone(),
+                None => ProfileStore::shared().ok()?.root().to_owned(),
+            },
+            Source::Given { profile, .. } => profile.as_ref()?.0.root().to_owned(),
+        };
+        Some(profiles.parent()?.join("console-text-size"))
     }
 
     /// The address as it is shown, before it is checked.

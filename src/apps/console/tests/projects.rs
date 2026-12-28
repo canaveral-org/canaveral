@@ -12,8 +12,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, retype, settle, shop::Shop, spoken, visit, Fixture, ADA,
-    GRACE_IN_PROJECT, LAB, LIN, PROJECT,
+    click, dialog_open, open, operations, press, retype, settle, shop::Shop, spoken, visit,
+    Fixture, ADA, GRACE_IN_PROJECT, LAB, LIN, PROJECT,
 };
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -152,9 +152,11 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     fixture.answer_projects();
-    let shop = Shop::new(12);
+    let mut shop = Shop::new(12);
+    shop.vm("builder", "ready", None);
     fixture.api.reply("listRoutes", page(&shop.routes));
     fixture.api.reply("listServices", page(&shop.services));
+    fixture.api.reply("listVms", page(&shop.vms));
     fixture.api.reply("listVolumes", page(&shop.volumes));
     answer_places(&fixture);
     // Ada Example may use the other project, but not look into it.
@@ -164,7 +166,7 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
     visit(cx, window, &shell, Route::Projects);
     settle(cx);
     let tree = spoken(cx, window);
-    let shop = "Open project Example Website, mailer: Keeps stopping, 6 of 7 healthy, 7 services, 2 volumes, 3 addresses";
+    let shop = "Open project Example Website, mailer: Keeps stopping, 6 of 7 healthy, 7 services, 1 virtual machine, 2 volumes, 3 addresses";
     let docs = format!("Open project Example Docs, {}", words::NOT_ADMIN);
     for expected in [shop, &docs] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -183,7 +185,7 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     fixture
         .api
         .reply("listRoutes", FakeResponse::problem(500, "internal"));
-    for list in ["listRoutes", "listServices", "listVolumes"] {
+    for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
         fixture.api.reply(list, page(&[]));
     }
     visit(cx, window, &shell, Route::Projects);
@@ -194,6 +196,9 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     for expected in [&unread, "Open project Example Docs, Nothing in it yet"] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    let aloud = common::said_aloud(cx, window);
+    let once = "Could not read what is in 1 project";
+    assert!(aloud.iter().any(|said| said == once), "{aloud:?}");
     // The project itself opens all the same.
     fixture.answer_project();
     fixture.answer_empty_projects();
@@ -215,6 +220,7 @@ async fn a_card_without_the_places_of_its_blocks_says_so(cx: &mut TestAppContext
     for (status, code) in [(500, "internal"), (404, "not_found")] {
         fixture.api.reply("listRoutes", page(&shop.routes));
         fixture.api.reply("listServices", page(&shop.services));
+        fixture.api.reply("listVms", page(&shop.vms));
         fixture.api.reply("listVolumes", page(&shop.volumes));
         let answer = FakeResponse::problem(status, code);
         fixture.api.reply("getProjectCanvas", answer);
@@ -244,11 +250,12 @@ async fn a_card_says_when_what_it_shows_is_old(cx: &mut TestAppContext) {
             fixture
                 .api
                 .reply("listServices", page(std::slice::from_ref(&web)));
+            fixture.api.reply("listVms", page(&[]));
             fixture.api.reply("listVolumes", page(&[]));
             answer_places(fixture);
         }
         // Example Docs, which has nothing to put anywhere.
-        for list in ["listRoutes", "listServices", "listVolumes"] {
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
             fixture.api.reply(list, page(&[]));
         }
     };
@@ -438,6 +445,32 @@ async fn a_project_renamed_meanwhile_is_read_again(cx: &mut TestAppContext) {
         Stage::Editing(Some(errors::CHANGED_MEANWHILE))
     );
     assert_eq!(count(&fixture, "getProject"), 2);
+}
+
+#[gpui_kit::test]
+async fn enter_twice_on_delete_deletes_nothing(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = on_website(cx, &fixture).await;
+    click(cx, window, "delete-project");
+    assert!(dialog_open(cx, window));
+    // The first Enter opened the dialog. The second one is on Cancel.
+    press(cx, window, &["enter"]);
+    assert!(!dialog_open(cx, window));
+    assert_eq!(count(&fixture, "deleteProject"), 0);
+
+    // With the keyboard it is one step from Cancel to the deletion.
+    click(cx, window, "delete-project");
+    fixture.api.reply(
+        "deleteProject",
+        FakeResponse::problem(409, "parent_not_empty"),
+    );
+    press(cx, window, &["shift-tab", "enter"]);
+    assert_eq!(count(&fixture, "deleteProject"), 1);
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(errors::PROJECT_NOT_EMPTY))
+    );
 }
 
 #[gpui_kit::test]
@@ -805,7 +838,7 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     fixture.answer_project();
     let empty = json!({ "items": [], "nextCursor": null, "watchCursor": "v" });
     // A project opens on its canvas, which reads all that is in it.
-    for operation in ["listRoutes", "listServices", "listVolumes"] {
+    for operation in ["listRoutes", "listServices", "listVms", "listVolumes"] {
         fixture
             .api
             .reply(operation, FakeResponse::new(200, empty.clone()));

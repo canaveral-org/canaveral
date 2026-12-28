@@ -5,6 +5,8 @@ use canaveral_sdk::types::{Id, Me};
 /// One screen. A route that shows a single thing carries its identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
+    /// How everything does, and the way to what needs a look.
+    Home,
     Connection,
     Account,
     Installation,
@@ -58,6 +60,10 @@ pub struct Area {
 
 /// The main places, in the order they are shown, read and stepped through.
 pub const AREAS: &[Area] = &[
+    Area {
+        title: "Home",
+        routes: &[Route::Home],
+    },
     Area {
         title: "Projects",
         routes: &[
@@ -122,14 +128,12 @@ impl Route {
         }
     }
 
-    /// Where a person starts once signed in: with what they run, else with the
-    /// machines they look after. Someone who has neither yet starts at their
-    /// account, which is where they accept an invitation.
+    /// Where a person starts once signed in: at Home, which says how what they
+    /// run and the machines they look after do. Someone who has neither yet
+    /// starts at their account, which is where they accept an invitation.
     pub fn home(me: &Me) -> Route {
-        if !me.memberships.is_empty() {
-            Route::Projects
-        } else if me.account.operator {
-            Route::Nodes
+        if Route::Home.is_open_to(me) {
+            Route::Home
         } else {
             Route::Account
         }
@@ -155,6 +159,7 @@ impl Route {
             }
             route if route.area().main() == Route::Projects => !me.memberships.is_empty(),
             Route::Databases => !me.memberships.is_empty(),
+            Route::Home => me.account.operator || !me.memberships.is_empty(),
             route => route.is_offered(Some(me)),
         }
     }
@@ -193,6 +198,7 @@ impl Route {
     /// The name of the screen, the same wherever it appears.
     pub fn title(self) -> &'static str {
         match self {
+            Route::Home => "Home",
             Route::Connection => "Connection",
             Route::Account => "Account",
             Route::Installation => "Installation",
@@ -275,9 +281,9 @@ mod tests {
 
     #[test]
     fn a_person_starts_with_what_they_have() {
-        assert_eq!(Route::home(&me(false, true)), Route::Projects);
-        assert_eq!(Route::home(&me(true, true)), Route::Projects);
-        assert_eq!(Route::home(&me(true, false)), Route::Nodes);
+        assert_eq!(Route::home(&me(false, true)), Route::Home);
+        assert_eq!(Route::home(&me(true, true)), Route::Home);
+        assert_eq!(Route::home(&me(true, false)), Route::Home);
         assert_eq!(Route::home(&me(false, false)), Route::Account);
     }
 
@@ -287,7 +293,8 @@ mod tests {
         let project = PROJECT.parse().unwrap();
         let (member, operator) = (me(false, true), me(true, false));
         for (me, left, start) in [
-            (&member, None, Route::Projects),
+            (&member, None, Route::Home),
+            (&member, Some(Route::Projects), Route::Projects),
             (&member, Some(Route::Services), Route::Services),
             (&member, Some(Route::Databases), Route::Databases),
             (
@@ -299,14 +306,14 @@ mod tests {
             (
                 &member,
                 Some(Route::ProjectCanvas(other, project)),
-                Route::Projects,
+                Route::Home,
             ),
             // They are no longer an operator.
-            (&member, Some(Route::Nodes), Route::Projects),
+            (&member, Some(Route::Nodes), Route::Home),
             (&operator, Some(Route::Placement), Route::Placement),
             // They belong to no organisation any more.
-            (&operator, Some(Route::Services), Route::Nodes),
-            (&operator, Some(Route::Databases), Route::Nodes),
+            (&operator, Some(Route::Services), Route::Home),
+            (&operator, Some(Route::Databases), Route::Home),
         ] {
             assert_eq!(Route::start(me, left), start, "{left:?}");
         }
@@ -355,7 +362,12 @@ mod tests {
         assert_eq!(entrances(Some(&me(true, true))), main);
         assert_eq!(
             entrances(Some(&member)),
-            [Route::Projects, Route::Databases, Route::Account]
+            [
+                Route::Home,
+                Route::Projects,
+                Route::Databases,
+                Route::Account
+            ]
         );
     }
 

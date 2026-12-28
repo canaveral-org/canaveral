@@ -6078,11 +6078,12 @@ fn offer(node: NodeActor, images: &[&str]) -> EphemeralOffer {
         node,
         kind: EphemeralKind::LinuxSandbox,
         workload_kind: WorkloadKind::General,
+        access: BTreeSet::new(),
         largest: amounts(SANDBOX),
         images: images
             .iter()
             .map(|name| EphemeralImage {
-                project: PROJECT,
+                project: Some(PROJECT),
                 name: (*name).into(),
                 architecture: "aarch64".into(),
             })
@@ -6334,6 +6335,98 @@ fn an_offer_covers_only_whole_sizes_up_to_its_largest() {
     assert!(!offered.covers(project(1, 2), &sandbox("here:1")));
 }
 
+/// A Mac that lends simulators to every project of one organisation.
+fn simulator_world() -> (MemoryTransaction, Actor, EphemeralOffer) {
+    let (mut tx, owner) = sandbox_world(1);
+    let mut node = fixture_node(&tx, HOST);
+    node.inventory.platform = HostPlatform::Macos;
+    node.cluster.roles.host = [HostRole::MobileDevice].into();
+    node.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: PROJECT.organisation_id,
+    };
+    put_node(&mut tx, node);
+    let phone = EphemeralImage {
+        project: None,
+        name: "iPhone-17e@iOS-27-3".into(),
+        architecture: "aarch64".into(),
+    };
+    let offer = EphemeralOffer {
+        node: HOST,
+        kind: EphemeralKind::MobileDevice,
+        workload_kind: WorkloadKind::IosSimulator,
+        access: [NetworkAccess::Internet].into(),
+        largest: SIMULATOR_RESOURCES.add(SIMULATOR_RESOURCES),
+        images: [phone].into(),
+    };
+    (tx, owner, offer)
+}
+
+#[test]
+fn a_simulator_is_offered_to_every_project_but_only_as_what_it_is() {
+    let (_, _, offer) = simulator_world();
+    let simulator = EphemeralSpec {
+        kind: EphemeralKind::MobileDevice,
+        workload_kind: WorkloadKind::IosSimulator,
+        access: [NetworkAccess::Internet].into(),
+        resources: SIMULATOR_RESOURCES,
+        ..sandbox("iPhone-17e@iOS-27-3")
+    };
+    for scope in [PROJECT, project(1, 2)] {
+        assert!(offer.covers(scope, &simulator));
+    }
+    let mut hidden_network = simulator.clone();
+    hidden_network.access.clear();
+    let mut too_small = simulator.clone();
+    too_small.resources.memory_bytes -= 1;
+    let mut elsewhere = simulator.clone();
+    elsewhere.image = "iPhone-17e@iOS-27-2".into();
+    for spec in [hidden_network, too_small, elsewhere] {
+        assert!(!offer.covers(PROJECT, &spec), "{spec:?}");
+    }
+    let mut full = offer;
+    full.largest.memory_bytes = 0;
+    assert!(!full.covers(PROJECT, &simulator));
+}
+
+#[test]
+fn a_project_reads_what_it_can_ask_for_without_the_nodes() {
+    let (mut tx, owner, mut offer) = simulator_world();
+    // Without room now a request waits, so the device still shows.
+    offer.largest.memory_bytes = 0;
+    let choices = |tx: &MemoryTransaction, actor, project| {
+        let offers = vec![offer.clone()];
+        read_at_ten(tx, actor, QueryKind::EphemeralChoices { project, offers })
+    };
+    let images = |view| -> Vec<String> {
+        match view {
+            Ok(View::EphemeralChoices(found)) => {
+                found.into_iter().map(|choice| choice.image).collect()
+            }
+            other => panic!("expected choices: {other:?}"),
+        }
+    };
+    let phone = ["iPhone-17e@iOS-27-3".to_owned()];
+    assert_eq!(images(choices(&tx, owner, PROJECT)), phone);
+    assert!(choices(&tx, HOST_ACTOR, PROJECT).is_err());
+    assert!(choices(&tx, owner, project(77, 78)).is_err());
+
+    let node = fixture_node(&tx, HOST);
+    let mut shared = node.clone();
+    shared.cluster.tenancy = NodeTenancy::Shared;
+    let mut other = node.clone();
+    other.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: id(77),
+    };
+    let mut no_role = node.clone();
+    no_role.cluster.roles.host.clear();
+    let mut replaced = node;
+    replaced.cluster.incarnation += 1;
+    for changed in [shared, other, no_role, replaced] {
+        put_node(&mut tx, changed);
+        assert_eq!(images(choices(&tx, owner, PROJECT)), [""; 0]);
+    }
+}
+
 #[test]
 fn a_sandbox_explains_that_no_node_has_kvm() {
     let (mut tx, owner) = sandbox_world(1);
@@ -6380,3 +6473,73 @@ fn a_sandbox_explains_that_no_node_has_kvm() {
 }
 #[path = "ephemeral_tests/work_queue.rs"]
 mod work_queue;
+
+/// The node keeps the last version of a request that it saw, and refuses to
+/// end it for an older one.
+#[test]
+fn a_restored_lease_ends_although_its_node_saw_it_renewed() {
+    const MARGIN: u64 = 1 << 40;
+    let (mut tx, _, owner, _) = world();
+    let [running, waiting] = [id(9_701), id(9_702)];
+    for (op, request) in [(1, running), (2, waiting)] {
+        send(&mut tx, owner, op, 10, submit(PROJECT, request, blocker()));
+    }
+    let lease_id = id(9_703);
+    admit_live(&mut tx, 3, 11, lease_id);
+    let ready = Mutation::ReadyEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        lease_id,
+    };
+    state(
+        send(&mut tx, HOST_ACTOR, 4, 12, ready),
+        EphemeralState::Ready,
+    );
+
+    // The node before the restore renews the lease after the backup.
+    let mut lost = tx.clone();
+    let renew = Mutation::RenewEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        deadline: 300,
+    };
+    state(send(&mut lost, owner, 5, 13, renew), EphemeralState::Ready);
+    let seen = request_state(&lost, PROJECT, running);
+
+    let before = [running, waiting].map(|request| request_state(&tx, PROJECT, request));
+    let keys = tx.rows().keys().cloned().collect();
+    crate::persistence::supersede_predecessor(&mut tx, keys, MARGIN).unwrap();
+    assert_invariants(&tx, &"a restore with a lease");
+    let restored = request_state(&tx, PROJECT, running);
+    assert!(restored.version > seen.version + MARGIN / 2);
+    assert_eq!(
+        restored,
+        EphemeralRequest {
+            version: before[0].version + MARGIN,
+            ..before[0].clone()
+        }
+    );
+    // No node has a request that waits.
+    assert_eq!(request_state(&tx, PROJECT, waiting), before[1]);
+
+    // It ends at the deadline that was restored, and its room is free again.
+    let deadline = restored.lease.unwrap().deadline;
+    let expire = Mutation::ExpireEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+    };
+    let ended = send(&mut tx, CONTROL_ACTOR, 6, deadline, expire);
+    assert!(state(ended, EphemeralState::Expired).version > restored.version);
+    assert_eq!(choose(&tx, deadline), None);
+    let removed = Mutation::DestroyEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        lease_id,
+    };
+    send(&mut tx, HOST_ACTOR, 7, deadline, removed);
+    assert_eq!(choose(&tx, deadline).unwrap().request_id, waiting);
+}

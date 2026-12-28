@@ -3131,6 +3131,64 @@
         ],
         "type": "object"
       },
+      "EphemeralChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/EphemeralNetworkAccess",
+            "description": "The network access that this image always has. A request has to name exactly this."
+          },
+          "architecture": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "image": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EphemeralKind"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/ResourceAmounts",
+            "description": "The least resources that a request for this image may ask for."
+          },
+          "workloadKind": {
+            "enum": [
+              "general",
+              "macos_guest",
+              "ios_simulator"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "workloadKind",
+          "image",
+          "architecture",
+          "access",
+          "minimum"
+        ],
+        "type": "object"
+      },
+      "EphemeralChoices": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "What machines offer to this project now, such as an iPhone model with an iOS version. A machine without room still counts: a request for its images waits.",
+            "items": {
+              "$ref": "#/components/schemas/EphemeralChoice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "EphemeralGeneration": {
         "additionalProperties": false,
         "description": "Names the request generation the command acts on.",
@@ -6201,6 +6259,138 @@
         ],
         "type": "object"
       },
+      "NodeDisk": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "removable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "bytes",
+          "removable"
+        ],
+        "type": "object"
+      },
+      "NodeGoBackRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          },
+          "version": {
+            "description": "The previousVersion that getNodeSystem returned. A machine that has another one by now does nothing.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "bootId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "NodeHardware": {
+        "additionalProperties": false,
+        "properties": {
+          "hardware": {
+            "$ref": "#/components/schemas/NodeHardwareReport"
+          },
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "NodeHardwareReport": {
+        "additionalProperties": false,
+        "properties": {
+          "disks": {
+            "items": {
+              "$ref": "#/components/schemas/NodeDisk"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "firmware": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "freeBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memoryBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "networks": {
+            "description": "Empty when the machine could not read them. Its log says why then.",
+            "items": {
+              "$ref": "#/components/schemas/NodeNetworkPort"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "processor": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "spaceBytes": {
+            "description": "The room for everything that the machine keeps, used and free.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "threads": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threads",
+          "memoryBytes",
+          "spaceBytes",
+          "freeBytes",
+          "disks",
+          "networks"
+        ],
+        "type": "object"
+      },
       "NodeIdentityPatch": {
         "additionalProperties": false,
         "properties": {
@@ -6341,6 +6531,72 @@
         ],
         "type": "object"
       },
+      "NodeLog": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "description": "The oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/NodeLogLine"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "NodeLogLine": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "from": {
+            "description": "The service, or the program when it is none.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "level": {
+            "description": "From 0 for an emergency to 7 for a detail.",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "NodeLookOutcome": {
+        "description": "answered means that the machine answered. unsupported means that its system cannot do this. refused means that it could not look. undelivered means that it did not get the question, because it is silent or did not collect it. unknown means that it got the question and did not answer in time.",
+        "enum": [
+          "answered",
+          "unsupported",
+          "refused",
+          "undelivered",
+          "unknown"
+        ]
+      },
       "NodeMetrics": {
         "additionalProperties": false,
         "properties": {
@@ -6412,6 +6668,84 @@
         },
         "required": [
           "nodes"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkPort": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "description": "With the length of the prefix.",
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "gateways": {
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "hardwareAddress": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "kind": {
+            "description": "The word of systemd-networkd, for example ether or wlan.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "nameServers": {
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "state": {
+            "description": "The word of systemd-networkd, for example routable, carrier or no-carrier.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "state",
+          "addresses",
+          "gateways",
+          "nameServers"
+        ],
+        "type": "object"
+      },
+      "NodeNightHours": {
+        "additionalProperties": false,
+        "description": "Full hours in UTC. They can cross midnight, and must differ.",
+        "properties": {
+          "from": {
+            "maximum": 23,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "maximum": 23,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -6506,6 +6840,95 @@
         ],
         "type": "object"
       },
+      "NodeService": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it failed, in the word of systemd, for example exit-code.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "restartable": {
+            "description": "Whether restartNodeService takes it.",
+            "type": "boolean"
+          },
+          "startId": {
+            "description": "Names the last start of the service.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "startedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "state": {
+            "description": "The word of systemd, for example active, inactive or failed.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "state",
+          "restartable"
+        ],
+        "type": "object"
+      },
+      "NodeServiceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "The name that listNodeServices returned, for example canaveral-core.service.",
+            "maxLength": 128,
+            "minLength": 9,
+            "type": "string"
+          },
+          "startId": {
+            "description": "The startId that listNodeServices returned, so that a late or repeated request does nothing. Leave it out for a service without one.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "NodeServices": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/NodeService"
+            },
+            "maxItems": 256,
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
       "NodeState": {
         "enum": [
           "joining",
@@ -6513,6 +6936,194 @@
           "removed"
         ],
         "type": "string"
+      },
+      "NodeSystem": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "What a person should know when state is not current.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "now": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "reportedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "state": {
+            "description": "current was reported at most 60 seconds ago, outdated is older, and none means that this control node heard nothing.",
+            "enum": [
+              "current",
+              "outdated",
+              "none"
+            ]
+          },
+          "system": {
+            "$ref": "#/components/schemas/NodeSystemReport"
+          }
+        },
+        "required": [
+          "nodeId",
+          "now",
+          "state"
+        ],
+        "type": "object"
+      },
+      "NodeSystemReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "The outcome in plain words.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
+            "enum": [
+              "accepted",
+              "changed",
+              "unsupported",
+              "busy",
+              "refused",
+              "undelivered",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "message"
+        ],
+        "type": "object"
+      },
+      "NodeSystemReport": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "description": "What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, restart-service, services, log or hardware. More can be added.",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "Names the present start of the machine. A restart or update names it, so that a late or repeated request does nothing."
+          },
+          "health": {
+            "additionalProperties": false,
+            "properties": {
+              "message": {
+                "maxLength": 512,
+                "type": "string"
+              },
+              "state": {
+                "description": "What the check after the last start of the machine found. checking means that it has not finished.",
+                "enum": [
+                  "checking",
+                  "healthy",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "description": "The operating system.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "restarting": {
+            "description": "True when the machine is about to restart or to shut down.",
+            "type": "boolean"
+          },
+          "updates": {
+            "$ref": "#/components/schemas/NodeSystemUpdates",
+            "description": "Absent when this version of the system cannot update itself."
+          },
+          "version": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "bootId",
+          "health",
+          "restarting",
+          "actions"
+        ],
+        "type": "object"
+      },
+      "NodeSystemRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          }
+        },
+        "required": [
+          "bootId"
+        ],
+        "type": "object"
+      },
+      "NodeSystemUpdates": {
+        "additionalProperties": false,
+        "properties": {
+          "checkedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "install": {
+            "description": "When a new version is installed, for example at-once, night or approval.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "message": {
+            "description": "The last result in plain words.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "nightHours": {
+            "$ref": "#/components/schemas/NodeNightHours"
+          },
+          "onTrial": {
+            "description": "True until the present version has proved that it works.",
+            "type": "boolean"
+          },
+          "pendingVersion": {
+            "description": "The version that waits to be installed or started.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "previousVersion": {
+            "description": "The version that the machine can return to.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "state": {
+            "description": "What the updater does now, for example idle, checking, downloading, waiting, restart-needed or failed. More states can be added.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "track": {
+            "description": "Where new versions come from, for example dev, nightly or stable.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
       },
       "NodeTenancy": {
         "oneOf": [
@@ -6545,6 +7156,45 @@
             "type": "object"
           }
         ]
+      },
+      "NodeUpdateSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          },
+          "install": {
+            "description": "When a new version is installed. approval waits for updateNodeSystem. Without this, the track decides. Not allowed with the track none.",
+            "enum": [
+              "at-once",
+              "night",
+              "approval"
+            ]
+          },
+          "nightHours": {
+            "$ref": "#/components/schemas/NodeNightHours",
+            "description": "Only with the install rule night. Without this, the machine uses its own hours."
+          },
+          "takeOlder": {
+            "description": "Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. It counts for nothing when the track is not behind. Not allowed with the track none.",
+            "type": "boolean"
+          },
+          "track": {
+            "description": "Where new versions come from. With none, the machine looks for no new version.",
+            "enum": [
+              "none",
+              "dev",
+              "nightly",
+              "stable"
+            ]
+          }
+        },
+        "required": [
+          "bootId",
+          "track"
+        ],
+        "type": "object"
       },
       "NodeUsage": {
         "additionalProperties": false,
@@ -7724,6 +8374,21 @@
             "maxItems": 8,
             "minItems": 0,
             "type": "array"
+          },
+          "sshKeys": {
+            "description": "Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. Changing them restarts a running machine.",
+            "items": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 0,
+            "type": "array"
+          },
+          "stopped": {
+            "description": "While true the machine is off and uses no CPU or memory. Its disk and every setting stay. Omitted or false means it runs, also after its node restarts. Linux guests only.",
+            "type": "boolean"
           },
           "volumes": {
             "items": {
@@ -9809,6 +10474,128 @@
         "required": [
           "addresses",
           "ports"
+        ],
+        "type": "object"
+      },
+      "SystemImage": {
+        "additionalProperties": false,
+        "description": "One exact image. A VM names it by its ID.",
+        "properties": {
+          "architecture": {
+            "enum": [
+              "aarch64",
+              "x86_64"
+            ]
+          },
+          "build": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The publisher's own name for this build, or null when it has none."
+          },
+          "checksum": {
+            "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+            "type": "string"
+          },
+          "downloadBytes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The size of the download, or null when it is not known yet."
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The address a node downloads it from, or null when it has none."
+          },
+          "superseded": {
+            "description": "A newer build of the same system is listed.",
+            "type": "boolean"
+          },
+          "system": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "usedBy": {
+            "description": "The VMs of this project that start from it. A VM whose image is not in the list appears nowhere here.",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version of the system, or null when it is not known."
+          }
+        },
+        "required": [
+          "id",
+          "system",
+          "version",
+          "name",
+          "build",
+          "architecture",
+          "downloadBytes",
+          "source",
+          "checksum",
+          "superseded",
+          "usedBy"
+        ],
+        "type": "object"
+      },
+      "SystemImageList": {
+        "additionalProperties": false,
+        "properties": {
+          "images": {
+            "description": "The whole list, the newest build of each system first.",
+            "items": {
+              "$ref": "#/components/schemas/SystemImage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "images"
         ],
         "type": "object"
       },
@@ -14471,6 +15258,772 @@
         "x-domain-binding": "Mutation::SetSharedWebListeners"
       }
     },
+    "/nodes/{nodeId}/system": {
+      "get": {
+        "description": "The version, health and updates of a machine that runs Canaveral OS, as it last reported them. The answering control node keeps this in memory only. A machine whose operating system Canaveral does not manage reports nothing.",
+        "operationId": "getNodeSystem",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystem"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the operating system of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/go-back": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Restarts a machine that runs Canaveral OS into the version it had before. It does not install the present version again by itself. Work on it stops and is not moved away first; drain the machine for that.",
+        "operationId": "goBackNodeSystem",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeGoBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Start the previous version of one machine again",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/hardware": {
+      "get": {
+        "description": "What the operating system of a machine that runs Canaveral OS found in it, asked from the machine now.",
+        "operationId": "getNodeHardware",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeHardware"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the hardware, disks and network ports of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/log": {
+      "get": {
+        "description": "The log of the operating system since its last start, asked from the machine now. Control does not keep it. Long logs are cut to the newest lines.",
+        "operationId": "readNodeLog",
+        "parameters": [
+          {
+            "description": "Only the lines of this service, for example canaveral-core.service.",
+            "in": "query",
+            "name": "service",
+            "schema": {
+              "maxLength": 128,
+              "minLength": 9,
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many lines at most, 100 when absent.",
+            "in": "query",
+            "name": "lines",
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeLog"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the newest lines of the system log of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/restart": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Restarts a machine that runs Canaveral OS. Work on it stops and is not moved away first; drain the machine for that. Send the same Operation-Id and the same bootId again to repeat a request without a second restart.",
+        "operationId": "restartNode",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeSystemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Restart one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/restart-service": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Restarts a service that listNodeServices marks as restartable. Containers, databases and virtual machines keep running when canaveral-core.service restarts, but the API of that machine is away for a moment.",
+        "operationId": "restartNodeService",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeServiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Restart one system service of one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/services": {
+      "get": {
+        "description": "The services of the operating system of a machine that runs Canaveral OS, asked from the machine now. Containers and databases are not among them.",
+        "operationId": "listNodeServices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeServices"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the system services of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/shut-down": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Turns off a machine that runs Canaveral OS. Canaveral cannot turn it on again. Work on it stops and is not moved away first; drain the machine for that.",
+        "operationId": "shutDownNode",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeSystemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Shut down one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/update": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Lets a machine that runs Canaveral OS look for a newer version of its track and install it now, whatever its install rule says. It restarts when there is one, and returns to the present version by itself when the new one does not work.",
+        "operationId": "updateNodeSystem",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeSystemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Install the newest version on one machine now",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/update-settings": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "put": {
+        "description": "Replaces the track, the install rule and the night hours of a machine that runs Canaveral OS. The machine keeps them, also without its cluster. It then looks for a new version, and may restart when the rule allows that. An update that is being installed at that moment starts only when the new settings allow it too. A version that was installed before still starts at the next restart.",
+        "operationId": "setNodeUpdateSettings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeUpdateSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Choose which versions one machine installs and when",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
     "/nodes/{nodeId}/usage": {
       "get": {
         "operationId": "getNodeUsage",
@@ -17205,6 +18758,104 @@
           }
         ],
         "x-domain-binding": "Mutation::CreateDatabase"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/ephemeral-choices": {
+      "get": {
+        "operationId": "listEphemeralChoices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organisationId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EphemeralChoices"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List what an ephemeral request can name",
+        "x-authorization": [
+          {
+            "action": "read_ephemeral",
+            "actors": [
+              "project_admin",
+              "member",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::EphemeralChoices"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/ephemeral-policy": {
@@ -23170,6 +24821,97 @@
             "minLength": 1,
             "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
             "type": "string"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/system-images": {
+      "get": {
+        "description": "Every image is one exact build with its publisher's checksum. A newer build gets an ID of its own, and the older one stays for the VMs that started from it.",
+        "operationId": "listSystemImages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemImageList"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List the systems a VM can start from",
+        "x-authorization": [
+          {
+            "action": "read_permanent",
+            "actors": [
+              "project_admin",
+              "member",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(Permanent)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
           }
         }
       ]

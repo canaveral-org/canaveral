@@ -197,6 +197,7 @@ enum Endpoint {
     ServiceConnection,
     ServiceMetrics,
     ImageLookup,
+    SystemImages,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -209,6 +210,7 @@ enum Endpoint {
     RenewEphemeral,
     ReleaseEphemeral,
     ExplainEphemeral,
+    EphemeralChoices,
     LeaseKey,
     Access(capabilities::AccessOperation),
     OrganisationEphemeralPolicy,
@@ -220,6 +222,16 @@ enum Endpoint {
     NodeUsage,
     NodesMetrics,
     NodeMetrics,
+    NodeSystem,
+    RestartNode,
+    UpdateNodeSystem,
+    NodeUpdateSettings,
+    GoBackNodeSystem,
+    ShutDownNode,
+    NodeServices,
+    RestartNodeService,
+    NodeLog,
+    NodeHardware,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -806,11 +818,29 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::ControlMembership) {
         cluster::require_membership_operator(&state, credentials.actor).await?;
     }
+    let machine = matches!(
+        endpoint,
+        Endpoint::RestartNode
+            | Endpoint::UpdateNodeSystem
+            | Endpoint::NodeUpdateSettings
+            | Endpoint::GoBackNodeSystem
+            | Endpoint::ShutDownNode
+            | Endpoint::RestartNodeService
+    );
+    if machine {
+        crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
+            .await?;
+    }
     let id = auth::single_header(&parts.headers, "operation-id", ErrorCode::InvalidRequest)?
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or(ErrorCode::InvalidRequest)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
+    }
+    if machine {
+        let request = Request::from_parts(parts, body);
+        return cluster::system::change(&state, endpoint, credentials.actor, &ids, id, request)
+            .await;
     }
     let if_match = if matches!(
         endpoint,
@@ -1093,11 +1123,15 @@ async fn get<S: Store>(
         Read::Query(kind)
     } else if let Some(read) = storage::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = compute::query(endpoint, ids)? {
+    } else if let Some(read) = compute::query(state, endpoint, ids, actor).await? {
         read
     } else if let Some(read) = container::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = environment::query(endpoint, ids)? {
+    } else if let Some(read) = environment::query(
+        endpoint,
+        ids,
+        state.diagnostics.as_ref().map(|local| &*local.offers),
+    )? {
         read
     } else {
         match endpoint {
@@ -1155,6 +1189,9 @@ async fn get<S: Store>(
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
+        View::EphemeralChoices(items) => {
+            Ok(Json(serde_json::json!({ "items": items })).into_response())
+        }
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
         View::ProjectCanvas(canvas) => Ok(Json(canvas).into_response()),
         View::EphemeralQueue(summary) => Ok(Json(summary).into_response()),
@@ -1537,11 +1574,15 @@ mod tests {
                 "storage" => storage::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "compute" => compute::query(endpoint, &ids).map(|read| read.is_some()),
+                "compute" => compute::query(state, endpoint, &ids, actor)
+                    .await
+                    .map(|read| read.is_some()),
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "environment" => environment::query(endpoint, &ids).map(|read| read.is_some()),
+                "environment" => {
+                    environment::query(endpoint, &ids, None).map(|read| read.is_some())
+                }
                 _ => unreachable!(),
             };
             return read.unwrap_or(true);
@@ -1651,7 +1692,13 @@ mod tests {
             (
                 compute::BINDINGS,
                 &[
-                    "createVm", "deleteVm", "editVm", "getVm", "listVms", "manageVm",
+                    "createVm",
+                    "deleteVm",
+                    "editVm",
+                    "getVm",
+                    "listSystemImages",
+                    "listVms",
+                    "manageVm",
                 ],
             ),
             (
@@ -1680,6 +1727,7 @@ mod tests {
                     "getOrganisationEphemeralPolicy",
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
+                    "listEphemeralChoices",
                     "releaseEphemeral",
                     "renewEphemeral",
                     "setOrganisationEphemeralCeiling",
