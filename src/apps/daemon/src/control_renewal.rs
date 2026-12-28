@@ -192,7 +192,7 @@ impl ConsensusGate for ControlRenewalGate {
         renewal_command(command).is_some()
     }
 
-    fn requires_single_voter(&self, Command::V2(body): &Command) -> bool {
+    fn clock_bound(&self, Command::V2(body): &Command) -> bool {
         matches!(
             body.mutation,
             Mutation::AdvanceClock { .. } | Mutation::RemotePlacement { .. }

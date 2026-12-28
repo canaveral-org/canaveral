@@ -99,8 +99,8 @@ impl ConsensusGate for UnsignedReplayGate {
         self.0.renewal_clock()
     }
 
-    fn requires_single_voter(&self, command: &Command) -> bool {
-        self.0.requires_single_voter(command)
+    fn clock_bound(&self, command: &Command) -> bool {
+        self.0.clock_bound(command)
     }
 
     fn sign_membership_seal(&self, _message: &[u8]) -> Option<Vec<u8>> {

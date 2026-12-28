@@ -1421,7 +1421,7 @@ fn state_format_version_is_a_standalone_probe() {
     );
     assert_eq!((schema, raft), (63, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP51");
+    assert_eq!(snapshot, "CNVSNP52");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1875,10 +1875,11 @@ async fn start_reporting_host(host: &WorkingDirectory) -> Child {
     child
 }
 
-/// Containers pin the single control node they start under, so another one
-/// would stop them for good. Every other membership change stays possible.
+/// Only a service on a machine with earlier software holds another control
+/// node back, and this one has no machine yet. A change that keeps none of the
+/// current voters stays refused.
 #[tokio::test]
-async fn another_control_node_is_refused_while_a_service_exists() {
+async fn a_waiting_service_does_not_hold_back_another_control_node() {
     let control = WorkingDirectory::new();
     let host = WorkingDirectory::new();
     let mut daemon = Daemon::from_child(
@@ -1953,13 +1954,6 @@ async fn another_control_node_is_refused_while_a_service_exists() {
         let position = &prepared["position"];
         submit(op, json!({"action":"withdraw","intentPosition":position})).await
     };
-    let refused = |(status, body): (u16, Value)| {
-        assert_eq!(status, 409, "{body}");
-        assert_eq!(body["code"], "parent_not_empty", "{body}");
-        let detail = body["detail"].as_str().unwrap_or_default();
-        assert!(detail.contains("Container services"), "{body}");
-    };
-
     let organisation = Uuid::new_v4();
     let owner = json!({"name":"Example","firstOwnerId":Uuid::new_v4(),"setup":null});
     let path = format!("/organisations/{organisation}");
@@ -1991,16 +1985,14 @@ async fn another_control_node_is_refused_while_a_service_exists() {
         service
     };
 
-    // A service that arrives after the intent still holds the change back.
+    // A repeated operation gets its stored answer, also beside a new service.
     let held = Uuid::new_v4();
     let (status, prepared) = prepare(held, &learner).await;
     assert_eq!(status, 200, "{prepared}");
-    let service = create_service().await;
+    create_service().await;
     assert_eq!(prepare(held, &learner).await, (200, prepared.clone()));
-    refused(apply(held).await);
     let (status, withdrawn) = withdraw(held, &prepared).await;
     assert_eq!((status, &withdrawn["withdrawn"]), (200, &json!(true)));
-    refused(prepare(Uuid::new_v4(), &learner).await);
 
     // The control node's own addresses can still change.
     let mut own = identity.clone();
@@ -2013,33 +2005,7 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, body) = apply(moved).await;
     assert_eq!(status, 200, "{body}");
 
-    // Removing the service releases the change.
-    let read = |service: &str| {
-        send(
-            reqwest::Method::GET,
-            service.to_owned(),
-            None,
-            Uuid::new_v4(),
-            Value::Null,
-        )
-    };
-    let version = read(&service).await.1["version"].as_u64();
-    let (status, body) = send(
-        reqwest::Method::DELETE,
-        service.clone(),
-        version,
-        Uuid::new_v4(),
-        Value::Null,
-    )
-    .await;
-    assert!((200..300).contains(&status), "{status} {body}");
-    timeout(TIMEOUT, async {
-        while read(&service).await.0 != 404 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("the service was not removed");
+    // Another control node can join beside the service.
     let added = Uuid::new_v4();
     let (status, body) = prepare(added, &learner).await;
     assert_eq!(status, 200, "{body}");
@@ -2053,31 +2019,13 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, body) = prepare(Uuid::new_v4(), &replace).await;
     assert_eq!((status, &body["code"]), (400, &json!("invalid_request")));
 
-    // Beside a service, a learner can neither join nor replace the only
-    // voter, but it can leave.
-    create_service().await;
+    // The learner may get a vote, and it can leave.
     let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
-    refused(prepare(Uuid::new_v4(), &promote).await);
-    refused(prepare(Uuid::new_v4(), &replace).await);
-    // The command line passes the explanation on.
-    let request = control.path().join("promote.json");
-    let revision = current().await;
-    let body = json!({"action":"prepare","expectedRevision":revision,"change":promote});
-    std::fs::write(&request, body.to_string()).unwrap();
-    let output = Command::new(common::client_binary())
-        .args(["--api", &daemon.origin(), "--session-file"])
-        .arg(&control.session)
-        .args(["node", "membership"])
-        .arg(&request)
-        .args(["--operation-id", &Uuid::new_v4().to_string()])
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .unwrap();
-    let explained = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "{explained}");
-    assert!(explained.contains("Container services"), "{explained}");
+    let promoted = Uuid::new_v4();
+    let (status, prepared) = prepare(promoted, &promote).await;
+    assert_eq!(status, 200, "{prepared}");
+    let (status, withdrawn) = withdraw(promoted, &prepared).await;
+    assert_eq!((status, &withdrawn["withdrawn"]), (200, &json!(true)));
     let left = Uuid::new_v4();
     let (status, body) = prepare(left, &json!({"RemoveLearner":{"identity":identity}})).await;
     assert_eq!(status, 200, "{body}");

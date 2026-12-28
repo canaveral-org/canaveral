@@ -368,7 +368,7 @@ impl ConsensusGate for TestGate {
             .is_none_or(|relay| relay == (sender, actor))
     }
 
-    fn requires_single_voter(&self, command: &Command) -> bool {
+    fn clock_bound(&self, command: &Command) -> bool {
         matches!(command,
             Command::V2(command) if matches!(command.mutation,
                 canaveral_domain::Mutation::SignIn { session_id, .. } if session_id == Uuid::from_u128(6_201)
@@ -3764,8 +3764,8 @@ fn tick(expected_at: u64, elapsed_seconds: u8) -> Command {
 }
 
 /// One second of the daemon's clock driver on every running member: each
-/// member that may drive the clock reads committed time and proposes one
-/// tick from it. Returns the members that proposed.
+/// member that leads reads committed time and proposes one tick from it.
+/// Returns the members whose tick committed.
 async fn drive_clock_once(group: &Group) -> Vec<usize> {
     use canaveral_domain::{Actor, Query, QueryKind, View};
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -3777,6 +3777,9 @@ async fn drive_clock_once(group: &Group) -> Vec<usize> {
         if !matches!(store.ephemeral_clock_available().await, Ok(true)) {
             continue;
         }
+        let Ok(authority) = store.leader_command_authority().await else {
+            continue;
+        };
         let Ok(Ok(reply)) = store
             .read(Query {
                 actor: Actor::Internal,
@@ -3790,19 +3793,20 @@ async fn drive_clock_once(group: &Group) -> Vec<usize> {
         let View::Clock(expected_at) = reply.value else {
             panic!("seed {}: clock query", group.seed);
         };
-        proposed.push(index);
-        let _ = store.propose(tick(expected_at, 1)).await;
+        let tick = tick(expected_at, 1);
+        if store.propose_leader_command(authority, tick).await.is_ok() {
+            proposed.push(index);
+        }
     }
     proposed
 }
 
-/// Replicated clock ticks stay closed until #198 brings durable same-term
-/// evidence and a baseline reset after a leader change. No member drives
-/// the clock or proposes a tick, no peer forwards one, a bare tick that
+/// Only a leader that confirms its tick in one term moves a replicated
+/// clock. No member proposes a bare tick, no peer forwards one, one that
 /// reaches a replicated log moves nothing, and neither wall time nor a
 /// command's own time moves committed time.
 #[tokio::test(start_paused = true)]
-async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
+async fn a_replicated_clock_moves_only_with_its_leaders_evidence() {
     use canaveral_domain::{Applied, ErrorCode};
     let seed = 35;
     let mut group = Group::start(seed, 3).await;
@@ -3810,8 +3814,8 @@ async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
     group.converge(leader).await;
     for index in 0..3 {
         assert!(
-            !group.node(index).ephemeral_clock_available().await.unwrap(),
-            "seed {seed}: replica {index} must not drive the clock"
+            group.node(index).ephemeral_clock_available().await.unwrap(),
+            "seed {seed}: replica {index} knows that the clock runs"
         );
     }
     let clock = durable_clock(group.node(leader)).await;
@@ -3845,14 +3849,7 @@ async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
         before,
         "seed {seed}: a refused tick appends nothing"
     );
-    // The daemon's driver finds no member that may tick, second after
-    // second, while wall time passes.
-    for second in 1..=3 {
-        assert!(
-            drive_clock_once(&group).await.is_empty(),
-            "seed {seed}: second {second}"
-        );
-    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(durable_clock(group.node(leader)).await, clock);
 
     // A bare tick inherited in the replicated log, such as one an earlier
@@ -3887,17 +3884,20 @@ async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
         .expect("seed {seed}: a far-future sign-in");
     assert_eq!(durable_clock(group.node(leader)).await.at, base);
 
-    // After a leader change the new leader drives nothing either, and the
-    // committed time survives unchanged.
+    // The leader alone moves it, and after a failover its successor goes on
+    // where it stood.
+    assert_eq!(drive_clock_once(&group).await, [leader], "seed {seed}");
+    group.converge(leader).await;
+    assert_eq!(durable_clock(group.node(follower)).await.at, base + 1);
     group.stop(leader).await;
     let next = group.leader(leader).await;
-    assert!(!group.node(next).ephemeral_clock_available().await.unwrap());
-    assert!(drive_clock_once(&group).await.is_empty(), "seed {seed}");
+    assert_eq!(durable_clock(group.node(next)).await.at, base + 1);
+    assert_eq!(drive_clock_once(&group).await, [next], "seed {seed}");
     assert_eq!(
-        group.node(next).propose(tick(base, 1)).await,
+        group.node(next).propose(tick(base + 2, 1)).await,
         Ok(Applied::Rejected(ErrorCode::InvalidRequest).into())
     );
-    assert_eq!(durable_clock(group.node(next)).await.at, base);
+    assert_eq!(durable_clock(group.node(next)).await.at, base + 2);
     group.close().await;
 }
 
@@ -8497,7 +8497,7 @@ async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn single_voter_command_requires_the_exact_effective_stable_revision() {
+async fn clock_bound_command_requires_the_exact_committed_revision() {
     let mut group = Group::start_group(274, 1, GateMode::Test, true).await;
     let stale = group.node(0).leader_command_authority().await.unwrap();
     let learner = group.stage_test_learner(0).await;
@@ -10890,7 +10890,7 @@ async fn committed_clock(store: &SqliteStore) -> u64 {
 }
 
 #[tokio::test(start_paused = true)]
-async fn clock_requires_the_current_single_voter_proof() {
+async fn clock_requires_the_current_leaders_proof() {
     let seed = 9079;
     println!("seed {seed}: clock admission and stale revision");
     let mut group = Group::start_group(seed, 1, GateMode::Test, true).await;
@@ -10955,7 +10955,7 @@ async fn clock_requires_the_current_single_voter_proof() {
     let at = committed_clock(leader).await;
     let tick = clock_tick(at);
     let authority = leader.leader_command_authority().await.unwrap();
-    assert!(!leader.ephemeral_clock_available().await.unwrap());
+    assert!(leader.ephemeral_clock_available().await.unwrap());
     assert_eq!(
         group.node(1).propose(tick.clone()).await.unwrap(),
         rejected_leader_command()
@@ -10971,18 +10971,100 @@ async fn clock_requires_the_current_single_voter_proof() {
         )
         .await
         .is_err());
-    assert!(leader
-        .propose_leader_command(authority, tick)
+    let follower = group.node(1);
+    assert!(follower
+        .propose_leader_command(authority, tick.clone())
         .await
         .is_err());
     assert_eq!(committed_clock(leader).await, at);
-    assert_deadlines_stay_frozen(&group, at).await;
+    assert_caller_time_moves_nothing(&group, at).await;
+    for _ in 0..2 {
+        leader
+            .propose_leader_command(authority, tick.clone())
+            .await
+            .unwrap();
+        assert_eq!(committed_clock(follower).await, at + 1);
+    }
+    group.close().await;
+}
+
+/// The leader loses the others and its successor moves the clock on. The old
+/// leader's proof counts for nothing, before and after it is back, and no
+/// second is counted twice.
+#[tokio::test(start_paused = true)]
+async fn a_deposed_leader_cannot_move_the_clock() {
+    let seed = 9082;
+    let group = Group::start_group(seed, 3, GateMode::Test, true).await;
+    let at = committed_clock(group.node(0)).await;
+    assert_eq!(drive_clock_once(&group).await, [0]);
+    let old = group.node(0);
+    let deposed = old.leader_command_authority().await.unwrap();
+    let partition = |cut| {
+        for other in 1..3 {
+            group.network.cut(group.id(0), group.id(other), cut);
+            group.network.cut(group.id(other), group.id(0), cut);
+        }
+    };
+    partition(true);
+    let successor = group.leader(0).await;
+    assert_eq!(drive_clock_once(&group).await, [successor], "seed {seed}");
+    let late = clock_tick(at + 1);
+    assert!(old
+        .propose_leader_command(deposed, late.clone())
+        .await
+        .is_err());
+    assert_eq!(committed_clock(group.node(successor)).await, at + 2);
+
+    partition(false);
+    group.converge(successor).await;
+    assert!(old
+        .propose_leader_command(deposed, clock_tick(at + 2))
+        .await
+        .is_err());
+    // A tick that was already counted moves nothing, whoever repeats it.
+    let current = group.node(successor);
+    let authority = current.leader_command_authority().await.unwrap();
+    current
+        .propose_leader_command(authority, late)
+        .await
+        .unwrap();
+    group.converge(successor).await;
+    for index in 0..3 {
+        let clock = durable_clock(group.node(index)).await;
+        assert_eq!(clock.at, at + 2, "seed {seed}: replica {index}");
+    }
+    group.close().await;
+}
+
+/// The clock runs on while a change of the voters waits for its signatures.
+#[tokio::test(start_paused = true)]
+async fn the_clock_runs_under_a_committed_joint_configuration() {
+    let group = Group::start_group(9083, 3, GateMode::Test, true).await;
+    let leader = group.node(0);
+    let at = committed_clock(leader).await;
+    let stable = leader.view().await.unwrap().committed.revision.unwrap();
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_831),
+        expected_revision: stable,
+        change: MembershipChange::Transition {
+            voters: [group.id(0), group.id(1)].into(),
+            departing: [(group.id(2), DepartingVoter::Remove)].into(),
+        },
+    };
+    leader.prepare_membership(intent.clone()).await.unwrap();
+    assert!(matches!(
+        leader.apply_membership(intent.operation_id, stable).await,
+        Err(MembershipError::CheckpointRequired(_))
+    ));
+    assert_eq!(leader.view().await.unwrap().committed.voter_sets.len(), 2);
+    assert_eq!(drive_clock_once(&group).await, [0]);
+    assert_eq!(committed_clock(leader).await, at + 1);
     group.close().await;
 }
 
 // Drive caller time past the nominal lifetimes without waiting a day or
 // changing the kernel clock. The three healthy voters retain one clock value.
-async fn assert_deadlines_stay_frozen(group: &Group, at: u64) {
+async fn assert_caller_time_moves_nothing(group: &Group, at: u64) {
     use crate::tests::{command, initialise, operator};
     use canaveral_domain::{
         Actor, Applied, Collection, Command, CredentialKind, JoinToken, JoinTokenState, Mutation,

@@ -253,28 +253,31 @@ pub(in crate::node_enrolment) async fn container_host(
     )
     .await
     .unwrap();
-    let submit = async |action| {
-        submit_at(store, true, controller, action, None, time)
-            .await
-            .unwrap()
-    };
+    attest_host(store, controller, node, time).await;
+    (key, host)
+}
+
+/// Commits that `controller` sees the published network key of `node`.
+pub(in crate::node_enrolment) async fn attest_host(
+    store: &SqliteStore,
+    controller: NodeActor,
+    node: NodeActor,
+    time: PlacementTime,
+) {
     let identity_revision = fixture_node(store, node.node_id)
         .await
         .cluster
         .identity
         .revision;
     let expires_at = placement::committed_clock(store).await.unwrap() + 5;
-    assert!(matches!(
-        submit(RemotePlacement::AttestMesh {
-            node,
-            identity_revision,
-            expires_at,
-            observed: time,
-        })
-        .await,
-        Applied::Empty
-    ));
-    (key, host)
+    let action = RemotePlacement::AttestMesh {
+        node,
+        identity_revision,
+        expires_at,
+        observed: time,
+    };
+    let attested = submit_at(store, true, controller, action, None, time).await;
+    assert!(matches!(attested, Ok(Applied::Empty)));
 }
 
 /// Control as it was before readable names: it decodes only the version 1

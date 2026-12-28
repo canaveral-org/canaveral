@@ -1,5 +1,8 @@
 use crate::control_membership::ArchiveFailure;
-use crate::{api::State, ApiError, ApiResult, ControlMembershipRequest, MembershipRefusal};
+use crate::{
+    api::State, control_membership::ServicesAtRisk, ApiError, ApiResult, ControlMembershipRequest,
+    MembershipRefusal,
+};
 use axum::http::HeaderValue;
 use axum::{
     response::{IntoResponse, Response},
@@ -304,13 +307,17 @@ pub(crate) async fn membership<S: Store>(
                     use std::fmt::Write as _;
                     let _ = write!(detail, "; {id}: {reason}");
                 }
-                *state.archive_failure.lock().expect("archive failure lock") = Some(failure);
+                *state.archive_failure.lock().expect("archive failure lock") = Some(*failure);
                 ApiError(refusal.code).with_detail(detail)
-            } else if refusal.code == ErrorCode::ParentNotEmpty {
-                // Only container services hold a membership change back.
-                ApiError(refusal.code).with_detail(
-                    "Container services run with one control node only. Remove them before you add or replace a control node.".into(),
-                )
+            } else if let Some(services) = refusal.services {
+                ApiError(refusal.code).with_detail(match services {
+                    ServicesAtRisk::EarlierVersion(machine) => format!(
+                        "Container services on {machine} would stop, because it runs an earlier version. Update it before you add or replace a control node. If it was updated or started within the last minute, try again shortly."
+                    ),
+                    ServicesAtRisk::NoAddress(machine) => format!(
+                        "Container services would stop while {machine} leads, because the other machines do not know its address. A control node must announce one while container services run."
+                    ),
+                })
             } else {
                 ApiError(refusal.code).into_response()
             };

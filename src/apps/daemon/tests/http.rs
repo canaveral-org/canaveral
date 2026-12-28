@@ -838,9 +838,9 @@ async fn production_relay_gate_refuses_ephemeral_submission() {
 async fn ephemeral_permit_requires_the_same_membership_at_submission() {
     use canaverald::control_features::{require_ephemeral_clock, ControlFeatureRefusal};
 
-    struct SingleVoterSignIn;
-    impl ConsensusGate for SingleVoterSignIn {
-        fn requires_single_voter(&self, command: &Command) -> bool {
+    struct ClockBoundSignIn;
+    impl ConsensusGate for ClockBoundSignIn {
+        fn clock_bound(&self, command: &Command) -> bool {
             matches!(
                 command,
                 Command::V2(CommandV2 {
@@ -851,7 +851,7 @@ async fn ephemeral_permit_requires_the_same_membership_at_submission() {
         }
     }
 
-    let (path, _, store) = replicated_leader(Arc::new(SingleVoterSignIn)).await;
+    let (path, _, store) = replicated_leader(Arc::new(ClockBoundSignIn)).await;
     let bootstrap =
         canaverald::initialise_durable(&store, path.path(), "Fixture", "First", false, |_| Ok(()))
             .await
@@ -867,7 +867,7 @@ async fn ephemeral_permit_requires_the_same_membership_at_submission() {
             at,
             operation: Some(Operation {
                 id: Uuid::new_v4(),
-                fingerprint: Fingerprint::of(b"single-voter permit fixture"),
+                fingerprint: Fingerprint::of(b"clock permit fixture"),
             }),
             if_match: None,
         })
