@@ -4322,7 +4322,7 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
     image.snapshot.rewind().unwrap();
     let mut magic = [0; 8];
     image.snapshot.read_exact(&mut magic).unwrap();
-    assert_eq!(&magic, b"CNVSNP50");
+    assert_eq!(&magic, b"CNVSNP51");
     let dir = tempdir().unwrap();
     let restored = SqliteStore::create_empty_member(dir.path().join("restored.db"), marker)
         .await
