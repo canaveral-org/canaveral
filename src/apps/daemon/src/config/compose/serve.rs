@@ -765,12 +765,18 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             stop_receiver,
         );
         if !system && bootstrap.setup_credential.is_some() {
-            match output {
+            use std::io::Write;
+            let mut stdout = std::io::stdout();
+            // Written without `println!`, which panics when nobody reads it.
+            let _ = match output {
                 Output::Json => {
-                    println!("{}", serde_json::json!({"setupCredentialFile": path}))
+                    let line = serde_json::json!({"setupCredentialFile": path});
+                    writeln!(stdout, "{line}")
                 }
-                Output::Text => println!("Operator setup credential file: {}", path.display()),
-            }
+                Output::Text => {
+                    writeln!(stdout, "Operator setup credential file: {}", path.display())
+                }
+            };
         }
 
         let inventory = async {
@@ -794,6 +800,11 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
                 diagnostics.acme_directory = acme_directory;
+                diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
+                    .inspect_err(|_| {
+                        tracing::warn!("models cannot be looked up: no usable TLS client");
+                    })
+                    .ok();
                 if replication.is_some() {
                     let directory = state.clone();
                     diagnostics =
