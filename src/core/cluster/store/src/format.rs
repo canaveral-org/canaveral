@@ -60,7 +60,6 @@ pub(crate) mod before_several_voters {
 
 #[cfg(test)]
 pub(crate) mod before_secrets {
-    pub(crate) const SCHEMA_VERSION: u32 = 67;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP55";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/43";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/43-vm-dispatch";
