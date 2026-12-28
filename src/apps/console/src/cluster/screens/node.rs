@@ -4,9 +4,10 @@
 
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, Context, Entity,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
+    Window,
 };
 
 use crate::{
@@ -14,13 +15,16 @@ use crate::{
     kit::{self, hue, mark::mark, meter::meter, ring::ring},
     model::{
         forms::{self, BudgetForm},
-        map::{Condition, Machine, Share},
+        map::{Condition, Machine, Share, Tile},
         text::{map, nodes as words},
         tone::Tone,
     },
 };
 
-use super::change_dialog::{self, Change, ChangeDialog, FieldSpec};
+use super::{
+    change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    Navigate,
+};
 
 /// The reads, made once an operator is signed in.
 struct Reads {
@@ -33,6 +37,7 @@ pub struct NodeScreen {
     session: Entity<Session>,
     id: Id,
     reads: Option<Reads>,
+    navigate: Navigate,
     /// What the map has of it. The Nodes screen sets it before this is drawn.
     pub(super) machine: Option<Machine>,
     dialog: Option<WeakEntity<ChangeDialog>>,
@@ -49,7 +54,7 @@ fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec {
 }
 
 impl NodeScreen {
-    pub fn new(id: Id, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: Id, navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let observing = cx.observe(&session, |this, _, cx| {
             this.start(cx);
@@ -59,6 +64,7 @@ impl NodeScreen {
             session,
             id,
             reads: None,
+            navigate,
             machine: None,
             dialog: None,
             _session: observing,
@@ -371,7 +377,7 @@ impl NodeScreen {
                     .role(Role::ListItem)
                     .aria_label(SharedString::from(map::tile_name(item)))
                     .max_w_full()
-                    .child(super::map::tile_of(item, cx))
+                    .child(self.tile(index, item, cx))
             }));
         let runs = match (machine.tiles.is_empty(), machine.empty) {
             (false, _) => tiles.into_any_element(),
@@ -393,6 +399,33 @@ impl NodeScreen {
                 .child(gauges)
                 .child(kit::section("runs", map::RUNS_HERE, runs, cx))
             })
+            .into_any_element()
+    }
+
+    /// One thing that runs here, which opens its own screen if it has one.
+    fn tile(&self, index: usize, item: &Tile, cx: &Context<Self>) -> AnyElement {
+        let tile = super::map::tile_of(item, cx);
+        let Some(route) = item.opens else {
+            return tile;
+        };
+        let navigate = self.navigate.clone();
+        let colors = kit::colors(cx);
+        div()
+            .id(ElementId::Name(format!("open-tile-{index}").into()))
+            .test_support()
+            .role(Role::Button)
+            .aria_label(SharedString::from(map::open_tile(item)))
+            .focusable()
+            .tab_index(0)
+            .max_w_full()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .cursor_pointer()
+            .hover(|style| style.border_color(colors.strong))
+            .focus_visible(|style| style.border_color(colors.focus))
+            .on_click(move |_, window, cx| navigate(route, window, cx))
+            .child(tile)
             .into_any_element()
     }
 
@@ -487,24 +520,14 @@ impl Render for NodeScreen {
                     .child(kit::fields("node-facts", words::facts(node), cx))
                     .child(kit::row(
                         "node-actions",
-                        vec![
-                            kit::action(
-                                "edit",
-                                words::EDIT,
-                                None,
-                                true,
-                                cx.listener(|this, _, window, cx| this.edit(window, cx)),
-                            )
-                            .into_any_element(),
-                            kit::action(
-                                "remove",
-                                words::REMOVE,
-                                None,
-                                true,
-                                cx.listener(|this, _, window, cx| this.remove(false, window, cx)),
-                            )
-                            .into_any_element(),
-                        ],
+                        vec![kit::action(
+                            "edit",
+                            words::EDIT,
+                            None,
+                            true,
+                            cx.listener(|this, _, window, cx| this.edit(window, cx)),
+                        )
+                        .into_any_element()],
                     ))
                     .into_any_element()
             },
@@ -512,6 +535,23 @@ impl Render for NodeScreen {
         )
         .into_any_element();
         let technical = self.technical(reads, cx);
+        // Far from Edit, because it is not as harmless.
+        let away = self.machine.as_ref().is_some_and(|machine| {
+            matches!(machine.condition, Condition::Away(_)) && !machine.empty
+        });
+        let remove = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(away, |this| {
+                this.child(kit::note("remove-away", vec![map::REMOVE_AWAY.into()], cx))
+            })
+            .child(kit::quiet_action(
+                "remove",
+                words::REMOVE,
+                reads.node.read(cx).state().loaded().is_some(),
+                cx.listener(|this, _, window, cx| this.remove(false, window, cx)),
+            ));
         div()
             .flex()
             .flex_col()
@@ -520,6 +560,7 @@ impl Render for NodeScreen {
             .children(overview)
             .child(facts)
             .child(kit::technical("technical", technical, window, cx))
+            .child(remove)
             .into_any_element()
     }
 }

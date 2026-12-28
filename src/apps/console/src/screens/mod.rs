@@ -189,7 +189,8 @@ impl Screens {
             Route::Node(id) => {
                 // Another node replaces the one kept, which stops reading.
                 if self.node.as_ref().is_none_or(|(kept, _)| *kept != id) {
-                    self.node = Some((id, cx.new(|cx| NodeScreen::new(id, cx))));
+                    let navigate = self.navigate.clone();
+                    self.node = Some((id, cx.new(|cx| NodeScreen::new(id, navigate, cx))));
                 }
                 let (_, screen) = self.node.clone().expect("just kept");
                 self.map(Some((id, screen)), cx)

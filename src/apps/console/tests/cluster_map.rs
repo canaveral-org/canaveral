@@ -83,6 +83,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     assert_eq!(at["nodes"][focus]["aria"]["label"], "Cedar", "{tree}");
     // The other machines are still there.
     assert_spoken(&tree, &[panel, words::RUNS_HERE, "Birch. Runs the cluster"]);
+    assert!(!tree.contains(words::REMOVE_AWAY), "{tree}");
     assert_spoken(&tree, &["Processor: ", " of 4 CPUs", "Debian 12"]);
 
     // The keyboard is in the panel, and goes back to the card.
@@ -98,7 +99,24 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     fixture.answer_machine(5, &machine_id(3));
     click(cx, window, format!("open-{}", machine_id(3)));
     let tree = spoken(cx, window);
-    assert_spoken(&tree, &["Away for 2 hours. 4 CPUs", words::LAST_KNOWN]);
+    assert_spoken(
+        &tree,
+        &[
+            "Away for 2 hours. 4 CPUs",
+            words::LAST_KNOWN,
+            words::REMOVE_AWAY,
+        ],
+    );
+
+    // What runs there opens, and Back returns to the machine.
+    click(cx, window, "open-tile-0");
+    let opened = route(cx);
+    assert!(matches!(opened, Route::Service(..)), "{opened:?}");
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_back(window, cx));
+    })
+    .unwrap();
+    assert_eq!(route(cx), Route::Node(machine_id(3).parse().unwrap()));
 }
 
 #[gpui_kit::test]

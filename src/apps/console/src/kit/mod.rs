@@ -150,6 +150,25 @@ pub fn action(
     )
 }
 
+/// A button that is only words until someone points at it, for what is seldom
+/// done and should not be done by mistake.
+pub fn quiet_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    // The words, not the edge of the button, line up with the rest.
+    div().flex().ml(px(-8.)).child(
+        Button::new(id)
+            .ghost()
+            .small()
+            .label(label)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
 /// A one-line text field with a visible label, which is also its name for a
 /// screen reader. A secret field hides what is typed and does not expose it.
 /// A clone is the same field.

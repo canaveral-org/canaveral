@@ -11,6 +11,7 @@ use canaveral_sdk::types::{
 };
 
 use super::{
+    route::Route,
     services::{self, CopyState},
     tone::Tone,
 };
@@ -129,6 +130,8 @@ pub struct Tile {
     pub removing: bool,
     /// The worst of its copies.
     pub tone: Tone,
+    /// Its own screen, for what has one.
+    pub opens: Option<Route>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -474,6 +477,11 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: None,
             removing: service.state == PermanentState::Deleting,
             tone,
+            opens: Some(Route::Service(
+                service.project.organisation_id,
+                service.project.project_id,
+                service.id,
+            )),
         };
         let mut here: BTreeMap<Id, (usize, Tone)> = BTreeMap::new();
         let mut unknown = (0, Tone::Good);
@@ -521,6 +529,11 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: None,
             removing: vm.state == PermanentState::Deleting,
             tone: vm_tone(vm),
+            opens: Some(Route::Vm(
+                vm.project.organisation_id,
+                vm.project.project_id,
+                vm.id,
+            )),
         };
         let blocked = vm
             .conditions
@@ -547,6 +560,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: Some(volume.spec.size_bytes),
             removing: volume.state == VolumeState::Deleting,
             tone: volume_tone(volume),
+            opens: None,
         };
         let attached = volume
             .observed

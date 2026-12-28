@@ -30,6 +30,8 @@ pub const NOTHING_HERE: &str = "Nothing runs here";
 pub const HEALTHY: &str = "Healthy";
 /// In the panel of a machine that is away.
 pub const LAST_KNOWN: &str = "This is what it said last. It may have changed since.";
+/// At Remove, for a machine that is away with work on it.
+pub const REMOVE_AWAY: &str = "Nobody can see whether its apps still run there. Removing the machine does not stop them or free what they have reserved, and the data on it stays there. If it may come back, wait for it.";
 /// Below an amount, which is what a ring shows.
 pub const RESERVED_PART: &str = "reserved";
 pub const RUNS_HERE: &str = "Runs here";
@@ -190,6 +192,11 @@ pub fn tile_name(item: &Tile) -> String {
         tone(item.tone).into()
     });
     parts.join(", ")
+}
+
+/// The button that opens what a tile stands for.
+pub fn open_tile(item: &Tile) -> String {
+    format!("Open {}", tile(item))
 }
 
 /// All that a card shows, for a screen reader.
