@@ -1515,7 +1515,10 @@ impl Fixture {
                 ),
                 (
                     "explainPlacement",
-                    json!({ "kind": "blocked", "reason": "insufficient_budget" }),
+                    json!({
+                        "decision": { "kind": "blocked", "reason": "insufficient_budget" },
+                        "nodes": [],
+                    }),
                 ),
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));
