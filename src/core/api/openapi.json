@@ -10018,7 +10018,7 @@
         "type": "integer"
       },
       "VolumeCondition": {
-        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free.",
+        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Node full means that the disk of its host has no room for the volume or for its growth. The host tries again until there is, and the data already in the volume is safe.",
         "enum": [
           "allocation_pending",
           "provision_pending",
@@ -10030,7 +10030,8 @@
           "engine_refused",
           "stale_copy",
           "management_drift",
-          "nearly_full"
+          "nearly_full",
+          "node_full"
         ],
         "type": "string"
       },
@@ -23117,7 +23118,7 @@
         }
       ],
       "patch": {
-        "description": "A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.",
+        "description": "A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. node_full means that its disk has no room for that yet. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.",
         "operationId": "editVolume",
         "parameters": [
           {
