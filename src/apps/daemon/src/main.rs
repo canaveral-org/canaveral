@@ -63,6 +63,11 @@ fn main() -> ExitCode {
             }
         }
     }
+    // The daemon starts itself as the helper that keeps a borrowed simulator
+    // to its deadline.
+    if let Some(code) = canaveral_mobile_native::lease_helper() {
+        return code;
+    }
     // This installer probe must bypass CLI environment and config parsing.
     if std::env::args_os().skip(1).eq(["--state-format-version"]) {
         println!(

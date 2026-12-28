@@ -1127,6 +1127,7 @@ pub(crate) async fn run_member(
             let any_voter = voter_read(&request);
             async move { noticed(cut_off, any_voter, contact_placement(&state?, key, request, probe).await) }
         }) => Ok(()),
+        _ = super::simulators::drive(directory, subject) => Ok(()),
         _ = async {
             #[cfg(target_os = "linux")]
             vm_sessions::drive(vm_latest, key, subject, vm_probe).await;
@@ -2056,6 +2057,7 @@ pub(super) async fn exchange(
             | Reply::PlacementV1 { .. }
             | Reply::MicroVmV1 { .. }
             | Reply::MicroVmAgentV1 {}
+            | Reply::SimulatorsV1 { .. }
             | Reply::OutputOfferV1 { .. }
             | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
@@ -2348,9 +2350,9 @@ pub(super) async fn send_metrics(
         .min()
 }
 
-/// Connect to control with this node's certificate, for a process beside the
-/// daemon that reads the enrolment from disk.
-#[cfg(target_os = "linux")]
+/// Connect to control with this node's certificate, for work beside the
+/// daemon's own that reads the enrolment from disk.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,

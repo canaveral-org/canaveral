@@ -90,6 +90,10 @@ enum Operation {
     HostExecutorTrustControl(crate::node_enrolment::executor::TrustControl),
     #[command(about = "Run microVMs on this enrolled Linux worker, as root")]
     MicrovmHost(crate::node_enrolment::microvm::Host),
+    #[command(
+        about = "Lend this Mac's iPhone and iPad simulators to the cluster, or stop doing so"
+    )]
+    Simulators(crate::node_enrolment::simulators::Command),
     #[command(about = "Replace this node's local mesh key while the daemon is stopped")]
     MeshRotateLocal {
         #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
@@ -235,6 +239,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             host.run().await?;
             Ok(None)
         }
+        Operation::Simulators(command) => command.run().map(Some),
         Operation::MeshRotateLocal { state_dir, system } => {
             let state = config::state_path(system, state_dir)?;
             crate::node_enrolment::mesh::IdentityFile::rotate(&state)?;
@@ -311,6 +316,10 @@ mod tests {
             "host-executor-clear-namespace",
             "host-executor-trust-control",
             "microvm-host",
+            "simulators",
+            "simulators enable",
+            "simulators disable",
+            "simulators status",
             "mesh-rotate-local",
             "vm-placement",
             "restore",

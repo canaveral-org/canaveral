@@ -94,7 +94,8 @@ fn abandon(mut child: Child) -> std::result::Result<CommandOutput, RunFailure> {
     Err(RunFailure::OutcomeUnknown)
 }
 
-/// Talks to the installed native helper.
+/// Talks to the native helper: the installed `canaveral-mobile-native`, or a program that
+/// hands its lease commands to `canaveral_mobile_native::lease_helper`.
 pub struct NativeHost {
     helper: PathBuf,
 }
