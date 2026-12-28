@@ -70,14 +70,75 @@ impl Attempt {
     }
 }
 
+/// What a cluster on the computer itself is called until it has a name.
+pub const THIS_COMPUTER: &str = "This computer's cluster";
+
 /// A profile, as the Connection screen lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileRow {
     pub name: String,
+    /// The person's own name for the cluster.
+    pub cluster_name: Option<String>,
     /// The installation's address.
     pub address: String,
+    /// Whether that address reaches only this computer.
+    pub this_computer: bool,
     /// Whether the profile holds a session for its address.
     pub signed_in: bool,
-    /// Whether the Console uses it now.
+    /// Whether the Console uses it now, at that address. A setting can give
+    /// the profile's name another address, which is then another place.
     pub current: bool,
+}
+
+impl ProfileRow {
+    /// What the person calls the cluster, or else the profile's name.
+    pub fn title(&self) -> &str {
+        match &self.cluster_name {
+            Some(name) => name,
+            None if self.this_computer && self.name == "default" => THIS_COMPUTER,
+            None => &self.name,
+        }
+    }
+}
+
+/// A link that the person made for someone else.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MadeLink {
+    /// The name of the cluster that it leads to.
+    pub name: String,
+    pub link: String,
+}
+
+/// What a pasted link leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkReview {
+    /// The cluster's own name.
+    pub name: String,
+    /// The address that works from here.
+    pub address: String,
+    pub kind: LinkKind,
+}
+
+impl LinkReview {
+    /// What the person calls the cluster already, or else its own name.
+    pub fn title(&self) -> &str {
+        match &self.kind {
+            LinkKind::New => &self.name,
+            LinkKind::Saved { title } | LinkKind::Moved { title, .. } => title,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    New,
+    /// It is saved already and the link changes nothing.
+    Saved {
+        title: String,
+    },
+    /// It is saved already, with another address or certificate.
+    Moved {
+        title: String,
+        from: String,
+    },
 }
