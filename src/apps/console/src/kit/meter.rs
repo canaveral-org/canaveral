@@ -1,7 +1,7 @@
 //! A bar that shows a part of a whole.
 
 use gpui_kit::{
-    component::ActiveTheme as _, div, px, relative, App, Hsla, IntoElement, ParentElement as _,
+    component::ActiveTheme as _, div, relative, App, Hsla, IntoElement, ParentElement as _,
     Styled as _,
 };
 
