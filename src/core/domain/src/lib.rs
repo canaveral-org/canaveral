@@ -105,6 +105,7 @@ pub use cluster_records::{
     ExecutionLossBounds, LossTimingProfile, LossTimingProvenance, MeshDrainBounds,
     ProtectedHostLiveness, ProtectedHostLoss, RelayAuthority,
 };
+pub use container::EXECUTOR_CONTROL_CHANGE_FEATURE;
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
     plan_lost, plan_visit, process_arguments_valid, process_items_valid,

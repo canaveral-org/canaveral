@@ -39,6 +39,8 @@ pub mod ingress;
 mod limits;
 #[doc(hidden)]
 pub mod metrics;
+#[doc(hidden)]
+pub mod node_system;
 pub mod openapi;
 // The local reconciler and the workload driver it steps are public only to
 // the integration tests, through the `testing` feature.
@@ -91,7 +93,8 @@ pub use api::{
 pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};
 pub use host::{
     executor_features_beside, initialise, initialise_durable, initialise_durable_with_loss_policy,
-    inventory, Bootstrap, LossBootstrap, NodeIdentity, EXECUTOR_FEATURES_FILE,
+    inventory, Bootstrap, LossBootstrap, NodeIdentity, CONTROL_CHANGE_FEATURE,
+    EXECUTOR_FEATURES_FILE,
 };
 pub use limits::Limits;
 pub use secret_custody::{Sealing, SecretCustody, SecretIntent};
