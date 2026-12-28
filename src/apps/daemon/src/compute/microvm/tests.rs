@@ -17,6 +17,8 @@ struct FakeProvider {
     /// How long preparing the disk takes.
     staging: Duration,
     preparation: Arc<Mutex<Option<(VmSpec, u64, SupervisorToken)>>>,
+    /// How often a guest was asked to end its programs.
+    rested: Arc<Mutex<usize>>,
 }
 
 impl Provider for FakeProvider {
@@ -108,6 +110,17 @@ impl Provider for FakeProvider {
         Ok(live.map(|p| p.instance))
     }
 
+    fn rest(&self, _: &InstanceHandle, _: Duration) -> io::Result<()> {
+        *self.rested.lock().unwrap() += 1;
+        Ok(())
+    }
+
+    fn keep(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> canaveral_vm::Result<()> {
+        let observed = self.engine.scoped(owner).observe(instance)?;
+        assert_eq!(observed.state, VmState::Stopped);
+        Ok(())
+    }
+
     fn connect_agent(&self, _: &InstanceHandle, _: Duration) -> io::Result<UnixStream> {
         if self.agent.load(Ordering::Relaxed) {
             Ok(UnixStream::pair()?.0)
@@ -137,6 +150,7 @@ impl Fixture {
                 agent: Arc::new(AtomicBool::new(true)),
                 staging: Duration::ZERO,
                 preparation: Default::default(),
+                rested: Default::default(),
             },
             request: EphemeralRequest {
                 id: Uuid::new_v4(),
@@ -671,5 +685,96 @@ fn watchdog_expires_a_paused_launch_with_a_lost_reply() {
         apply(&fx.runtime(), &fx.request, 20).unwrap(),
         LeaseProgress::Removed
     );
+    assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+impl Fixture {
+    fn change(&mut self, state: EphemeralState, change: impl FnOnce(&mut EphemeralLease)) {
+        self.request.version += 1;
+        self.request.state = state;
+        change(self.request.lease.as_mut().unwrap());
+    }
+
+    /// Runs the microVM and pauses it.
+    fn paused() -> Self {
+        let mut fx = Self::new();
+        let first = apply(&fx.runtime(), &fx.request, 10);
+        assert!(matches!(first, Ok(LeaseProgress::Ready { .. })));
+        fx.change(EphemeralState::Pausing, |_| ());
+        let kept = apply(&fx.runtime(), &fx.request, 11);
+        assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
+        fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+        fx
+    }
+
+    /// Gives it its room back at `at`.
+    fn resume(&mut self, at: Timestamp) {
+        self.change(EphemeralState::Admitted, |lease| {
+            lease.resumed_until = lease.kept_until.take();
+            lease.admitted_at = at;
+            lease.deadline = at + 10;
+            lease.max_deadline = at + 100;
+        });
+    }
+}
+
+#[test]
+fn a_paused_microvm_keeps_its_disk_and_starts_again_after_its_first_deadline() {
+    let mut fx = Fixture::paused();
+    assert_eq!(*fx.provider.rested.lock().unwrap(), 1);
+    let instance = fx.instance();
+    assert_eq!(fx.observe().state, VmState::Stopped);
+    // The node process starts anew, and the first deadline passes.
+    fx.provider.engine.advance(Duration::from_secs(60));
+    let kept = apply(&fx.runtime(), &fx.request, 70);
+    assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
+    assert_eq!(fx.instance(), instance);
+    assert_eq!(
+        *fx.provider.rested.lock().unwrap(),
+        1,
+        "it was stopped twice"
+    );
+    fx.resume(70);
+    let ready = apply(&fx.runtime(), &fx.request, 70);
+    assert!(
+        matches!(ready, Ok(LeaseProgress::Ready { .. })),
+        "{ready:?}"
+    );
+    assert_eq!(fx.instance(), instance);
+    assert_eq!(fx.observe().state, VmState::Running);
+}
+
+#[test]
+fn a_resumed_microvm_that_does_not_start_keeps_its_disk() {
+    let mut fx = Fixture::paused();
+    let instance = fx.instance();
+    fx.provider.agent.store(false, Ordering::Relaxed);
+    fx.resume(20);
+    fx.request.lease.as_mut().unwrap().deadline = 110;
+    let booting = apply(&fx.runtime(), &fx.request, 20);
+    assert!(matches!(booting, Ok(LeaseProgress::Pending)), "{booting:?}");
+    fx.provider.engine.advance(BOOT_LIMIT);
+    let at = 20 + BOOT_LIMIT.as_secs();
+    let kept = apply(&fx.runtime(), &fx.request, at);
+    assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
+    assert_eq!(fx.instance(), instance);
+    assert_eq!(fx.observe().state, VmState::Stopped);
+}
+
+#[test]
+fn a_paused_microvm_is_removed_at_its_end_and_never_replaced_by_a_new_one() {
+    let mut fx = Fixture::paused();
+    fx.change(EphemeralState::Released, |_| ());
+    let removed = apply(&fx.runtime(), &fx.request, 30);
+    assert!(matches!(removed, Ok(LeaseProgress::Removed)), "{removed:?}");
+    assert!(fx.provider.engine.list().unwrap().is_empty());
+
+    // Its journal and its disk are lost.
+    let mut fx = Fixture::paused();
+    let runtime = fx.runtime();
+    runtime.forget(fx.request.lease.unwrap().id).unwrap();
+    fx.resume(20);
+    let failed = apply(&runtime, &fx.request, 20);
+    assert!(matches!(failed, Ok(LeaseProgress::Failed)), "{failed:?}");
     assert!(fx.provider.engine.list().unwrap().is_empty());
 }

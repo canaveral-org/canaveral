@@ -159,7 +159,7 @@ fn refusal(refusal: &EphemeralRequestRefusal) -> String {
         EphemeralRequestRefusal::EphemeralQuota => "the project's quota is used up".into(),
         EphemeralRequestRefusal::EphemeralPolicyDenied => "the policy does not allow it".into(),
         EphemeralRequestRefusal::EphemeralUnsatisfiable => {
-            "no node of the installation could ever take it".into()
+            "no machine of the installation could ever take it".into()
         }
         EphemeralRequestRefusal::Unknown(other) => {
             format!("a reason this Console does not know ({other})")
@@ -267,7 +267,7 @@ pub fn placement(placement: &EphemeralPlacement) -> Vec<String> {
             "It waits because the project's or the organisation's quota is used up.".into()
         }
         Some(EphemeralPlacementReason::Unavailable) => {
-            "It waits because no node can take it now.".into()
+            "It waits because no machine can take it now.".into()
         }
         Some(EphemeralPlacementReason::Unknown(other)) => {
             format!("It waits for a reason this Console does not know ({other}).")

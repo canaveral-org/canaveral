@@ -161,7 +161,7 @@ pub const ROLES_INVALID: Wording = w(
 /// Resource amounts that are not CPU millicores and three sizes.
 pub const AMOUNTS_INVALID: Wording = w(
     "The amounts are not in the expected form.",
-    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GiB, 100 GiB, 0 bytes.",
+    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GB, 100 GB, 0 bytes.",
 );
 
 /// An edit that changes nothing, which the command line tool refuses too.
@@ -290,7 +290,7 @@ pub const COMMAND_MISSING: Wording = w(
 /// More variables than one container takes.
 pub const VARIABLES_TOO_LARGE: Wording = w(
     "The environment variables are too large.",
-    "Use at most 64, with at most 16 KiB of names and values together.",
+    "Use at most 64, with at most 16 KB of names and values together.",
 );
 
 /// A variable with a name that the contract does not take.
@@ -442,7 +442,7 @@ pub const CPU_INVALID: Wording = w(
 /// A size that is not a number of bytes, with or without a binary unit.
 pub const SIZE_INVALID: Wording = w(
     "A size is not one the Console can read.",
-    "Write a whole number of bytes, or a number with KiB, MiB, GiB or TiB, such as 8 GiB.",
+    "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
 );
 
 /// An organisation ID that is not a UUID.
@@ -610,6 +610,20 @@ pub fn describe_project_deletion(error: &Error) -> Wording {
 pub fn describe_services(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => SERVICES_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// A cluster from before it measured what services use.
+pub const USE_NOT_MEASURED: Wording = w(
+    "This cluster doesn't measure what services use yet.",
+    "Update it to see charts.",
+);
+
+/// The text for a failed read of what a service uses.
+pub fn describe_service_use(error: &Error) -> Wording {
+    match error.status() {
+        Some(404) => USE_NOT_MEASURED,
         _ => describe(error),
     }
 }
@@ -1429,6 +1443,28 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        // Connecting to a service from this computer.
+        ClientPortClosed => w(
+            "This port is not open to computers outside the cluster.",
+            "Ask an admin of the project to open it in the service's ports.",
+        ),
+        ClientNoHealthyCopy => w(
+            "No copy of the service is ready.",
+            "Look at the service to see why, or try again when it runs.",
+        ),
+        ClientHostUnreachable => w(
+            "The machine that runs the service did not answer.",
+            TRY_AGAIN,
+        ),
+        ClientCopyLost => w("The connection to the service was lost.", TRY_AGAIN),
+        ClientConnectionRefused => w(
+            "The service did not accept the connection.",
+            "Check that it listens on this port.",
+        ),
+        ClientConnectionLimit => w(
+            "Too many connections to services are open.",
+            "Close some, then try again.",
         ),
         _ => return None,
     })

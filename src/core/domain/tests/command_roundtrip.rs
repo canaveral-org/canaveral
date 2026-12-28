@@ -1131,6 +1131,39 @@ fn samples() -> Golden {
             },
         ),
         (
+            Actor::ProjectKey(verifier),
+            Mutation::PauseEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+            },
+        ),
+        (
+            Actor::ProjectKey(verifier),
+            Mutation::ResumeEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::PausedEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+                lease_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::AdmitResumedEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+            },
+        ),
+        (
             Actor::Node(node),
             Mutation::DestroyEphemeral {
                 project,
@@ -1186,6 +1219,7 @@ fn samples() -> Golden {
                     ports: vec![ServicePort {
                         name: "http".into(),
                         port: 8080,
+                        clients: None,
                     }],
                     health_check: Some(HealthCheck {
                         port: "http".into(),
@@ -1867,7 +1901,7 @@ fn samples() -> Golden {
         .into_iter()
         .chain(permanent_resources)
         .map(Applied::Resource)
-        .chain([EphemeralState::Waiting, EphemeralState::Admitted, EphemeralState::Ready, EphemeralState::Released, EphemeralState::Expired, EphemeralState::PreemptionNotice, EphemeralState::Preempted, EphemeralState::Destroyed, EphemeralState::Cancelled, EphemeralState::DeadlinePassed, EphemeralState::Refused].into_iter().map(|state| {
+        .chain([EphemeralState::Waiting, EphemeralState::Admitted, EphemeralState::Ready, EphemeralState::Released, EphemeralState::Expired, EphemeralState::PreemptionNotice, EphemeralState::Preempted, EphemeralState::Pausing, EphemeralState::Paused, EphemeralState::Resuming, EphemeralState::Destroyed, EphemeralState::Cancelled, EphemeralState::DeadlinePassed, EphemeralState::Refused].into_iter().map(|state| {
             let lease = match state {
                 EphemeralState::Waiting | EphemeralState::Cancelled | EphemeralState::DeadlinePassed | EphemeralState::Refused => None,
                 _ => Some(EphemeralLease { id, node, admitted_at: at, deadline: issuer_deadline(at, 600).unwrap(), max_deadline: issuer_deadline(at, 3600).unwrap(),
@@ -1875,6 +1909,8 @@ fn samples() -> Golden {
                     ended_as: match state { EphemeralState::Released | EphemeralState::Expired | EphemeralState::Preempted => Some(state), EphemeralState::Destroyed => Some(EphemeralState::Released), _ => None },
                     notice_from: None,
                     notice_hold: (state == EphemeralState::PreemptionNotice).then_some(id),
+                    kept_until: (state == EphemeralState::Paused).then_some(at),
+                    resumed_until: None,
                     fenced: false })
             };
             let value = serde_json::from_value(serde_json::json!({ "id": id, "generation": 7, "project": project, "spec": spec, "createdAt": at, "version": version, "state": state, "refusal": (state == EphemeralState::Refused).then_some(ErrorCode::EphemeralQuota), "lease": lease, "sequence": 0, "submittedTurn": 0 })).unwrap();
