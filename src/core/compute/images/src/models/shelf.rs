@@ -5,7 +5,7 @@
 //! file share its bytes. The folder appears only when every file in it was
 //! checked, so a model that has a path is complete.
 
-use super::hub::{ListedFile, ModelName, ALLOWED_HOSTS};
+use super::hub::{ListedFile, ModelName, PUBLISHER};
 use crate::{
     download::{self, Checksum, DownloadError, Downloader, Options, Request},
     Cancellation, Digest,
@@ -53,7 +53,7 @@ impl Publisher {
         bytes_per_second: Option<NonZeroU64>,
     ) -> Result<Self, DownloadError> {
         Ok(Self {
-            origin: format!("https://{}", ALLOWED_HOSTS[0]),
+            origin: format!("https://{PUBLISHER}"),
             downloader: Downloader::with(Options {
                 hosts: Some(hosts),
                 public_only: true,

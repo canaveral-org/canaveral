@@ -12297,6 +12297,7 @@ coverage:
     checks:
       - job: core/storage-image
         tests:
+          - canaveral_image_cache::download::policy::tests::models_come_only_from_the_publisher_and_its_file_hosts
           - canaveral_image_cache::models::shelf::tests::two_models_share_a_file_until_the_last_one_goes
           - canaveral_image_cache::models::shelf::tests::a_held_model_stays_through_a_restart
           - canaveral_image_cache::models::shelf::tests::another_process_only_adds_its_hold_and_follows_no_link

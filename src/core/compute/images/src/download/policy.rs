@@ -281,6 +281,28 @@ mod tests {
         assert_eq!(policy.refused_hosts().len(), 5);
     }
 
+    #[test]
+    fn models_come_only_from_the_publisher_and_its_file_hosts() {
+        let hosts = crate::models::hub::DOWNLOAD_HOSTS;
+        let policy = Policy::new(Options {
+            hosts: Some(hosts.iter().map(|&host| host.into()).collect()),
+            ..Options::default()
+        });
+        let check = |host: &str| policy.check(&format!("https://{host}/x").parse().unwrap());
+        for host in ["huggingface.co", "cdn.hf.co", "eu.files.hf.co"] {
+            assert!(check(host).is_ok(), "{host}");
+        }
+        for host in [
+            "hf.co",
+            "nothf.co",
+            "cdn-hf.co",
+            "cdn.hf.co.example",
+            "a.huggingface.co",
+        ] {
+            assert!(matches!(check(host), Err(Refusal::Host)), "{host}");
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn downloads_share_one_rate() {
         let pace = Pace::new(NonZeroU64::new(1000).unwrap());

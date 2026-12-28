@@ -265,7 +265,7 @@ fn only_exact_hosts_or_names_under_a_domain_can_be_allowed() {
         let hosts = hosts.iter().map(|&host| host.into()).collect();
         Downloads::new(Some(hosts), None)
     };
-    assert_eq!(Downloads::new(None, None).unwrap().hosts, ALLOWED_HOSTS);
+    assert_eq!(Downloads::new(None, None).unwrap().hosts, DOWNLOAD_HOSTS);
     assert!(hosts(&["files.example.com", ".example.com"]).is_ok());
     for host in [
         "",

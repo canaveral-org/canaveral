@@ -10,7 +10,7 @@ use super::*;
 use canaveral_image_cache::{
     download::{Checksum, DownloadError},
     models::{
-        hub::{ListedFile, ModelName, ALLOWED_HOSTS},
+        hub::{ListedFile, ModelName, DOWNLOAD_HOSTS},
         shelf::{Publisher, Shelf, WantedModel},
     },
     Cancellation, Digest,
@@ -51,7 +51,7 @@ impl Downloads {
         bytes_per_second: Option<NonZeroU64>,
     ) -> Result<Self, Failure> {
         let hosts =
-            hosts.unwrap_or_else(|| ALLOWED_HOSTS.iter().map(|&host| host.into()).collect());
+            hosts.unwrap_or_else(|| DOWNLOAD_HOSTS.iter().map(|&host| host.into()).collect());
         if !hosts.iter().all(|host| host_entry(host)) {
             return Err(local(
                 "model_download_hosts takes names such as files.example.com, or .example.com for every name under it",
