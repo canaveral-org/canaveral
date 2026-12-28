@@ -1281,10 +1281,18 @@ pub(super) fn run() {
         super::nft(&[
             "flush ruleset; add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out iifname cvl-wan-host oifname vpn0 counter; add rule inet left out iifname cvl-wan-host oifname card0 counter",
         ]);
+        // The one packet the machine was handling at that moment can get out,
+        // unless the link was closed already.
+        std::thread::sleep(Duration::from_millis(20));
+        let handled = left("vpn0");
+        assert!(
+            handled <= u64::from(!noticed),
+            "{handled} packets after a flush"
+        );
         assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
         default_route("192.168.7.1", CARD);
         assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "without rules");
-        assert_eq!((left("vpn0"), left(CARD)), (0, 0), "after a flush");
+        assert_eq!((left("vpn0"), left(CARD)), (handled, 0), "after a flush");
         assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
         wait_until(|| left(CARD) > 0);
         assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);

@@ -39,6 +39,7 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     };
     let blob = RegistryBlob {

@@ -97,7 +97,8 @@ pub(in crate::apply) struct IngressHost {
     pub(in crate::apply) actor: NodeActor,
     /// The node's identity revision, which grants and claims are bound to.
     pub(in crate::apply::network) identity_revision: Version,
-    /// Linux, active, with the ingress host role, not fenced and not draining.
+    /// Linux, active, with the ingress host role and not fenced. A draining
+    /// node keeps publishing: withdrawing a route is final, and a drain is not.
     pub(in crate::apply::network) live: bool,
     /// Which workloads the node accepts.
     pub(in crate::apply::network) tenancy: NodeTenancy,
@@ -116,8 +117,7 @@ impl IngressHost {
             live: node.inventory.platform == HostPlatform::Linux
                 && node.cluster.state == NodeState::Active
                 && node.cluster.roles.host.contains(&HostRole::Ingress)
-                && !node.cluster.placement.fenced
-                && !node.cluster.placement.draining,
+                && !node.cluster.placement.fenced,
             tenancy: node.cluster.tenancy,
             control: node.cluster.roles.control,
             active: node.cluster.state == NodeState::Active,
@@ -502,8 +502,8 @@ mod tests {
                 false,
                 true,
                 shared,
-                false,
-                false,
+                true,
+                true,
             ),
             (
                 "dedicated to the project's organisation",

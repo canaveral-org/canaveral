@@ -840,6 +840,83 @@
     "name": "files_delete"
   },
   {
+    "description": "Open a TCP port of a program on the target, such as a test website, on this computer. Only programs on this computer can connect to the address in the answer. waiting is true if no program on the target answered the last connection.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "localPort": {
+          "description": "Port on this computer. Default: a free one.",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "port"
+      ],
+      "type": "object"
+    },
+    "name": "ports_open"
+  },
+  {
+    "description": "Close a port that ports_open opened, and its connections.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "port"
+      ],
+      "type": "object"
+    },
+    "name": "ports_close"
+  },
+  {
     "description": "Run a program on the lease and return its command ID. Optionally wait for a result.",
     "inputSchema": {
       "additionalProperties": false,
