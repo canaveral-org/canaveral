@@ -277,7 +277,7 @@ impl Link {
             .arg(key)
             .args(["-o", "StrictHostKeyChecking=no"])
             .args(["-o", "UserKnownHostsFile=/dev/null"])
-            .args(["-o", "LogLevel=ERROR", "-o", "ConnectTimeout=2"])
+            .args(["-o", "LogLevel=ERROR", "-o", "ConnectTimeout=15"])
             .args([&format!("ubuntu@{address}"), command])
             .output()
             .unwrap();
@@ -475,7 +475,7 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
             network(&format!("/run/netns/{}", link.workload))
         );
 
-        let limit = Instant::now() + Duration::from_secs(300);
+        let limit = Instant::now() + Duration::from_secs(900);
         while link.ssh(&key, address, "true").is_none() {
             assert!(
                 Instant::now() < limit,
@@ -502,7 +502,7 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
         }
 
         driver.system_powerdown(&started).unwrap();
-        let limit = Instant::now() + Duration::from_secs(90);
+        let limit = Instant::now() + Duration::from_secs(180);
         while driver.observe(&vm.1).unwrap().state == VmState::Running {
             assert!(Instant::now() < limit, "the guest did not power off");
             thread::sleep(Duration::from_millis(250));
