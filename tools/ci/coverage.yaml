@@ -12669,6 +12669,7 @@ coverage:
           - canaveral_image_cache::models::shelf::tests::a_held_model_stays_through_a_restart
           - canaveral_image_cache::models::shelf::tests::another_process_only_adds_its_hold_and_follows_no_link
           - canaveral_image_cache::models::shelf::tests::a_model_appears_only_when_all_of_it_is_checked
+          - canaveral_image_cache::models::shelf::tests::a_stored_file_is_used_after_a_stop_and_everyone_may_read_the_model
           - canaveral_image_cache::models::shelf::tests::a_model_that_does_not_fit_is_refused_before_any_request
           - canaveral_image_cache::models::shelf::tests::a_sweep_clears_what_a_stop_left_and_unwanted_parts
       - job: core/foundation
