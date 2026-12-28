@@ -268,3 +268,85 @@ async fn a_remembered_project_never_changes_what_member_and_work_are_about() {
     let refused = run(&["volume", "list"]).await;
     assert_eq!(refused.status.code(), Some(2));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_completes_commands_and_the_names_of_the_cluster() {
+    let home = tempfile::tempdir().unwrap();
+    let api = serve_places(Arc::default()).await;
+    let password = home.path().join("password");
+    std::fs::write(&password, "secret\n").unwrap();
+    std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let account = "00000000-0000-4000-8000-000000000007";
+    let login = ["--api", &api, "login", account, "--password-file"];
+    let login = [&login[..], &[password.to_str().unwrap()]].concat();
+    json(&canaveral(home.path(), &login).await);
+
+    // The script calls the program by its name, so it has to be on the PATH.
+    let program = Path::new(env!("CARGO_BIN_EXE_canaveral"));
+    let programs = home.path().join("bin");
+    std::fs::create_dir(&programs).unwrap();
+    std::os::unix::fs::symlink(program, programs.join("cvl")).unwrap();
+    std::os::unix::fs::symlink(program, programs.join("canaveral")).unwrap();
+    let path = format!("{}:/usr/bin:/bin", programs.display());
+    // What bash gives a completion function when a person presses Tab. It
+    // splits an address at its colons.
+    let tab = |program: &str, words: &str| {
+        let script = format!(
+            r#"eval "$(canaveral completion bash)" || exit 1
+               COMP_WORDS=({program} {words} "$1"); COMP_CWORD=$((${{#COMP_WORDS[@]}} - 1))
+               COMP_TYPE=9
+               _clap_complete_{program} {program} "$1"
+               printf '%s\n' "${{COMPREPLY[@]}}""#
+        );
+        let (home, path, api) = (home.path().to_owned(), path.clone(), api.clone());
+        async move |typed: &str| {
+            let typed = typed.to_owned();
+            let output = tokio::task::spawn_blocking(move || {
+                Command::new("bash")
+                    .args(["--norc", "-c", &script, "bash", &typed])
+                    .env_clear()
+                    .env("HOME", home)
+                    .env("PATH", path)
+                    .env("CANAVERAL_CORE_API", api)
+                    .output()
+                    .unwrap()
+            });
+            let output = output.await.unwrap();
+            assert!(output.stderr.is_empty(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        }
+    };
+    assert_eq!(tab("canaveral", "service")("del").await, "delete");
+    assert_eq!(tab("cvl", "use")("").await, "Acme");
+    assert_eq!(tab("cvl", "use Acme")("S").await, "Shop");
+    assert_eq!(tab("cvl", "service -o Acme -p")("").await, "Shop");
+    let options = tab("cvl", "service delete")("--v").await;
+    assert_eq!(options, "--version");
+    // Signed out at that address, so there is no suggestion and no error.
+    let elsewhere = "--api http : //127.0.0.1 : 9 use";
+    assert_eq!(tab("cvl", elsewhere)("").await, "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_shell_gets_a_script_for_both_names() {
+    let home = tempfile::tempdir().unwrap();
+    for shell in ["bash", "zsh", "fish"] {
+        let output = canaveral(home.path(), &["completion", shell]).await;
+        assert!(output.status.success());
+        let script = String::from_utf8(output.stdout).unwrap();
+        for name in ["canaveral", "cvl"] {
+            let call = format!("{name} -- ");
+            let quoted = format!("\"{name}\" -- ");
+            assert!(
+                script.contains(&call) || script.contains(&quoted),
+                "{script}"
+            );
+        }
+        assert!(
+            script.contains(&format!("CANAVERAL_COMPLETE=\"{shell}\""))
+                || script.contains(&format!("CANAVERAL_COMPLETE={shell}"))
+        );
+    }
+    let output = canaveral(home.path(), &["completion", "tcsh"]).await;
+    assert_eq!(output.status.code(), Some(2));
+}

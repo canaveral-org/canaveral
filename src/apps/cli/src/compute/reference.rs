@@ -111,14 +111,8 @@ async fn search(
     project: Uuid,
     kind: Kind,
 ) -> Result<Found, Failure> {
-    let client = api.client.with_credentials(api.session()?);
-    let page = move |cursor| {
-        let limit = Some(200);
-        list_call(kind, &client, org, project, ListOptions { cursor, limit })
-    };
     let (mut kept, mut deleting) = (Vec::new(), Vec::new());
-    for item in collect_pages(page).await?.items {
-        let listed: Listed = serde_json::from_value(item).map_err(|_| Failure::Network)?;
+    for listed in all(api, org, project, kind).await? {
         if listed.spec.name == name {
             if listed.state == "deleting" {
                 deleting.push(listed.id);
@@ -128,6 +122,31 @@ async fn search(
         }
     }
     Ok(Found { kept, deleting })
+}
+
+/// Each one in the project that is not being deleted, with its name.
+pub(super) async fn names(
+    api: &Api,
+    org: Uuid,
+    project: Uuid,
+    kind: Kind,
+) -> Result<Vec<(Uuid, String)>, Failure> {
+    let all = all(api, org, project, kind).await?.into_iter();
+    let kept = all.filter(|listed| listed.state != "deleting");
+    Ok(kept.map(|listed| (listed.id, listed.spec.name)).collect())
+}
+
+async fn all(api: &Api, org: Uuid, project: Uuid, kind: Kind) -> Result<Vec<Listed>, Failure> {
+    let client = api.client.with_credentials(api.session()?);
+    let page = move |cursor| {
+        let limit = Some(200);
+        list_call(kind, &client, org, project, ListOptions { cursor, limit })
+    };
+    let items = collect_pages(page).await?.items.into_iter();
+    let listed = items.map(serde_json::from_value);
+    listed
+        .collect::<Result<_, _>>()
+        .map_err(|_| Failure::Network)
 }
 
 /// Refuses a name that something in the project already has. One that is being
