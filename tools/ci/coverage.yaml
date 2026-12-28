@@ -7089,6 +7089,12 @@ coverage:
           - canaveral_install::tests::interrupted_install_retry
           - canaveral_install::tests::interrupted_upgrade_and_purge_retry
   - capabilities:
+      - installer-error:Mounted
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::a_container_host_starts_its_runtime_and_takes_everything_back
+  - capabilities:
       - installer-error:RolledBack
       - installer-phase:Restore
       - installer-phase:RestoreStart
