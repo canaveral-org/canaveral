@@ -137,12 +137,36 @@ async fn assert_applied_trust_claims_nothing_current(
         ),
         ("output", Request::OutputPollV1 { retained: vec![] }),
         (
+            "backup",
+            Request::BackupV1 {
+                request: Default::default(),
+            },
+        ),
+        (
             "microvm",
             Request::MicroVmV1 {
                 poll: super::super::super::microvm::Poll {
                     capacity: None,
                     reports: vec![],
                 },
+            },
+        ),
+        (
+            "simulators",
+            Request::SimulatorsV1 {
+                poll: super::super::super::simulators::Poll {
+                    architecture: String::new(),
+                    devices: Default::default(),
+                    memory_mib: 0,
+                    reports: vec![],
+                },
+            },
+        ),
+        (
+            "simulator line",
+            Request::SimulatorLineV1 {
+                lease: Uuid::new_v4(),
+                offer: canaveral_mobile_control::SimulatorControl::advertisement(),
             },
         ),
         ("client", Request::ClientPollV1),

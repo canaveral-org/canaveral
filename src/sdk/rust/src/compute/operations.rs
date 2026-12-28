@@ -40,6 +40,12 @@ crate::operations::operations! {
     set_organisation_ephemeral_policy: SET_ORGANISATION_EPHEMERAL_POLICY
         (organisation_id) json [body: crate::types::EphemeralPolicy]
         -> crate::types::EphemeralPolicyImpact;
+    /// List what an ephemeral request can name.
+    ///
+    /// `listEphemeralChoices`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
+    list_ephemeral_choices: LIST_EPHEMERAL_CHOICES
+        (organisation_id, project_id)
+        -> crate::types::EphemeralChoices;
     /// Get project ephemeral policy.
     ///
     /// `getProjectEphemeralPolicy`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
@@ -148,6 +154,12 @@ crate::operations::operations! {
     get_service_metrics: GET_SERVICE_METRICS
         (organisation_id, project_id, resource_id) query [options: GetServiceMetricsOptions]
         -> crate::types::ServiceMetrics;
+    /// List the systems a VM can start from.
+    ///
+    /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
+    list_system_images: LIST_SYSTEM_IMAGES
+        (organisation_id, project_id)
+        -> crate::types::SystemImageList;
     /// List VM resources.
     ///
     /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`

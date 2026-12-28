@@ -8,13 +8,12 @@
 //! let place = (organisation, project, service);
 //! let panel = service_panel::open(place, navigate, close, cx);
 //! // Later, in a column of any width from service_panel::NARROWEST up:
-//! div().w(px(service_panel::WIDTH)).h_full().child(panel.clone())
+//! div().w(kit::points(service_panel::WIDTH)).h_full().child(panel.clone())
 //! ```
 //!
 //! The panel reads the service itself and keeps reading while it is kept, so
 //! the canvas drops it when the selection changes.
 
-mod look;
 pub mod model;
 mod view;
 
@@ -75,8 +74,6 @@ pub struct ServicePanel {
     changing: bool,
     /// The button that showed it. The focus returns there after a change.
     change_button: Option<FocusHandle>,
-    /// The technical details are shown.
-    technical: bool,
     focus: FocusHandle,
     /// Of the buttons in its head.
     buttons: [FocusHandle; 2],
@@ -118,7 +115,6 @@ impl ServicePanel {
             navigate,
             changing: false,
             change_button: None,
-            technical: false,
             focus: cx.focus_handle(),
             buttons: [cx.focus_handle(), cx.focus_handle()],
         }

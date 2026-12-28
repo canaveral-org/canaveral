@@ -316,6 +316,28 @@ fn blocks_dragged_together_settle_and_come_back_in_one_step(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_reason_grows_with_the_text_and_stays_on_the_canvas(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let refusal = Refusal::new("This place is fixed by the person who made it.");
+        let answer = Some((Action::Move, Some(Err(refusal))));
+        stage.counter.action_override.replace(answer);
+        let from = stage.on(COUNTER, 60., 30., cx);
+        let to = from + point(px(100.), px(60.));
+        press(from, Modifiers::none(), window, cx);
+        glide(from, to, window, cx);
+        window.render_frame(cx);
+        let usual = window.find("reason").bounds();
+        kit::text_size::set(200, cx);
+        // What the root of the application's window does.
+        window.set_rem_size(px(32.));
+        window.render_frame(cx);
+        let large = window.find("reason").bounds();
+        assert!(large.size.height > usual.size.height * 1.5, "{large:?}");
+        assert!(large.right() <= window.viewport_size().width, "{large:?}");
+    });
+}
+
+#[gpui_kit::test]
 fn a_block_that_may_not_move_stays_and_says_why(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         let refusal = Refusal::new("This place is fixed.");

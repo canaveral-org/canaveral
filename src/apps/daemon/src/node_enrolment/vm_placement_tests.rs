@@ -1843,7 +1843,7 @@ async fn start_four_voter_lab_with(protected: bool) -> FourVoterLab {
     changed[4].installation = Uuid::new_v4();
     changed[5].epoch += 1;
     let ordinary = renewal::Lane::for_integration_test(OrdinaryRenewal::FixedEpoch);
-    assert!(!ordinary.permits_placement(&roster, LeaseBinding::Vm));
+    assert!(!ordinary.permits_placement(&roster));
     // The listener's first TLS snapshot must already include both hosts.
     let mut peers = enrol_vm_hosts(
         store,
@@ -1872,17 +1872,10 @@ async fn start_four_voter_lab_with(protected: bool) -> FourVoterLab {
     let mut addresses = Vec::new();
     for (store, voter) in stores.iter().zip(&mut voters) {
         let lane = Arc::new(renewal::Lane::for_fixed_roster(store).await.unwrap());
-        assert!(lane.permits_placement(&roster, LeaseBinding::Vm));
+        assert!(lane.permits_placement(&roster));
         for different in &changed {
-            assert!(!lane.permits_placement(different, LeaseBinding::Vm));
+            assert!(!lane.permits_placement(different));
         }
-        assert!(!lane.permits_placement(
-            &roster,
-            LeaseBinding::Container {
-                work,
-                launch: Fingerprint::of(b"container"),
-            }
-        ));
         let listener = voter.listener.take().unwrap();
         addresses.push(listener.local_addr().unwrap());
         listeners.push(serve_renewal_listener(

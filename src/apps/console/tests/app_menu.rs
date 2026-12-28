@@ -14,7 +14,10 @@ use common::{
     walk::{self, Tree},
     Fixture, LAB, PROJECT,
 };
-use gpui_kit::{AnyWindowHandle, Decorations, Entity, TestAppContext, Tiling};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Decorations, Entity, TestAppContext, Tiling,
+    VisualTestContext,
+};
 
 /// The window as GNOME shows it on Wayland, where the application draws the
 /// title bar on every platform.
@@ -82,6 +85,49 @@ async fn the_menus_lead_to_every_place_with_only_a_keyboard(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+async fn escape_leads_back_from_the_menus(cx: &mut TestAppContext) {
+    let (_fixture, window, _shell) = undecorated(cx).await;
+    // Only the window in use tells where the focus goes.
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    press(cx, window, &["tab", "tab", "tab"]);
+    let before = focused(cx, window);
+    assert!(before.is_some());
+
+    press(cx, window, &["f10"]);
+    assert_eq!(focused(cx, window).as_deref(), Some(text::APP_NAME));
+    press(cx, window, &["escape"]);
+    assert_eq!(focused(cx, window), before);
+
+    // With a menu open, the first Escape closes only the menu.
+    press(cx, window, &["f10", "enter", "right", "escape"]);
+    assert!(Tree::read(cx, window).menu().is_none());
+    assert_eq!(focused(cx, window).as_deref(), Some(text::APP_NAME));
+    press(cx, window, &["escape"]);
+    assert_eq!(focused(cx, window), before);
+
+    // Another window is used for a while.
+    press(cx, window, &["f10"]);
+    VisualTestContext::from_window(window, cx).deactivate_window();
+    settle(cx);
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    settle(cx);
+    press(cx, window, &["escape"]);
+    assert_eq!(focused(cx, window), before);
+
+    // Whoever left the menus with Tab is not taken back by a later Escape.
+    press(cx, window, &["f10"]);
+    press(cx, window, &["shift-tab"]);
+    let left = focused(cx, window);
+    assert_ne!(left.as_deref(), Some(text::APP_NAME));
+    press(cx, window, &["tab"]);
+    assert_eq!(focused(cx, window).as_deref(), Some(text::APP_NAME));
+    press(cx, window, &["escape"]);
+    assert_eq!(focused(cx, window).as_deref(), Some(text::APP_NAME));
+}
+
+#[gpui_kit::test]
 async fn back_and_forward_are_offered_only_where_they_lead_somewhere(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = undecorated(cx).await;
     let offered = |cx: &mut TestAppContext| {
@@ -114,7 +160,7 @@ async fn a_screen_below_the_menus_works_with_only_a_keyboard(cx: &mut TestAppCon
     });
     problems.retain(|problem| !of_the_window.contains(problem));
     let tree = Tree::read(cx, window);
-    for name in [text::APP_NAME, text::GO_MENU] {
+    for name in [text::APP_NAME, text::GO_MENU, text::VIEW_MENU] {
         let button = tree
             .nodes
             .iter()
