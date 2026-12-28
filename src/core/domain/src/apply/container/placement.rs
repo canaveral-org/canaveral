@@ -1153,6 +1153,13 @@ fn volume_step(
         return Ok(storage::service_copies(reader, work, grants)?
             .map(|copies| RemoteVolumeWork::Release { work, copies }));
     }
+    if view.volumes.access == VolumeAccess::Ready
+        && view.volumes.node == Some(work.node())
+        && storage::growing(reader, grants)?
+    {
+        return Ok(storage::service_copies(reader, work, grants)?
+            .map(|copies| RemoteVolumeWork::Grow { work, copies }));
+    }
     if view.volumes.access != VolumeAccess::RequiresAttachment
         || view.volumes.node != Some(work.node())
         || run.hold.is_some()
@@ -1630,12 +1637,12 @@ fn retire_admission(
     Ok(())
 }
 
-/// End a service or VM execution on a host whose lease lapsed with the control node a
-/// restore replaces, as if its host had reported it absent. Cleanup and the
-/// replacement then follow their usual path. An exit that is recorded already
-/// decides now whether the service runs again, as its cleanup would have:
-/// that looks at the generation, which a restore raises. `None` when nothing
-/// is left to record, or when no host's executor ran it.
+/// End an execution on a host's executor whose lease lapsed with the control
+/// node a restore replaces, as if its host had reported it absent. Cleanup
+/// and the replacement then follow their usual path. An exit that is recorded
+/// already decides now whether the workload runs again, as its cleanup would
+/// have: that looks at the generation, which a restore raises. `None` when
+/// nothing is left to record, or when control did not place the run.
 pub(in crate::apply) fn end_lapsed(
     reader: &impl Reader,
     run: PermanentRun,
@@ -1694,12 +1701,12 @@ pub(in crate::apply) fn end_lapsed(
     Ok(Some(plan))
 }
 
-/// Move a service or VM `margin` generations on without changing what it runs.
-/// Its images stay the ones it was resolved to, so a tag that moved since changes
+/// Move a workload `margin` generations on without changing what it runs. Its
+/// images stay the ones it was resolved to, so a tag that moved since changes
 /// nothing and no registry has to answer. A replica that finished for good
 /// stays finished, and one in back-off waits it out. None is ready until its
-/// host says so. `None` when it is deleted or on its way out, or when no
-/// host's executor runs it.
+/// host says so. `None` when it is deleted or on its way out, and when no
+/// executor runs it.
 pub(in crate::apply) fn raise_generation(
     reader: &impl Reader,
     object: Object,

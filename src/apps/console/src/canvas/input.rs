@@ -39,7 +39,7 @@ use super::{
     geometry::{Place, Rect, GRID},
     scene::{count, Dot, Item, Tip},
     view::{CanvasEvent, CanvasView, Drag, Gesture},
-    Action, Refusal,
+    BlockView, Refusal, Zoom,
 };
 
 /// How far a pressed pointer moves before it is a drag.
@@ -492,12 +492,9 @@ impl CanvasView {
     /// Starts a line at the first port of the selected block, or moves on to
     /// its next one.
     pub(super) fn start_with_keys(&mut self, cx: &mut Context<Self>) {
-        // One block of a collapsed group may refuse for now while another
-        // does not.
-        let ready = |dot: &Dot| {
-            let answer = || self.canvas.action(dot.block, Action::ConnectFrom);
-            dot.starts && answer().is_ok()
-        };
+        // A port may be full, and one block of a collapsed group may refuse
+        // for now, while another is free.
+        let ready = |dot: &Dot| dot.starts && self.canvas.may_start(dot.block, &dot.port).is_ok();
         let from = match &self.gesture {
             Gesture::Connect(connect) => {
                 let from = connect.from;
@@ -535,10 +532,23 @@ impl CanvasView {
         self.gesture = Gesture::Idle;
         self.connect(from, None, cx);
         if matches!(self.gesture, Gesture::Connect(_)) {
-            let name = self.scene.dot(from).port.name;
+            let port = self.scene.dot(from).port.name;
+            let within = self.block_within(from);
+            let name = within.map_or(port.into(), |block| format!("{block}, {port}"));
             self.say(format!(
                 "Drawing a line from {name}. Choose where to with the arrow keys, then press Enter."
             ));
+        }
+    }
+
+    /// The name of the block that a port of a collapsed group belongs to.
+    fn block_within(&self, tip: Tip) -> Option<String> {
+        let Item::Group(_) = self.scene.nodes[tip.node].id else {
+            return None;
+        };
+        match self.canvas.view(self.scene.dot(tip).block, Zoom::Normal)? {
+            BlockView::Known(visual) => Some(visual.label),
+            _ => None,
         }
     }
 
@@ -579,7 +589,11 @@ impl CanvasView {
         self.aim(Some(tip));
         self.reveal_area(self.scene.nodes[tip.node].area, cx);
         let node = &self.scene.nodes[tip.node];
-        let mut words = format!("{}, {}", node.visual.label, self.scene.dot(tip).port.name);
+        let mut words = node.visual.label.clone();
+        if let Some(block) = self.block_within(tip) {
+            words = format!("{words}, {block}");
+        }
+        words = format!("{words}, {}", self.scene.dot(tip).port.name);
         if let Some(refusal) = self.refusal_of_target() {
             words = format!("{words}. {}", refusal.reason);
         }

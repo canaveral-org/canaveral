@@ -486,8 +486,10 @@ impl Case<'_> {
             id: Uuid::new_v4(),
         };
         self.propose(Mutation::CreateVolume {
+            manager: Default::default(),
             object: volume,
             spec: VolumeSpec {
+                name: "disk".into(),
                 size_bytes: DISK_BYTES,
                 placement: VolumePlacement::Local {
                     node_id: self.subject.node_id,

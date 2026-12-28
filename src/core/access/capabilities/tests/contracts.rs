@@ -260,17 +260,23 @@ fn result_and_transfer_goldens() {
         );
     }
     let steps: Value = serde_json::from_str(include_str!("fixtures/transfers-v1.json")).unwrap();
-    fn verify<T: serde::de::DeserializeOwned + serde::Serialize>(samples: &Value, tags: &[&str]) {
+    fn verify<T: serde::de::DeserializeOwned + serde::Serialize>(
+        samples: &Value,
+        tag: &str,
+        tags: &[&str],
+    ) {
         let samples = samples.as_array().unwrap();
         assert_eq!(samples.len(), tags.len());
-        for (sample, tag) in samples.iter().zip(tags) {
-            assert_eq!(sample["step"], *tag);
+        for (sample, name) in samples.iter().zip(tags) {
+            assert_eq!(sample[tag], *name);
             let parsed: T = serde_json::from_value(sample.clone()).unwrap();
             assert_eq!(serde_json::to_value(parsed).unwrap(), *sample);
         }
     }
-    verify::<Upload>(&steps["upload"], Upload::STEPS);
-    verify::<Download>(&steps["download"], Download::STEPS);
+    verify::<Upload>(&steps["upload"], "step", Upload::STEPS);
+    verify::<Download>(&steps["download"], "step", Download::STEPS);
+    verify::<Recording>(&steps["recording"], "step", Recording::STEPS);
+    verify::<DeviceSetting>(&steps["setting"], "setting", DeviceSetting::STEPS);
 }
 
 #[test]
@@ -283,7 +289,7 @@ fn shrinking_keeps_an_interior_failure() {
 }
 
 #[test]
-fn stream_roles_and_reply_shapes_cover_all_nine_capabilities() {
+fn stream_roles_and_reply_shapes_cover_all_ten_capabilities() {
     let requests: Vec<Request> =
         serde_json::from_str(include_str!("fixtures/requests-v1.json")).unwrap();
     let roles = [
@@ -324,5 +330,5 @@ fn stream_roles_and_reply_shapes_cover_all_nine_capabilities() {
             assert!(!validate(&json!({"stream":u64::MAX})));
         }
     }
-    assert_eq!(capabilities.len(), 9);
+    assert_eq!(capabilities.len(), 10);
 }

@@ -69,6 +69,7 @@ fn framed(message: &impl Message) -> Result<Bytes> {
     Ok(bytes.into())
 }
 
+#[derive(Clone)]
 pub(crate) struct Companion {
     pub(crate) socket: PathBuf,
 }
@@ -124,9 +125,13 @@ impl Companion {
                 _ = &mut connection => answer.await,
             }
         };
-        // A companion that refuses early stops reading; its answer says why.
-        let (_, answers) = tokio::join!(send(Sender(sender)), receive);
-        answers
+        let sending = send(Sender(sender));
+        tokio::pin!(sending, receive);
+        tokio::select! {
+            // A companion that refuses early stops reading; its answer says why.
+            answers = &mut receive => answers,
+            _ = &mut sending => receive.await,
+        }
     }
 }
 
@@ -206,6 +211,104 @@ pub(crate) mod wire {
         pub(crate) name: String,
         #[prost(string, tag = "4")]
         pub(crate) install_type: String,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct Link {
+        #[prost(string, tag = "1")]
+        pub(crate) url: String,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct Notification {
+        #[prost(string, tag = "1")]
+        pub(crate) bundle_id: String,
+        #[prost(string, tag = "2")]
+        pub(crate) json: String,
+    }
+
+    /// The same for an approval and for taking one back.
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct Permit {
+        #[prost(string, tag = "1")]
+        pub(crate) bundle_id: String,
+        #[prost(int32, repeated, tag = "2")]
+        pub(crate) permissions: Vec<i32>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    pub(crate) struct Rotate {
+        #[prost(int32, tag = "1")]
+        pub(crate) orientation: i32,
+    }
+
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    pub(crate) struct Locate {
+        #[prost(message, optional, tag = "1")]
+        pub(crate) location: Option<Location>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    pub(crate) struct Location {
+        #[prost(double, tag = "1")]
+        pub(crate) latitude: f64,
+        #[prost(double, tag = "2")]
+        pub(crate) longitude: f64,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct Setting {
+        #[prost(message, optional, tag = "2")]
+        pub(crate) text: Option<TextSetting>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct TextSetting {
+        /// 1 is a setting by its name.
+        #[prost(int32, tag = "1")]
+        pub(crate) setting: i32,
+        #[prost(string, tag = "2")]
+        pub(crate) value: String,
+        #[prost(string, tag = "3")]
+        pub(crate) name: String,
+        #[prost(string, tag = "5")]
+        pub(crate) kind: String,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct ReadLog {
+        #[prost(string, repeated, tag = "1")]
+        pub(crate) arguments: Vec<String>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct LogOutput {
+        #[prost(bytes = "vec", tag = "1")]
+        pub(crate) output: Vec<u8>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct Record {
+        #[prost(oneof = "record::Control", tags = "1, 2")]
+        pub(crate) control: Option<record::Control>,
+    }
+
+    pub(crate) mod record {
+        #[derive(Clone, PartialEq, prost::Oneof)]
+        pub(crate) enum Control {
+            #[prost(message, tag = "1")]
+            Start(super::RecordStart),
+            #[prost(message, tag = "2")]
+            Stop(super::Empty),
+        }
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(crate) struct RecordStart {
+        #[prost(string, tag = "1")]
+        pub(crate) file_path: String,
+        #[prost(double, tag = "6")]
+        pub(crate) bits_per_second: f64,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -337,7 +440,7 @@ pub(crate) mod wire {
 
     #[derive(Clone, PartialEq, prost::Message)]
     pub(crate) struct Action {
-        #[prost(oneof = "action::Kind", tags = "1, 3")]
+        #[prost(oneof = "action::Kind", tags = "1, 2, 3")]
         pub(crate) kind: Option<action::Kind>,
     }
 
@@ -346,6 +449,8 @@ pub(crate) mod wire {
         pub(crate) enum Kind {
             #[prost(message, tag = "1")]
             Touch(super::Touch),
+            #[prost(message, tag = "2")]
+            Button(super::Button),
             #[prost(message, tag = "3")]
             Key(super::Key),
         }
@@ -355,6 +460,12 @@ pub(crate) mod wire {
     pub(crate) struct Touch {
         #[prost(message, optional, tag = "1")]
         pub(crate) point: Option<Point>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    pub(crate) struct Button {
+        #[prost(int32, tag = "1")]
+        pub(crate) button: i32,
     }
 
     #[derive(Clone, Copy, PartialEq, prost::Message)]
