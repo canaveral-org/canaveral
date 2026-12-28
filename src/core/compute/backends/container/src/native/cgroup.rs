@@ -27,6 +27,11 @@ impl ExitCutoffs {
         }
     }
 
+    /// Adds the replicas of a later request.
+    pub fn extend(&mut self, later: Self) {
+        self.0.extend(later.0);
+    }
+
     pub(crate) fn live_members(
         &self,
         root: Uuid,
@@ -45,8 +50,9 @@ pub struct CgroupBudget {
 
 impl CgroupBudget {
     /// Contain surviving workloads in this executor's exclusively delegated
-    /// subtree before contacting the engine or replaying its journal.
-    pub fn contain_on_restart(&self) -> Result<ExitCutoffs, Error> {
+    /// subtree before contacting the engine or replaying its journal. The
+    /// groups in `keep`, by name and number, go on: a keeper ends those.
+    pub fn contain_on_restart(&self, keep: &BTreeMap<String, u64>) -> Result<ExitCutoffs, Error> {
         let groups = Cgroups::open(self)?;
         let mut failed = false;
         let mut replicas = Vec::new();
@@ -70,6 +76,10 @@ impl CgroupBudget {
                 continue;
             }
             match open(&groups.parent, name) {
+                Ok(Some(group))
+                    if keep.get(name).is_some_and(|number| {
+                        group.metadata().is_ok_and(|group| group.ino() == *number)
+                    }) => {}
                 Ok(Some(group)) => {
                     // Apply both writes even if freeze reports an error.
                     // Continue across groups so one failure cannot leave
@@ -283,6 +293,20 @@ impl Cgroups {
         )?;
         enable(&replica)?;
         Ok(replica)
+    }
+
+    /// The group of a replica that already runs, if it still is the one with
+    /// this number.
+    pub(super) fn running(
+        &self,
+        root: Uuid,
+        execution: Execution,
+        number: u64,
+    ) -> Result<File, Error> {
+        self.verify()?;
+        open(&self.parent, &Self::replica(root, execution))?
+            .filter(|group| group.metadata().is_ok_and(|group| group.ino() == number))
+            .ok_or(Error::NoEffect)
     }
 
     pub(super) fn remove(&self, root: Uuid, execution: Execution) -> Result<(), Error> {

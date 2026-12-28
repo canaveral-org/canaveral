@@ -25,7 +25,7 @@ use tokio::{
     time::Instant,
 };
 
-const CA_FILE: &str = "control-ca.json";
+pub(super) const CA_FILE: &str = "control-ca.json";
 
 mod endpoints_control;
 mod heartbeat_receipt;
@@ -571,6 +571,7 @@ pub(crate) struct Listener {
     renewal_lane: Option<Arc<renewal::Lane>>,
     local_placement_probe: Option<mesh::Probe>,
     backups: Option<Arc<copies::Copies>>,
+    fence: Option<Arc<superseded::Fence>>,
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) clients: Arc<canaverald::client_stream::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
@@ -606,6 +607,7 @@ impl Listener {
             renewal_lane: None,
             local_placement_probe: None,
             backups: None,
+            fence: None,
             output: Arc::default(),
             clients: Arc::default(),
             metrics: Arc::default(),
@@ -702,6 +704,11 @@ impl Listener {
     /// Let the other machines fetch copies of this node's backups.
     pub(crate) fn offer_backups(&mut self, copies: Arc<copies::Copies>) {
         self.backups = Some(copies);
+    }
+
+    /// Let the other machines tell this node that it has been replaced.
+    pub(crate) fn fence_with(&mut self, fence: Arc<superseded::Fence>) {
+        self.fence = Some(fence);
     }
 
     pub(crate) fn set_local_placement_probe(&mut self, probe: mesh::Probe) {
@@ -933,6 +940,7 @@ pub(crate) async fn listen(
                 let local_placement_probe = listener.local_placement_probe.clone();
                 let output = Arc::clone(&listener.output);
                 let backups = listener.backups.clone();
+                let fence = listener.fence.clone();
                 let clients = Arc::clone(&listener.clients);
                 let metrics = Arc::clone(&listener.metrics);
                 let systems = Arc::clone(&listener.systems);
@@ -948,7 +956,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, backups: backups.as_ref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, backups: backups.as_ref(), fence: fence.as_deref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1047,6 +1055,7 @@ type PinCursors = BTreeMap<(Uuid, u64, Uuid), canaveral_domain::LocalVolumeCurso
 struct Admission {
     joins: std::sync::Mutex<Window>,
     reanchors: std::sync::Mutex<Window>,
+    replacements: std::sync::Mutex<Window>,
     members: std::sync::Mutex<MemberWindow>,
     renewals: std::sync::Mutex<MemberWindow>,
     checkpoints: std::sync::Mutex<MemberWindow>,
@@ -1193,6 +1202,7 @@ impl Default for Admission {
         Self {
             joins: Window::new(JOIN_QUOTA).into(),
             reanchors: Window::new(REANCHOR_QUOTA).into(),
+            replacements: Window::new(REANCHOR_QUOTA).into(),
             members: std::sync::Mutex::default(),
             // Up to two rounds in five seconds, two RPCs per round, for
             // eight host executions and one ordinary supervisor mailbox.
@@ -1440,6 +1450,7 @@ struct Services<'a> {
     local_placement_probe: Option<&'a mesh::Probe>,
     output: &'a canaverald::container_output::Relay,
     backups: Option<&'a Arc<copies::Copies>>,
+    fence: Option<&'a superseded::Fence>,
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
     systems: &'a canaverald::node_system::Hub,
@@ -1758,6 +1769,25 @@ async fn connection(
             .await
             .map_err(|_| Failure::Network)?;
         return stream.flush().await.map_err(|_| Failure::Network);
+    }
+    if let Request::ControlV1 { proof } = request {
+        // The proof carries its own authority. A machine that joined after
+        // the backup is a stranger here, and may still show it.
+        let answer = match services.fence {
+            Some(fence) => {
+                let admit = || Admission::visitor(&limits.replacements, peer_addr);
+                fence.answer(store, ca, &proof, admit).await
+            }
+            None => Err(crypto_error()),
+        };
+        let reply = match answer {
+            Ok(proof) => Reply::Checkpoint { proof: Some(proof) },
+            Err(Failure::Api(code)) => Reply::Rejected { code },
+            Err(_) => Reply::Rejected {
+                code: ErrorCode::InvalidCredentials,
+            },
+        };
+        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
     if let Request::SimulatorLineV1 { lease, offer } = request {
         let node = match peer {
@@ -4643,14 +4673,14 @@ pub(super) mod tests {
         volume_case(PlacementCase::VolumeWriter);
     }
 
-    #[tokio::test]
-    async fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
-        remote_placement_fixture(PlacementCase::ClosedVolumeWriter).await;
+    #[test]
+    fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
+        volume_case(PlacementCase::ClosedVolumeWriter);
     }
 
-    #[tokio::test]
-    async fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
-        remote_placement_fixture(PlacementCase::ClosedVolumeRemoval).await;
+    #[test]
+    fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
+        volume_case(PlacementCase::ClosedVolumeRemoval);
     }
 
     async fn remote_placement_fixture(case: PlacementCase) {

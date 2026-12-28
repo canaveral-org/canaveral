@@ -75,16 +75,21 @@ fn every_capability_result_round_trips() {
         "AccessibilityNode" => AccessibilityNode,
         "AccessibilityPage" => AccessibilityPage,
         "AppId" => AppId,
+        "AppCrashPage" => AppCrashPage,
+        "AppLogPage" => AppLogPage,
         "AppPage" => AppPage,
         "ByteRange" => CapabilityByteRange,
         "CommandId" => CommandId,
         "CommandStatus" => CommandStatus,
+        "DeviceControls" => DeviceControls,
         "DisplayFrame" => DisplayFrame,
         "DownloadReady" => TransferReady,
         "Empty" => CapabilityEmpty,
         "FileInfo" => FileInfo,
         "FilePage" => FilePage,
         "Manifest" => TransferManifest,
+        "RecordingId" => DisplayRecordingId,
+        "RecordingReady" => DisplayRecordingReady,
         "SnapshotId" => LifecycleSnapshotId,
         "TerminalId" => TerminalId,
         "TerminalOutput" => TerminalOutput,
@@ -120,6 +125,22 @@ fn every_transfer_step_round_trips() {
             assert!(from_value::<FileDownload>(step.clone()).is_err(), "{step}");
         } else {
             roundtrip::<FileDownload>(step);
+        }
+    }
+    for step in steps["recording"].as_array().unwrap() {
+        if step["step"] == "read" {
+            roundtrip::<DisplayRecordingRead>(step);
+        } else if unknown(step) {
+            assert!(from_value::<DisplayRecordingChange>(step.clone()).is_err());
+        } else {
+            roundtrip::<DisplayRecordingChange>(step);
+        }
+    }
+    for setting in steps["setting"].as_array().unwrap() {
+        if setting["setting"] == "unknown" {
+            assert!(from_value::<DeviceSetting>(setting.clone()).is_err());
+        } else {
+            roundtrip::<DeviceSetting>(setting);
         }
     }
 }

@@ -138,8 +138,35 @@ pub fn sample_arguments(op: Operation, stream: u64) -> Value {
             action: "press".into(),
         }),
         AppsInstall => serde_json::to_value(AppInstall { path: "app".into() }),
-        AppsLaunch | AppsTerminate => serde_json::to_value(AppId { app: "app".into() }),
-        AppsList => serde_json::to_value(AppList {
+        DisplayRecord => serde_json::to_value(Recording::Start(Empty {})),
+        AppsOpen => serde_json::to_value(AppLink {
+            link: "https://example.com".into(),
+        }),
+        AppsNotify => serde_json::to_value(AppMessage {
+            app: "app".into(),
+            payload: r#"{"aps":{"alert":"a"}}"#.into(),
+        }),
+        AppsLog => serde_json::to_value(AppLog {
+            app: "app".into(),
+            cursor: None,
+            limit: 1,
+        }),
+        AppsCrash => serde_json::to_value(AppCrashRead {
+            crash: "crash".into(),
+            offset: 0,
+            limit: 1,
+        }),
+        DevicePress => serde_json::to_value(crate::DevicePress {
+            button: DeviceButton::Lock,
+            hold_ms: 0,
+        }),
+        DeviceSet => serde_json::to_value(DeviceSetting::Appearance(DeviceAppearance {
+            value: DeviceTheme::Dark,
+        })),
+        AppsLaunch | AppsTerminate | AppsRemove => {
+            serde_json::to_value(AppId { app: "app".into() })
+        }
+        AppsList | AppsCrashes => serde_json::to_value(AppList {
             cursor: None,
             limit: 1,
         }),
@@ -148,7 +175,9 @@ pub fn sample_arguments(op: Operation, stream: u64) -> Value {
             port: 8443,
             control: stream,
         }),
-        LifecycleStart | LifecycleStop | LifecycleRestart => serde_json::to_value(Empty {}),
+        LifecycleStart | LifecycleStop | LifecycleRestart | DeviceControls => {
+            serde_json::to_value(Empty {})
+        }
         LifecycleSnapshot => serde_json::to_value(Snapshot {
             name: "snapshot".into(),
         }),
