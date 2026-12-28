@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 
 use canaveral_sdk::types::{
-    Id, IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager,
-    PermanentState, ServiceResource, VolumeCondition, VolumeResource,
+    HostnameCertificateStatusState, HostnameState, HostnameStatus, HostnameVerificationResult, Id,
+    IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager, PermanentState,
+    ServiceResource, VolumeCondition, VolumeResource,
 };
 
 use super::map::Thing;
@@ -181,9 +182,15 @@ fn condition(condition: &VolumeCondition) -> (u8, BlockState) {
     }
 }
 
-/// Whether a TCP address takes traffic, or what it waits for.
-pub fn route_state(status: &IngressStatus) -> BlockState {
+const NOT_PUBLISHED: &str = "Not published";
+
+/// Whether a TCP address takes traffic, or what it waits for. One without a
+/// status was never published.
+pub fn port_state(status: Option<&IngressStatus>) -> BlockState {
     use IngressStatusReason::*;
+    let Some(status) = status else {
+        return state(Tone::Idle, NOT_PUBLISHED);
+    };
     match &status.state {
         IngressStatusState::Withdrawing => return state(Tone::Busy, "Being closed"),
         // It also serves while it is full, and then turns people away.
@@ -196,7 +203,7 @@ pub fn route_state(status: &IngressStatus) -> BlockState {
         | IngressStatusState::Unknown(_) => {}
     }
     let (tone, text) = match &status.reason {
-        PublicationRequired => (Tone::Idle, "Not published"),
+        PublicationRequired => (Tone::Idle, NOT_PUBLISHED),
         ListenerPending | ConnectionSharePending => (Tone::Busy, "Being opened"),
         WithdrawalPending => (Tone::Busy, "Being closed"),
         BackendUnresolved => (Tone::Warning, "Its service is not found yet"),
@@ -206,7 +213,7 @@ pub fn route_state(status: &IngressStatus) -> BlockState {
             (Tone::Danger, "Its port was taken back")
         }
         ProjectConnectionShareExhausted | NodeConnectionLimitExhausted => {
-            (Tone::Danger, "Too many connections")
+            (Tone::Danger, "Full, new visitors are refused")
         }
         DescriptorLimitInsufficient => (Tone::Danger, "The node has no room for it"),
         ListenerAddressInUse => (Tone::Danger, "Its port is already in use"),
@@ -216,8 +223,87 @@ pub fn route_state(status: &IngressStatus) -> BlockState {
     state(tone, text)
 }
 
+// The screen around the canvas.
+
+pub const SHOW_AS: &str = "Show the project as";
+pub const CANVAS: &str = "Canvas";
+pub const LIST: &str = "List";
+pub const SHOW_ALL: &str = "Show all";
+pub const SETTINGS: &str = "Settings";
+pub const LOADING: &str = "Loading the project…";
+pub const READING_AGAIN: &str = "Trying again…";
+pub const EMPTY: &str = "This project is empty.";
+pub const EMPTY_THEN: &str =
+    "Services, volumes and public addresses show up here as soon as someone makes them.";
+pub const ADDRESSES: &str = "Public addresses";
+pub const SERVICES: &str = "Services";
+pub const VOLUMES: &str = "Volumes";
+/// The name of the cards with what is known of an address or a volume.
+pub const KNOWN: &str = "Known of it";
+pub const JOINED: &str = "Joined to";
+pub const OPEN: &str = "Open";
+pub const SHOW: &str = "Show";
+/// Whether a hostname takes traffic, or what it waits for.
+pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
+    use HostnameCertificateStatusState::*;
+    let Some(claim) = claim else {
+        return state(Tone::Idle, NOT_PUBLISHED);
+    };
+    match &claim.state {
+        HostnameState::Pending => {
+            let taken = claim.verification.as_ref().is_some_and(|proof| {
+                matches!(
+                    proof.result,
+                    HostnameVerificationResult::HostnameUnavailable
+                )
+            });
+            return if taken {
+                state(Tone::Danger, "Another project has this name")
+            } else {
+                state(Tone::Busy, "Waiting for its DNS record")
+            };
+        }
+        HostnameState::Withdrawing => return state(Tone::Busy, "Being closed"),
+        HostnameState::Released => return state(Tone::Idle, NOT_PUBLISHED),
+        HostnameState::Unknown(other) => {
+            return state(Tone::Idle, format!("Other state ({other})"))
+        }
+        HostnameState::Verified | HostnameState::Active => {}
+    }
+    match &claim.certificate.state {
+        Ready | Renewing => {}
+        NotRequested | Issuing => return state(Tone::Busy, "Getting its certificate"),
+        Expired => return state(Tone::Danger, "Its certificate has expired"),
+        Failed => return state(Tone::Danger, "It could not get a certificate"),
+        Withdrawing => return state(Tone::Busy, "Being closed"),
+        Unknown(other) => return state(Tone::Idle, format!("Other state ({other})")),
+    }
+    let (ready, all) = (claim.ready_nodes.len(), claim.nodes.len());
+    match (ready, &claim.state) {
+        (0, HostnameState::Active) => state(Tone::Danger, "No node takes its traffic"),
+        (0, _) => state(Tone::Busy, "Being opened"),
+        _ if ready < all => state(
+            Tone::Warning,
+            format!("{ready} of {all} nodes take its traffic"),
+        ),
+        _ => state(Tone::Active, "Published"),
+    }
+}
+
 /// Why a volume does not open.
 pub const VOLUME_NOT_OPENED: &str = "A volume has no screen of its own. Select it to see more.";
+
+pub fn open(label: &str) -> String {
+    format!("Open {label}")
+}
+
+pub fn show(label: &str) -> String {
+    format!("Show {label}")
+}
+
+pub fn copy_address(address: &str) -> String {
+    format!("Copy {address}")
+}
 
 /// What a thing is.
 pub fn what(thing: Thing) -> &'static str {
@@ -226,4 +312,21 @@ pub fn what(thing: Thing) -> &'static str {
         Thing::Service(_) => "Service",
         Thing::Volume(_) => VOLUME,
     }
+}
+
+/// What a thing is and what its block says below its name, in one line.
+pub fn about(thing: Thing, detail: Option<&str>) -> String {
+    let what = what(thing);
+    match detail {
+        None => what.into(),
+        Some(detail) if detail.starts_with(what) => detail.into(),
+        Some(detail) => match detail.strip_prefix("On ") {
+            Some(nodes) => format!("{what}, on {nodes}"),
+            None => format!("{what}, {detail}"),
+        },
+    }
+}
+
+pub fn old(since: u64) -> String {
+    format!("This is how the project was on {}.", format::moment(since))
 }
