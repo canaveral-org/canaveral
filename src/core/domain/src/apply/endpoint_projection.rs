@@ -240,7 +240,7 @@ pub(super) fn project_candidates(
 }
 
 /// Only publish names that are unique among the project's declared services
-/// and virtual machines. One that is not ready still blocks an ambiguous
+/// and the virtual machines that can join its network. One that is not ready still blocks an ambiguous
 /// label, but one that is being deleted has given its name up: its host may
 /// stay away, and its replacement must not wait for that. Bound the read of
 /// each kind by the endpoint budget and omit aliases if uniqueness cannot be
@@ -275,7 +275,18 @@ pub(crate) fn project_endpoint_aliases(
             {
                 return Err(StoreError::Corrupt);
             }
-            if value.state == PermanentState::Desired && valid_alias(&value.spec.name) {
+            if value.state != PermanentState::Desired || !valid_alias(&value.spec.name) {
+                return Ok(());
+            }
+            // Any other machine is on no project network and takes no name.
+            let object = obj(
+                Collection::Permanent {
+                    project: snapshot.project,
+                    resource_kind,
+                },
+                value.id,
+            );
+            if super::container::placement::for_executor(reader, object, &value)? {
                 names
                     .entry(value.spec.name)
                     .and_modify(|id| *id = None)
@@ -416,6 +427,91 @@ mod tests {
             }))),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn only_a_machine_on_the_project_network_can_take_the_name_of_a_service() {
+        let project = project();
+        let mut tx = MemoryTransaction::default();
+        put_dns_service(&mut tx, project, 11, "db");
+        let snapshot = ProjectEndpointSnapshot {
+            version: 1,
+            project,
+            revision: Cursor(1),
+            clock: 10,
+            slices: Vec::new(),
+            endpoints: vec![crate::network::ProjectEndpoint {
+                service_id: Uuid::from_u128(11),
+                replica: 0,
+                permit: 1,
+                address: std::net::Ipv4Addr::new(10, 128, 0, 2),
+                valid_until: 50,
+            }],
+        };
+        let image = ImageRef {
+            id: Uuid::from_u128(30),
+        };
+        let linux = VmBoot::Linux { image };
+        let vm = obj(
+            Collection::Permanent {
+                project,
+                resource_kind: PermanentKind::Vm,
+            },
+            Uuid::from_u128(12),
+        );
+        for (boot, protection, taken) in [
+            (VmBoot::Macos { image }, PermanentProtection::Local, false),
+            (linux.clone(), PermanentProtection::FailoverProtected, false),
+            (linux, PermanentProtection::Local, true),
+        ] {
+            let live = Object {
+                collection: Collection::PermanentLive {
+                    project,
+                    resource_kind: PermanentKind::Vm,
+                },
+                ..vm
+            };
+            // Everything but the workload is as in the service's row.
+            let service = Object {
+                collection: Collection::PermanentLive {
+                    project,
+                    resource_kind: PermanentKind::Service,
+                },
+                id: Uuid::from_u128(11),
+            };
+            let service = RecordKey::Subject(Subject::Object(service));
+            let Some(Record::Resource(Resource::Permanent(mut value))) = tx.get(&service).unwrap()
+            else {
+                panic!("the service exists");
+            };
+            value.id = vm.id;
+            value.spec.workload = PermanentConfig::Vm(VmSpec {
+                architecture: "aarch64".into(),
+                resources: Resources {
+                    cpu_millicores: 1000,
+                    memory_bytes: 1 << 30,
+                    disk_bytes: 0,
+                    gpu_memory_bytes: 0,
+                },
+                boot,
+                volumes: Vec::new(),
+                secrets: Vec::new(),
+                stopped: false,
+                ssh_keys: Vec::new(),
+            });
+            tx.put(
+                RecordKey::Subject(Subject::Object(live)),
+                Record::Resource(Resource::Permanent(value)),
+            )
+            .unwrap();
+            tx.put(
+                RecordKey::PermanentProtection(vm),
+                Record::PermanentProtection(protection),
+            )
+            .unwrap();
+            let names = project_endpoint_aliases(&tx, &snapshot).unwrap();
+            assert_eq!(names.is_empty(), taken, "{protection:?}");
+        }
     }
 
     #[test]

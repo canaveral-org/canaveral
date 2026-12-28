@@ -715,14 +715,16 @@ impl Worker {
         let machines = settings
             .virtual_machines
             .as_ref()
-            .map(|machines| {
-                machines.open(
+            .and_then(|machines| {
+                // The host still runs its containers. Control sends it no
+                // machine, because it does not report the feature.
+                let opened = machines.open(
                     subject.installation_id,
                     &settings.cgroup_parent,
                     io.handle(),
-                )
+                );
+                opened.ok()
             })
-            .transpose()?
             .map(Arc::new);
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {

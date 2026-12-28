@@ -290,6 +290,15 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Ca
             "root": root.join("service-mounts"), "mkfs": system("mke2fs"),
         });
     }
+    if case == Case::Renewal {
+        // This one cannot start, which must not keep containers from running.
+        let missing = private.join("no-hypervisor");
+        config["virtualMachines"] = serde_json::json!({
+            "root": private.join("machines"), "imageRoot": private.join("machine-images"),
+            "imageCacheBytes": 1 << 30, "qemu": { "path": missing, "sha256": "0".repeat(64) },
+            "firmwareCode": missing, "firmwareVariables": missing,
+        });
+    }
     if case == Case::Machine {
         config["virtualMachines"] = machine::settings(private);
         config["cpuMillis"] = machine::BUDGET.cpu_millicores.into();
