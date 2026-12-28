@@ -14,6 +14,7 @@ export const rustRuns = [{
     'a_busy_volume_is_cloned_where_the_filesystem_can',
     'a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume',
     'data_written_during_the_copy_does_not_use_room_promised_to_a_volume',
+    'a_volume_stays_in_the_page_cache_where_its_disk_needs_that',
   ],
 }];
 

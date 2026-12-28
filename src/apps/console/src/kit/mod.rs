@@ -3,6 +3,7 @@
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
 pub mod app_menu;
+mod arrows;
 mod bars;
 pub mod card;
 mod cards;
@@ -50,6 +51,7 @@ use gpui_kit::{
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
+pub use arrows::between_cards;
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
     card, card_head, card_text, card_title, cards, empty, large_cards, most_beside, person, quiet,
@@ -240,21 +242,23 @@ pub fn action(
     )
 }
 
-/// The same button, for one that gets the focus from somewhere else.
-pub fn action_with_focus(
+/// The same without a name of its own, for a button that code gives the focus
+/// through `focus`.
+pub fn focus_action(
     id: impl Into<ElementId>,
     label: &'static str,
     enabled: bool,
     focus: &FocusHandle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let button = Button::new(id)
-        .outline()
-        .label(label)
-        .track_focus(focus)
-        .disabled(!enabled)
-        .on_click(on_click);
-    div().flex().child(button)
+    div().flex().child(
+        Button::new(id)
+            .outline()
+            .label(label)
+            .track_focus(focus)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
 }
 
 /// A button that is only words until someone points at it, for what is seldom

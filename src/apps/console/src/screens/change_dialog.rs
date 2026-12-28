@@ -163,6 +163,7 @@ pub struct ChangeDialog {
     fixed_version: bool,
     /// Whether the change takes something away for good.
     destructive: bool,
+    cancel: FocusHandle,
     title: &'static str,
     intro: &'static str,
     submit: &'static str,
@@ -178,8 +179,6 @@ pub struct ChangeDialog {
     note: Vec<String>,
     stage: Stage,
     mutation: Option<MutationId>,
-    /// Of the button that closes it.
-    cancel: FocusHandle,
     /// Runs once the change is done and the dialog has closed.
     on_done: Option<Done>,
     _subscriptions: Vec<Subscription>,
@@ -252,6 +251,17 @@ pub fn open_form(
     // Opening a dialog focuses only the dialog itself.
     if let Some(first) = dialog.read(cx).fields.first().cloned() {
         first.focus(window, cx);
+    } else {
+        // The caller says only after this what the change takes away. Someone
+        // who presses Enter twice on Remove then removes nothing.
+        let dialog = dialog.downgrade();
+        window.defer(cx, move |window, cx| {
+            let dialog = dialog.upgrade().filter(|it| it.read(cx).destructive);
+            if let Some(dialog) = dialog {
+                let cancel = dialog.read(cx).cancel.clone();
+                window.focus(&cancel, cx);
+            }
+        });
     }
     dialog
 }
@@ -292,6 +302,7 @@ impl ChangeDialog {
         Self {
             fixed_version: false,
             destructive: false,
+            cancel: cx.focus_handle(),
             title: change.title,
             intro: change.intro,
             submit: change.submit,
@@ -307,7 +318,6 @@ impl ChangeDialog {
             note: form.note,
             stage: Stage::Editing(None),
             mutation: None,
-            cancel: cx.focus_handle(),
             on_done,
             _subscriptions: subscriptions,
         }
@@ -531,7 +541,7 @@ impl Render for ChangeDialog {
             let submit = cx.listener(|this, _, window, cx| this.submit(window, cx));
             self.main_action("submit", label, ready, submit)
         };
-        let cancel = kit::action_with_focus(
+        let cancel = kit::focus_action(
             "cancel",
             text::CANCEL,
             self.can_close(),
