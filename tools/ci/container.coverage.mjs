@@ -67,6 +67,8 @@ export const rustRuns = [
     explicitIgnored: [
       'storage_host::local::service::linux::native::a_volume_keeps_its_space_when_the_disk_of_its_node_is_full',
       'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
+      'storage_host::local::service::linux::native::a_volume_left_paused_by_a_lost_executor_takes_writes_again',
+      'storage_host::local::service::linux::native::a_restored_volume_is_mounted_beside_the_one_it_came_from',
     ],
   },
 ];
@@ -75,9 +77,11 @@ export function derive(add, rustMembers) {
   const contract = 'src/core/compute/backends/container/src/lib.rs';
   const spec = 'src/core/compute/backends/container/src/spec.rs';
   const runtime = 'src/core/compute/backends/container/src/runtime.rs';
+  const settled = 'src/core/compute/backends/container/src/runtime/settled.rs';
   const network = 'src/core/compute/backends/container/src/attached_network.rs';
   const publicMethods = /^    pub (?:async )?fn (\w+)\b/gm;
-  const runtimeMethods = rustMembers(runtime, 'impl Runtime\\b', publicMethods);
+  const runtimeMethods = [runtime, settled]
+    .flatMap(file => rustMembers(file, 'impl Runtime\\b', publicMethods));
   const watchdog = 'src/core/compute/backends/container/src/native/stop_watchdog.rs';
   add('container-operation', [
     ...rustMembers(contract, 'pub trait ContainerRuntime', /^    fn (\w+)\b/gm),

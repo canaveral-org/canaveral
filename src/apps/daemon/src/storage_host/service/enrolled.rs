@@ -118,6 +118,11 @@ impl ServiceWriters {
         }
     }
 
+    /// Let writes to volumes that a lost executor left paused continue.
+    pub fn resume_left(root: &Path) -> std::io::Result<()> {
+        ServiceMount::resume_left(root)
+    }
+
     /// Control only learns that the volume is held. Say why here, once for
     /// each new reason, since every sweep tries again.
     fn hold(&self, volume: Uuid, reason: VolumeHold) -> ErrorCode {
