@@ -61,9 +61,10 @@ impl ProjectNetworks<Linux> {
                 .collect::<Result<_, _>>()?,
         };
         let engine = &self.engine;
+        // First, because it leaves a namespace without this attachment alone.
+        engine.guest(target, &["-4", "addr", "flush", "dev", &peer])?;
         engine.guest(target, &["tuntap", "add", "dev", TAP, "mode", "tap"])?;
         engine.ipv4_only(Some(target), TAP)?;
-        engine.guest(target, &["-4", "addr", "flush", "dev", &peer])?;
         engine.guest_nft(target, &rules(&peer, &port.mac, endpoint.address))?;
         engine.guest(target, &["link", "set", "dev", TAP, "up"])?;
         Ok(link)

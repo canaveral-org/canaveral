@@ -101,6 +101,9 @@ pub(super) fn run() {
     assert_eq!(lab.run(Command::Ready(web_handle, true)), Outcome::Updated);
 
     assert!(lab.driver.link_guest(other_handle, &web.ns()).is_err());
+    let links = ip(&["-n", web.0, "-j", "link", "show"]).stdout;
+    let links: Vec<serde_json::Value> = serde_json::from_slice(&links).unwrap();
+    assert_eq!(links.len(), 2, "a refused link left something: {links:?}");
     let link = lab.driver.link_guest(handle, &workload.ns()).unwrap();
     assert_eq!(
         (link.address, link.prefix, link.gateway),
