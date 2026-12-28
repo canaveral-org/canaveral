@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{route::Route, text::map as words},
     shell::Shell,
@@ -11,7 +13,9 @@ use common::{
     click, dialog_open, machine_id, node_usage, nodes, open, operations, settle, spoken, visit,
     Fixture,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+};
 use serde_json::json;
 
 async fn on_map(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
@@ -130,6 +134,98 @@ async fn a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated(
     let tree = spoken(cx, window);
     assert!(!tree.contains(words::WORK_FAILED), "{tree}");
     assert_spoken(&tree, &[words::NOTHING_HERE, "Everything is healthy"]);
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getNodeUsage", FakeResponse::problem(500, "internal"));
+    fixture.answer_cluster(1);
+    let (window, _) = on_map(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Birch. Runs the cluster", words::USAGE_FAILED]);
+    assert!(!tree.contains("% reserved"), "{tree}");
+
+    click(cx, window, "retry-usage");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["% reserved"]);
+    assert!(!tree.contains(words::USAGE_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(1);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let reads = || {
+        let of = |name: &str| {
+            let all = operations(&fixture);
+            all.iter().filter(|operation| *operation == name).count()
+        };
+        (of("getNodeUsage"), of("listServices"))
+    };
+    let wait = |cx: &mut TestAppContext| {
+        fixture.answer_cluster(1);
+        cx.executor().advance_clock(Duration::from_secs(15));
+        settle(cx);
+    };
+    assert_eq!(reads(), (1, 1));
+    wait(cx);
+    assert_eq!(reads(), (2, 2));
+    assert_spoken(&spoken(cx, window), &["Everything is healthy"]);
+
+    // The last answer was still on screen, so one more read follows it.
+    visit(cx, window, &shell, Route::Connection);
+    for _ in 0..4 {
+        wait(cx);
+        assert_eq!(reads(), (3, 3));
+    }
+    // It catches up at once. What it said before may be hours old, so that is
+    // gone before the new answer is there. One step, so that no answer can land
+    // before the first frame.
+    let tree = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.go_to(Route::Nodes, window, cx));
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+        .unwrap();
+    assert_spoken(&tree, &["Every machine is healthy", words::WORK_LOADING]);
+    for old in ["Everything is healthy", "% reserved", "orders"] {
+        assert!(!tree.contains(old), "{old}: {tree}");
+    }
+    settle(cx);
+    assert_spoken(
+        &spoken(cx, window),
+        &["Everything is healthy", "% reserved", "orders"],
+    );
+    assert_eq!(reads(), (4, 4));
+    wait(cx);
+    assert_eq!(reads(), (5, 5));
+}
+
+#[gpui_kit::test]
+async fn coming_back_to_the_map_does_not_hurry_a_read_that_failed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getNodeUsage", FakeResponse::problem(503, "unavailable"));
+    fixture.answer_cluster(1);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let reads = || {
+        let all = operations(&fixture);
+        all.iter().filter(|name| *name == "getNodeUsage").count()
+    };
+    visit(cx, window, &shell, Route::Connection);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    visit(cx, window, &shell, Route::Nodes);
+    assert_eq!(reads(), 1);
+    fixture.answer_cluster(1);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    assert_eq!(reads(), 2);
 }
 
 #[gpui_kit::test]

@@ -13,7 +13,7 @@ use super::{
 /// The most copies the contract lets a service have.
 pub const MAX_COPIES: u64 = 32;
 /// The most ports of one container.
-pub(super) const MAX_PORTS: usize = 8;
+pub const MAX_PORTS: usize = 8;
 /// The longest name of a port.
 pub(super) const MAX_NAME: usize = 63;
 

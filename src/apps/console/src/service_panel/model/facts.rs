@@ -9,7 +9,7 @@ use canaveral_sdk::types::{
 
 use crate::model::{
     ingress::Open,
-    services::{Copy, CopyState},
+    services::{self, Copy, CopyState, Rest},
 };
 
 /// How something does. A tone always comes with a word.
@@ -25,9 +25,11 @@ pub enum Tone {
 pub fn tone(state: &CopyState) -> Tone {
     match state {
         CopyState::Healthy => Tone::Active,
-        CopyState::Starting | CopyState::Waiting | CopyState::Replacing | CopyState::Removing => {
-            Tone::Busy
-        }
+        CopyState::Starting
+        | CopyState::Waiting
+        | CopyState::Replacing
+        | CopyState::Removing
+        | CopyState::Stopping => Tone::Busy,
         CopyState::Unreported | CopyState::Other(_) => Tone::Idle,
         CopyState::Unhealthy | CopyState::Uncertain | CopyState::Blocked(_) => Tone::Warning,
         CopyState::Broken | CopyState::Stopped => Tone::Danger,
@@ -37,7 +39,7 @@ pub fn tone(state: &CopyState) -> Tone {
 /// How bad a copy is next to the others.
 fn rank(state: &CopyState) -> u8 {
     match state {
-        CopyState::Healthy | CopyState::Removing => 0,
+        CopyState::Healthy | CopyState::Removing | CopyState::Stopping => 0,
         CopyState::Unreported | CopyState::Other(_) => 1,
         CopyState::Starting | CopyState::Waiting | CopyState::Replacing => 2,
         CopyState::Unhealthy => 3,
@@ -53,6 +55,8 @@ fn rank(state: &CopyState) -> u8 {
 pub enum Glance {
     /// It is being removed.
     Removing,
+    /// Someone stopped it.
+    Rest(Rest),
     /// Every copy does as this one does, or none does well and this one is
     /// the worst.
     All(CopyState),
@@ -64,6 +68,9 @@ impl Glance {
     pub fn of(service: &ServiceResource, copies: &[Copy]) -> Self {
         if service.state == PermanentState::Deleting {
             return Self::Removing;
+        }
+        if let Some(rest) = services::rest(service) {
+            return Self::Rest(rest);
         }
         let wanted = copies
             .iter()
@@ -80,7 +87,8 @@ impl Glance {
 
     pub fn tone(&self) -> Tone {
         match self {
-            Self::Removing => Tone::Busy,
+            Self::Removing | Self::Rest(Rest::Stopping) => Tone::Busy,
+            Self::Rest(Rest::Stopped(_)) => Tone::Idle,
             Self::All(state) => tone(state),
             // It still answers.
             Self::Partly(state) => match tone(state) {
@@ -104,7 +112,10 @@ pub enum Where {
 fn place(copy: &Copy) -> Where {
     match (copy.node, &copy.state) {
         (Some(node), _) => Where::Node(node),
-        (None, CopyState::Removing | CopyState::Unreported | CopyState::Other(_)) => Where::Unsaid,
+        (
+            None,
+            CopyState::Removing | CopyState::Stopping | CopyState::Unreported | CopyState::Other(_),
+        ) => Where::Unsaid,
         (None, _) => Where::Nowhere,
     }
 }
@@ -401,6 +412,18 @@ mod tests {
         assert_eq!(of(&[]).tone(), Tone::Idle);
         let leaving = Glance::of(&service("web", "deleting"), &[]);
         assert_eq!(leaving, Glance::Removing);
+
+        // One that someone stopped is not broken, and has no copy to go by.
+        let mut stopped = service("web", "desired");
+        stopped.spec.workload.config.stopped = Some(true);
+        let stopping = Glance::of(&stopped, &[]);
+        assert_eq!(stopping, Glance::Rest(Rest::Stopping));
+        assert_eq!(stopping.tone(), Tone::Busy);
+        let condition = json!({ "type": "stopped", "reason": "stopped_on_request", "since": 9 });
+        stopped.conditions = vec![serde_json::from_value(condition).unwrap()];
+        let stopped = Glance::of(&stopped, &[]);
+        assert_eq!(stopped, Glance::Rest(Rest::Stopped(Some(9))));
+        assert_eq!(stopped.tone(), Tone::Idle);
     }
 
     #[test]

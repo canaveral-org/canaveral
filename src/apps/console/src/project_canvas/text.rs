@@ -10,10 +10,10 @@ use canaveral_sdk::types::{
 
 use super::map::Thing;
 use crate::{
-    canvas::{BlockState, Tone},
+    canvas::{BlockState, BlockVisual, Tone},
     model::{
         format,
-        services::{self, Copy, CopyState},
+        services::{self, Copy, CopyState, Rest},
         text::permanent,
     },
 };
@@ -25,6 +25,7 @@ pub const PORT: &str = "Port";
 pub const AUDIENCE: &str = "Open to";
 pub const SENDS_TO: &str = "Sends to";
 pub const MANAGED_BY: &str = "Managed by";
+pub const SERVICE: &str = "Service";
 pub const VOLUME: &str = "Volume";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
@@ -98,11 +99,30 @@ pub fn removing() -> BlockState {
     state(Tone::Busy, "Being removed")
 }
 
+/// A service that someone is about to make. A block draws only so many
+/// copies, so the words count them when there are more.
+pub fn not_made(copies: usize) -> BlockState {
+    let text = match copies > BlockVisual::MOST_COPIES {
+        true => format!("Not created yet, {copies} copies"),
+        false => "Not created yet".into(),
+    };
+    state(Tone::Idle, text)
+}
+
+fn stopping() -> BlockState {
+    state(Tone::Busy, "Stopping")
+}
+
 /// How a service does. The worst of its copies decides, and how many are
 /// healthy comes first when there are several.
 pub fn service_state(service: &ServiceResource, copies: &[Copy]) -> BlockState {
     if service.state == PermanentState::Deleting {
         return removing();
+    }
+    match services::rest(service) {
+        Some(Rest::Stopping) => return stopping(),
+        Some(Rest::Stopped(_)) => return state(Tone::Idle, "Stopped"),
+        None => {}
     }
     let healthy = services::count(copies, |copy| *copy == CopyState::Healthy);
     let wanted = service.spec.workload.config.replicas as usize;
@@ -135,6 +155,7 @@ fn copy_state(copy: &CopyState) -> (u8, BlockState) {
     match copy {
         CopyState::Healthy => (0, state(Tone::Active, "Healthy")),
         CopyState::Removing => (0, removing()),
+        CopyState::Stopping => (0, stopping()),
         CopyState::Unreported => (1, state(Tone::Idle, "Not reported yet")),
         CopyState::Other(other) => (1, state(Tone::Idle, format!("Other state ({other})"))),
         CopyState::Starting => (2, state(Tone::Busy, "Starting")),
@@ -309,7 +330,7 @@ pub fn copy_address(address: &str) -> String {
 pub fn what(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => "Address",
-        Thing::Service(_) => "Service",
+        Thing::Service(_) => SERVICE,
         Thing::Volume(_) => VOLUME,
     }
 }
