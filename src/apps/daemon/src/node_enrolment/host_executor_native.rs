@@ -1237,6 +1237,7 @@ async fn run(case: Case) {
                 None,
                 fixture.operator,
                 Mutation::CreateVolume {
+                    snapshot_id: None,
                     manager: Default::default(),
                     object: pin,
                     spec: VolumeSpec {
