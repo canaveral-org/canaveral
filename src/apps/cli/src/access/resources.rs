@@ -527,8 +527,6 @@ pub(super) enum Key {
         /// Let the key create, replace and delete secrets.
         #[arg(long)]
         secret_write: bool,
-        #[arg(long, help = "Reach service ports that are open to clients")]
-        client_connect: bool,
     },
     List(Page),
     Show {
@@ -558,7 +556,6 @@ impl Key {
                 client_connect,
                 secret_use,
                 secret_write,
-                client_connect,
             } => {
                 let id = id.unwrap_or_else(Uuid::new_v4);
                 let token = token(CredentialKind::ProjectKey)?;
@@ -569,7 +566,6 @@ impl Key {
                     client_connect.then_some(KeyAction::ClientConnect),
                     secret_use.then_some(KeyAction::SecretUse),
                     secret_write.then_some(KeyAction::SecretWrite),
-                    client_connect.then_some(KeyAction::ClientConnect),
                 ]
                 .into_iter()
                 .flatten()
