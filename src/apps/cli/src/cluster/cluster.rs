@@ -129,24 +129,37 @@ impl Machine {
         } else {
             client.restart_node(self.node_id, body)
         };
-        let receipt = api.send(call).await.map_err(|failure| match failure {
-            Failure::Uncertain {
-                operation_id,
-                status,
-                refusal,
-                ..
-            } => Failure::Uncertain {
-                operation_id,
+        // Chosen here, because a repeat needs it also when the machine is silent.
+        let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
+        let receipt = api
+            .send(call.operation_id(id))
+            .await
+            .map_err(|failure| match failure {
+                Failure::Uncertain {
+                    operation_id,
+                    status,
+                    refusal,
+                    ..
+                } => Failure::Uncertain {
+                    operation_id,
+                    boot_id: Some(boot_id),
+                    status,
+                    refusal,
+                },
+                failure => failure,
+            })?;
+        match receipt["outcome"].as_str() {
+            Some("accepted") => Ok(receipt),
+            Some("changed" | "unsupported" | "busy" | "refused" | "undelivered") => {
+                Err(Failure::Machine(receipt))
+            }
+            // The machine may do it, or may have done it.
+            _ => Err(Failure::Uncertain {
+                operation_id: Some(id),
                 boot_id: Some(boot_id),
-                status,
-                refusal,
-            },
-            failure => failure,
-        })?;
-        if receipt["outcome"] == "accepted" {
-            Ok(receipt)
-        } else {
-            Err(Failure::Machine(receipt))
+                status: None,
+                refusal: None,
+            }),
         }
     }
 }
@@ -521,14 +534,22 @@ mod tests {
                 boot_id,
             })
         };
-        fake.reply("restartNode", FakeResponse::problem(503, "unavailable"));
-        let failure = restart(Some(BOOT)).run(&api).await.unwrap_err();
-        assert_eq!(failure.exit_code(), 8);
-        let id = fake.requests()[0].operation_id.unwrap();
-        assert_eq!(failure.json()["bootId"], json!(BOOT));
-        assert!(failure
-            .to_string()
-            .contains(&format!("--operation-id {id} --boot-id {BOOT}")));
+        // Control does not answer, or the machine does not.
+        let mut id = Uuid::nil();
+        for silent in [
+            FakeResponse::problem(503, "unavailable"),
+            receipt("unknown"),
+        ] {
+            fake.reply("restartNode", silent);
+            let failure = restart(Some(BOOT)).run(&api).await.unwrap_err();
+            assert_eq!(failure.exit_code(), 8);
+            id = fake.requests().pop().unwrap().operation_id.unwrap();
+            assert_eq!(failure.json()["code"], "outcome_unknown");
+            assert_eq!(failure.json()["bootId"], json!(BOOT));
+            assert!(failure
+                .to_string()
+                .contains(&format!("--operation-id {id} --boot-id {BOOT}")));
+        }
 
         // By now the machine may have restarted. Without the start that was
         // named first, this would restart it again.

@@ -412,7 +412,7 @@ pub enum Failure {
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
-    /// A machine did not do what was asked, or may have. Holds its receipt.
+    /// A machine did not do what was asked. Holds its receipt.
     Machine(Value),
     CurrentVersion {
         refusal: Refusal,
@@ -443,9 +443,8 @@ impl Failure {
             Self::Local(_) | Self::Image(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Machine(receipt) => match receipt["outcome"].as_str() {
-                Some("changed" | "unsupported" | "busy" | "refused") => 5,
                 Some("undelivered") => 7,
-                _ => 8,
+                _ => 5,
             },
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
