@@ -55,6 +55,7 @@ mod graph;
 mod input;
 mod menu;
 mod paint;
+mod picture;
 mod provider;
 mod scene;
 mod view;
@@ -64,6 +65,7 @@ pub use graph::{
     BlockPosition, BlockView, Canvas, Connection, ConnectionId, ConnectionState, Endpoint,
     RemovalDraftId, RemovalState, RemovalSubmissionId, SubmissionId, Undone,
 };
+pub use picture::picture;
 pub use provider::{
     Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, Command,
     ConnectionRequest, Direction, Port, PortType, Provider, Refusal, RegistrationError, Registry,

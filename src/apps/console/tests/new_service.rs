@@ -45,6 +45,14 @@ async fn on_form(
     fixture: &Fixture,
 ) -> (AnyWindowHandle, Entity<Shell>, Entity<NewServiceScreen>) {
     fixture.answer_me();
+    on_form_of(cx, fixture).await
+}
+
+/// The same, of whoever the API already knows.
+async fn on_form_of(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+) -> (AnyWindowHandle, Entity<Shell>, Entity<NewServiceScreen>) {
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     fixture.answer_services();
@@ -83,7 +91,12 @@ fn fields(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) -> Vec<Str
     fields.iter().map(|field| value(cx, field)).collect()
 }
 
-/// Types into field `index`: name, copies, CPUs, memory, ports or command.
+fn ports(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) -> Vec<(String, u64)> {
+    cx.update(|cx| screen.read(cx).ports().to_vec())
+}
+
+/// Types into field `index`: name, CPUs, memory, number of a port, its name,
+/// or command.
 fn fill(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -97,10 +110,6 @@ fn fill(
 
 fn stage(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) -> Stage {
     cx.update(|cx| screen.read(cx).stage().clone())
-}
-
-fn refused(wording: errors::Wording) -> Stage {
-    Stage::Editing(Some(wording))
 }
 
 /// The version of the image for `architecture`.
@@ -160,24 +169,51 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
     expect(
         &spoken(cx, window),
         &[
-            "docker.io/library/nginx:1.29",
-            "sha256:0123456789ab",
+            "nginx:1.29 from docker.io/library",
             "Intel or AMD, 64-bit, 64 MB to download",
-            "The image is also for ARM, 64-bit, but no such machine can run it now.",
-            "This image may not work as it is.",
+            "ARM, 64-bit, No machine here can run it, 64 MB to download",
+            "May not work as it is",
             detail,
-            r#"The image starts: /docker-entrypoint.sh nginx -g \"daemon off;\""#,
-            "Do not put passwords or keys here.",
+            "Size: 1 copy, 0.25 CPU, 256 MB",
+            "Ports: http 8080",
+            r#"Command: The image starts: /docker-entrypoint.sh nginx -g \"daemon off;\""#,
+            "Environment variables: None",
+            "On the canvas: nginx, nginx:1.29, 1 copy, not created yet",
         ],
     );
-    assert_eq!(
-        fields(cx, &screen),
-        ["nginx", "1", "0.25", "256 MiB", "http 8080", ""]
+    // What only few people need is closed.
+    assert!(!spoken(cx, window).contains("sha256:"));
+    click(cx, window, "toggle");
+    expect(
+        &spoken(cx, window),
+        &["docker.io/library/nginx:1.29", "sha256:0123456789ab"],
     );
+    assert_eq!(fields(cx, &screen)[0], "nginx");
 
+    // Each part opens for a change, and the picture follows.
     fill(cx, window, &screen, 0, "shop");
+    click_far(cx, window, "size");
+    for id in ["more", "more", "fewer", "medium"] {
+        click_far(cx, window, id);
+    }
+    expect(
+        &spoken(cx, window),
+        &[
+            "Size: 2 copies, 1 CPU, 1 GB each",
+            "On the canvas: shop, nginx:1.29, 2 copies, not created yet",
+        ],
+    );
+    click_far(cx, window, "ports");
+    click_far(cx, window, ("remove-port", 0usize));
+    expect(&spoken(cx, window), &[words::NO_PORTS]);
+    fill(cx, window, &screen, 3, "9090");
+    fill(cx, window, &screen, 4, "web");
+    press(cx, window, &["enter"]);
+    assert_eq!(ports(cx, &screen), [("web".to_owned(), 9090)]);
+    click_far(cx, window, "variables");
     click_far(cx, window, "add-variable");
     click_far(cx, window, "add-variable");
+    expect(&spoken(cx, window), &[words::VARIABLES_WARNING]);
     let rows = cx.update(|cx| {
         let rows = screen.read(cx).variables();
         rows.iter()
@@ -186,12 +222,16 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
     });
     retype(cx, window, &rows[0][0], "LOG LEVEL");
     retype(cx, window, &rows[0][1], "info");
+    // It cannot be created, and says why.
+    let wrong = errors::variable_name("LOG LEVEL").what;
+    expect(&spoken(cx, window), &[&wrong]);
     click_far(cx, window, "create");
-    assert_eq!(
-        stage(cx, &screen),
-        refused(errors::variable_name("LOG LEVEL"))
-    );
     assert!(sent(&fixture, "createService").is_empty());
+    // Closed, the part says so too.
+    click_far(cx, window, "variables");
+    let closed = format!("Environment variables: 1 variable. {wrong}");
+    expect(&spoken(cx, window), &[&closed]);
+    click_far(cx, window, "variables");
 
     retype(cx, window, &rows[0][0], "LOG_LEVEL");
     fixture.api.reply("createService", made());
@@ -206,15 +246,15 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
     assert_eq!(
         created.body,
         json!({ "spec": { "schemaVersion": 1, "name": "shop", "workload": { "kind": "service",
-            "config": { "architecture": "x86_64", "replicas": 1, "containers": [{
+            "config": { "architecture": "x86_64", "replicas": 2, "containers": [{
                 "name": "shop",
                 "image": { "registry": "docker.io", "repository": "library/nginx",
                            "digest": digest, "tag": "1.29" },
                 "environment": [{ "name": "LOG_LEVEL", "value": "info" }],
-                "resources": { "cpuMillicores": 250, "memoryBytes": 268_435_456, "diskBytes": 0,
+                "resources": { "cpuMillicores": 1000, "memoryBytes": 1_073_741_824, "diskBytes": 0,
                                "gpuMemoryBytes": 0 },
-                "ports": [{ "name": "http", "port": 8080 }],
-                "healthCheck": { "port": "http", "intervalSeconds": 10, "timeoutSeconds": 5,
+                "ports": [{ "name": "web", "port": 9090 }],
+                "healthCheck": { "port": "web", "intervalSeconds": 10, "timeoutSeconds": 5,
                                  "failureThreshold": 3 },
                 "restartPolicy": "always", "volumes": [], "secrets": [] }] } } } })
     );
@@ -248,7 +288,7 @@ async fn an_image_that_is_not_found_is_named_again(cx: &mut TestAppContext) {
     look_up(cx, window, &screen, "nginx:9");
     let tree = spoken(cx, window);
     expect(&tree, &["The registry has no image with this name."]);
-    assert!(!tree.contains(words::NAME_FIELD), "{tree}");
+    assert!(!tree.contains("Size: "), "{tree}");
     let refusal = FakeResponse::problem(403, "forbidden");
     fixture.api.reply("lookupImage", refusal);
     look_up(cx, window, &screen, "nginx:1.29");
@@ -258,7 +298,7 @@ async fn an_image_that_is_not_found_is_named_again(cx: &mut TestAppContext) {
     // What was found is not what the field names any more.
     answer_image(&fixture, json!([version("x86_64", true, &[], json!([]))]));
     look_up(cx, window, &screen, "nginx:1.29");
-    expect(&spoken(cx, window), &[words::NAME_FIELD]);
+    expect(&spoken(cx, window), &["Ready to run", "Size: 1 copy"]);
     let field = cx.update(|cx| screen.read(cx).image().clone());
     retype(cx, window, &field, "redis:8");
     let tree = spoken(cx, window);
@@ -275,16 +315,16 @@ async fn another_version_fills_in_what_the_person_left(cx: &mut TestAppContext) 
     let versions = versions.map(|(name, port)| version(name, true, &[port], json!([])));
     answer_image(&fixture, json!(versions));
     look_up(cx, window, &screen, "nginx:1.29");
-    fill(cx, window, &screen, 3, "1 GiB");
+    assert_eq!(ports(cx, &screen), [("http".to_owned(), 8080)]);
+    fill(cx, window, &screen, 0, "web");
     click(cx, window, "aarch64");
-    assert_eq!(
-        fields(cx, &screen),
-        ["nginx", "1", "0.25", "1 GiB", "port-9000 9000", ""]
-    );
+    assert_eq!(fields(cx, &screen)[0], "web");
+    assert_eq!(ports(cx, &screen), [("port-9000".to_owned(), 9000)]);
     fixture.api.reply(
         "createService",
         FakeResponse::problem(409, "permanent_quota"),
     );
+    click_far(cx, window, "ports");
     click_far(cx, window, "service-check");
     click_far(cx, window, "create");
     let created = &sent(&fixture, "createService")[0];
@@ -293,7 +333,7 @@ async fn another_version_fills_in_what_the_person_left(cx: &mut TestAppContext) 
     assert_eq!(config["containers"][0]["healthCheck"], Value::Null);
     // The refusal leaves the form as it is.
     assert!(matches!(stage(cx, &screen), Stage::Editing(Some(_))));
-    assert_eq!(fields(cx, &screen)[3], "1 GiB");
+    assert_eq!(fields(cx, &screen)[0], "web");
 }
 
 #[gpui_kit::test]
@@ -305,19 +345,34 @@ async fn an_image_that_cannot_start_is_not_created(cx: &mut TestAppContext) {
     answer_image(&fixture, json!([version("x86_64", true, &[], problems)]));
     look_up(cx, window, &screen, "nginx:1.29");
     let tree = spoken(cx, window);
-    expect(&tree, &["This image cannot start with this form.", detail]);
-    click_far(cx, window, "create");
+    let blocked = &errors::IMAGE_BLOCKED.what;
+    expect(&tree, &["Cannot start with this form", detail, blocked]);
+    click(cx, window, "create");
 
     // A command is what this one needs.
     let problems = problem("start_command", true, "Set the command.");
     answer_image(&fixture, json!([version("x86_64", false, &[], problems)]));
     look_up(cx, window, &screen, "nginx:1.29");
-    let waits = "No machine for Intel or AMD, 64-bit can run it now. The service waits for one.";
-    expect(&spoken(cx, window), &["Set the command.", waits]);
-    click_far(cx, window, "create");
-    assert_eq!(stage(cx, &screen), refused(errors::COMMAND_MISSING));
+    let waits = words::WAITS;
+    let missing = &errors::COMMAND_MISSING.what;
+    expect(
+        &spoken(cx, window),
+        &["Needs a command", "Set the command.", waits, missing],
+    );
+    click(cx, window, "create");
     assert!(sent(&fixture, "createService").is_empty());
-    fill(cx, window, &screen, 5, "/bin/app --port 8080");
+    // The button leads to what helps.
+    click(cx, window, "help-command");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("/bin/app --port 8080", cx);
+    })
+    .unwrap();
+    let tree = spoken(cx, window);
+    expect(
+        &tree,
+        &["Waits for a machine", "Command: /bin/app --port 8080"],
+    );
     fixture.api.reply("createService", made());
     answer_new_service(&fixture);
     click_far(cx, window, "create");
@@ -326,6 +381,160 @@ async fn an_image_that_cannot_start_is_not_created(cx: &mut TestAppContext) {
         created["spec"]["workload"]["config"]["containers"][0]["command"],
         json!(["/bin/app", "--port", "8080"])
     );
+}
+
+#[gpui_kit::test]
+async fn a_size_of_ones_own_and_a_port_that_was_only_typed_are_sent(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_form(cx, &fixture).await;
+    answer_image(&fixture, json!([version("x86_64", true, &[], json!([]))]));
+    look_up(cx, window, &screen, "nginx:1.29");
+    click_far(cx, window, "size");
+    click_far(cx, window, "large");
+    click_far(cx, window, "own");
+    // It starts at the step before it.
+    assert_eq!(fields(cx, &screen)[1..3], ["2", "4 GB"]);
+    fill(cx, window, &screen, 1, "lots");
+    let wrong = &errors::CPUS_INVALID.what;
+    expect(&spoken(cx, window), &[wrong]);
+
+    // Something else that is wrong is said on its own card as well.
+    click_far(cx, window, "variables");
+    click_far(cx, window, "add-variable");
+    expect(&spoken(cx, window), &["Environment variables: None"]);
+    let row = cx.update(|cx| screen.read(cx).variables()[0].map(Clone::clone));
+    retype(cx, window, &row[0], "A B");
+    let size = format!("Size: 1 copy, lots CPU, 4 GB. {wrong}");
+    let name = &errors::variable_name("A B").what;
+    let variables = format!("Environment variables: 1 variable. {name}");
+    expect(&spoken(cx, window), &[&size, &variables]);
+    retype(cx, window, &row[0], "");
+    click_far(cx, window, "size");
+    fill(cx, window, &screen, 1, "0.5");
+
+    click_far(cx, window, "ports");
+    click_far(cx, window, "add-port");
+    let refused = &errors::PORT_NOT_ADDED.what;
+    expect(&spoken(cx, window), &[refused]);
+    assert!(!spoken(cx, window).contains(words::CHECK_FIELD));
+    fill(cx, window, &screen, 3, "3000");
+    // It counts from here on, so the card says it and offers to check it.
+    let tree = spoken(cx, window);
+    expect(&tree, &["Ports: http 3000", words::CHECK_FIELD]);
+    assert!(!tree.contains(refused.as_ref()), "{tree}");
+    click_far(cx, window, "ports");
+    let tree = spoken(cx, window);
+    expect(&tree, &["Ports: http 3000"]);
+    assert!(!tree.contains(words::NO_PORTS), "{tree}");
+    fixture.api.reply("createService", made());
+    answer_new_service(&fixture);
+    click_far(cx, window, "create");
+    let created = &sent(&fixture, "createService")[0].body;
+    let container = &created["spec"]["workload"]["config"]["containers"][0];
+    assert_eq!(container["resources"]["cpuMillicores"], 500);
+    assert_eq!(container["resources"]["memoryBytes"], 4_294_967_296_u64);
+    assert_eq!(
+        container["ports"],
+        json!([{ "name": "http", "port": 3000 }])
+    );
+    assert_eq!(container["healthCheck"]["port"], "http");
+    assert_eq!(container.get("environment"), None);
+}
+
+#[gpui_kit::test]
+async fn the_form_works_with_the_keyboard_alone(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_form(cx, &fixture).await;
+    let versions = ["x86_64", "aarch64"].map(|name| version(name, true, &[80], json!([])));
+    answer_image(&fixture, json!(versions));
+    look_up(cx, window, &screen, "nginx:1.29");
+    // Look up, both kinds of machine, technical details, the name.
+    press(cx, window, &["tab", "tab", "tab", "enter"]);
+    fixture.api.reply("createService", made());
+    answer_new_service(&fixture);
+    press(cx, window, &["tab", "tab", "tab", "enter"]);
+    // One copy less is no stop while there is one copy.
+    press(cx, window, &["tab", "enter"]);
+    expect(&spoken(cx, window), &["Size: 2 copies"]);
+    click_far(cx, window, "create");
+    let config = &sent(&fixture, "createService")[0].body["spec"]["workload"]["config"];
+    assert_eq!(config["architecture"], "aarch64");
+    assert_eq!(config["replicas"], 2);
+}
+
+#[gpui_kit::test]
+async fn an_operator_sees_how_many_machines_there_are(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let me = FakeResponse::new(200, common::operator());
+    fixture.api.reply("getMe", me);
+    let organisations = FakeResponse::new(200, common::organisations());
+    fixture.api.reply("listOrganisations", organisations);
+    let (window, _, screen) = on_form_of(cx, &fixture).await;
+    let machines = common::machines(5);
+    let count = |kind: &str| {
+        let all = machines["items"].as_array().unwrap().iter();
+        all.filter(|one| one["inventory"]["architecture"] == kind)
+            .count()
+    };
+    let said = [
+        format!("Intel or AMD, 64-bit, {}", words::machines(count("x86_64"))),
+        format!("ARM, 64-bit, {}", words::machines(count("aarch64"))),
+    ];
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::new(200, machines.clone()));
+    let versions = ["x86_64", "aarch64"].map(|name| version(name, true, &[80], json!([])));
+    answer_image(&fixture, json!(versions));
+    look_up(cx, window, &screen, "nginx:1.29");
+    settle(cx);
+    let said = said.each_ref().map(String::as_str);
+    expect(&spoken(cx, window), &said);
+}
+
+#[gpui_kit::test]
+async fn what_no_machine_can_take_cannot_be_chosen(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let me = FakeResponse::new(200, common::operator());
+    fixture.api.reply("getMe", me);
+    let organisations = FakeResponse::new(200, common::organisations());
+    fixture.api.reply("listOrganisations", organisations);
+    let (window, _, screen) = on_form_of(cx, &fixture).await;
+    let mut machines = common::machines(1);
+    machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(1100);
+    let machines = FakeResponse::new(200, machines);
+    fixture.api.reply("listNodes", machines);
+    let versions = [("aarch64", false), ("x86_64", true)]
+        .map(|(name, available)| version(name, available, &[], json!([])));
+    answer_image(&fixture, json!(versions));
+    look_up(cx, window, &screen, "nginx:1.29");
+    settle(cx);
+    click(cx, window, "aarch64");
+    click_far(cx, window, "size");
+    click_far(cx, window, "large");
+    let too_large = format!("Large, 2 CPUs, 4 GB, {}", words::TOO_LARGE);
+    expect(
+        &spoken(cx, window),
+        &[
+            "Intel or AMD, 64-bit, 1 machine, 64 MB to download",
+            "Size: 1 copy, 0.25 CPU, 256 MB",
+            &too_large,
+        ],
+    );
+
+    // One's own size is held against the machines as well. A copy takes a
+    // little more there than its own size.
+    click_far(cx, window, "own");
+    fill(cx, window, &screen, 1, "1.001");
+    let wrong = &errors::NO_MACHINE_FITS.what;
+    expect(&spoken(cx, window), &[wrong]);
+    click(cx, window, "create");
+    assert!(sent(&fixture, "createService").is_empty());
+    fill(cx, window, &screen, 1, "1");
+    fixture.api.reply("createService", made());
+    answer_new_service(&fixture);
+    click(cx, window, "create");
+    let config = &sent(&fixture, "createService")[0].body["spec"]["workload"]["config"];
+    assert_eq!(config["architecture"], "x86_64");
 }
 
 #[gpui_kit::test]
@@ -381,6 +590,7 @@ fn fill_in_a_secret(
 ) {
     answer_image(fixture, json!([version("x86_64", true, &[], json!([]))]));
     look_up(cx, window, screen, "nginx:1.29");
+    click_far(cx, window, "variables");
     click_far(cx, window, "add-variable");
     let row = cx.update(|cx| screen.read(cx).variables()[0].map(Clone::clone));
     retype(cx, window, &row[0], "TOKEN");
@@ -405,6 +615,8 @@ fn expect_blank(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) {
     let image = cx.update(|cx| screen.read(cx).image().clone());
     assert_eq!(value(cx, &image), "");
     assert!(cx.update(|cx| screen.read(cx).variables().is_empty()));
+    assert!(ports(cx, screen).is_empty());
+    assert_eq!(cx.update(|cx| screen.read(cx).copies()), 1);
     assert_eq!(stage(cx, screen), Stage::Editing(None));
 }
 

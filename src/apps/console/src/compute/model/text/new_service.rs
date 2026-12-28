@@ -1,42 +1,54 @@
 //! What the form that creates a service from an image says.
 
-use canaveral_sdk::types::{ImageLookup, ImagePlatform, PermanentServiceConfigArchitecture};
+use canaveral_sdk::types::{ImageLookup, ImagePlatform, ImageProblem};
 
 use super::services;
-use crate::model::{format, service_create as form};
+use crate::model::{
+    format,
+    look::Tone,
+    service_create::{Port, Size, Verdict},
+};
 
 pub const IMAGE_FIELD: &str = "Image";
+pub const HINT: &str = "Such as nginx:1.29 or ghcr.io/acme/app:v2. Only public images that need no login work for now.";
 pub const LOOK_UP: &str = "Look up";
 pub const LOOKING: &str = "Asking the registry for the image…";
-pub const MACHINES: &str = "Runs on";
-pub const SETTINGS_SECTION: &str = "Settings";
-pub const NAME_FIELD: &str = "Name: small letters, digits and hyphens";
-pub const COPIES_FIELD: &str = services::COPIES_FIELD;
-pub const CPU_FIELD: &str = "CPUs for each copy, such as 0.25 or 2";
-pub const MEMORY_FIELD: &str = "Memory for each copy, such as 256 MiB";
-pub const PORTS_FIELD: &str = services::PORTS_FIELD;
+pub const MACHINES: &str = "Kind of machine";
+pub const NO_MACHINE: &str = "No machine here can run it";
+pub const WAITS: &str = "No machine here can run this image now. The service waits for one.";
+pub const NAME_FIELD: &str = "Name of the service";
+pub const SIZE: &str = "Size";
+pub const COPIES: &str = "Copies";
+pub const FEWER: &str = "One copy less";
+pub const MORE: &str = "One copy more";
+pub const EACH: &str = "Each copy gets";
+pub const PROCESSOR: &str = "Processor";
+pub const MEMORY: &str = "Memory";
+pub const OWN_SIZE: &str = "You say how much";
+pub const TOO_LARGE: &str = "Fits on no machine here";
+pub const CPU_FIELD: &str = "CPUs";
+pub const MEMORY_FIELD: &str = "Memory";
+pub const PORTS: &str = "Ports";
+pub const PORT_NUMBER: &str = "Port";
+pub const PORT_NAME: &str = "Name, if you want one";
+pub const ADD_PORT: &str = "Add port";
+pub const NO_PORTS: &str = "None. Nothing can reach this service.";
 pub const CHECK_FIELD: &str = "Send traffic only while the first port answers";
-pub const COMMAND_FIELD: &str = "Command, or empty for what the image starts";
-pub const VARIABLES_SECTION: &str = "Environment variables";
+pub const COMMAND: &str = "Command";
+pub const COMMAND_FIELD: &str = "Program and what it gets, or empty for what the image starts";
+pub const VARIABLES: &str = "Environment variables";
+pub const VARIABLES_WARNING: &str =
+    "Everyone who may read this service can read these, so no passwords or keys.";
 pub const VARIABLE_NAME: &str = "Name";
 pub const VARIABLE_VALUE: &str = "Value";
 pub const ADD_VARIABLE: &str = "Add variable";
 pub const REMOVE_VARIABLE: &str = "Remove";
 pub const CREATE: &str = "Create service";
-
-pub fn intro() -> Vec<String> {
-    vec![
-        "Which image should the service run?".into(),
-        "Such as nginx:1.29 or ghcr.io/acme/app:v2. Only public images that need no login work for now.".into(),
-    ]
-}
-
-pub fn variables_intro() -> Vec<String> {
-    vec![
-        "Do not put passwords or keys here.".into(),
-        "Everyone who may read this service can read these values. A variable replaces the image's own one with the same name.".into(),
-    ]
-}
+/// The name of the picture of the block, and of a block without a name.
+pub const PREVIEW: &str = "On the canvas";
+pub const NAMELESS: &str = "New service";
+pub const SET_COMMAND: &str = "Set the command";
+pub const ADD_CHECK: &str = "Add a health check";
 
 pub fn variable(number: usize) -> String {
     format!("Variable {number}")
@@ -46,70 +58,150 @@ pub fn remove_variable(number: usize) -> String {
     format!("{REMOVE_VARIABLE} variable {number}")
 }
 
-fn architecture(platform: &ImagePlatform) -> String {
-    let name = platform.architecture.as_str();
-    services::architecture(&PermanentServiceConfigArchitecture::from(name))
+pub fn port((name, port): &Port) -> String {
+    format!("{name} {port}")
 }
 
-/// A version of the image to choose.
-pub fn version(platform: &ImagePlatform) -> String {
+pub fn remove_port(one: &Port) -> String {
+    format!("Remove port {}", port(one))
+}
+
+/// How many copies there will be.
+pub fn copies(copies: u64) -> String {
+    services::count(usize::try_from(copies).unwrap_or(usize::MAX))
+}
+
+/// The value of the size card, such as "1 copy, 0.25 CPU, 256 MB each".
+pub fn size(count: u64, cpu: &str, memory: &str) -> String {
+    let each = if count == 1 { "" } else { " each" };
+    let (cpu, memory) = (cpus(cpu), memory.trim());
+    format!("{}, {cpu}, {memory}{each}", copies(count))
+}
+
+/// An amount of processor as it was typed, such as "0.25 CPU" or "2 CPUs".
+fn cpus(typed: &str) -> String {
+    let typed = typed.trim();
+    let several = typed.parse::<f64>().is_ok_and(|cpus| cpus > 1.);
+    format!("{typed} CPU{}", if several { "s" } else { "" })
+}
+
+/// A step of the size to choose.
+pub fn step(size: Size) -> &'static str {
+    match size {
+        Size::Small => "Small",
+        Size::Medium => "Medium",
+        Size::Large => "Large",
+        Size::Own => "Another size",
+    }
+}
+
+/// What a step gives each copy.
+pub fn amounts(size: Size) -> Option<[String; 2]> {
+    let [cpu, memory] = size.amounts()?;
+    Some([cpus(cpu), memory.into()])
+}
+
+/// A size in bytes, in the units that a machine has on the map of the cluster.
+fn amount(bytes: u64) -> String {
+    const MIB: f64 = (1_u64 << 20) as f64;
+    let mib = (bytes as f64 / MIB).round().max(1.);
+    if mib < 1024. {
+        return format!("{mib} MB");
+    }
+    let gib = format!("{:.1}", mib / 1024.);
+    format!("{} GB", gib.trim_end_matches(".0"))
+}
+
+/// What the bars of the sizes are held against.
+pub fn largest((cpu, memory): (u64, u64)) -> String {
     format!(
-        "{}, {} to download",
-        architecture(platform),
-        format::size(platform.download_bytes)
+        "The bars show how much of the largest machine a copy takes: {} and {}.",
+        format::cpu(cpu),
+        amount(memory)
     )
 }
 
-/// Which image was found, and for which machines.
-pub fn found(found: &ImageLookup) -> Vec<(&'static str, String)> {
-    let mut fields = vec![
+/// The value of the card with the variables.
+pub fn variables(count: usize) -> String {
+    match count {
+        0 => "None".into(),
+        1 => "1 variable".into(),
+        count => format!("{count} variables"),
+    }
+}
+
+/// The name of a kind of machine.
+pub fn architecture(platform: &ImagePlatform) -> String {
+    match platform.architecture.as_str() {
+        "x86_64" => "Intel or AMD, 64-bit".into(),
+        "aarch64" => "ARM, 64-bit".into(),
+        other => format!("Other ({other})"),
+    }
+}
+
+pub fn download(platform: &ImagePlatform) -> String {
+    format!("{} to download", amount(platform.download_bytes))
+}
+
+/// How many machines of a kind there are.
+pub fn machines(count: usize) -> String {
+    match count {
+        1 => "1 machine".into(),
+        count => format!("{count} machines"),
+    }
+}
+
+/// An image as people know it, such as "nginx:1.29", and where it is from.
+pub fn image(found: &ImageLookup) -> (String, String) {
+    let image = &found.image;
+    let (place, name) = match image.repository.rsplit_once('/') {
+        Some((folder, name)) => (format!("{}/{folder}", image.registry), name),
+        None => (image.registry.clone(), image.repository.as_str()),
+    };
+    let tag = image.tag.iter().map(|tag| format!(":{tag}"));
+    (format!("{name}{}", tag.collect::<String>()), place)
+}
+
+/// An image and where it is from, for who cannot see the card.
+pub fn from(name: &str, place: &str) -> String {
+    format!("{name} from {place}")
+}
+
+/// What names the image exactly.
+pub fn technical(found: &ImageLookup) -> Vec<(&'static str, String)> {
+    vec![
         (services::IMAGE, services::image_name(&found.image)),
         ("Digest", services::short_digest(&found.image.digest)),
-    ];
-    let offered = form::offered(found);
-    if let [only] = offered.as_slice() {
-        fields.push((MACHINES, version(only)));
-    }
-    let others: Vec<_> = found
-        .platforms
-        .iter()
-        .filter(|one| !one.available)
-        .map(architecture)
-        .collect();
-    let others = others.join(" and ");
-    if !offered.iter().any(|one| one.available) {
-        let text = format!("No machine for {others} can run it now. The service waits for one.");
-        fields.push(("Machines", text));
-    } else if !others.is_empty() {
-        let text = format!("The image is also for {others}, but no such machine can run it now.");
-        fields.push(("Machines", text));
-    }
-    fields
+    ]
 }
 
-/// What may go wrong with this version of the image: first what stops it.
-pub fn problems(platform: &ImagePlatform) -> Vec<String> {
-    let blocking = form::blocking(platform);
-    let details = |blocks: bool| {
-        let problems = platform.problems.iter();
-        problems
-            .filter(move |one| blocking_is(platform, one) == blocks)
-            .map(|one| one.detail.clone())
-    };
-    let mut texts = Vec::new();
-    if !blocking.is_empty() {
-        texts.push("This image cannot start with this form.".into());
-        texts.extend(details(true));
-        texts.push("Choose another image, or create the service from JSON.".into());
-    } else if !platform.problems.is_empty() {
-        texts.push("This image may not work as it is.".into());
+/// How an image does, in a word and a colour.
+pub fn verdict(verdict: Verdict) -> (Tone, &'static str) {
+    match verdict {
+        Verdict::Ready => (Tone::Active, "Ready to run"),
+        Verdict::Waits => (Tone::Warning, "Waits for a machine"),
+        Verdict::NeedsCommand => (Tone::Warning, "Needs a command"),
+        Verdict::Doubtful => (Tone::Warning, "May not work as it is"),
+        Verdict::Blocked => (Tone::Danger, "Cannot start with this form"),
     }
-    texts.extend(details(false));
-    texts
 }
 
-fn blocking_is(platform: &ImagePlatform, problem: &canaveral_sdk::types::ImageProblem) -> bool {
-    form::blocking(platform).contains(&problem)
+/// Why, a line for each problem, and what to do when the form cannot help.
+pub fn why(verdict: Verdict, left: &[&ImageProblem]) -> Vec<String> {
+    let mut lines: Vec<_> = left.iter().map(|one| one.detail.clone()).collect();
+    if verdict == Verdict::Blocked {
+        lines.push("Choose another image, or create the service from JSON.".into());
+    }
+    lines
+}
+
+/// The picture of the block, for who cannot see it.
+pub fn preview(name: &str, image: Option<&str>, count: u64) -> String {
+    let image = image.map(|image| format!(", {image}")).unwrap_or_default();
+    format!(
+        "{PREVIEW}: {name}{image}, {}, not created yet",
+        copies(count)
+    )
 }
 
 /// What the image starts when the form has no command.
@@ -128,4 +220,15 @@ pub fn command_default(platform: &ImagePlatform) -> String {
         )
         .collect();
     format!("The image starts: {}", parts.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_said_as_the_map_of_the_cluster_says_them() {
+        let said = [1, 256 << 20, 69 << 20, 1 << 30, 1536 << 20, 16 << 30].map(amount);
+        assert_eq!(said, ["1 MB", "256 MB", "69 MB", "1 GB", "1.5 GB", "16 GB"]);
+    }
 }
