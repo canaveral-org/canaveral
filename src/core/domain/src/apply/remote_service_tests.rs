@@ -110,6 +110,11 @@ fn images() -> ServiceImages {
     .into()
 }
 
+fn at_committed_clock(tx: &mut MemoryTransaction, mut command: CommandV2) -> Applied {
+    command.at = maintenance::clock(tx).unwrap().at;
+    run(tx, command)
+}
+
 fn attest(tx: &mut MemoryTransaction, node: NodeActor) {
     let identity_revision = fixture_node(tx, node).cluster.identity.revision;
     let expires_at = maintenance::clock(tx).unwrap().at + 5;
@@ -357,19 +362,46 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
         |n: &mut Node| {
             n.cluster.roles.host.remove(&HostRole::Volume);
         },
-        |n: &mut Node| n.cluster.budgets.volume_bytes = 0,
-        |n: &mut Node| n.cluster.placement.draining = true,
         |n: &mut Node| n.cluster.placement.fenced = true,
+        |n: &mut Node| n.cluster.state = NodeState::Removed,
     ] {
         let mut bad = node.clone();
         disable(&mut bad);
         put_node(&mut tx, bad);
         assert!(page(&tx, cursor).is_err());
     }
+    // These hosts take no new volume. They still pass, because the volumes
+    // they already hold finish over the same requests.
+    let nothing = View::LocalVolumeCandidate {
+        object: None,
+        next: None,
+    };
+    for (close, expected) in [
+        (
+            (|n| n.cluster.budgets.volume_bytes = 0) as fn(&mut Node),
+            &nothing,
+        ),
+        (|n| n.cluster.placement.draining = true, &nothing),
+        // A page is only a hint. The plan compares the size with the budget.
+        (|n| n.cluster.budgets.volume_bytes = 2048, &candidate),
+    ] {
+        let mut closed = node.clone();
+        close(&mut closed);
+        put_node(&mut tx, closed);
+        assert_eq!(page(&tx, cursor).as_ref(), Ok(expected));
+        assert!(page(&tx, foreign).is_err());
+        assert_eq!(
+            read_as(&tx, actor, QueryKind::PlanVolume { object }),
+            Ok(View::VolumeAllocation(None))
+        );
+    }
 }
 
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
+
+#[path = "remote_service_tests/stop.rs"]
+mod stop;
 
 struct ServiceWithVolume {
     tx: MemoryTransaction,
@@ -5110,3 +5142,39 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
+
+#[path = "remote_service_tests/work_queue.rs"]
+mod work_queue;
+
+#[test]
+fn image_architectures_are_those_of_the_projects_own_hosts() {
+    let (mut tx, object, owner, _) = fixture_with_service();
+    let Collection::Permanent { project, .. } = object.collection else {
+        panic!("a service belongs to a project")
+    };
+    let kind = QueryKind::ServiceArchitectures { project };
+    let read = |tx: &MemoryTransaction, actor| {
+        read_as(tx, actor, kind.clone()).map(|view| match view {
+            View::ServiceArchitectures(architectures) => architectures,
+            _ => panic!("no architectures"),
+        })
+    };
+    let known = |names: &[&str]| Ok(names.iter().map(|name| (*name).to_owned()).collect());
+    // A host from before image names takes no service that uses one.
+    report_features(&mut tx, HOST, &[]);
+    assert_eq!(read(&tx, owner), known(&[]));
+    report_features(&mut tx, HOST, &SERVICE_FEATURES);
+    assert_eq!(read(&tx, owner), known(&["aarch64"]));
+    let mut second = fixture_node(&tx, SECOND);
+    second.inventory.architecture = "x86_64".into();
+    second.inventory.features = [SERVICE_IMAGE_FEATURE.into()].into();
+    put_node(&mut tx, second.clone());
+    assert_eq!(read(&tx, owner), known(&["aarch64", "x86_64"]));
+    // Another organisation's host stays unknown to this one.
+    second.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: id(1_502),
+    };
+    put_node(&mut tx, second);
+    assert_eq!(read(&tx, owner), known(&["aarch64"]));
+    assert!(read(&tx, Actor::Anonymous).is_err());
+}

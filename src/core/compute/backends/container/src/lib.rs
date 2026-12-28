@@ -30,6 +30,7 @@ mod stop_proof;
 #[cfg(any(target_os = "linux", test))]
 mod stop_task;
 mod unpack;
+mod usage;
 
 #[cfg(target_os = "linux")]
 pub use attached_network::AttachedNetwork;
@@ -47,6 +48,9 @@ pub use output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
 pub use runtime::{ImagePreparer, Runtime};
 pub use spec::*;
 pub use stop_proof::{StopChallenge, SupervisorStopProof};
+pub use usage::{interface_totals, NetworkTotals};
+#[cfg(target_os = "linux")]
+pub use usage::{ReplicaUsage, UsageReader};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

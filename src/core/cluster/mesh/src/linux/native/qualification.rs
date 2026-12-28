@@ -162,9 +162,11 @@ fn linux_wire_fixture() {
         scope,
         node: id,
         wireguard: "mesh-wg".to_owned(),
-        inside: "g-in".to_owned(),
-        outside: "g-out".to_owned(),
-        underlay: "mesh-lan".to_owned(),
+        transport: Transport::Bridged {
+            inside: "g-in".to_owned(),
+            outside: "g-out".to_owned(),
+            underlay: "mesh-lan".to_owned(),
+        },
         bpffs: pins,
         runtime: dir.clone(),
     };

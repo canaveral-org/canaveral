@@ -1,0 +1,5 @@
+{
+  "public_key": "7qhfckAiDxF7tICsnMIxFLk4NZvSKUuuv6bbepvchoI=",
+  "manifest": "{\n  \"format\": 1,\n  \"product\": \"canaveral-console\",\n  \"target\": \"macos-arm64\",\n  \"track\": \"dev\",\n  \"version\": \"1.2.3\",\n  \"build\": 45,\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"minimum_system\": \"15.0\",\n  \"archive\": {\n    \"name\": \"canaveral-console-1.2.3-45-macos-arm64.zip\",\n    \"sha256\": \"abababababababababababababababababababababababababababababababab\",\n    \"size\": 12345\n  }\n}\n",
+  "signature": "G5GTulLkoziGdpTnYCZAm/oICxHR/TUTTfDiM+Y+r0jtMi5oUURb7Ik1QfRIFK/tHoIUBiep/5nDK7IRsqevAQ==\n"
+}

@@ -3,9 +3,11 @@
 pub(crate) mod document;
 mod network;
 mod roots;
+mod summary;
 mod transport;
 
 use network::AccessPolicy;
+pub use summary::{ImageConfig, ImageProblem, ImageSummary, ImageVolumes, PlatformSummary};
 
 use crate::{Id, ImageDigest};
 use document::{Blob, Document, ImageConfiguration, Manifest, Platform, MANIFEST_ACCEPT};
@@ -398,6 +400,8 @@ pub struct ImageProcess {
     pub entrypoint: Vec<String>,
     pub cmd: Vec<String>,
     pub environment: std::collections::BTreeMap<String, String>,
+    /// Absent for the root directory.
+    pub working_directory: Option<String>,
 }
 
 impl ImageProcess {
@@ -420,7 +424,6 @@ pub enum ImageProcessRefusal {
     Environment,
     WorkingDirectory,
     Volumes,
-    Healthcheck,
 }
 
 impl ImageProcessRefusal {
@@ -432,7 +435,6 @@ impl ImageProcessRefusal {
             Self::Environment => "Env",
             Self::WorkingDirectory => "WorkingDir",
             Self::Volumes => "Volumes",
-            Self::Healthcheck => "Healthcheck",
         }
     }
 }
@@ -447,8 +449,7 @@ impl PulledImage {
     }
 
     /// Returns None if this image's launch defaults are not representable
-    /// by the runtime's fixed working directory, bounded arguments and
-    /// environment. The executable is checked on the final process.
+    /// by the runtime's bounded arguments, environment and directories. The executable is checked on the final process.
     pub fn process(&self) -> Option<&ImageProcess> {
         self.checked_process().ok()
     }
@@ -457,17 +458,15 @@ impl PulledImage {
         self.process.as_ref().map_err(|refusal| *refusal)
     }
 
-    /// Interpret defaults with explicit writable destinations. A lab owner
-    /// providing an independent health probe names the exact image check it
-    /// replaces. No command from an image health check is run on the host.
+    /// Interpret defaults with explicit writable destinations. The image's own
+    /// health check is never run: the service's check decides.
     /// This does not grant attachments. The runtime verifies each binding at
     /// create and start.
     pub fn process_for_mounts(
         &self,
         mounts: &[crate::VolumeMount],
-        replaced_check: Option<&[&str]>,
     ) -> Result<ImageProcess, ImageProcessRefusal> {
-        document::image_process_with_mounts(&self.config_bytes, mounts, replaced_check)
+        document::image_process_with_mounts(&self.config_bytes, mounts)
     }
 }
 
@@ -613,15 +612,17 @@ impl RegistryClient {
     }
 
     pub async fn resolve(&self, reference: &RegistryReference) -> Result<ResolvedImage, PullError> {
-        self.resolve_platform(reference, Platform::native()?).await
+        let resolved = self.resolve_platform(reference, Platform::native()?);
+        Ok(resolved.await?.0)
     }
 
-    /// Resolve the selected image on behalf of a host of this architecture.
+    /// Resolve the selected image on behalf of a host of this architecture,
+    /// with the configuration that host will launch it from.
     pub async fn resolve_for_architecture(
         &self,
         reference: &RegistryReference,
         architecture: &str,
-    ) -> Result<ResolvedImage, PullError> {
+    ) -> Result<(ResolvedImage, ImageConfig), PullError> {
         let platform = match architecture {
             "x86_64" => Platform::Amd64,
             "aarch64" => Platform::Arm64,
@@ -634,31 +635,34 @@ impl RegistryClient {
         &self,
         reference: &RegistryReference,
         platform: Platform,
-    ) -> Result<ResolvedImage, PullError> {
+    ) -> Result<(ResolvedImage, ImageConfig), PullError> {
         let _permit = self.reserve()?;
         self.bounded(async {
             let mut session = Session::new(self, &reference.name)?;
             let (root, bytes) = session.manifest(&reference.selector, None).await?;
-            let manifest = match Document::parse(&root, &bytes)? {
+            let (manifest, config) = match Document::parse(&root, &bytes)? {
                 Document::Index(index) => {
                     let chosen = index.select(platform, self.limits.manifest_bytes)?;
                     let (manifest, bytes) = session.manifest(&chosen.digest, Some(&chosen)).await?;
-                    self.resolve_configuration(&mut session, &manifest, &bytes, platform)
+                    let config = self
+                        .resolve_configuration(&mut session, &manifest, &bytes, platform)
                         .await?;
-                    manifest
+                    (manifest, config)
                 }
                 Document::Manifest(_) => {
-                    self.resolve_configuration(&mut session, &root, &bytes, platform)
+                    let config = self
+                        .resolve_configuration(&mut session, &root, &bytes, platform)
                         .await?;
-                    root.clone()
+                    (root.clone(), config)
                 }
             };
-            Ok(ResolvedImage {
+            let resolved = ResolvedImage {
                 name: reference.name.clone(),
                 root,
                 manifest,
                 platform,
-            })
+            };
+            Ok((resolved, ImageConfig(config)))
         })
         .await
     }
@@ -669,12 +673,12 @@ impl RegistryClient {
         leaf: &Blob,
         bytes: &[u8],
         platform: Platform,
-    ) -> Result<(), PullError> {
+    ) -> Result<Vec<u8>, PullError> {
         let manifest = Document::parse(leaf, bytes)?.manifest()?;
         session.check_total(manifest.validate(self.limits)?)?;
         let config = session.config(&manifest.config).await?;
         ImageConfiguration::parse(&config, platform, manifest.layers.len())?;
-        Ok(())
+        Ok(config)
     }
 
     pub async fn pull(&self, resolved: &ResolvedImage) -> Result<PulledImage, PullError> {

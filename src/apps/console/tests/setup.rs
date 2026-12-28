@@ -11,7 +11,7 @@ use canaveral_console::{
 };
 use canaveral_sdk::{
     generate_credential, setup_account_id, stored::ProfileName, testing::FakeResponse,
-    CredentialKind, ErrorCode,
+    CertificateProblem, CredentialKind, ErrorCode,
 };
 use common::{click, open, operations, settle, spoken, state, type_into, value, Fixture};
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
@@ -200,6 +200,24 @@ async fn an_unknown_outcome_shows_the_account_id(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains(expected.then.as_ref()), "{tree}");
     assert_eq!(operations(&fixture), ["redeemSetup"]);
+}
+
+#[gpui_kit::test]
+async fn a_refused_certificate_is_no_unknown_outcome(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let (window, shell) = opened(cx, &fixture).await;
+    let problem = CertificateProblem::Untrusted;
+    fixture.api.refuse_certificate("redeemSetup", problem);
+    set_up(
+        cx,
+        window,
+        &shell,
+        &setup_credential(),
+        "correct horse",
+        "correct horse",
+    );
+    let expected = errors::certificate(problem);
+    assert_eq!(attempt(cx), model::Attempt::Failed(expected));
 }
 
 #[gpui_kit::test]

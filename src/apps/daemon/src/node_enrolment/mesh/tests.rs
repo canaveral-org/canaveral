@@ -1254,11 +1254,13 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
         )
         .unwrap();
     };
-    let read = || installed_project_prefixes_at(runtime.path(), state.path(), Some(clock));
+    let own = rustix::process::geteuid().as_raw();
+    let read = || installed_project_prefixes_at(runtime.path(), state.path(), own, Some(clock));
     let grant = |node: u128| {
         runtime_grant_at(
             runtime.path(),
             state.path(),
+            own,
             subject(),
             Uuid::from_u128(node),
             &clock,
@@ -1294,7 +1296,29 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
         None,
         "the controller needs a verified direct path"
     );
-    assert!(installed_project_prefixes_at(runtime.path(), state.path(), None::<Clock>).is_empty());
+    assert!(
+        installed_project_prefixes_at(runtime.path(), state.path(), own, None::<Clock>).is_empty()
+    );
+    // A report that another account wrote is nobody's.
+    let other = own + 1;
+    assert!(
+        installed_project_prefixes_at(runtime.path(), state.path(), other, Some(clock)).is_empty()
+    );
+    assert_eq!(
+        runtime_grant_at(
+            runtime.path(),
+            state.path(),
+            other,
+            subject(),
+            subject().node_id,
+            &clock
+        ),
+        None
+    );
+    // Control never grants this long, so the daemon made it up.
+    time.set(Duration::from_secs(99));
+    assert_eq!(grant(2), None, "a grant longer than control gives");
+    time.set(Duration::from_secs(100));
     // A refresh that stops leaves the report stale before the grant ends.
     time.set(Duration::from_secs(100) + REPORT_FRESHNESS);
     assert!(read().is_empty());
@@ -1589,11 +1613,12 @@ async fn fetches(script: &[Answer]) -> Vec<(Duration, Option<u64>)> {
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let endpoint: SocketAddr = "192.0.2.2:51820".parse().unwrap();
     let config = Config {
-        advertise: Some(endpoint),
+        advertise: Some(Advertise::Fixed(endpoint)),
         listen_port: 51820,
         interface: "cvlg0".into(),
         socket,
     };
+    let locator = address::Locator::new(Advertise::Fixed(endpoint), 51820, Vec::new);
     let (sent, mut observed) = tokio::sync::mpsc::unbounded_channel();
     let start = tokio::time::Instant::now();
     let mut answers = script.iter();
@@ -1617,7 +1642,7 @@ async fn fetches(script: &[Answer]) -> Vec<(Duration, Option<u64>)> {
     };
     let mut fetches = Vec::new();
     tokio::select! {
-        () = contact(config, endpoint, state.path(), state.path(), (local, AuthorityEpoch::BOOTSTRAP), None, control) => {
+        () = contact(config, locator, state.path(), state.path(), (local, AuthorityEpoch::BOOTSTRAP), None, control) => {
             panic!("the daemon stopped contacting control")
         }
         () = serve_worker(listener, &mut machine) => panic!("the daemon left the worker"),

@@ -219,6 +219,47 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: getServiceMetrics
+      x-domain-binding: "QueryKind::ServiceOutput"
+      summary: Read the measured use of each copy of a service
+      description: What every copy really uses now and used in the last hour. A change of the service starts new copies, whose numbers start again.
+      x-authorization:
+        - action: read_service_output
+          actors: [project_admin, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - in: query
+          name: step
+          description: Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.
+          schema: {type: integer, minimum: 10, maximum: 60}
+        - in: query
+          name: since
+          description: With step, return only points that start at or after this moment.
+          schema: {$ref: '#/components/schemas/Timestamp'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServiceMetrics'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -267,8 +308,93 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/image-lookup:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: lookupImage
+      x-domain-binding: "QueryKind::ServiceArchitectures"
+      summary: Look up a public image by name
+      description: Asks the image's registry for its digest and what it needs, without downloading it. Answers are kept for a minute. A project may ask about 20 times a minute; more get 429 with rate_limited and Retry-After in seconds, as does a registry that limits this installation.
+      x-authorization:
+        - action: write_permanent
+          actors: [project_admin, permanent_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - in: query
+          name: image
+          required: true
+          description: The name as people type it, such as nginx:1.29 or ghcr.io/acme/app:v2. Without a registry it is on docker.io. Without a tag or digest it is latest.
+          schema: {type: string, minLength: 1, maxLength: 512}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImageLookup"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
 components:
   schemas:
+    ImageLookup:
+      type: object
+      required: [ image, platforms ]
+      properties:
+        image:
+          description: The image pinned by its digest. Use it unchanged as a container's image.
+          $ref: "#/components/schemas/RegistryImageRef"
+        platforms:
+          description: The image's versions that Canaveral can run.
+          type: array
+          items: { $ref: "#/components/schemas/ImagePlatform" }
+          minItems: 1
+          maxItems: 2
+    ImagePlatform:
+      type: object
+      required: [ architecture, available, downloadBytes, command, args, ports, problems ]
+      properties:
+        architecture: { enum: [ aarch64, x86_64 ] }
+        available: { type: boolean, description: "Whether a node of this architecture takes this project's services." }
+        downloadBytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        command:
+          description: What the image starts, its Entrypoint.
+          type: array
+          items: { type: string }
+        args:
+          description: The arguments the image gives it, its Cmd.
+          type: array
+          items: { type: string }
+        ports:
+          description: The TCP ports the image names.
+          type: array
+          items: { type: integer, minimum: 1, maximum: 65535 }
+          maxItems: 32
+        problems:
+          type: array
+          items: { $ref: "#/components/schemas/ImageProblem" }
+    ImageProblem:
+      description: Something the image needs that a service does not give it.
+      type: object
+      required: [ code, blocking, detail ]
+      properties:
+        code: { enum: [ runs_as_root, privileged_port, working_directory, image_volumes, health_check, start_command, environment, too_large ] }
+        blocking: { type: boolean, description: "Whether the container cannot start as it is." }
+        detail: { type: string, description: "The problem, and what helps, as a sentence for people." }
     PermanentRestartPolicy:
       enum: [ always, on_failure, never ]
     PermanentHealthCheck:
@@ -360,7 +486,7 @@ components:
           minItems: 1
           maxItems: 64
         args:
-          description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, and the host refuses it unless its first item is an absolute executable within the same bounds.
+          description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Without command, its first item may also be a name that is found along PATH in the container, or a path from the image's working directory without '..'.
           type: array
           items: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit." }
           minItems: 0
@@ -381,7 +507,10 @@ components:
           type: integer
           minimum: 1
           maximum: 32
-          description: Desired count. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
+          description: Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
+        stopped:
+          type: boolean
+          description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
     ServiceReplicaSteps:
       type: object
       additionalProperties: false
@@ -440,7 +569,7 @@ components:
           maxItems: 7
           uniqueItems: true
         replicaSteps:
-          description: Present on a single service read while the service is desired. Absent from pages, watch events and write responses.
+          description: Present on a single service read while the service is desired and not stopped. Absent from pages, watch events and write responses.
           type: array
           items: { $ref: "#/components/schemas/ServiceReplicaSteps" }
           minItems: 1
@@ -450,6 +579,28 @@ components:
           type: array
           items: {$ref: "#/components/schemas/ServiceReplicaOutput"}
           maxItems: 32
+    ServiceMetrics:
+      type: object
+      additionalProperties: false
+      required: [now, copies]
+      properties:
+        now: {$ref: "#/components/schemas/Timestamp"}
+        copies:
+          type: array
+          maxItems: 32
+          items: {$ref: "#/components/schemas/ServiceCopyMetrics"}
+    ServiceCopyMetrics:
+      type: object
+      additionalProperties: false
+      required: [replica, state]
+      properties:
+        replica: {type: integer, minimum: 0, maximum: 31}
+        nodeId: {$ref: "#/components/schemas/Id"}
+        state: {$ref: "#/components/schemas/MetricsState"}
+        reason: {$ref: "#/components/schemas/MetricsReason"}
+        message: {type: string, description: What a person should know when state is not current.}
+        latest: {$ref: "#/components/schemas/MetricsSample"}
+        points: {$ref: "#/components/schemas/MetricsPoints"}
     ServiceReplicaOutput:
       oneOf:
         - type: object

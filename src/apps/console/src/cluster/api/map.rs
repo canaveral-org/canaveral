@@ -121,6 +121,7 @@ pub fn node_usages(nodes: Vec<Id>, cx: &mut App) -> Entity<Live<HashMap<Id, Node
             |_| false,
             cx,
         )
+        .while_seen()
     })
 }
 
@@ -217,5 +218,6 @@ pub fn cluster_work(cx: &mut App) -> Entity<Live<Work>> {
             |_| false,
             cx,
         )
+        .while_seen()
     })
 }

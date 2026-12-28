@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use canaveral_console::{
-    canvas::{BlockId, CanvasView},
+    canvas::{BlockId, CanvasView, GroupId},
     kit,
     model::palette::Appearance,
 };
@@ -30,6 +30,8 @@ pub enum Moment {
     Refused,
     /// The menu of a block is open, and a line is about to be removed.
     Menu,
+    /// One group is collapsed and another is not.
+    Groups,
 }
 
 impl Moment {
@@ -42,6 +44,7 @@ impl Moment {
             "fits" => Self::Fits,
             "refused" => Self::Refused,
             "menu" => Self::Menu,
+            "groups" => Self::Groups,
             _ => return None,
         })
     }
@@ -102,6 +105,20 @@ pub fn render(
             }
             Moment::Fits => drag(on(3, 240., 28., cx), on(4, -16., 60., cx), window, cx),
             Moment::Refused => drag(on(3, 240., 28., cx), on(4, 3., 25., cx), window, cx),
+            Moment::Groups => view.update(cx, |view, cx| {
+                view.update(cx, |canvas| {
+                    for (group, label, blocks) in [(1, "Meters", [1, 2]), (2, "Dials", [4, 5])] {
+                        canvas.create_group(GroupId(group), label).unwrap();
+                        for block in blocks {
+                            canvas
+                                .set_block_group(BlockId(block), Some(GroupId(group)))
+                                .unwrap();
+                        }
+                    }
+                    canvas.set_group_collapsed(GroupId(2), true).unwrap();
+                });
+                view.fit(cx);
+            }),
             Moment::Menu => {
                 view.update(cx, |view, cx| {
                     view.update(cx, |canvas| {

@@ -4,6 +4,7 @@ export const rustRuns = [{
   inventoryCommand: 'cargo test -p canaveral-mesh --lib --features linux-wire-tests --locked',
   targets: ['canaveral_mesh'],
   explicitIgnored: [
+    'linux::host_link::tests::host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued',
     'linux::native::qualification::linux_kernel_preflight',
     'linux::native::qualification::linux_wire_fixture',
   ],
@@ -13,7 +14,10 @@ export const rustRuns = [{
   command: 'cargo test -p canaverald --locked --test mesh_linux_wire -- --ignored --nocapture',
   inventoryCommand: 'cargo test -p canaverald --locked --test mesh_linux_wire',
   targets: ['mesh_linux_wire'],
-  explicitIgnored: ['enrolled_daemons_enforce_mesh_on_the_wire'],
+  explicitIgnored: [
+    'enrolled_daemons_enforce_mesh_on_the_wire',
+    'enrolled_daemons_mesh_over_their_hosts_own_sockets',
+  ],
   platformJob: true,
 }];
 

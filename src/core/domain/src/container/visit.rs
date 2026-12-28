@@ -7,8 +7,9 @@ fn slot(view: &PermanentExecution) -> ServiceSlot<&[PermanentRun]> {
     ServiceSlot {
         state: view.resource.state,
         generation: view.resource.generation,
-        replicas: view.resource.spec.replica_count(),
+        replicas: view.resource.visited_slots(),
         retiring_replica: view.retiring_replica,
+        stopped: view.resource.spec.stopped(),
         permit: view.permit,
         reservation: view.reservation,
         runs: &view.runs,

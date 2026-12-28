@@ -86,7 +86,7 @@ pub(super) async fn get<S: Store>(
 }
 
 /// The service under `kind`, which names the access the caller needs.
-async fn read<S: Store>(
+pub(super) async fn read<S: Store>(
     state: &State<S>,
     actor: Actor,
     kind: QueryKind,
@@ -111,9 +111,9 @@ fn unavailable(service: &PermanentResource) -> Vec<ReplicaOutput> {
         .collect()
 }
 
-type Routes = BTreeMap<u16, (NodeActor, Slot)>;
+pub(super) type Routes = BTreeMap<u16, (NodeActor, Slot)>;
 
-async fn placement_routes<S: Store>(
+pub(super) async fn placement_routes<S: Store>(
     state: &State<S>,
     object: Object,
     service: &PermanentResource,
@@ -161,10 +161,9 @@ async fn placement_routes<S: Store>(
         let View::PermanentExecution(view) = current.value else {
             continue;
         };
-        let Some(held) = view
-            .reservation
-            .filter(|held| held.node.node_id == node_id && held.generation == service.generation)
-        else {
+        let Some(held) = view.reservation.filter(|held| {
+            held.node.node_id == node_id && held.generation == view.resource.generation
+        }) else {
             continue;
         };
         let Some(reservation_revision) = view.reservation_revision else {
@@ -176,7 +175,7 @@ async fn placement_routes<S: Store>(
                 held.node,
                 Slot {
                     object,
-                    generation: service.generation,
+                    generation: held.generation,
                     replica: step.replica,
                     reservation_revision,
                 },
@@ -434,6 +433,7 @@ mod tests {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
+                        stopped: false,
                     }),
                 },
                 replica_steps: vec![ReplicaSteps {
@@ -467,6 +467,8 @@ mod tests {
                 control_set: None,
                 membership: None,
                 output: Some(relay.clone()),
+                metrics: Arc::default(),
+                images: None,
                 models: None,
             }),
         )

@@ -32,6 +32,7 @@ pub const ELSEWHERE: &str = "Machine not known";
 pub const ELSEWHERE_WHY: &str = "The cluster does not say yet on which machine these are.";
 pub const WORK_LOADING: &str = "Looking for what runs…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
+pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
 pub const APPS: &str = "Apps";
 
 fn count(count: usize, one: &str, many: &str) -> String {
@@ -345,10 +346,8 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
 pub fn hidden(projects: u64) -> Option<String> {
     match projects {
         0 => None,
-        1 => Some("What runs in 1 project is not drawn, because you have no access to it.".into()),
-        projects => Some(format!(
-            "What runs in {projects} projects is not drawn, because you have no access to them."
-        )),
+        1 => Some("1 project is hidden from you".into()),
+        projects => Some(format!("{projects} projects are hidden from you")),
     }
 }
 

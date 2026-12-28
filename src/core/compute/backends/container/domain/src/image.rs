@@ -105,6 +105,86 @@ impl std::fmt::Display for ServiceImage {
     }
 }
 
+/// An image as a person types it, such as `nginx:1.29` or
+/// `ghcr.io/acme/app@sha256:…`.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ImageName {
+    pub registry: String,
+    pub repository: String,
+    pub tag: Option<String>,
+    /// With a digest, the tag is only what the person typed beside it.
+    pub digest: Option<String>,
+}
+
+impl ImageName {
+    /// Reads a name the way container tools do: without a registry it is on
+    /// Docker Hub, and without a tag or digest it is `latest`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if text.len() > 512 {
+            return None;
+        }
+        let (rest, digest) = match text.split_once('@') {
+            Some((rest, digest)) => (rest, Some(digest.to_owned())),
+            None => (text, None),
+        };
+        // A colon after the last slash starts a tag. One before it is a port.
+        let (path, tag) = match rest.rsplit_once(':') {
+            Some((path, tag)) if !tag.contains('/') => (path, Some(tag.to_owned())),
+            _ => (rest, None),
+        };
+        let (registry, repository) = match path.split_once('/') {
+            Some((first, rest)) if first.contains(['.', ':']) || first == "localhost" => {
+                (first, rest)
+            }
+            _ => (DOCKER_HUB, path),
+        };
+        let registry = match registry {
+            DOCKER_HUB_ENDPOINT | "index.docker.io" => DOCKER_HUB,
+            other => other,
+        };
+        let repository = if registry == DOCKER_HUB && !repository.contains('/') {
+            format!("library/{repository}")
+        } else {
+            repository.to_owned()
+        };
+        let name = Self {
+            registry: registry.to_owned(),
+            repository,
+            tag: tag.or_else(|| digest.is_none().then(|| "latest".into())),
+            digest,
+        };
+        let some_digest = format!("sha256:{}", "0".repeat(64));
+        name.pinned(name.digest.clone().unwrap_or(some_digest))
+            .valid()
+            .then_some(name)
+    }
+
+    /// The reference that this image's registry answers to.
+    pub fn reference(&self) -> String {
+        let image = self.pinned(String::new());
+        let (separator, selector) = match (&self.digest, &self.tag) {
+            (Some(digest), _) => ('@', digest.as_str()),
+            (None, tag) => (':', tag.as_deref().unwrap_or("latest")),
+        };
+        format!(
+            "{}/{}{separator}{selector}",
+            image.endpoint(),
+            image.repository
+        )
+    }
+
+    /// This image at the digest that the registry gave for it.
+    pub fn pinned(&self, digest: String) -> RegistryImageRef {
+        RegistryImageRef {
+            registry: self.registry.clone(),
+            repository: self.repository.clone(),
+            digest,
+            tag: self.tag.clone(),
+        }
+    }
+}
+
 impl RegistryImageRef {
     /// The host that serves this image.
     pub fn endpoint(&self) -> &str {

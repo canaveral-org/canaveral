@@ -12,7 +12,7 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Kind, Live, Session},
-    kit::{self, OnSelect, Symbol},
+    kit::{self, MainAction, OnSelect, Symbol},
     model::{
         errors, look,
         route::Route,
@@ -76,6 +76,21 @@ impl ServicesScreen {
         self.dialog.as_ref()?.upgrade()
     }
 
+    /// "New service", once a project is chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        let screen = this.read(cx);
+        let (organisation, project) = screen.chosen.as_ref()?.key;
+        let navigate = screen.navigate.clone();
+        Some(MainAction {
+            id: "new-service",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                navigate(Route::NewService(organisation, project), window, cx);
+            }),
+        })
+    }
+
     /// Opens the dialog that creates a service from JSON.
     pub fn create_from_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.chosen.as_ref().map(|chosen| chosen.key) else {
@@ -87,18 +102,19 @@ impl ServicesScreen {
         self.dialog = Some(dialog.downgrade());
     }
 
-    /// "New from JSON" for the bar above, once a project is chosen. The main
-    /// action is left to a form for a new service.
+    /// "New from JSON" for the bar above, once a project is chosen. The form for
+    /// a new service is the main action.
     pub fn tools(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         this.read(cx).chosen.as_ref()?;
         let this = this.clone();
-        let from_json = kit::action(
-            "new-service-json",
-            shared::NEW_JSON,
-            None,
-            true,
-            move |_, window, cx| this.update(cx, |this, cx| this.create_from_json(window, cx)),
-        );
+        let from_json = kit::Tool {
+            id: "new-service-json",
+            symbol: kit::Symbol::Json,
+            label: shared::NEW_JSON,
+            on_press: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create_from_json(window, cx));
+            }),
+        };
         Some(from_json.into_any_element())
     }
 

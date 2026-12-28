@@ -12,7 +12,7 @@ use gpui_kit::{
     },
     deferred, div, px, App, Context, DismissEvent, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
 /// An entry of a [`Menu`].
@@ -146,10 +146,9 @@ pub fn pick(
     let menu = Button::new(id)
         .ghost()
         .min_w_0()
-        .max_w_64()
-        .flex_shrink(1.)
         .accessibility_label(format!("{name}, {shown}"))
-        .label(shown)
+        // Not `label`, which does not cut off a name that has no room.
+        .child(div().min_w_0().truncate().child(shown))
         .dropdown_caret(true)
         .dropdown_menu(move |menu, _, _| {
             let (open, refused): (Vec<_>, Vec<_>) = options
@@ -192,8 +191,11 @@ pub fn pick(
     div()
         .id(SharedString::from(format!("{id}-group")))
         .role(Role::Group)
+        .test_support()
         .aria_label(name)
-        .flex()
+        // Not a flex box: the library puts a box around the button that would
+        // stay as wide as the whole name in one.
         .min_w_0()
+        .max_w_64()
         .child(menu)
 }

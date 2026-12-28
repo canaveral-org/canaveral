@@ -46,11 +46,14 @@ pub const CANDIDATES_LOADING: &str = "Loading the members who can get access…"
 pub const CANDIDATES_EMPTY: &str = "Every member of the organisation has access already.";
 pub const ROLE: &str = "Role";
 pub const CHANGE_ROLE: &str = "Change role";
-pub const ROLE_INTRO: &str = "Members can use project apps and borrow environments within the project's limits. Admins can also build, read logs, and manage project access and keys.";
+pub const ROLE_INTRO: &str = "The role applies at once, and in this project only.";
+/// What someone with the role chosen can do.
+pub const ADMIN_ALLOWS: &str = "As an admin they can build in this project, read its logs, and manage its people and keys, including who may publish addresses. They can also use its apps and borrow environments.";
+pub const MEMBER_ALLOWS: &str = "As a member they can use this project's apps, borrow environments within its limits, and see what runs in it. They cannot build, read its logs, or manage its people and keys. Project keys keep working until someone revokes them.";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove access";
 pub const REMOVE_INTRO: &str =
-    "They can no longer use this project. They stay a member of the organisation.";
+    "They can no longer use this project. They stay a member of the organisation. Project keys keep working until someone revokes them.";
 pub const REMOVE_SUBMIT: &str = "Remove access";
 
 pub const KEYS_SECTION: &str = "Keys";
@@ -90,6 +93,15 @@ pub fn role(role: &ProjectRole) -> &'static str {
         ProjectRole::Member => "Member",
         // A role that this version does not know.
         ProjectRole::Unknown(_) => "Unknown role",
+    }
+}
+
+/// What the role lets someone do, for a role that can be assigned.
+pub fn role_allows(role: &ProjectRole) -> Option<&'static str> {
+    match role {
+        ProjectRole::Admin => Some(ADMIN_ALLOWS),
+        ProjectRole::Member => Some(MEMBER_ALLOWS),
+        ProjectRole::Unknown(_) => None,
     }
 }
 
