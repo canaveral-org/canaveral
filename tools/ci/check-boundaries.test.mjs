@@ -46,6 +46,22 @@ test('core boundaries reject indirect internal crates and daemon HTTP clients', 
   assert.deepEqual(coreDependencyViolations(metadata, [transport, ['api.rs', transport[1]]]),
     ['api.rs uses the ACME HTTP client outside its adapter']);
   metadata.packages[0].dependencies.pop();
+  const forwarding = features => {
+    metadata.packages[0].dependencies.push(dependency('hyper', null, features));
+    return (...sources) => coreDependencyViolations(metadata, sources);
+  };
+  const worker = ['src/apps/daemon/src/ingress/https/worker.rs', 'use hyper::{body::Body, client::conn::http1};'];
+  let check = forwarding(['client', 'server', 'http1']);
+  assert.deepEqual(check(worker, ['ingress/http.rs', 'use hyper::{server::conn::http1}; use rustls::client::Resumption;']), []);
+  for (const use of [worker[1], 'hyper::client::conn::http1::handshake(io)', 'use hyper::{body, client};']) {
+    assert.deepEqual(check(worker, ['api.rs', use]),
+      ['api.rs uses the ingress HTTP client outside the HTTPS worker']);
+  }
+  assert.deepEqual(check(), ['canaverald has an HTTP client dependency on hyper']);
+  metadata.packages[0].dependencies.pop();
+  check = forwarding(['client', 'http1', 'http2']);
+  assert.deepEqual(check(worker), ['canaverald has an HTTP client dependency on hyper']);
+  metadata.packages[0].dependencies.pop();
   metadata.packages[0].dependencies.push(dependency('reqwest'), dependency('hyper-util', null, ['client-legacy']), dependency('tokio-tungstenite'));
   metadata.resolve.nodes[0].deps.push(edge('canaveral-cli', 'build'), edge('canaveral-mcp'), edge('future-program'));
   metadata.resolve.nodes[3].deps.push(edge('canaveral-new-internal'));
