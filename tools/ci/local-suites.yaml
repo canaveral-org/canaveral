@@ -305,7 +305,8 @@ core/linux-agent:
     - run: node tools/ci/check-coverage.mjs --job core/linux-agent
 
 core/console:
-  platforms: [macos-26]
+  platforms: [ubuntu-24.04, macos-26]
+  requires: On Linux, install libfontconfig-dev, libxcb1-dev, libxkbcommon-x11-dev, a font and a Vulkan driver. The software driver of mesa-vulkan-drivers is enough.
   steps:
     - run: cargo build --locked -p canaverald --bin canaverald
     - env:
