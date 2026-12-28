@@ -171,6 +171,7 @@ mod tests {
     fn database(service: Option<&str>) -> DatabaseResource {
         let scope: Id = "9b000000-0000-4000-8000-000000000001".parse().unwrap();
         DatabaseResource {
+            login: None,
             id: "3d000000-0000-4000-8000-000000000001".parse().unwrap(),
             project: ProjectScope {
                 organisation_id: scope,
