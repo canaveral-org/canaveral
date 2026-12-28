@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
+    time::Instant,
 };
 
 use ring::{
@@ -245,6 +246,7 @@ impl Mac {
             number: 10,
             keys: keys(),
             source: self.source.clone(),
+            quitting: Quitting::default(),
         }
     }
 
@@ -286,11 +288,10 @@ impl Mac {
     fn update(&self) -> Result<(), Problem> {
         let setup = self.setup();
         let offer = setup.check(Track::Stable)?.expect("a newer build");
-        setup.installed.prepare(&offer, &*setup.source)?.install(
-            10,
-            Duration::from_secs(2),
-            &Quitting::default(),
-        )
+        setup
+            .installed
+            .prepare(&offer, &*setup.source, &setup.quitting)?
+            .install(10, Duration::from_secs(2), &setup.quitting)
     }
 
     fn installed_number(&self) -> String {
@@ -405,6 +406,49 @@ fn a_build_that_does_not_start_is_taken_back() {
         assert!(mac.installed_number().contains("build 10"));
         assert_eq!(mac.beside(), 1);
     }
+}
+
+/// A download that takes a minute.
+struct Slow(Quitting);
+
+impl Source for Slow {
+    fn list(&self) -> Result<Vec<u8>, Problem> {
+        Err(Problem::Unreachable)
+    }
+
+    fn fetch(&self, _: &str, _: &str, _: u64, _: &Path) -> Result<(), Problem> {
+        let download = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        source::finish(download, &self.0)
+            .then_some(())
+            .ok_or(Problem::Unreachable)
+    }
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
+fn quitting_stops_a_download_and_leaves_nothing_of_it() {
+    let mac = Mac::new();
+    mac.release(11, 11, STARTS);
+    let setup = mac.setup();
+    let offer = setup.check(Track::Stable).unwrap().expect("a newer build");
+    let begun = Instant::now();
+    std::thread::scope(|scope| {
+        let prepared = scope.spawn(|| {
+            let slow = Slow(setup.quitting.clone());
+            setup
+                .installed
+                .prepare(&offer, &slow, &setup.quitting)
+                .err()
+        });
+        while mac.beside() == 1 {
+            assert!(!prepared.is_finished(), "it did not download");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        setup.quitting.stop();
+        assert_eq!(mac.beside(), 1);
+        assert_eq!(prepared.join().unwrap(), Some(Problem::Unreachable));
+    });
+    assert!(begun.elapsed() < Duration::from_secs(30));
 }
 
 #[test]

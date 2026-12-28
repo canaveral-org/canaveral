@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 #![doc = include_str!("../README.md")]
 
+pub mod backup;
 mod database;
 mod format;
 mod raft;
@@ -687,6 +688,13 @@ impl SqliteStore {
         } else {
             UnavailableCause::Unclassified
         }
+    }
+
+    /// Returns once Raft has ended in this process, after a failed read or write
+    /// or a refused change. Every later request then fails. Only a new process
+    /// can go on, from what the store holds after it opened and checked it.
+    pub async fn stopped(&self) {
+        raft::stopped(&self.raft).await;
     }
 
     /// Reports local persistence state. This is diagnostic and takes no Raft barrier.

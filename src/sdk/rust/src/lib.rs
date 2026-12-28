@@ -27,6 +27,9 @@ mod operations;
 mod pages;
 #[path = "access/secret.rs"]
 mod secret;
+#[cfg(feature = "stack")]
+#[path = "compute/stack.rs"]
+pub mod stack;
 #[cfg(all(unix, feature = "stored-credentials"))]
 #[path = "access/stored/mod.rs"]
 pub mod stored;

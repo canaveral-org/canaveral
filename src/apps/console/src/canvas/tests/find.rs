@@ -3,7 +3,7 @@
 use gpui_kit::{
     point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
-    App, Modifiers, TestAppContext, Window,
+    App, Modifiers, Role, TestAppContext, Window,
 };
 
 use super::{
@@ -15,6 +15,7 @@ use super::{
     view::{click, drag, keys, right_click, stage, Stage},
     *,
 };
+use crate::kit;
 
 const FAR: BlockId = BlockId(9);
 const SHELF: GroupId = GroupId(1);
@@ -231,6 +232,40 @@ fn a_block_is_found_with_the_keys(cx: &mut TestAppContext) {
     assert!(events.iter().all(selected), "{events:?}");
 }
 
+/// With large text in a low window not all that was found fits.
+#[gpui_kit::test]
+fn what_was_found_grows_with_the_text_and_stays_in_sight(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.far(window, cx);
+        window.resize(size(px(500.), px(240.)));
+        keys(&["secondary-f"], window, cx);
+        write("count", window, cx);
+        let heights = |window: &Window| -> Vec<f32> {
+            let rows = window.find_all_by_role(Role::ListBoxOption);
+            let rows = rows.into_iter().map(|row| row.bounds().size.height.into());
+            rows.collect()
+        };
+        assert_eq!(heights(window), [32.; 3]);
+        kit::text_size::set(200, cx);
+        // What the root of the application's window does.
+        window.set_rem_size(px(32.));
+        window.render_frame(cx);
+        assert_eq!(heights(window), [64.; 3]);
+        for name in ["Counter 3", "Counter 9", "Counter 1"] {
+            keys(&["down"], window, cx);
+            window.render_frame(cx);
+            assert_eq!(stage.heard(cx), format!("{name}, Counting"));
+            let rows = window.find_all_by_role(Role::ListBoxOption);
+            let marked = rows
+                .iter()
+                .find(|row| row.label().unwrap().starts_with(name));
+            let at = marked.unwrap().bounds();
+            let floor = window.viewport_size().height;
+            assert!(at.top() > px(0.) && at.bottom() < floor, "{name}: {at:?}");
+        }
+    });
+}
+
 #[gpui_kit::test]
 fn a_block_is_found_in_a_collapsed_group(cx: &mut TestAppContext) {
     let events = stage(cx, |stage, window, cx| {
@@ -268,6 +303,88 @@ fn a_block_is_found_in_a_collapsed_group(cx: &mut TestAppContext) {
     let group = SHELF;
     let collapsed = false;
     assert!(events.contains(&CanvasEvent::Folded { group, collapsed }));
+}
+
+#[gpui_kit::test]
+fn a_click_chooses_what_was_found_but_never_a_hidden_block(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        keys(&["/"], window, cx);
+        write("counter", window, cx);
+        assert_eq!(stage.found(cx), ["Counter 1", "Counter 3"]);
+        // The second row of the list, below the field.
+        let middle = window.viewport_size().width / 2.;
+        click(
+            point(middle, px(16. + 6. + 38. + 4. + 48.)),
+            Modifiers::none(),
+            window,
+            cx,
+        );
+        assert!(!stage.searching(cx));
+        assert_eq!(stage.selection(cx), [OTHER_COUNTER]);
+
+        let look = Some(Err(Refusal::new("Not for you.")));
+        let hidden = Some((Action::Look, look));
+        for shelf in [false, true] {
+            stage.readout.action_override.replace(None);
+            stage.view.update(cx, |view, cx| {
+                view.refresh(cx);
+                if shelf {
+                    view.update(cx, |canvas| {
+                        canvas.create_group(SHELF, "Shelf").unwrap();
+                        canvas.set_block_group(READOUT, Some(SHELF)).unwrap();
+                        canvas.set_group_collapsed(SHELF, true).unwrap();
+                    });
+                }
+            });
+            window.render_frame(cx);
+            keys(&["/"], window, cx);
+            write("readout", window, cx);
+            assert_eq!(stage.found(cx), ["Readout"]);
+            // It is hidden while the list is open.
+            stage.readout.action_override.replace(hidden.clone());
+            stage.refresh(cx);
+            window.render_frame(cx);
+            assert!(stage.found(cx).is_empty());
+            assert!(!stage.heard(cx).contains("Readout"));
+            keys(&["escape", "/"], window, cx);
+            write("readout", window, cx);
+            assert_eq!(stage.heard(cx), "No block matches.");
+            keys(&["escape"], window, cx);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn a_line_drawn_with_the_keys_needs_no_room_for_the_map(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.far(window, cx);
+        let target = stage.view.read(cx).scene.node(READOUT).unwrap().area;
+        let look = |view: &mut CanvasView, cx: &mut gpui_kit::Context<CanvasView>| {
+            // The block is in the lower right corner, below the map.
+            let viewport = view.viewport();
+            let origin = point(
+                target.right() + 60. - viewport.x,
+                target.bottom() + 60. - viewport.y,
+            );
+            view.look(Camera { origin, zoom: 1. }, cx);
+        };
+        stage.view.update(cx, |view, cx| {
+            view.select(Some(COUNTER), cx);
+            look(view, cx);
+        });
+        window.render_frame(cx);
+        keys(&["c"], window, cx);
+        let before = stage.view.read(cx).camera;
+        keys(&["right"], window, cx);
+        assert!(stage.heard(cx).starts_with("Readout, "));
+        assert_eq!(stage.view.read(cx).camera, before);
+        keys(&["escape"], window, cx);
+        assert_eq!(stage.heard(cx), "No line is drawn.");
+        // Without a line there is a map, and it makes room.
+        stage.view.update(cx, |view, cx| view.reveal(READOUT, cx));
+        window.render_frame(cx);
+        assert_ne!(stage.view.read(cx).camera, before);
+    });
 }
 
 #[gpui_kit::test]

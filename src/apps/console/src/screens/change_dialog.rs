@@ -15,9 +15,10 @@ use std::{cell::RefCell, ops::Deref, rc::Rc};
 
 use canaveral_sdk::{Error, ErrorCode, Secret};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
+    Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
+use serde_json::Value;
 
 use super::secret_dialog;
 use crate::{
@@ -59,6 +60,16 @@ pub struct CheckSpec {
 /// Help shown for the current choice selections, when relevant.
 pub type ChoiceHelp = fn(&[ChoiceSpec], &App) -> Option<AnyElement>;
 
+/// Draws a part of the form, told whether it can be changed now.
+pub type Draw = Rc<dyn Fn(bool, &mut App) -> AnyElement>;
+
+/// A part of the form that draws itself.
+/// `send` reads what it holds. Enter in one of `fields` sends the form.
+pub struct Content {
+    pub fields: Vec<Field>,
+    pub draw: Draw,
+}
+
 /// What a form has besides its text fields: choices, and boxes to tick under
 /// a name. A note under the introduction says what the change is of, such as a
 /// name, or what is lost with it.
@@ -68,6 +79,7 @@ pub struct Form {
     pub choices: Vec<ChoiceSpec>,
     pub checks: (&'static str, Vec<CheckSpec>),
     pub choice_help: Option<ChoiceHelp>,
+    pub content: Option<Content>,
 }
 
 /// What the form holds when it is sent: what the fields hold, in order, which
@@ -102,7 +114,13 @@ pub struct Change {
     /// Empties the fields after a refusal, as for a credential that does not
     /// work.
     pub clear_on_refusal: bool,
+    /// What is said of the answer once the change is made, where the answer
+    /// decides what came of it. Otherwise it is said that it was accepted.
+    pub outcome: Option<Outcome>,
 }
+
+/// Words the API's answer to a change.
+pub type Outcome = fn(&Value) -> String;
 
 impl Change {
     /// A change whose failures are worded by [`describe`] and whose fields
@@ -122,6 +140,7 @@ impl Change {
             send,
             describe,
             clear_on_refusal: false,
+            outcome: None,
         }
     }
 }
@@ -141,15 +160,19 @@ pub enum Stage {
 
 pub struct ChangeDialog {
     fixed_version: bool,
+    /// Whether the change takes something away for good.
+    destructive: bool,
     title: &'static str,
     intro: &'static str,
     submit: &'static str,
     send: SendChange,
     describe: fn(&Error) -> Wording,
     clear_on_refusal: bool,
+    outcome: Option<Outcome>,
     fields: Vec<Field>,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
+    content: Option<Content>,
     checks: (&'static str, Vec<CheckSpec>),
     note: Vec<String>,
     stage: Stage,
@@ -249,8 +272,10 @@ impl ChangeDialog {
                 field
             })
             .collect();
+        let inside = form.content.iter().flat_map(|content| &content.fields);
         let mut subscriptions: Vec<_> = fields
             .iter()
+            .chain(inside)
             .map(|field| field.on_submit(window, cx, |this, window, cx| this.submit(window, cx)))
             .collect();
         let mutations = Mutations::global(cx);
@@ -263,15 +288,18 @@ impl ChangeDialog {
         subscriptions.push(cx.on_release(|this, cx| this.forget_settled(cx)));
         Self {
             fixed_version: false,
+            destructive: false,
             title: change.title,
             intro: change.intro,
             submit: change.submit,
             send: change.send,
             describe: change.describe,
             clear_on_refusal: change.clear_on_refusal,
+            outcome: change.outcome,
             fields,
             choices: form.choices,
             choice_help: form.choice_help,
+            content: form.content,
             checks: form.checks,
             note: form.note,
             stage: Stage::Editing(None),
@@ -283,6 +311,16 @@ impl ChangeDialog {
 
     pub fn title(&self) -> &'static str {
         self.title
+    }
+
+    /// Whether it is marked as one that takes something away.
+    pub fn is_destructive(&self) -> bool {
+        self.destructive
+    }
+
+    /// What it is about and what the change does to it, below the introduction.
+    pub fn note(&self) -> &[String] {
+        &self.note
     }
 
     pub fn stage(&self) -> &Stage {
@@ -329,6 +367,27 @@ impl ChangeDialog {
         &self.fields
     }
 
+    /// The button that sends the change.
+    fn main_action(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        if self.destructive {
+            kit::danger_action(id, label, enabled, on_click).into_any_element()
+        } else {
+            kit::main_action(id, label, enabled, on_click).into_any_element()
+        }
+    }
+
+    /// The fields of the part that draws itself.
+    pub fn inside(&self) -> &[Field] {
+        let content = self.content.as_ref();
+        content.map_or(&[], |content| content.fields.as_slice())
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.stage, Stage::Editing(_)) {
             return;
@@ -371,8 +430,13 @@ impl ChangeDialog {
         };
         let state = Mutations::global(cx).read(cx).state(id).cloned();
         match state {
-            Some(MutationState::Done(_)) => {
+            Some(MutationState::Done(answer)) => {
                 kit::close_dialog(window, cx);
+                let said = match self.outcome {
+                    Some(outcome) => outcome(&answer),
+                    None => text::dialogs::accepted(self.title),
+                };
+                kit::announce(&said, cx);
                 if let Some(on_done) = self.on_done.take() {
                     on_done(window, cx);
                 }
@@ -451,27 +515,17 @@ impl Render for ChangeDialog {
         };
         let sending = self.stage == Stage::Sending;
         let primary = if matches!(self.stage, Stage::Uncertain(_)) {
-            kit::action(
-                "retry",
-                text::TRY_AGAIN,
-                None,
-                true,
-                cx.listener(|this, _, _, cx| this.retry(cx)),
-            )
-            .into_any_element()
+            let retry = cx.listener(|this, _, _, cx| this.retry(cx));
+            self.main_action("retry", text::TRY_AGAIN, true, retry)
         } else {
-            kit::action(
-                "submit",
-                if sending {
-                    text::dialogs::SENDING
-                } else {
-                    self.submit
-                },
-                None,
-                matches!(self.stage, Stage::Editing(_)),
-                cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            )
-            .into_any_element()
+            let label = if sending {
+                text::dialogs::SENDING
+            } else {
+                self.submit
+            };
+            let ready = matches!(self.stage, Stage::Editing(_));
+            let submit = cx.listener(|this, _, window, cx| this.submit(window, cx));
+            self.main_action("submit", label, ready, submit)
         };
         let cancel = kit::action(
             "cancel",
@@ -485,6 +539,9 @@ impl Render for ChangeDialog {
             }),
         )
         .into_any_element();
+        let editing = matches!(self.stage, Stage::Editing(_));
+        let content = self.content.as_ref().map(|content| content.draw.clone());
+        let content = content.map(|draw| draw(editing, cx));
         let entity = cx.entity().downgrade();
         let choices: Vec<_> = self
             .choices
@@ -521,27 +578,48 @@ impl Render for ChangeDialog {
             .flex()
             .flex_col()
             .gap_4()
-            .px_4()
             .child(kit::paragraphs("intro", vec![self.intro.into()], cx))
             .when(!self.note.is_empty(), |this| {
                 this.child(kit::note("note", self.note.clone(), cx))
             })
             .children(self.fields.iter().map(|field| field.render(cx)))
+            .children(content)
             .children(choices)
             .children(self.choice_help.and_then(|help| help(&self.choices, cx)))
             .when(!checks.is_empty(), |this| {
                 this.child(kit::group("checks", checks_name, checks, cx))
             })
             .when_some(problem, |this, wording| {
-                this.child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-announcement", wording.what))
+                this.child(kit::problem("problem", &wording, cx))
             })
             .child(kit::row("actions", vec![primary, cancel]))
     }
+}
+
+/// Says in the note of the dialog just opened what it is about.
+pub fn about(dialog: &Option<WeakEntity<ChangeDialog>>, name: String, cx: &mut App) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        dialog.update(cx, |dialog, cx| {
+            dialog.note.insert(0, name);
+            cx.notify();
+        });
+    }
+}
+
+/// Marks the dialog just opened as one that takes something away for good.
+pub fn destructive(dialog: &Option<WeakEntity<ChangeDialog>>, cx: &mut App) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        dialog.update(cx, |dialog, cx| {
+            dialog.destructive = true;
+            cx.notify();
+        });
+    }
+}
+
+/// [`about`] and [`destructive`]: `name` is what is taken away.
+pub fn takes_away(dialog: &Option<WeakEntity<ChangeDialog>>, name: String, cx: &mut App) {
+    about(dialog, name, cx);
+    destructive(dialog, cx);
 }
 
 /// The words for a failed change that needs nothing special.

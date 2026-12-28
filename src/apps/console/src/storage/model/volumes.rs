@@ -61,7 +61,7 @@ pub fn volume_rows(
                 },
                 size: words::size(volume),
                 tone,
-                state: state.into(),
+                state,
                 services,
                 attached: volume.observed.as_ref().is_some_and(|seen| seen.attached),
                 node: node.map(|node| node.name.clone()),
@@ -118,7 +118,7 @@ mod tests {
         ];
         let row = row(json!({}), Some(&services));
         assert_eq!(row.name, "/var/lib/uploads");
-        assert_eq!(row.size, "10 GiB");
+        assert_eq!(row.size, "10 GB");
         assert_eq!(row.services, Some(vec!["web".into(), "worker".into()]));
         assert_eq!((row.tone, row.state.as_str()), (Tone::Active, "In use"));
         // The name of its node is not known, so none is made up.
@@ -138,6 +138,15 @@ mod tests {
         assert_eq!(
             state(json!({ "conditions": ["growth_pending", "unavailable"] })),
             (Tone::Danger, "Not available".into())
+        );
+        // One that this Console does not know counts least.
+        assert_eq!(
+            state(json!({ "conditions": ["moved_away"] })),
+            (Tone::Idle, "Other state (moved_away)".into())
+        );
+        assert_eq!(
+            state(json!({ "conditions": ["moved_away", "growth_pending"] })),
+            (Tone::Busy, "Growing".into())
         );
         let idle = json!({ "observed": { "attached": false, "copyId": NODE, "sizeBytes": null } });
         assert_eq!(state(idle), (Tone::Idle, "Not attached".into()));

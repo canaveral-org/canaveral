@@ -2,11 +2,15 @@
 //! project, one of them, and what the API cannot do with them yet.
 
 use canaveral_sdk::types::{
-    PermanentConditionType, PermanentReplicaState, PermanentVmConfigArchitecture, VmResource,
+    PermanentConditionType, PermanentReplicaState, PermanentState, PermanentVmConfigArchitecture,
+    PlacementBlockReason, VmResource,
 };
 
 use super::permanent;
-use crate::model::specs::{self, Platform};
+use crate::model::{
+    look::Tone,
+    specs::{self, Platform},
+};
 
 pub const LIST: &str = "Virtual machines";
 pub const LOADING: &str = "Loading virtual machines…";
@@ -16,7 +20,7 @@ pub const NEW_INTRO: &str =
     "The virtual machine is permanent: the installation keeps it as described until it is deleted.";
 pub const NEW_JSON_TITLE: &str = "New virtual machine from JSON";
 pub const EDIT_TITLE: &str = "Edit virtual machine";
-pub const EDIT_INTRO: &str = "Saving sends the whole spec on the version shown. Fields that this form does not show are kept as they are.";
+pub const EDIT_INTRO: &str = "What this form does not show stays as it is.";
 pub const EDIT_JSON_TITLE: &str = "Edit virtual machine as JSON";
 pub const DELETE_TITLE: &str = "Delete virtual machine";
 pub const DELETE_INTRO: &str = "The virtual machine is marked for deletion, and the installation removes it. Its volumes stay.";
@@ -27,7 +31,7 @@ pub const IMAGE: &str = "Image ID";
 pub const WINDOWS_MEDIA: &str =
     "Supply your own Windows x64 ISO. Enter its registered install media image ID above.";
 pub const WINDOWS_ARCHITECTURE_REQUIRED: &str =
-    "Windows VMs require x86-64. Change the architecture to continue.";
+    "Windows needs Intel or AMD, 64-bit. Change the architecture to continue.";
 pub const OPEN_WINDOWS_ISO: &str = "Open Microsoft’s Windows 11 ISO page";
 pub const RESOURCES: &str =
     "Resources: CPU millicores, memory, disk and GPU memory, separated by commas";
@@ -98,8 +102,8 @@ pub fn gaps() -> Vec<String> {
 
 pub fn architecture(architecture: &PermanentVmConfigArchitecture) -> String {
     match architecture {
-        PermanentVmConfigArchitecture::X8664 => "x86-64".into(),
-        PermanentVmConfigArchitecture::Aarch64 => "ARM64 (aarch64)".into(),
+        PermanentVmConfigArchitecture::X8664 => "Intel or AMD, 64-bit".into(),
+        PermanentVmConfigArchitecture::Aarch64 => "ARM, 64-bit".into(),
         PermanentVmConfigArchitecture::Unknown(other) => format!("Other ({other})"),
     }
 }
@@ -146,6 +150,46 @@ pub fn boots(vm: &VmResource) -> String {
     }
 }
 
+/// How a virtual machine does, in the words that a service has for the same.
+pub fn standing(vm: &VmResource) -> (Tone, String) {
+    if vm.state == PermanentState::Deleting {
+        return (Tone::Busy, "Being removed".into());
+    }
+    // Off on purpose is no fault.
+    match power(vm) {
+        words @ "Off" => return (Tone::Idle, words.into()),
+        words @ "Shutting down" => return (Tone::Busy, words.into()),
+        _ => {}
+    }
+    let mut conditions = vm.conditions.iter();
+    let blocked =
+        conditions.find(|condition| condition.r#type == PermanentConditionType::PlacementBlocked);
+    if let Some(blocked) = blocked {
+        let reason = PlacementBlockReason::from(blocked.reason.as_str());
+        let reason = permanent::block_reason(&reason);
+        let mut letters = reason.chars();
+        let first = letters.next().into_iter().flat_map(char::to_uppercase);
+        return (Tone::Warning, first.chain(letters).collect());
+    }
+    let (tone, words) = match vm.observed.first().map(|report| &report.state) {
+        None => (Tone::Idle, permanent::NOT_REPORTED),
+        Some(PermanentReplicaState::Starting) => (Tone::Busy, "Starting"),
+        Some(PermanentReplicaState::Ready) => (Tone::Active, "Running"),
+        Some(PermanentReplicaState::NotReady) => (Tone::Warning, "Not ready yet"),
+        Some(PermanentReplicaState::Stopped) => (Tone::Danger, "Stopped"),
+        Some(PermanentReplicaState::Uncertain) => (Tone::Warning, "Its machine does not answer"),
+        Some(PermanentReplicaState::Unknown(other)) => {
+            return (Tone::Idle, format!("Other state ({other})"))
+        }
+    };
+    (tone, words.into())
+}
+
+/// What a virtual machine runs, such as "Linux".
+pub fn system(vm: &VmResource) -> &'static str {
+    platform(Platform::of(&vm.spec.workload.config.boot).0)
+}
+
 pub fn row_detail(vm: &VmResource) -> String {
     format!(
         "{}, {}, {}",
@@ -175,7 +219,7 @@ fn ids(ids: impl Iterator<Item = canaveral_sdk::types::Id>) -> String {
 /// Every part of a virtual machine, under a plain label.
 pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
     let config = &vm.spec.workload.config;
-    vec![
+    let mut details = vec![
         (super::NAME, vm.spec.name.clone()),
         (POWER, power(vm).into()),
         (permanent::STATE, permanent::state(&vm.state)),
@@ -190,18 +234,14 @@ pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
             VOLUMES_LABEL,
             ids(config.volumes.iter().map(|item| item.id)),
         ),
-        (permanent::MANAGED_BY, permanent::manager(&vm.managed_by)),
-        (
-            permanent::DRIFT,
-            vm.drift
-                .as_ref()
-                .map(permanent::manager)
-                .unwrap_or_else(|| NONE.into()),
-        ),
+    ];
+    details.extend(permanent::management(&vm.managed_by, vm.drift.as_ref()));
+    details.extend([
         (permanent::CONDITIONS, permanent::conditions(&vm.conditions)),
         (permanent::REPLICAS, permanent::replicas(&vm.observed)),
         (permanent::VERSION, vm.version.to_string()),
         (permanent::GENERATION, vm.generation.to_string()),
         (permanent::ID, vm.id.to_string()),
-    ]
+    ]);
+    details
 }
