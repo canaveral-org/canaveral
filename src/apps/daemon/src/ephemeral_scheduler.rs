@@ -1,12 +1,53 @@
 //! One control-side iteration over committed ephemeral requests.
 
 use canaveral_domain::{
-    Actor, Applied, Command, CommandV2, EphemeralAdmission, EphemeralExpiryCursor,
-    EphemeralExpiryTarget, EphemeralState, ErrorCode, Fingerprint, Mutation, NodeActor, Operation,
+    Actor, Applied, Command, CommandV2, EphemeralExpiryCursor, EphemeralExpiryTarget,
+    EphemeralOffer, EphemeralState, ErrorCode, Fingerprint, Mutation, NodeActor, Operation,
     Outcome, Query, QueryKind, ReadResult, Resource, StorageResult, StoreError, View,
 };
-use std::future::Future;
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
+
+/// How long an offer counts after its node last made it. Nodes poll each
+/// second, so a node that stopped is soon left out of new plans.
+const OFFER_LIFETIME: Duration = Duration::from_secs(10);
+
+/// What each node last said it can start. Nothing here is committed: after a
+/// restart of control, nodes make their offers again within seconds.
+#[derive(Default)]
+pub struct Offers(Mutex<BTreeMap<Uuid, (Instant, EphemeralOffer)>>);
+
+impl Offers {
+    pub fn record(&self, offer: EphemeralOffer) {
+        self.lock()
+            .insert(offer.node.node_id, (Instant::now(), offer));
+    }
+
+    pub fn withdraw(&self, node_id: Uuid) {
+        self.lock().remove(&node_id);
+    }
+
+    pub fn current(&self) -> Vec<EphemeralOffer> {
+        self.at(Instant::now())
+    }
+
+    fn at(&self, now: Instant) -> Vec<EphemeralOffer> {
+        let mut offers = self.lock();
+        offers.retain(|_, (made, _)| now.saturating_duration_since(*made) < OFFER_LIFETIME);
+        offers.values().map(|(_, offer)| offer.clone()).collect()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<Uuid, (Instant, EphemeralOffer)>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 
 #[derive(Default)]
 pub struct Scheduler {
@@ -19,21 +60,17 @@ pub trait Control: Sync {
     fn check(&self) -> impl Future<Output = ReadResult<()>> + Send;
     /// Read at a committed barrier.
     fn read(&self, query: Query) -> impl Future<Output = ReadResult<View>> + Send;
-    /// Verify the native offer for this exact request generation, node
-    /// incarnation and reservation revision. A host role alone is insufficient.
-    fn verified_offer(
-        &self,
-        expected: EphemeralAdmission,
-    ) -> impl Future<Output = StorageResult<bool>> + Send;
+    /// What nodes offer to start now. A host role alone is insufficient.
+    fn offers(&self) -> Vec<EphemeralOffer>;
     /// Commit locally under the same scheduler authority and clock
-    /// qualification. An admission still requires a current offer at submission.
+    /// qualification.
     fn commit(&self, command: Command) -> impl Future<Output = StorageResult<Outcome>> + Send;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Admission {
     NoCandidate,
-    NoVerifiedOffer,
+    NoOffer,
     CandidateChanged,
     Admitted,
 }
@@ -114,22 +151,23 @@ async fn expire(
 }
 
 async fn admit(control: &impl Control, actor: Actor) -> Result<Admission, Failure> {
+    let offers = control.offers();
+    if offers.is_empty() {
+        return Ok(Admission::NoOffer);
+    }
     let View::EphemeralAdmission(expected) =
-        read(control, actor, QueryKind::PlanEphemeralAdmission).await?
+        read(control, actor, QueryKind::PlanOfferedEphemeral(offers)).await?
     else {
         return Err(StoreError::Corrupt.into());
     };
     let Some(expected) = expected else {
         return Ok(Admission::NoCandidate);
     };
-    if !control.verified_offer(expected).await? {
-        return Ok(Admission::NoVerifiedOffer);
-    }
     let lease_id = Uuid::new_v4();
     match commit(
         control,
         actor,
-        Mutation::AdmitEphemeral { expected, lease_id },
+        Mutation::AdmitOfferedEphemeral { expected, lease_id },
     )
     .await?
     {

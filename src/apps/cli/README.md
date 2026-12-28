@@ -95,7 +95,8 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 
 Run `canaveral <command> --help` for arguments. A terminal shows tables. In a
 pipe or a file the same command writes JSON, and `--json` writes it on one line
-everywhere. `--output table` keeps the tables in a pipe. Set `NO_COLOR` to turn
+everywhere. Only `connect` writes sentences in a pipe too, until it gets
+`--json`. `--output table` keeps the tables in a pipe. Set `NO_COLOR` to turn
 colors off. Changes to an existing resource take its `--version` or
 `--generation` from the latest `show`. Page lists with `--limit` and
 `--cursor`. `permanent` and `service` take the name of an existing VM, service

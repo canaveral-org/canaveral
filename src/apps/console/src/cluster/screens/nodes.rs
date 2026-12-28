@@ -193,6 +193,9 @@ impl NodesScreen {
     /// The panel beside the map, while a node is open.
     fn panel(&self, reads: &Reads, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, node) = self.open.clone()?;
+        // Before the map itself is drawn, or the panel would start with what
+        // was known when it was last on screen.
+        reads.map.update(cx, |map, cx| map.seen(cx));
         let machine = reads.map.read(cx).machine(id, cx);
         // Its own read is the first to know of a new name.
         let read = node.read(cx).name(cx);
@@ -319,6 +322,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -352,6 +356,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         let screen = cx.entity().downgrade();
         let shown: change_dialog::Done = Box::new(move |window, cx| {
@@ -377,6 +382,7 @@ impl NodesScreen {
             send: Box::new(move |_, cx| api::revoke_join_token(&tokens, id, version, cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -436,6 +442,7 @@ impl NodesScreen {
                 }
             },
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }

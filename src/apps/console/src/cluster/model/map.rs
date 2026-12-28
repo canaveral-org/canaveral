@@ -12,9 +12,9 @@ use canaveral_sdk::types::{
 };
 
 use super::{
+    look::Tone,
     route::Route,
     services::{self, CopyState},
-    tone::Tone,
 };
 
 /// A node reports every 15 seconds. The installation counts one as gone after
@@ -118,7 +118,7 @@ impl Condition {
             Self::Joining | Self::Draining => Tone::Busy,
             Self::Overcommitted => Tone::Warning,
             Self::Away(_) | Self::Unwell | Self::Fenced => Tone::Danger,
-            Self::Working => Tone::Good,
+            Self::Working => Tone::Active,
         }
     }
 
@@ -431,7 +431,7 @@ fn machine(
 
 fn copy_tone(state: &CopyState) -> Tone {
     match state {
-        CopyState::Healthy => Tone::Good,
+        CopyState::Healthy => Tone::Active,
         CopyState::Starting
         | CopyState::Waiting
         | CopyState::Replacing
@@ -457,7 +457,7 @@ fn vm_tone(vm: &VmResource) -> Tone {
         _ if vm.state == PermanentState::Deleting => Tone::Busy,
         Some(PermanentReplicaState::Stopped) => Tone::Danger,
         _ if uncertain => Tone::Warning,
-        Some(PermanentReplicaState::Ready) => Tone::Good,
+        Some(PermanentReplicaState::Ready) => Tone::Active,
         Some(PermanentReplicaState::Starting | PermanentReplicaState::NotReady) => Tone::Busy,
         Some(PermanentReplicaState::Uncertain) => Tone::Warning,
         _ => Tone::Idle,
@@ -477,7 +477,7 @@ fn volume_tone(volume: &VolumeResource) -> Tone {
     } else if !volume.conditions.is_empty() || volume.state == VolumeState::Deleting {
         Tone::Busy
     } else if volume.observed.is_some() {
-        Tone::Good
+        Tone::Active
     } else {
         Tone::Idle
     }
@@ -631,13 +631,13 @@ fn place(map: &mut ClusterMap, work: &Work) {
             )),
         };
         let mut here: BTreeMap<Id, (usize, Tone)> = BTreeMap::new();
-        let mut unknown = (0, Tone::Good);
+        let mut unknown = (0, Tone::Active);
         let mut waiting: Vec<(Reason, usize)> = Vec::new();
         for copy in services::copies(service) {
             let tone = copy_tone(&copy.state);
             let reason = match (&copy.state, copy.node) {
                 (_, Some(node)) => {
-                    let entry = here.entry(node).or_insert((0, Tone::Good));
+                    let entry = here.entry(node).or_insert((0, Tone::Active));
                     *entry = (entry.0 + 1, entry.1.max(tone));
                     continue;
                 }
@@ -763,7 +763,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
     let away = |machine: &Machine| matches!(machine.condition, Condition::Away(_));
     if map.machines.iter().any(away) {
         for tile in &mut map.elsewhere {
-            if tile.tone == Tone::Good {
+            if tile.tone == Tone::Active {
                 tile.tone = Tone::Idle;
             }
         }
@@ -839,7 +839,7 @@ mod tests {
             bytes: None,
             room: None,
             removing: false,
-            tone: Tone::Good,
+            tone: Tone::Active,
             project: None,
             opens: None,
         };
@@ -1190,7 +1190,7 @@ mod tests {
                 .map(|tile| (tile.copies, tile.tone))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(tiles(0), [(1, Tone::Good)]);
+        assert_eq!(tiles(0), [(1, Tone::Active)]);
         // The tile of two copies shows the worse one.
         assert_eq!(tiles(1), [(2, Tone::Danger)]);
         assert_eq!(
@@ -1243,7 +1243,7 @@ mod tests {
             };
             draw(nodes, Some(&work), 1_000).elsewhere[0].tone
         };
-        assert_eq!(tone(&nodes, json!([])), Tone::Good);
+        assert_eq!(tone(&nodes, json!([])), Tone::Active);
         let uncertain = json!([{ "type": "host_uncertain", "reason": "host_unreachable" }]);
         assert_eq!(tone(&nodes, uncertain), Tone::Warning);
         // It may be on the one that is away.
@@ -1305,12 +1305,12 @@ mod tests {
             };
             summary(&draw(nodes, Some(&work), 1), true)
         };
-        let healthy = (Tone::Good, "Everything is healthy".to_owned());
+        let healthy = (Tone::Active, "Everything is healthy".to_owned());
         assert_eq!(says(&nodes, "ready", Vec::new()), healthy);
         let (tone, text) = says(&nodes, "starting", Vec::new());
         assert_eq!((tone, text.as_str()), (Tone::Busy, "1 app is changing"));
         let (tone, text) = says(&nodes, "", Vec::new());
-        assert_ne!(tone, Tone::Good, "{text}");
+        assert_ne!(tone, Tone::Active, "{text}");
         let mut unseen = volume(TWO, json!({ "kind": "local", "nodeId": ONE }));
         unseen.observed = None;
         let (tone, text) = says(&nodes, "ready", vec![unseen]);

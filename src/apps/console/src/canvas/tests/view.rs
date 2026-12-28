@@ -443,9 +443,13 @@ fn answers_that_change_while_drawing_take_effect_at_once(cx: &mut TestAppContext
         assert!(stage.drafts(cx).is_empty());
 
         // Nor does a new one start. The reason shows at the pointer.
+        let refusal = Some(Err(Refusal::new("Output is locked.")));
+        let answer = Some((Action::ConnectFrom, refusal));
+        stage.counter.action_override.replace(answer);
+        stage.refresh(cx);
         press(from, Modifiers::none(), window, cx);
         assert!(stage.fits(cx).is_empty());
-        assert_eq!(stage.hint(cx).as_deref(), Some("This cannot be done here."));
+        assert_eq!(stage.hint(cx).as_deref(), Some("Output is locked."));
         release(from, window, cx);
     });
 }
@@ -458,8 +462,10 @@ fn everything_works_with_only_the_keyboard(cx: &mut TestAppContext) {
             .update(cx, |view, cx| view.select(Some(COUNTER), cx));
         keys(&["right"], window, cx);
         assert_eq!(stage.selection(cx), [READOUT]);
-        let spoken = stage.view.read(cx).spoken.clone();
-        assert_eq!(spoken.as_ref(), "Readout, not connected");
+        let view = stage.view.read(cx);
+        let words = "Readout. Highest: 1,204. Full: 72%. Not connected";
+        assert_eq!(view.read_out(), words);
+        assert_eq!(view.spoken.as_ref(), "", "the item says it");
         keys(&["left", "down"], window, cx);
         assert_eq!(stage.selection(cx), [OTHER_COUNTER]);
 
@@ -543,12 +549,12 @@ fn a_block_that_is_hidden_while_selecting_stays_out_of_it(cx: &mut TestAppContex
         stage
             .view
             .update(cx, |view, cx| view.select(Some(READOUT), cx));
-        assert!(stage.view.read(cx).spoken.contains("Readout"));
+        assert!(stage.view.read(cx).read_out().contains("Readout"));
         let from = stage.on(COUNTER, 300., 150., cx);
         let to = from + point(px(20.), px(10.));
         press(from, Modifiers::shift(), window, cx);
         hide(look.clone(), cx);
-        assert!(stage.view.read(cx).spoken.is_empty());
+        assert_eq!(stage.view.read(cx).read_out(), "");
         glide(from, to, window, cx);
         release(to, window, cx);
         assert!(stage.selection(cx).is_empty());
@@ -591,7 +597,7 @@ fn keys_select_any_of_the_blocks_and_move_them_together(cx: &mut TestAppContext)
         keys(&["shift-right"], window, cx);
         assert_eq!(stage.selection(cx), [COUNTER, READOUT]);
         let spoken = stage.view.read(cx).spoken.clone();
-        assert_eq!(spoken.as_ref(), "Readout, not connected, 2 blocks selected");
+        assert_eq!(spoken.as_ref(), "2 blocks selected.");
         // The keys go on from the one that was taken out.
         keys(&["space"], window, cx);
         assert_eq!(stage.selection(cx), [COUNTER]);
@@ -605,6 +611,33 @@ fn keys_select_any_of_the_blocks_and_move_them_together(cx: &mut TestAppContext)
 
         keys(&["left"], window, cx);
         assert_eq!(stage.selection(cx), [READOUT]);
+    });
+}
+
+#[gpui_kit::test]
+fn only_a_block_that_moved_is_said_to_have_moved(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let spoken = |cx: &App| stage.view.read(cx).spoken.to_string();
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(COUNTER), cx));
+        keys(&["alt-down"], window, cx);
+        assert_eq!(spoken(cx), "Moved to 0 across, 10 down.");
+        keys(&["alt-up"], window, cx);
+
+        // The keys are at the readout, which is not selected any more.
+        keys(&["shift-right", "space", "alt-down"], window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER]);
+        assert_eq!(stage.position(COUNTER, cx), (0., 10.));
+        assert_eq!(spoken(cx), "Moved to 0 across, 10 down.");
+
+        // Nothing is selected, so nothing moves.
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(COUNTER), cx));
+        keys(&["space", "alt-right"], window, cx);
+        assert_eq!(stage.position(COUNTER, cx), (0., 10.));
+        assert_eq!(spoken(cx), "0 blocks selected.");
     });
 }
 
@@ -884,6 +917,57 @@ fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext)
         let connected = drawn(window, cx);
         window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
         assert_eq!((drawn(window, cx) - connected) * 2, both, "one is left");
+    });
+}
+
+#[gpui_kit::test]
+fn no_line_starts_at_a_block_that_does_not_offer_it(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let drawn = |window: &mut Window, cx: &mut App| {
+            window.render_frame(cx);
+            window.painted_quads().len()
+        };
+        let rest = drawn(window, cx);
+        let none = Some((Action::ConnectFrom, None));
+        stage.counter.action_override.replace(none);
+        stage.refresh(cx);
+        // There is no point to draw from, and what is there is the block.
+        let port = stage.on(COUNTER, 240., 28., cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        assert_eq!(drawn(window, cx), rest);
+        window.simulate_mouse_move(port, cx);
+        assert_eq!(drawn(window, cx), rest);
+        assert_eq!(stage.hint(cx), None);
+        let near = port - point(px(4.), px(0.));
+        click(near, Modifiers::none(), window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER]);
+        keys(&["c"], window, cx);
+        let words = Some("No line can start at this block.");
+        assert_eq!(stage.notice(cx).as_deref(), words);
+
+        // The end of a line stays, with its name and without a refusal.
+        stage.view.update(cx, |view, cx| {
+            let (start, end) = points();
+            view.update(cx, |canvas| canvas.observe_connection(start, end))
+                .unwrap();
+            view.select(None, cx);
+        });
+        assert!(drawn(window, cx) > rest, "the line and both its ports");
+        window.simulate_mouse_move(port + point(px(2.), px(0.)), cx);
+        assert!(stage.view.read(cx).named_port().is_some());
+        assert_eq!(stage.hint(cx), None);
+        press(port, Modifiers::none(), window, cx);
+        assert!(stage.fits(cx).is_empty());
+        release(port, window, cx);
+
+        // Another block can still draw a line to it.
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(READOUT), cx));
+        keys(&["c", "shift-right"], window, cx);
+        let view = stage.view.read(cx);
+        assert!(matches!(view.gesture, Gesture::Connect(_)));
+        assert!(view.named_port().is_some());
     });
 }
 

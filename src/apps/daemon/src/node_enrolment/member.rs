@@ -229,7 +229,7 @@ impl MemberState {
     }
 
     /// Read the state that `account` keeps in `directory`.
-    fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
+    pub(super) fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
         let state: Option<Self> = load_from(&directory.join(FILE), account)?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0
@@ -1918,6 +1918,7 @@ pub(super) async fn exchange(
             | Reply::MeshV1 { .. }
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
+            | Reply::MicroVmV1 { .. }
             | Reply::OutputOfferV1 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }
@@ -2173,15 +2174,13 @@ pub(super) async fn send_metrics(
         .min()
 }
 
+/// Connect to control with this node's certificate, for a process beside the
+/// daemon that reads the enrolment from disk.
 #[cfg(target_os = "linux")]
-pub(super) async fn poll_output(
+pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,
-    retained: Vec<canaverald::container_output::Slot>,
-    read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
-    expire: impl Fn(Vec<canaverald::container_output::Slot>),
-) -> Result<(), Failure> {
-    use canaverald::container_output::{Tail, FRAME_BYTES};
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
     let (subject, key) = state.local_identity()?;
     if subject != expected {
         return Err(crypto_error());
@@ -2189,7 +2188,7 @@ pub(super) async fn poll_output(
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
-    let mut stream = connect(
+    let stream = connect(
         &state.endpoints,
         &state.authorities,
         Some((&key, certificate)),
@@ -2201,6 +2200,19 @@ pub(super) async fn poll_output(
         &state.authorities,
         state.checkpoint.as_ref(),
     )?;
+    Ok(stream)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn poll_output(
+    state: &MemberState,
+    expected: SubjectId,
+    retained: Vec<canaverald::container_output::Slot>,
+    read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
+    expire: impl Fn(Vec<canaverald::container_output::Slot>),
+) -> Result<(), Failure> {
+    use canaverald::container_output::{Tail, FRAME_BYTES};
+    let mut stream = connect_as(state, expected).await?;
     write_frame(
         &mut stream,
         &Request::OutputPollV1 {
@@ -2501,6 +2513,10 @@ async fn exchange_placement(
             }
             _ => None,
         };
+        let pinned_images = match &request {
+            placement::Request::PinnedImages { nonce, images } => Some((*nonce, images.clone())),
+            _ => None,
+        };
         let settled = match &request {
             placement::Request::SettledPermits { nonce } => Some(*nonce),
             _ => None,
@@ -2739,6 +2755,28 @@ async fn exchange_placement(
                     controller,
                     recipient,
                     fenced,
+                })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    placement::Reply::PinnedImages {
+                        nonce,
+                        controller,
+                        recipient,
+                        pinned,
+                    },
+            } if pinned_images.as_ref().is_some_and(|(request, images)| {
+                *request == nonce
+                    && controller == serving
+                    && recipient == certificate.subject
+                    && pinned.is_subset(images)
+            }) =>
+            {
+                Ok(placement::Reply::PinnedImages {
+                    nonce,
+                    controller,
+                    recipient,
+                    pinned,
                 })
             }
             Reply::PlacementV1 {
