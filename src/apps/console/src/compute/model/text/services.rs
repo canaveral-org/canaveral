@@ -57,7 +57,9 @@ pub const INTERNET_OFF_TITLE: &str = "Turn off internet access";
 pub const INTERNET_OFF_INTRO: &str =
     "The service can then open connections only inside its own project.";
 pub const INTERNET_OFF: &str = "Turn off";
-pub const INTERNET_REPLACES: &str = "Every copy is replaced with one that has the new setting.";
+pub const INTERNET_ON_STOPS: &str = "The copies that run now stop first. If no machine has a checked internet connection, the service is down until one has.";
+pub const INTERNET_OFF_STOPS: &str =
+    "The copies that run now stop first. Then new ones start without internet access.";
 pub const INTERNET_LATER: &str = "The service has the new setting when it starts again.";
 pub const EDIT_JSON_TITLE: &str = "Edit service as JSON";
 pub const REMOVE: &str = "Remove";
@@ -469,13 +471,17 @@ pub fn starting(service: &ServiceResource) -> Vec<String> {
 
 /// What it means to turn the internet access of a service on or off.
 pub fn internet(service: &ServiceResource, on: bool) -> Vec<String> {
-    let when = match services::rest(service) {
-        None => INTERNET_REPLACES,
-        Some(_) => INTERNET_LATER,
+    let lines = match (on, services::rest(service)) {
+        (true, None) => vec![new_service::INTERNET_HELP, INTERNET_ON_STOPS],
+        (false, None) => vec![INTERNET_OFF_STOPS],
+        (true, Some(_)) => vec![
+            new_service::INTERNET_HELP,
+            new_service::INTERNET_WAITS,
+            INTERNET_LATER,
+        ],
+        (false, Some(_)) => vec![INTERNET_LATER],
     };
-    let help = on.then_some([new_service::INTERNET_HELP, new_service::INTERNET_WAITS]);
-    let lines = help.into_iter().flatten().chain([when]);
-    lines.map(Into::into).collect()
+    lines.into_iter().map(Into::into).collect()
 }
 
 /// What the removal of a service takes away, and what it leaves.

@@ -878,8 +878,8 @@ async fn internet_access_is_turned_on_and_off_again(cx: &mut TestAppContext) {
     let intro = [
         words::INTERNET_ON_INTRO,
         form::INTERNET_HELP,
-        form::INTERNET_WAITS,
-        words::INTERNET_REPLACES,
+        // Without a machine that can take it, a healthy service goes down.
+        "the service is down until one has",
     ];
     expect(&spoken(cx, window), &intro);
     assert!(sent(&fixture, "editService").is_empty(), "it asks first");
@@ -906,9 +906,9 @@ async fn internet_access_is_turned_on_and_off_again(cx: &mut TestAppContext) {
             let tree = spoken(cx, window);
             expect(
                 &tree,
-                &[words::INTERNET_OFF_INTRO, words::INTERNET_REPLACES],
+                &[words::INTERNET_OFF_INTRO, words::INTERNET_OFF_STOPS],
             );
-            assert!(!tree.contains(form::INTERNET_WAITS), "{tree}");
+            assert!(!tree.contains("the service is down"), "{tree}");
         }
     }
 }
@@ -1132,7 +1132,10 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
     let open = dialog(cx, &shell);
     let mut spec = healthy()["spec"].clone();
     spec["later"] = json!({ "kept": true });
+    // What is taken out has to go, and an edit keeps what it leaves out.
+    spec.as_object_mut().unwrap().remove("future");
     fill(cx, window, &open, 0, &spec.to_string());
+    spec["future"] = Value::Null;
     fixture.api.reply("editService", ok(healthy()));
     fixture.api.reply("getService", ok(healthy()));
     answer_list(&fixture);
