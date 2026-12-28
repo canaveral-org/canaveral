@@ -498,13 +498,13 @@ fn an_environment_that_asked_for_it_is_paused_shortly_before_its_deadline() {
         project: PROJECT,
         request_id: id(1),
         generation: LIVE,
-        deadline: deadline + 20,
+        deadline: deadline + 40,
     };
     state(world.send(world.owner, renew), EphemeralState::Ready);
     tick_until(&mut world.tx, deadline);
     assert_eq!(world.due(), [id(2)]);
     state(world.expire(2), EphemeralState::Expired);
-    tick_until(&mut world.tx, deadline + 20 - lead);
+    tick_until(&mut world.tx, deadline + 40 - lead);
     assert_eq!(world.due(), [id(1)]);
     state(world.expire(1), EphemeralState::Pausing);
     state(world.stopped(1), EphemeralState::Paused);
