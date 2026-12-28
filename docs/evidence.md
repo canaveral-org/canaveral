@@ -79,7 +79,7 @@ check. Each job has one owning family.
 | `boot` | Boot bundle | `feature:boot-` | `core/boot-bundle` |
 | `sdk` | Rust SDK | `feature:sdk-` | `core/sdk` |
 | `cli` | CLI and MCP server | `cli:`, `mcp-tool:`, `feature:mcp-` | `core/mcp` |
-| `console` | Canaveral Console | `feature:console-` | `core/console`, `core/console-daemon`, `core/console-app` |
+| `console` | Canaveral Console | `feature:console-` | `core/console`, `core/console-link`, `core/console-daemon`, `core/console-app` |
 | `release` | Release tooling | `feature:release-`, `feature:repository-` | `core/tools` |
 | `lab` | Rehearsal lab harness | `feature:lab_` | `core/lab-linux`, `core/lab-macos` |
 | `repository` | Repository checks | `feature:ci-`, `feature:coverage-`, `feature:interpreter-`, `feature:clients-` | `validate` |
@@ -144,6 +144,7 @@ Separate lab records describe the subset observed on each machine.
 | `windows` | `vm-windows-native-install-and-reboot` |
 | `apple` | `vm-apple-native-macos-restore-and-fencing`, `vm-apple-native-protected-renewal`, `vm-apple-native-election`, `vm-apple-native-maintenance`, `vm-apple-native-supervised-move`, `vm-apple-native-boot-and-guest-relay`, `vm-apple-native-fencing-sleep-and-failover` |
 | `capability` | `agent-workspace-own-mount` |
+| `mobile` | `ios-simulator-native-borrow` |
 | `volume` | `local-volume-native-writer-handoff` |
 
 ## Mandatory proof

@@ -321,12 +321,16 @@ impl Machine {
                     operation_id,
                     status,
                     refusal,
+                    named,
+                    led,
                     ..
                 } => Failure::Uncertain {
                     operation_id,
                     boot_id: Some(boot_id),
                     status,
                     refusal,
+                    named,
+                    led,
                 },
                 failure => failure,
             })?;
@@ -341,6 +345,8 @@ impl Machine {
                 boot_id: Some(boot_id),
                 status: None,
                 refusal: None,
+                named: None,
+                led: Default::default(),
             }),
         }
     }
@@ -423,7 +429,7 @@ fn tenancy(path: &Path) -> Result<NodeTenancy, Failure> {
     Ok(tenancy)
 }
 
-static NODES: Listing = Listing {
+pub(super) static NODES: Listing = Listing {
     columns: &[
         ("NAME", |node| Cell::of(&node["name"])),
         ("STATE", state),

@@ -20,6 +20,17 @@ fn rotation(signer: &SigningKey, installation: Uuid, nonce: Uuid, next: &Signing
     })
 }
 
+/// The body that registers the key of `seed`.
+pub(super) fn registration(seed: u8) -> Value {
+    json!({"publicKey": public(&SigningKey::from_bytes(&[seed; 32]))})
+}
+
+/// The body that replaces the key of `seed` with that of `next`.
+pub(super) fn next_rotation(seed: u8, installation: Uuid, next: u8) -> Value {
+    let [signer, next] = [seed, next].map(|seed| SigningKey::from_bytes(&[seed; 32]));
+    rotation(&signer, installation, Uuid::new_v4(), &next)
+}
+
 #[tokio::test]
 async fn recovery_key_routes_register_show_and_rotate_for_operators_only() {
     let f = Fixture::build().await;

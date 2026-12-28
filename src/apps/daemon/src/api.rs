@@ -2,12 +2,14 @@ use crate::{
     auth::{self, RateLimit},
     cursor::{Owner, Position, Sealer},
     diagnostics::Diagnostics,
-    now, watch, ApiResult, ChangeSignal, Limits,
+    now,
+    unknown_callers::UnknownCallers,
+    watch, ApiResult, ChangeSignal, Limits,
 };
 use axum::{
     body::to_bytes,
     extract::{ConnectInfo, FromRequestParts, Path, Request, State as AxumState},
-    http::{header, HeaderValue, Method, StatusCode},
+    http::{header, Extensions, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{on, MethodFilter},
@@ -65,7 +67,7 @@ pub(crate) struct State<S> {
     pub capability_sockets: Arc<capabilities::SocketAdmission>,
     /// Every capability target check of the HTTP routes goes through here.
     pub access_authority: Arc<dyn crate::access::TargetAuthority>,
-    pub capability_node: Option<NodeActor>,
+    pub capability_local: Arc<crate::capability_channel::LocalCapabilityHop>,
     pub capability_remote_files: bool,
     pub archive_failure: std::sync::Mutex<Option<crate::control_membership::ArchiveFailure>>,
     pub config: ApiConfig,
@@ -74,10 +76,12 @@ pub(crate) struct State<S> {
     pub sign_in_slots: Arc<Semaphore>,
     pub setup_slots: Arc<Semaphore>,
     pub watch_limits: watch::Admission,
+    pub client_connections: Arc<crate::client_stream::Connections>,
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
     image_lookups: container::ImageLookups,
     pub rate: Arc<Mutex<RateLimit>>,
+    pub unknown_callers: UnknownCallers,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
     // Order watch snapshots with API mutations. Socket I/O never takes this permit.
     pub changes: RwLock<()>,
@@ -182,9 +186,15 @@ enum Endpoint {
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    Secrets,
+    Secret,
+    /// The writes that carry a value.
+    SealSecret,
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceLogs,
+    ServiceConnection,
     ServiceMetrics,
     ImageLookup,
     ControlSet,
@@ -199,6 +209,7 @@ enum Endpoint {
     RenewEphemeral,
     ReleaseEphemeral,
     ExplainEphemeral,
+    EphemeralChoices,
     LeaseKey,
     Access(capabilities::AccessOperation),
     OrganisationEphemeralPolicy,
@@ -410,7 +421,7 @@ pub async fn build<S: Store + 'static>(
     }
     let limits = config.limits;
     let state = build_state_with_connector(ports, config, shutdown).await?;
-    let missing = || async { crate::ApiError(ErrorCode::NotFound) };
+    let missing = || async { crate::ApiError::from(ErrorCode::NotFound) };
     let bound = bind(canaveral_api::OPERATIONS, BINDINGS).map_err(|unbound| {
         tracing::error!(
             ?unbound,
@@ -420,13 +431,15 @@ pub async fn build<S: Store + 'static>(
     })?;
     let api = register(&bound)
         .fallback(missing)
-        .method_not_allowed_fallback(|| async { crate::ApiError(ErrorCode::MethodNotAllowed) })
+        .method_not_allowed_fallback(|| async {
+            crate::ApiError::from(ErrorCode::MethodNotAllowed)
+        })
         .layer(middleware::from_fn(move |request, next| {
             request_log(request, next, limits)
         }))
         .with_state(state);
     let missing_api = || async {
-        let mut response = crate::ApiError(ErrorCode::NotFound).into_response();
+        let mut response = crate::ApiError::from(ErrorCode::NotFound).into_response();
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -516,11 +529,13 @@ async fn build_state_with_connector<S: Store + 'static>(
         ),
     };
     let access_authority = local.authority.clone();
-    let node = local.node;
     let capability_remote_files = remote
         .as_ref()
         .is_some_and(|client| client.has_data_route());
-    let capabilities = Arc::new(crate::access::remote::RoutingHop { local, remote });
+    let capabilities = Arc::new(crate::access::remote::RoutingHop {
+        local: local.clone(),
+        remote,
+    });
     let (node_id, resolver) = diagnostics.as_ref().map_or_else(
         || {
             (
@@ -537,17 +552,19 @@ async fn build_state_with_connector<S: Store + 'static>(
         capabilities,
         capability_sockets: Arc::default(),
         access_authority,
-        capability_node: node,
+        capability_local: local.clone(),
         capability_remote_files,
         diagnostics,
         config,
         dummy,
         sealer: Sealer::new().map_err(|e| e.0)?,
         rate: Arc::default(),
+        unknown_callers: UnknownCallers::default(),
         shutdown,
         sign_in_slots: Arc::new(Semaphore::new(auth::SIGN_IN_SLOTS)),
         setup_slots: Arc::new(Semaphore::new(auth::SETUP_SLOTS)),
         watch_limits: watch::Admission::new(limits),
+        client_connections: Arc::default(),
         proposals: Arc::new(Semaphore::new(limits.connections)),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
@@ -560,7 +577,7 @@ async fn request_log(mut request: Request, next: Next, limits: Limits) -> Respon
     request.extensions_mut().insert(limits);
     let mut response = match tokio::time::timeout(limits.request_timeout, next.run(request)).await {
         Ok(response) => response,
-        Err(_) => crate::ApiError(ErrorCode::RequestTimeout).into_response(),
+        Err(_) => crate::ApiError::from(ErrorCode::RequestTimeout).into_response(),
     };
     if response.status() == StatusCode::REQUEST_TIMEOUT {
         response
@@ -595,6 +612,7 @@ struct Ids {
     session_id: Option<Uuid>,
     lease_id: Option<Uuid>,
     capability_operation: Option<String>,
+    port_name: Option<String>,
 }
 
 fn required(id: Option<Uuid>) -> ApiResult<Uuid> {
@@ -635,6 +653,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
+            Self::ServiceLogs | Self::ServiceConnection => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Service,
+            },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
             },
@@ -643,6 +665,9 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
+                project: ids.project()?,
+            },
+            Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
                 project: ids.project()?,
             },
             Self::Node | Self::Nodes => Collection::Nodes,
@@ -684,8 +709,12 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::Secret
+            | Self::SealSecret
             | Self::PermanentItem(_)
-            | Self::PermanentManagement(_) => ids.resource_id,
+            | Self::PermanentManagement(_)
+            | Self::ServiceLogs
+            | Self::ServiceConnection => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -718,6 +747,9 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
+    if matches!(endpoint, Endpoint::ServiceConnection) {
+        return container::connect(state, parts).await;
+    }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;
     }
@@ -734,6 +766,23 @@ async fn dispatch<S: Store + 'static>(
     })?;
     if protected && credentials.cookie {
         auth::origin(&parts.headers, &state.config.origin, true)?;
+    }
+    // Sign-in and setup carry their credential in the body and have limits of
+    // their own. Everything else needs a caller before it reads anything.
+    if !matches!(endpoint, Endpoint::Login | Endpoint::Setup) {
+        let known = state
+            .unknown_callers
+            .require(&state, source(&parts.extensions), credentials.actor)
+            .await;
+        known.map_err(|error: crate::ApiError| {
+            let hidden =
+                endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
+            if hidden && matches!(error.0, ErrorCode::Unauthenticated | ErrorCode::RateLimited) {
+                ErrorCode::NotFound.into()
+            } else {
+                error
+            }
+        })?;
     }
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await
@@ -810,7 +859,14 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Password) {
         return identity::change_password(&state, credentials.actor, request, id).await;
     }
-    let (actor, mutation) = if matches!(endpoint, Endpoint::HostnameVerification) {
+    let mut sealed_request = None;
+    let (actor, mutation) = if matches!(endpoint, Endpoint::SealSecret) {
+        let actor = credentials.actor;
+        let (mutation, fingerprint) =
+            storage::seal(&state, actor, &ids, if_match, id, request).await?;
+        sealed_request = Some(fingerprint);
+        (actor, mutation)
+    } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
         (
             actor,
@@ -824,7 +880,10 @@ async fn dispatch<S: Store + 'static>(
             input::mutation(endpoint, &expected, ids, node, request).await?,
         )
     };
-    let fingerprint = input::fingerprint(&mutation, actor, if_match)?;
+    let fingerprint = match sealed_request {
+        Some(fingerprint) => fingerprint,
+        None => input::fingerprint(&mutation, actor, if_match)?,
+    };
     let mutation = compute::protect_vm_create(state.store.as_ref(), mutation).await?;
     let command = CommandV2 {
         actor,
@@ -862,7 +921,7 @@ async fn dispatch<S: Store + 'static>(
     };
     match outcome {
         Applied::PermanentVersionConflict { version } => {
-            let mut response = crate::ApiError(ErrorCode::VersionConflict).into_response();
+            let mut response = crate::ApiError::from(ErrorCode::VersionConflict).into_response();
             set_etag(&mut response, version);
             Ok(response)
         }
@@ -965,9 +1024,8 @@ fn version(headers: &axum::http::HeaderMap) -> ApiResult<Option<u64>> {
     Ok(Some(version))
 }
 
-fn source(request: &Request) -> IpAddr {
-    request
-        .extensions()
+pub(crate) fn source(extensions: &Extensions) -> IpAddr {
+    extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |info| {
             info.0.ip().to_canonical()
@@ -1068,7 +1126,11 @@ async fn get<S: Store>(
         read
     } else if let Some(read) = container::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = environment::query(endpoint, ids)? {
+    } else if let Some(read) = environment::query(
+        endpoint,
+        ids,
+        state.diagnostics.as_ref().map(|local| &*local.offers),
+    )? {
         read
     } else {
         match endpoint {
@@ -1126,6 +1188,9 @@ async fn get<S: Store>(
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
+        View::EphemeralChoices(items) => {
+            Ok(Json(serde_json::json!({ "items": items })).into_response())
+        }
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
         View::ProjectCanvas(canvas) => Ok(Json(canvas).into_response()),
         View::EphemeralQueue(summary) => Ok(Json(summary).into_response()),
@@ -1474,6 +1539,7 @@ mod tests {
             project_id: id(8),
             project_member_id: id(9),
             key_id: id(10),
+            port_name: Some("http".into()),
             session_id: id(11),
             lease_id: id(12),
             capability_operation: Some("files.read".into()),
@@ -1511,7 +1577,9 @@ mod tests {
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "environment" => environment::query(endpoint, &ids).map(|read| read.is_some()),
+                "environment" => {
+                    environment::query(endpoint, &ids, None).map(|read| read.is_some())
+                }
                 _ => unreachable!(),
             };
             return read.unwrap_or(true);
@@ -1597,19 +1665,24 @@ mod tests {
                     "bindDatabase",
                     "clearVolumeHold",
                     "createDatabase",
+                    "createSecret",
                     "createVolume",
+                    "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
                     "getDatabase",
                     "getModel",
+                    "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
                     "growVolume",
                     "listDatabases",
                     "listModels",
+                    "listSecrets",
                     "listVolumes",
                     "lookUpModel",
                     "removeModel",
+                    "replaceSecret",
                     "setModelNodes",
                 ],
             ),
@@ -1622,10 +1695,12 @@ mod tests {
             (
                 container::BINDINGS,
                 &[
+                    "connectService",
                     "createService",
                     "deleteService",
                     "editService",
                     "getService",
+                    "getServiceLogs",
                     "getServiceMetrics",
                     "listServices",
                     "lookupImage",
@@ -1643,6 +1718,7 @@ mod tests {
                     "getOrganisationEphemeralPolicy",
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
+                    "listEphemeralChoices",
                     "releaseEphemeral",
                     "renewEphemeral",
                     "setOrganisationEphemeralCeiling",

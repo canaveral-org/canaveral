@@ -29,6 +29,7 @@ async fn main() -> ExitCode {
                 _ => ExitCode::SUCCESS,
             }
         }
+        Err(Failure::Command(code)) => ExitCode::from(code),
         Err(failure) => {
             if matches!(output, Output::Json) {
                 eprintln!("{}", failure.json());

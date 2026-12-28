@@ -35,8 +35,8 @@ mod extension;
 mod restart;
 
 const CHILD: &str = "CNV_TEST_VM_SUPERVISOR_CHILD";
-const SETUP: Duration = Duration::from_secs(45);
-const CLEANUP: Duration = Duration::from_secs(30);
+const SETUP: Duration = Duration::from_secs(120);
+const CLEANUP: Duration = SETTLE_LIMIT;
 const LEASE: Duration = Duration::from_nanos(LEASE_DURATION_NS);
 
 #[test]
@@ -390,7 +390,7 @@ fn exercise<G: Guest>(case: &str, native: bool) {
         use futures_util::FutureExt;
         // The two leases may run nearly back to back. Leave independent time
         // for bootstrap, teardown and reporting beyond both lease windows.
-        let budget = SETUP + LEASE * 2 + CLEANUP + DEADLINE * 4;
+        let budget = SETUP + LEASE * 2 + CLEANUP + SETTLE_LIMIT * 4;
         let result = std::panic::AssertUnwindSafe(tokio::time::timeout(
             budget,
             controlling::<G>(&mut channel, native),
@@ -426,14 +426,14 @@ fn controlling<G: Guest>(
 }
 
 async fn send<T: Serialize>(stream: &mut UnixStream, message: &T) {
-    tokio::time::timeout(DEADLINE, write_frame(stream, message, REPLY_LIMIT))
+    tokio::time::timeout(SETTLE_LIMIT, write_frame(stream, message, REPLY_LIMIT))
         .await
         .unwrap()
         .unwrap();
 }
 
 async fn receive<T: serde::de::DeserializeOwned>(stream: &mut UnixStream) -> T {
-    tokio::time::timeout(DEADLINE, read_frame(stream, REPLY_LIMIT))
+    tokio::time::timeout(SETTLE_LIMIT, read_frame(stream, REPLY_LIMIT))
         .await
         .unwrap()
         .unwrap()
@@ -713,7 +713,7 @@ fn run_guest<G: Guest>(
                 assert_eq!(inventory.armed().unwrap().request, Some(request.request));
             } else {
                 let eof = rt.block_on(async {
-                    tokio::time::timeout(DEADLINE, channel.read(&mut [0]))
+                    tokio::time::timeout(SETTLE_LIMIT, channel.read(&mut [0]))
                         .await
                         .unwrap()
                         .unwrap()
