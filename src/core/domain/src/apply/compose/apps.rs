@@ -44,12 +44,15 @@ fn health(
     value: &PermanentResource,
     now: Timestamp,
 ) -> Decision<AppHealth> {
-    let working = container::readiness::ready_set(reader, object, value, now)?
-        .iter()
-        .any(|replica| replica.host_eligible);
+    // One that an admin stopped is not on its way to anything.
+    let stopped = value.spec.stopped();
+    let working = !stopped
+        && container::readiness::ready_set(reader, object, value, now)?
+            .iter()
+            .any(|replica| replica.host_eligible);
     let view = OwnerView::reader(reader);
     let state = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
-    let mut failing = false;
+    let mut failing = stopped;
     for replica in 0..value.spec.replica_count() {
         let restart = state
             .restart(&view, replica)?

@@ -133,7 +133,7 @@ pub(crate) struct AppHealth {
     /// A replica of the current version is ready and its host still vouches
     /// for it.
     pub working: bool,
-    /// The current version has already exited.
+    /// The current version has already exited, or an admin stopped it.
     pub failing: bool,
     /// When a host last vouched for a replica.
     pub heard_at: Option<Timestamp>,

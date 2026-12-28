@@ -258,6 +258,16 @@ pub(crate) const LOOK_UP_MODEL: Route = Route {
     body: false,
 };
 
+/// `listNodeMetrics`: `GET /node-metrics`
+pub(crate) const LIST_NODE_METRICS: Route = Route {
+    operation_id: "listNodeMetrics",
+    method: "GET",
+    path: "/node-metrics",
+    query: &["step", "since"],
+    versioned: false,
+    body: false,
+};
+
 /// `listNodes`: `GET /nodes`
 pub(crate) const LIST_NODES: Route = Route {
     operation_id: "listNodes",
@@ -326,6 +336,16 @@ pub(crate) const SET_INGRESS_ADDRESSES: Route = Route {
     query: &[],
     versioned: false,
     body: true,
+};
+
+/// `getNodeMetrics`: `GET /nodes/{nodeId}/metrics`
+pub(crate) const GET_NODE_METRICS: Route = Route {
+    operation_id: "getNodeMetrics",
+    method: "GET",
+    path: "/nodes/{nodeId}/metrics",
+    query: &["step", "since"],
+    versioned: false,
+    body: false,
 };
 
 /// `setNodePlacement`: `PUT /nodes/{nodeId}/placement`
@@ -798,6 +818,16 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
     body: true,
 };
 
+/// `lookupImage`: `GET /organisations/{organisationId}/projects/{projectId}/image-lookup`
+pub(crate) const LOOKUP_IMAGE: Route = Route {
+    operation_id: "lookupImage",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/image-lookup",
+    query: &["image"],
+    versioned: false,
+    body: false,
+};
+
 /// `getIngressDelegation`: `GET /organisations/{organisationId}/projects/{projectId}/ingress-delegation`
 pub(crate) const GET_INGRESS_DELEGATION: Route = Route {
     operation_id: "getIngressDelegation",
@@ -1128,6 +1158,16 @@ pub(crate) const MANAGE_SERVICE: Route = Route {
     body: true,
 };
 
+/// `getServiceMetrics`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics`
+pub(crate) const GET_SERVICE_METRICS: Route = Route {
+    operation_id: "getServiceMetrics",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics",
+    query: &["step", "since"],
+    versioned: false,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1355,6 +1395,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_ME,
     EDIT_ME,
     LOOK_UP_MODEL,
+    LIST_NODE_METRICS,
     LIST_NODES,
     GET_NODE,
     EDIT_NODE,
@@ -1362,6 +1403,7 @@ pub(crate) const ROUTES: &[Route] = &[
     ROTATE_NODE_IDENTITY,
     GET_INGRESS_ADDRESSES,
     SET_INGRESS_ADDRESSES,
+    GET_NODE_METRICS,
     SET_NODE_PLACEMENT,
     GET_SHARED_WEB_LISTENERS,
     SET_SHARED_WEB_LISTENERS,
@@ -1409,6 +1451,7 @@ pub(crate) const ROUTES: &[Route] = &[
     EXPLAIN_EPHEMERAL,
     RELEASE_EPHEMERAL,
     RENEW_EPHEMERAL,
+    LOOKUP_IMAGE,
     GET_INGRESS_DELEGATION,
     SET_INGRESS_DELEGATION,
     LIST_PROJECT_KEYS,
@@ -1442,6 +1485,7 @@ pub(crate) const ROUTES: &[Route] = &[
     EDIT_SERVICE,
     DELETE_SERVICE,
     MANAGE_SERVICE,
+    GET_SERVICE_METRICS,
     LIST_VMS,
     GET_VM,
     CREATE_VM,

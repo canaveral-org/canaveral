@@ -86,20 +86,24 @@ impl Shown {
     /// Gives the service a new version.
     fn change(&mut self) {
         let object = self.work.object;
-        let version = stored(&self.tx, object).version;
         let PermanentConfig::Service(service) = stored(&self.tx, object).spec.workload else {
             unreachable!()
         };
         let mut containers = service.containers;
         containers[0].resources.cpu_millicores += 1;
+        self.edit(serde_json::json!({"containers": containers}));
+    }
+
+    fn edit(&mut self, config: serde_json::Value) {
+        let object = self.work.object;
         let edit = Mutation::EditPermanent {
             object,
-            patch: serde_json::json!({"workload": {"config": {"containers": containers}}}),
+            patch: serde_json::json!({"workload": {"config": config}}),
             manager: PermanentManager::Direct,
         };
-        let before = stored(&self.tx, object).generation;
-        let changed = resource_reply(self.send(self.admin, Some(version), edit));
-        assert_eq!(changed.generation, before + 1);
+        let before = stored(&self.tx, object);
+        let changed = resource_reply(self.send(self.admin, Some(before.version), edit));
+        assert_eq!(changed.generation, before.generation + 1);
     }
 
     fn list(&self, actor: Actor) -> ShownApps {
@@ -186,6 +190,21 @@ fn a_new_version_is_an_update_for_a_while_and_then_broken() {
     assert_eq!(f.state(), (AppState::Updating, None));
     f.wait(1);
     assert_eq!(f.state(), (AppState::Broken, Some(changed)));
+}
+
+/// Nobody should wait for an app that an admin turned off.
+#[test]
+fn an_app_that_an_admin_stopped_is_broken_until_it_starts_again() {
+    let mut f = Shown::new();
+    f.show();
+    f.wait(5);
+    f.edit(serde_json::json!({"stopped": true}));
+    let stopped = f.now();
+    assert_eq!(f.state(), (AppState::Broken, Some(stopped)));
+    f.wait(5_000);
+    assert_eq!(f.state(), (AppState::Broken, Some(stopped)));
+    f.edit(serde_json::json!({"stopped": false}));
+    assert_eq!(f.state(), (AppState::Updating, None));
 }
 
 #[test]

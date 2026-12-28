@@ -2970,6 +2970,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                 args: None,
                 environment: None,
             }],
+            stopped: false,
         }),
     };
     assert!(matches!(

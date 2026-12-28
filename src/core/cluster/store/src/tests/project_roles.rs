@@ -53,6 +53,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     args: None,
                     environment: None,
                 }],
+                stopped: false,
             }),
         }),
         manager: PermanentManager::Direct,
@@ -251,7 +252,7 @@ pub(crate) fn logged(path: &Path, id: u128) -> Option<String> {
 }
 
 /// The state a member left at schema 57 is kept: what they built, their
-/// receipts and their role. From schema 58 on they can borrow, from schema 62
+/// receipts and their role. From schema 58 on they can borrow, from schema 63
 /// on they no longer see what was built. Neither a retry of an earlier build
 /// nor a new one is accepted from them.
 #[tokio::test]
@@ -476,7 +477,7 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
     );
     let upgraded = committed_rows(&store).await;
     store.shutdown().await.unwrap();
-    assert!(logged(&lost, 822).unwrap().contains("service_inputs"));
+    assert!(logged(&lost, 822).unwrap().contains("service_stop"));
 
     // Both kinds of entry replayed together, after a cut on schema 58.
     keep_only_the_log(&lost_again, &lost);

@@ -266,6 +266,16 @@ pub fn click_far(
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
 ) {
+    press_far(cx, window, id);
+    settle(cx);
+}
+
+/// Clicks a control below the fold, without waiting for what follows.
+pub fn press_far(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) {
     let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -283,5 +293,4 @@ pub fn click_far(
         window.click(id, cx);
     })
     .unwrap();
-    settle(cx);
 }
