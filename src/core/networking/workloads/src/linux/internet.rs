@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::internet_rules::{
-    docker_exceptions, firewall_blocks, host_table, mesh_table, way, Handoff, InternetBlock,
-    Iptables, Way, CHECKED, HOST_LINK, LINK, TABLE,
+    docker_exceptions, firewall_blocks, host_table, mesh_table, take_table, way, Handoff,
+    InternetBlock, Iptables, Way, HOST_LINK, LINK, TABLE,
 };
 use serde_json::Value;
 
@@ -16,13 +16,10 @@ const ROUTES: &str = "4266";
 /// The route protocol Canaveral marks its own routes with.
 const ROUTE_PROTOCOL: &str = "99";
 const RECORD: &str = "internet.json";
-/// The host's three routing rules about packets from the link. The kernel
-/// gives a rule without a priority the place just before the second rule of
-/// the list, so these need free places below them: with none, the two rules
-/// of a VPN that relies on their order would swap.
-const CHECKED_RULE: u32 = 1000;
-const REFUSED_RULE: u32 = 1001;
-const ROUTED_RULE: u32 = 1002;
+/// The families of the tables. Only the second can take a packet that is
+/// addressed to another machine.
+const INET: &str = "inet";
+const NETDEV: &str = "netdev";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Internet {
@@ -57,9 +54,11 @@ pub struct InternetPath {
     mesh: routed::RoutedNamespace,
     owner: String,
     mac: String,
+    inside_mac: String,
     record: PathBuf,
     boot: Uuid,
     host_rules: Installed,
+    take_rules: Installed,
     mesh_rules: Installed,
 }
 
@@ -102,9 +101,11 @@ impl InternetPath {
             mesh: routed::RoutedNamespace::new(namespace, LINK.into(), fixture)?,
             owner: format!("canaveral-internet:{owner}"),
             mac: creation_mac(&format!("{:x}", Sha256::digest(owner.as_bytes()))),
+            inside_mac: creation_mac(&format!("{:x}", Sha256::digest(owner.to_string()))),
             record: state.join(RECORD),
             boot: boot_id()?,
             host_rules: None,
+            take_rules: None,
             mesh_rules: None,
         })
     }
@@ -165,7 +166,7 @@ impl InternetPath {
         // could not be taken down.
         let inside = self
             .mesh_ruleset()
-            .and_then(|ruleset| self.owned_table(&ruleset))
+            .and_then(|ruleset| self.owned_table(&ruleset, INET))
             .and_then(|present| {
                 if present {
                     self.install_mesh(&[], None)
@@ -186,21 +187,21 @@ impl InternetPath {
     /// Leave a host table that only refuses the link, or none without a link
     /// that could carry traffic.
     fn close_host_rules(&mut self, down: bool) -> Result<(), Error> {
-        if !self.owned_table(&self.host_ruleset()?)? {
+        if !self.owned_table(&self.host_ruleset()?, INET)? {
             return Ok(());
         }
         let present = self.owned(&self.host_links()?)?;
         let handoff = if present { self.host_handoff()? } else { None };
         match handoff {
             Some(handoff) => self.install_host(handoff, None, &[], false),
-            None if down || !present => self.delete_host_table(),
+            None if down || !present => self.delete_host_table(INET),
             None => Err(Error::Engine),
         }
     }
 
-    fn delete_host_table(&mut self) -> Result<(), Error> {
+    fn delete_host_table(&mut self, family: &str) -> Result<(), Error> {
         self.host_rules = None;
-        let script = format!("delete table inet {TABLE}\n");
+        let script = format!("delete table {family} {TABLE}\n");
         self.tools
             .nft
             .run(&["-f", "-"], Some(script.as_bytes()))
@@ -212,11 +213,15 @@ impl InternetPath {
         self.close()?;
         self.remove_link()?;
         self.mesh_rules = None;
-        if self.owned_table(&self.host_ruleset()?)? {
-            self.delete_host_table()?;
+        self.take_rules = None;
+        let ruleset = self.host_ruleset()?;
+        for family in [NETDEV, INET] {
+            if self.owned_table(&ruleset, family)? {
+                self.delete_host_table(family)?;
+            }
         }
         let script = format!("delete table inet {TABLE}\n");
-        if self.owned_table(&self.mesh_ruleset()?)? {
+        if self.owned_table(&self.mesh_ruleset()?, INET)? {
             self.mesh_run(&self.tools.nft, &["-f", "-"], Some(script.as_bytes()))?;
         }
         Ok(())
@@ -229,8 +234,14 @@ impl InternetPath {
         asked: bool,
     ) -> Result<Internet, Error> {
         let ruleset = self.host_ruleset()?;
-        self.owned_table(&ruleset)?;
-        self.owned_table(&self.mesh_ruleset()?)?;
+        self.owned_table(&ruleset, INET)?;
+        self.owned_table(&ruleset, NETDEV)?;
+        self.owned_table(&self.mesh_ruleset()?, INET)?;
+        // The host's rules refuse its own addresses by their kind. The mesh
+        // side names them as well, for when the host's rules are gone.
+        let (own, broadcasts) = self.host_addresses()?;
+        let named: BTreeSet<Ipv4Addr> = denied.iter().chain(&own).copied().collect();
+        let denied = &named.into_iter().collect::<Vec<_>>()[..];
         let links = self.host_links()?;
         let handoff = match self.ready_handoff(&links)? {
             Some(handoff) => handoff,
@@ -257,7 +268,6 @@ impl InternetPath {
                     .run(
                         &[
                             "-j", "-4", "route", "get", &resolver, "from", &from, "iif", HOST_LINK,
-                            "mark", CHECKED,
                         ],
                         None,
                     )
@@ -287,7 +297,15 @@ impl InternetPath {
             }
             None => false,
         };
-        self.install_host(handoff, way, denied, guard)?;
+        // Also refused while the link is closed, because the probes ask for it.
+        let refused: Vec<_> = denied
+            .iter()
+            .copied()
+            .chain(decided.as_ref().ok().map(|way| way.gateway))
+            .collect();
+        self.install_host(handoff, way, &refused, guard)?;
+        // Only now, with the rules above in place, the machine takes packets.
+        self.install_take()?;
         self.restore_forwarding(way.filter(|_| guard).map(|way| way.name.as_str()))?;
         if let Some(way) = way {
             if guard {
@@ -297,6 +315,19 @@ impl InternetPath {
                 }
             }
             write_setting(&forwarding(&way.name), "1")?;
+        }
+        if decided.is_ok() {
+            // Before a new link carries anything, and before this machine is
+            // offered to a workload. A link that fails this later is closed
+            // by the caller.
+            let arrivals = || {
+                let list = ["-j", "list", "chain", "inet", TABLE, "arrive"];
+                self.tools.nft.run(&list, None)
+            };
+            let targets: Vec<_> = refused.iter().chain(&broadcasts).copied().collect();
+            internet_probe::isolated(&self.mesh, arrivals, &targets)?;
+        }
+        if way.is_some() {
             self.install_mesh(denied, Some(resolvers))?;
         }
         Ok(match decided {
@@ -331,12 +362,12 @@ impl InternetPath {
     }
 
     /// Whether the table exists. A foreign table with its name is refused.
-    fn owned_table(&self, ruleset: &Value) -> Result<bool, Error> {
+    fn owned_table(&self, ruleset: &Value, family: &str) -> Result<bool, Error> {
         let entries = ruleset["nftables"].as_array().ok_or(Error::Engine)?;
         let mut tables = entries
             .iter()
             .filter_map(|entry| entry.get("table"))
-            .filter(|table| table["family"] == "inet" && table["name"] == TABLE);
+            .filter(|table| table["family"] == family && table["name"] == TABLE);
         match tables.next() {
             None => Ok(false),
             Some(table) if table["comment"] == self.owner.as_str() => Ok(true),
@@ -373,7 +404,8 @@ impl InternetPath {
         if !self.owned(links)?
             || !ready(links, HOST_LINK)
             || !ready(&self.mesh_links()?, LINK)
-            || !self.host_routes_match()?
+            || !self.host_routing()?.is_empty()
+            || !self.takes_nothing_by_itself()?
         {
             return Ok(None);
         }
@@ -387,33 +419,74 @@ impl InternetPath {
         )
     }
 
+    /// Every IPv4 address of the machine but the loopback ones, and the
+    /// broadcast addresses of their networks. A network of one or two
+    /// addresses has none, and neither has a card that is off.
+    fn host_addresses(&self) -> Result<(Vec<Ipv4Addr>, Vec<Ipv4Addr>), Error> {
+        let interfaces: Vec<Value> =
+            parse(&self.tools.ip.run(&["-j", "-4", "addr", "show"], None)?)?;
+        let (mut own, mut broadcasts) = (Vec::new(), Vec::new());
+        for interface in &interfaces {
+            let up = interface["flags"]
+                .as_array()
+                .is_some_and(|flags| flags.iter().any(|flag| flag == "UP"));
+            for entry in interface["addr_info"].as_array().into_iter().flatten() {
+                let address = entry["local"].as_str().and_then(|text| text.parse().ok());
+                let (Some(address), Some(prefix)) = (address, entry["prefixlen"].as_u64()) else {
+                    continue;
+                };
+                if Ipv4Addr::is_loopback(&address) {
+                    continue;
+                }
+                own.push(address);
+                if up && prefix <= 30 {
+                    broadcasts.push(Ipv4Addr::from(u32::from(address) | (u32::MAX >> prefix)));
+                }
+            }
+        }
+        Ok((own, broadcasts))
+    }
+
     /// The /30 the host's end of the link has an address in.
     fn host_handoff(&self) -> Result<Option<Handoff>, Error> {
         let show = ["-j", "-4", "addr", "show", "dev", HOST_LINK];
         Ok(only_address(&self.tools.ip.run(&show, None)?)?.and_then(Handoff::of_host))
     }
 
-    /// The host's routing rules about packets from the link.
+    /// Whether the machine by itself refuses what the link sends: the inner
+    /// end does not ask for the host's hardware address and sends to its own.
+    /// The host then has to know the inner end's.
+    fn takes_nothing_by_itself(&self) -> Result<bool, Error> {
+        let silent = self.mesh_links()?.iter().any(|link| {
+            link.ifname == LINK
+                && link.address.as_deref() == Some(&self.inside_mac)
+                && link.flags.iter().any(|flag| flag == "NOARP")
+        });
+        let known: Vec<Value> = parse(
+            &self
+                .tools
+                .ip
+                .run(&["-j", "-4", "neigh", "show", "dev", HOST_LINK], None)?,
+        )?;
+        Ok(silent
+            && known.iter().any(|entry| {
+                entry["lladdr"] == self.inside_mac.as_str()
+                    && entry["state"]
+                        .as_array()
+                        .is_some_and(|state| state.iter().any(|state| state == "PERMANENT"))
+            }))
+    }
+
+    /// The host's routing rules about packets from the link. An earlier
+    /// version made some. They also refuse every answer on a machine that
+    /// checks the way back to a sender, because the kernel then asks for a
+    /// route as if the packet came from the link.
     fn host_routing(&self) -> Result<Vec<Value>, Error> {
         let rules: Vec<Value> = parse(&self.tools.ip.run(&["-j", "-4", "rule", "show"], None)?)?;
         Ok(rules
             .into_iter()
             .filter(|rule| rule["iif"] == HOST_LINK)
             .collect())
-    }
-
-    fn host_routes_match(&self) -> Result<bool, Error> {
-        Ok(
-            matches!(self.host_routing()?.as_slice(), [checked, refused, routed]
-            if checked["priority"] == CHECKED_RULE
-                && checked["fwmark"] == CHECKED
-                && checked["goto"] == ROUTED_RULE
-                && refused["priority"] == REFUSED_RULE
-                && refused["action"] == "unreachable"
-                && refused.get("fwmark").is_none()
-                && routed["priority"] == ROUTED_RULE
-                && routed.get("nop").is_some()),
-        )
     }
 
     fn mesh_routes_match(&self, handoff: Handoff) -> Result<bool, Error> {
@@ -477,21 +550,22 @@ impl InternetPath {
         let (host, inside) = (handoff.host().to_string(), handoff.inside().to_string());
         let namespace = self.mesh.namespace.proc_path();
         let run = |args: &[&str]| self.tools.ip.run(args, None);
-        // Before the machine's usual rules: a checked packet goes on to
-        // those, any other packet from the link goes nowhere.
-        let routed = ROUTED_RULE.to_string();
-        for (priority, action) in [
-            (ROUTED_RULE, &["nop"][..]),
-            (REFUSED_RULE, &["unreachable"]),
-            (CHECKED_RULE, &["fwmark", CHECKED, "goto", &routed]),
-        ] {
-            let priority = priority.to_string();
-            let rule = ["-4", "rule", "add", "priority", &priority, "iif", HOST_LINK];
-            run(&[&rule, action].concat())?;
-        }
         run(&[
-            "link", "add", "name", HOST_LINK, "address", &self.mac, "type", "veth", "peer", "name",
-            LINK, "netns", &namespace,
+            "link",
+            "add",
+            "name",
+            HOST_LINK,
+            "address",
+            &self.mac,
+            "type",
+            "veth",
+            "peer",
+            "name",
+            LINK,
+            "address",
+            &self.inside_mac,
+            "netns",
+            &namespace,
         ])?;
         run(&["link", "set", "dev", HOST_LINK, "alias", &self.owner])?;
         self.mesh_ip(&["link", "set", "dev", LINK, "alias", &self.owner])?;
@@ -514,8 +588,20 @@ impl InternetPath {
             rule.extend(["table", ROUTES]);
             self.mesh_ip(&rule)?;
         }
+        self.mesh_ip(&["link", "set", "dev", LINK, "arp", "off"])?;
         run(&["link", "set", "dev", HOST_LINK, "up"])?;
         self.mesh_ip(&["link", "set", "dev", LINK, "up"])?;
+        run(&[
+            "neigh",
+            "replace",
+            &inside,
+            "lladdr",
+            &self.inside_mac,
+            "dev",
+            HOST_LINK,
+            "nud",
+            "permanent",
+        ])?;
         self.mesh_ip(&[
             "-4",
             "route",
@@ -547,8 +633,18 @@ impl InternetPath {
     ) -> Result<(), Error> {
         let rules = host_table(&self.owner, handoff, way, denied, guard);
         let run = |args: &[&str], input: Option<&[u8]>| self.tools.nft.run(args, input);
-        let installed = install(rules, self.host_rules.take(), run)?;
+        let installed = install(INET, rules, self.host_rules.take(), run)?;
         self.host_rules = Some(installed);
+        Ok(())
+    }
+
+    /// Let the machine take what the link sends, for as long as someone does
+    /// not flush its rules.
+    fn install_take(&mut self) -> Result<(), Error> {
+        let run = |args: &[&str], input: Option<&[u8]>| self.tools.nft.run(args, input);
+        let rules = take_table(&self.owner);
+        let installed = install(NETDEV, rules, self.take_rules.take(), run)?;
+        self.take_rules = Some(installed);
         Ok(())
     }
 
@@ -560,7 +656,7 @@ impl InternetPath {
         let rules = mesh_table(&self.owner, denied, resolvers);
         let previous = self.mesh_rules.take();
         let run = |args: &[&str], input: Option<&[u8]>| self.mesh_run(&self.tools.nft, args, input);
-        let installed = install(rules, previous, run)?;
+        let installed = install(INET, rules, previous, run)?;
         self.mesh_rules = Some(installed);
         Ok(())
     }
@@ -675,18 +771,19 @@ impl InternetPath {
 /// Replace a table in one transaction, unless the kernel still lists exactly
 /// what it listed after the same rules were installed.
 fn install(
+    family: &str,
     rules: String,
     previous: Installed,
     run: impl Fn(&[&str], Option<&[u8]>) -> Result<Vec<u8>, Error>,
 ) -> Result<(String, String), Error> {
     let list =
-        || run(&["-j", "list", "table", "inet", TABLE], None).and_then(|json| listing(&json));
+        || run(&["-j", "list", "table", family, TABLE], None).and_then(|json| listing(&json));
     if let Some((text, listed)) = previous {
         if text == rules && list().is_ok_and(|now| now == listed) {
             return Ok((text, listed));
         }
     }
-    let script = format!("table inet {TABLE}\ndelete table inet {TABLE}\n{rules}");
+    let script = format!("table {family} {TABLE}\ndelete table {family} {TABLE}\n{rules}");
     run(&["-f", "-"], Some(script.as_bytes()))?;
     let listed = list()?;
     Ok((rules, listed))

@@ -12,6 +12,10 @@ use std::net::Ipv4Addr;
 /// The end of the link in the mesh namespace, beside the project bridges.
 /// The mesh gate admits it by this name.
 pub const LINK: &str = "cvl-wan";
+/// Where the isolation probes go, over UDP. Workloads cannot send there, so
+/// none can pass for a probe. Only a process of the machine can set the mark.
+pub(crate) const PROBE_PORT: u16 = 266;
+pub(crate) const PROBE_MARK: u32 = 0x2b;
 /// The end of the link in the host's namespace.
 pub(crate) const HOST_LINK: &str = "cvl-wan-host";
 /// The nftables table in each namespace.
@@ -24,10 +28,6 @@ const WORKLOAD_CONNECTIONS: usize = 1024;
 const NODE_CONNECTIONS: usize = 8192;
 /// Workloads that are counted. One that no longer fits gets no connection.
 const COUNTED_WORKLOADS: usize = 4096;
-/// Set on a packet from the link that the host's table checked. The host's
-/// routing rules refuse any other one, so nothing leaves once that table is
-/// gone. The bit is free in the marks of Docker, Kubernetes and Tailscale.
-pub(crate) const CHECKED: &str = "0x2a";
 /// Marks the exceptions in Docker's chain.
 const MARK: &str = "canaveral-internet";
 
@@ -204,7 +204,6 @@ pub(crate) fn host_table(
     denied.extend(way.map(|way| way.gateway));
     let set = denied_set(&denied);
     let (mut open, mut guarded, mut nat) = (String::new(), String::new(), String::new());
-    let mut checked = String::new();
     if let Some(Way { index, gateway, .. }) = way {
         open = format!(
             "    iifname \"{HOST_LINK}\" ip daddr @denied counter drop
@@ -212,7 +211,6 @@ pub(crate) fn host_table(
     iifname \"{HOST_LINK}\" oif {index} rt ip nexthop {gateway} counter accept
     iif {index} oifname \"{HOST_LINK}\" ct state established,related counter accept\n"
         );
-        checked = format!("    meta mark set {CHECKED}\n");
         if guard {
             guarded = format!("    meta nfproto ipv4 iif {index} oif != {index} counter drop\n");
         }
@@ -231,11 +229,13 @@ pub(crate) fn host_table(
     iifname != \"{HOST_LINK}\" ip saddr {{ {host}, {inside} }} counter drop
     iifname != \"{HOST_LINK}\" ip daddr {{ {host}, {inside} }} counter drop
     iifname != \"{HOST_LINK}\" accept
+    udp dport {PROBE_PORT} counter
     meta nfproto != ipv4 counter drop
     ip saddr != {inside} counter drop
     fib daddr type != unicast counter drop
     ip daddr @denied counter drop
-{checked}  }}
+    udp dport {PROBE_PORT} counter drop
+  }}
   chain host_input {{
     type filter hook input priority raw; policy accept;
     iifname \"{HOST_LINK}\" counter drop
@@ -253,6 +253,25 @@ pub(crate) fn host_table(
 {nat}  chain leave {{
     type filter hook postrouting priority srcnat + 10; policy accept;
     iifname \"{HOST_LINK}\" rt ipsec exists counter drop
+  }}
+}}
+"
+    )
+}
+
+/// Lets the machine take what the link sends. The inner end addresses every
+/// packet to a card the machine does not have, which the kernel drops before
+/// any routing. So nothing gets in once someone flushes the machine's rules,
+/// and with them this table. A routing rule cannot do this: a machine that
+/// checks the way back to a sender would refuse every answer because of it.
+pub(crate) fn take_table(owner: &str) -> String {
+    format!(
+        "table netdev {TABLE} {{
+  comment \"{owner}\"
+  chain take {{
+    type filter hook ingress device \"{HOST_LINK}\" priority filter; policy accept;
+    ether type != ip counter drop
+    meta pkttype set host
   }}
 }}
 "
@@ -288,6 +307,7 @@ pub(crate) fn mesh_table(
   }}
   chain own_output {{
     type filter hook output priority -105; policy accept;
+    oifname \"{LINK}\" meta mark {PROBE_MARK} udp dport {PROBE_PORT} counter accept
     oifname \"{LINK}\" counter drop
   }}
 }}
@@ -307,6 +327,7 @@ pub(crate) fn mesh_table(
   chain forward {{
     type filter hook forward priority -105; policy accept;
     oifname \"{LINK}\" iifname != \"cb*\" counter drop
+    oifname \"{LINK}\" udp dport {PROBE_PORT} counter drop
     oifname \"{LINK}\" meta nfproto != ipv4 counter drop
     oifname \"{LINK}\" ip daddr @denied counter drop
     oifname \"{LINK}\" ct state new add @workloads {{ ip saddr ct count over {WORKLOAD_CONNECTIONS} }} counter drop
@@ -319,6 +340,7 @@ pub(crate) fn mesh_table(
   }}
   chain own_output {{
     type filter hook output priority -105; policy accept;
+    oifname \"{LINK}\" meta mark {PROBE_MARK} udp dport {PROBE_PORT} counter accept
 {asked}    oifname \"{LINK}\" counter drop
   }}
 }}
@@ -569,6 +591,14 @@ mod tests {
     }
 
     #[test]
+    fn the_machine_takes_only_ipv4_and_only_with_our_table() {
+        let table = take_table("owner");
+        assert!(table.starts_with("table netdev cvl_internet {\n  comment \"owner\"\n"));
+        assert!(table.contains("hook ingress device \"cvl-wan-host\""));
+        assert!(table.contains("ether type != ip counter drop\n    meta pkttype set host\n  }"));
+    }
+
+    #[test]
     fn a_closed_host_side_forwards_and_translates_nothing() {
         let handoff = Handoff(Ipv4Addr::new(169, 254, 242, 0));
         let closed = host_table("owner", handoff, None, &[], false);
@@ -592,7 +622,7 @@ mod tests {
         // Before connection tracking and any address translation.
         assert!(open.contains("type filter hook prerouting priority raw;"));
         assert!(open.contains("fib daddr type != unicast counter drop"));
-        assert!(open.contains("ip daddr @denied counter drop\n    meta mark set 0x2a\n  }"));
+        assert!(open.contains("ip daddr @denied counter drop\n    udp dport 266 counter drop\n  }"));
     }
 
     #[test]
@@ -602,6 +632,7 @@ mod tests {
         assert!(table.contains(concat!(
             "    type filter hook forward priority -105; policy accept;\n",
             "    oifname \"cvl-wan\" iifname != \"cb*\" counter drop\n",
+            "    oifname \"cvl-wan\" udp dport 266 counter drop\n",
             "    oifname \"cvl-wan\" meta nfproto != ipv4 counter drop\n",
             "    oifname \"cvl-wan\" ip daddr @denied counter drop\n",
             "    oifname \"cvl-wan\" ct state new add @workloads { ip saddr ct count over 1024 } counter drop\n",
@@ -610,14 +641,14 @@ mod tests {
         )));
         for own in [
             "input priority -105; policy accept;\n    iifname \"cvl-wan\" counter drop\n  }",
-            "output priority -105; policy accept;\n    oifname \"cvl-wan\" counter drop\n  }",
+            "output priority -105; policy accept;\n    oifname \"cvl-wan\" meta mark 43 udp dport 266 counter accept\n    oifname \"cvl-wan\" counter drop\n  }",
         ] {
             assert!(table.contains(own), "{own}");
         }
         let table = mesh_table("owner", &[], Some(&[Ipv4Addr::new(203, 0, 113, 53)]));
         for own in [
             "accept;\n    iifname \"cvl-wan\" ip saddr 203.0.113.53 meta l4proto { udp, tcp } th sport 53 ct state established counter accept\n    iifname \"cvl-wan\" counter drop\n  }",
-            "accept;\n    oifname \"cvl-wan\" ip daddr 203.0.113.53 meta l4proto { udp, tcp } th dport 53 counter accept\n    oifname \"cvl-wan\" counter drop\n  }",
+            "accept\n    oifname \"cvl-wan\" ip daddr 203.0.113.53 meta l4proto { udp, tcp } th dport 53 counter accept\n    oifname \"cvl-wan\" counter drop\n  }",
         ] {
             assert!(table.contains(own), "{own}");
         }

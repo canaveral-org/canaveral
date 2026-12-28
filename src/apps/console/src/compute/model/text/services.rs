@@ -160,7 +160,14 @@ fn waits_for_images(service: &ServiceResource) -> bool {
 /// How a service does in a few words, such as "2 of 3 healthy. Starting", and
 /// how each of its copies does. The worst copy decides.
 pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
-    let mut copies = services::copies(service);
+    standing_with(service, services::copies(service))
+}
+
+/// The same, for who has its copies already.
+pub fn standing_with(
+    service: &ServiceResource,
+    mut copies: Vec<services::Copy>,
+) -> (Tone, String, Vec<Tone>) {
     if waits_for_images(service) {
         for copy in &mut copies {
             if copy.state == CopyState::Unreported {
@@ -199,6 +206,11 @@ pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
 }
 
 const NOT_YET: &str = "Not healthy yet";
+
+/// How a copy does, as the whole service does by its worst one.
+pub fn copy_tone(copy: &CopyState) -> Tone {
+    copy_standing(copy).1
+}
 
 /// How bad a state of a copy is next to the others, and what it is.
 fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
@@ -332,9 +344,13 @@ pub fn copy_note(copy: &Copy) -> String {
             parts.push("It stopped, and will be started again.".into());
         }
         CopyState::Stopped => parts.push("It is not started again.".into()),
-        CopyState::Uncertain => {
-            parts.push("Its machine does not confirm whether it runs.".into());
-        }
+        CopyState::Uncertain => parts.push(match copy.silent_since {
+            Some(since) => format!(
+                "Not known right now. Its machine last reported {}.",
+                format::ago(since)
+            ),
+            None => "Its machine does not confirm whether it runs.".into(),
+        }),
         CopyState::Waiting => parts.push("A machine is being chosen.".into()),
         CopyState::Replacing => {
             parts.push("The previous version has to stop first.".into());
@@ -580,7 +596,10 @@ fn uncertain(condition: &PermanentCondition) -> String {
     );
     match services::subject(condition) {
         Some((replica, _)) if refused => {
-            format!("A machine refused to start copy {}.", number(replica))
+            format!(
+                "A machine refused to start copy {}. The log of canaverald on that machine says why.",
+                number(replica)
+            )
         }
         // Its message has the number that the API gives the copy.
         Some((replica, _)) => format!(

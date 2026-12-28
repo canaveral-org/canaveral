@@ -16,14 +16,17 @@ use std::{
 
 mod clients;
 mod driver;
+mod images;
 mod ingress;
 mod internet;
 mod routed;
+mod takeover;
 mod volumes;
 use driver::{ContainerDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
 use socket::{Daemon, Served};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -76,7 +79,8 @@ impl LaunchClock {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Settings {
-    organisation: Uuid,
+    // Absent where the host asks control which organisation it serves.
+    organisation: Option<Uuid>,
     // Absent on workers without a separately provisioned private root.
     volume_root: Option<PathBuf>,
     volume_mount: Option<volumes::Mount>,
@@ -148,8 +152,10 @@ impl Settings {
     }
 
     fn container_config(&self) -> Result<containers::ContainerdConfig, Failure> {
-        let organisation =
-            containers::Id::try_from(self.organisation).map_err(engine_unavailable)?;
+        let organisation = self
+            .organisation
+            .ok_or_else(|| local("host_executor_organisation_unknown"))?;
+        let organisation = containers::Id::try_from(organisation).map_err(engine_unavailable)?;
         Ok(containers::ContainerdConfig {
             organisation,
             supervisor_key: None,
@@ -179,9 +185,10 @@ impl Settings {
 
 impl ClearNamespace {
     pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let _owner = own_queue(&self.queue)?;
+        settings.organisation = organisation::known(&self.queue, settings.organisation)?;
         let mut runtime = settings.container_runtime()?;
         let previous = self.previous_journal;
         match runtime
@@ -266,19 +273,29 @@ struct FenceFloor {
     fenced: BTreeSet<network::AssignmentId>,
 }
 
+/// Together longer than the five seconds in which control counts requests,
+/// and shorter than the eight in which a start needs its authority.
+const RATE_LIMIT_RETRIES: u32 = 11;
+const RATE_LIMIT_PAUSE: Duration = Duration::from_millis(500);
+
 #[derive(Clone)]
 struct Host {
     state_dir: PathBuf,
+    config: PathBuf,
     identity: member::host_trust::Identity,
     daemon: Option<Daemon>,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
+    /// Executions cleaned up since the volume worker last looked.
+    containers_ended: Arc<AtomicUsize>,
     output: Arc<super::output::HostOutput>,
     usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
     restart_contained_at: Option<(Uuid, Instant)>,
     keeper: Option<Arc<containers::keeper::Client>>,
+    /// Containers of the previous executor that still need a thread.
+    takeovers: Arc<Mutex<takeover::Takeovers>>,
     network: Arc<Mutex<Networks>>,
     /// Serves project DNS on a thread of its own; it never takes `network`.
     dns: network::DnsServer,
@@ -413,6 +430,13 @@ impl Networks {
                 }
                 other => engine_unavailable(other),
             })
+    }
+
+    /// Settle what is unfinished in one project, without touching the others.
+    fn settle(&mut self, project: network::ProjectId) -> Result<(), Failure> {
+        self.controller
+            .settle(project, &self.floors)
+            .map_err(engine_unavailable)
     }
 
     fn attachment_absent(
@@ -600,6 +624,9 @@ impl Worker {
         let _door = served
             .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
+        if let Some(routed) = &host.settings.routed_network {
+            routed.keep_bridges_unfiltered()?;
+        }
         host.run_loop(|| false)
     }
 
@@ -653,20 +680,29 @@ impl Worker {
 
     /// `daemon` is set when the daemon has an account of its own.
     fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let owner = own_queue(&self.queue)?;
         // A service that waits to write to a paused volume cannot be killed.
         if let Some(mount) = &settings.volume_mount {
             mount.resume_left();
         }
-        let restart_cutoffs = settings
-            .cgroups()
-            .contain_on_restart()
-            .map_err(|_| local("host_executor_restart_containment_unconfirmed"))?;
-        let restart_contained_at =
-            BootClock::open().and_then(|clock| clock.sample_non_decreasing());
-        let keeper = settings.keeper()?;
+        let cgroups = settings.cgroups();
+        let contain = |left: &[_]| {
+            cgroups
+                .contain_on_restart(&takeover::groups(left))
+                .map_err(|_| local("host_executor_restart_containment_unconfirmed"))
+        };
+        let clock = || BootClock::open().and_then(|clock| clock.sample_non_decreasing());
+        // The keeper goes on ending the ones it holds at their deadlines, so
+        // only those wait until this process has read its records.
+        let keeper = settings.keeper();
+        let left = match &keeper {
+            Ok(Some(keeper)) => takeover::left(keeper, clock()),
+            _ => Vec::new(),
+        };
+        let mut restart_cutoffs = contain(&left)?;
+        let keeper = keeper?;
 
         let state = self.state_dir.clone();
         let identity = match daemon {
@@ -674,6 +710,7 @@ impl Worker {
             None => Identity::Shared { state },
         };
         let (subject, _) = identity.member()?.local_identity()?;
+        settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
         let queue = Queue::open(self.queue, subject)?;
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
@@ -769,8 +806,32 @@ impl Worker {
             }
             _ => local("host_executor_network_journal_unavailable"),
         })?;
+        let mut networks = Networks {
+            controller: network,
+            floors: network_floors,
+        };
+        let mut takeovers = takeover::Takeovers::new();
+        if let (Some(keeper), Some((boot, _)), false) = (&keeper, clock(), left.is_empty()) {
+            let records = takeover::Records {
+                boot,
+                keeper,
+                queue: &queue,
+                runtime: &mut runtime,
+                networks: &mut networks,
+            };
+            let (resumed, kept) = records.account(left);
+            takeovers = resumed;
+            restart_cutoffs.extend(contain(&kept)?);
+        } else {
+            runtime.discard_output_left();
+            if !left.is_empty() {
+                restart_cutoffs.extend(contain(&[])?);
+            }
+        }
+        let restart_contained_at = clock();
         let host = Host {
             state_dir: self.state_dir,
+            config: self.config,
             identity,
             daemon,
             queue,
@@ -779,6 +840,7 @@ impl Worker {
                 .as_ref()
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
+            containers_ended: Arc::default(),
             usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
@@ -787,21 +849,52 @@ impl Worker {
             restart_cutoffs: Arc::new(restart_cutoffs),
             restart_contained_at,
             keeper,
-            dns: network.dns_server(),
+            dns: networks.controller.dns_server(),
+            takeovers: Arc::new(Mutex::new(takeovers)),
             publications: Arc::default(),
             project_reads: Arc::default(),
             project_exchange: Arc::default(),
             mesh_prefixes: Arc::new(threads::Fresh::new(threads::MESH_PREFIX_FRESHNESS)),
-            network: Arc::new(Mutex::new(Networks {
-                controller: network,
-                floors: network_floors,
-            })),
+            network: Arc::new(Mutex::new(networks)),
             #[cfg(all(test, feature = "native-host-fixture"))]
             registry_ca: None,
             #[cfg(all(test, feature = "native-host-fixture"))]
             fixture_control: None,
         };
         Ok((host, owner))
+    }
+}
+
+/// The organisation this host serves. Waits until control names one, because
+/// an operator usually dedicates a node only after it has joined.
+fn serving(
+    queue: &std::path::Path,
+    configured: Option<Uuid>,
+    identity: &Identity,
+) -> Result<Uuid, Failure> {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(engine_unavailable)?;
+    let mut said = None;
+    loop {
+        if let Some(organisation) = organisation::known(queue, configured)? {
+            return Ok(organisation);
+        }
+        let member = identity.member()?;
+        let (_, key) = member.local_identity()?;
+        let condition = match io.block_on(organisation::ask(queue, &member, &key)) {
+            Ok(Some(_)) => continue,
+            Ok(None) => "host_executor_node_not_dedicated",
+            Err(_) => "host_executor_organisation_unanswered",
+        };
+        if said.replace(condition) != Some(condition) {
+            tracing::warn!(
+                condition,
+                "containers wait until control dedicates this node to an organisation"
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
     }
 }
 
@@ -816,9 +909,69 @@ struct Reaper {
     recovery: Option<std::thread::JoinHandle<()>>,
     network_sweep: routed::Sweep,
     volumes: volumes::Sweep,
+    images: images::Sweep,
     namespace: NamespaceRetirement,
     settled: settled::Schedule,
     settling: Option<Settling>,
+}
+
+/// The most control addresses that a member's trust bundle holds.
+const CONTROL_ADDRESSES: usize = 16;
+
+/// Serve output reads of one control address until the task is stopped.
+async fn poll_output(
+    output: Arc<super::output::HostOutput>,
+    identity: member::host_trust::Identity,
+    subject: SubjectId,
+    endpoint: usize,
+    polled: Arc<std::sync::Mutex<std::collections::BTreeSet<Uuid>>>,
+) {
+    const RETRY: Duration = Duration::from_secs(2);
+    let mut sweep = super::output::Sweep::default();
+    let mut version = super::output::Version::default();
+    let mut retry = RETRY;
+    loop {
+        let now = tokio::time::Instant::now();
+        let session = version.session(now);
+        let retained = sweep.retained(now, || output.retained_slots());
+        let result = tokio::time::timeout(DEADLINE, async {
+            member::poll_output(
+                &identity.member()?,
+                subject,
+                member::OutputPoll {
+                    endpoint,
+                    session,
+                    polled: &polled,
+                },
+                retained,
+                |read| output.read(read),
+                |expired| output.expire(expired),
+            )
+            .await
+        })
+        .await;
+        let delay = match result {
+            Ok(Ok(member::OutputPolled::Served)) => {
+                version.served();
+                retry = RETRY;
+                Duration::from_millis(250)
+            }
+            Ok(Ok(member::OutputPolled::Unused)) => Duration::from_secs(10),
+            Ok(Ok(member::OutputPolled::Closed)) => {
+                version.closed(now);
+                // Control has not read the list that went with the request.
+                sweep = Default::default();
+                Duration::from_millis(250)
+            }
+            _ => {
+                version = Default::default();
+                let delay = retry;
+                retry = (retry * 2).min(Duration::from_secs(10));
+                delay
+            }
+        };
+        tokio::time::sleep(delay).await;
+    }
 }
 
 /// A background task that ends with the loop that started it.
@@ -831,7 +984,20 @@ impl Drop for Background {
 }
 
 impl Host {
+    fn namespace_claim(&self) -> Result<containers::NamespaceClaim, Failure> {
+        let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+        runtime.namespace_claim().map_err(engine_unavailable)
+    }
+
+    fn report_foreign_namespace(&self, previous: Uuid) {
+        report_foreign_namespace(&self.queue.root, &self.config, previous);
+    }
+
     fn run_loop(&self, finished: impl Fn() -> bool) -> Result<(), Failure> {
+        // Every start would be refused, so say it before the first one.
+        if let Ok(containers::NamespaceClaim::OtherJournal(previous)) = self.namespace_claim() {
+            self.report_foreign_namespace(previous);
+        }
         let mut ingress = ingress::Supervisor::default();
         // Stopped when the loop returns, on every path.
         let mut dns = start_dns(
@@ -843,9 +1009,21 @@ impl Host {
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
         let mut internet = internet::keep(self)?;
-        let output = Arc::clone(&self.output);
-        let identity = self.identity.clone();
-        let subject = self.queue.subject;
+        let polled = Arc::default();
+        // Stopped when the loop returns, on every path.
+        let mut polls = tokio::task::JoinSet::new();
+        for endpoint in 0..CONTROL_ADDRESSES {
+            polls.spawn_on(
+                poll_output(
+                    Arc::clone(&self.output),
+                    self.identity.clone(),
+                    self.queue.subject,
+                    endpoint,
+                    Arc::clone(&polled),
+                ),
+                self.io.handle(),
+            );
+        }
         let _clients = Background(self.io.spawn(clients::serve(
             self.identity.clone(),
             self.queue.subject,
@@ -854,34 +1032,10 @@ impl Host {
         )));
         let _metrics = Background(self.io.spawn(super::usage::run(
             self.identity.clone(),
-            subject,
+            self.queue.subject,
             self.usage.clone(),
             Arc::clone(&self.output),
         )));
-        let _poll = Background(self.io.spawn(async move {
-            let mut sweep = super::output::Sweep::default();
-            loop {
-                let retained =
-                    sweep.retained(tokio::time::Instant::now(), || output.retained_slots());
-                let result = tokio::time::timeout(DEADLINE, async {
-                    member::poll_output(
-                        &identity.member()?,
-                        subject,
-                        retained,
-                        |read| output.read(read),
-                        |expired| output.expire(expired),
-                    )
-                    .await
-                })
-                .await;
-                let delay = if matches!(result, Ok(Ok(()))) {
-                    Duration::from_millis(250)
-                } else {
-                    Duration::from_secs(2)
-                };
-                tokio::time::sleep(delay).await;
-            }
-        }));
         let mut jobs = BTreeMap::new();
         let mut next_scan = std::time::Instant::now();
         let mut reaper = Reaper::default();
@@ -898,6 +1052,7 @@ impl Host {
             }
             reaper.network_sweep.poll(self, stopping)?;
             reaper.volumes.poll(self, stopping)?;
+            reaper.images.poll(self, stopping)?;
             if stopping
                 && jobs.is_empty()
                 && reaper.query.is_none()
@@ -905,9 +1060,10 @@ impl Host {
                 && reaper.settling.is_none()
                 && reaper.network_sweep.idle()
                 && reaper.volumes.idle()
+                && reaper.images.idle()
             {
-                // A host that stops idle, such as one drained before its
-                // removal, does not wait out the settle period.
+                // A host that stops idle and without images does not wait
+                // out the settle period.
                 if self
                     .queue
                     .queued_intents()
@@ -992,8 +1148,7 @@ impl Host {
         let intents = self.queue.queued_intents()?;
         // With no execution queued or running, nothing can be unpacking
         // images into the namespace, so this journal's emptied one can go
-        // once the host has stayed idle long enough that no replacement is
-        // on its way.
+        // once its last image is gone.
         if !intents.is_empty() || !jobs.is_empty() || reaper.recovery.is_some() {
             reaper.namespace.busy();
         } else if reaper.namespace.due(std::time::Instant::now()) {
@@ -1036,6 +1191,24 @@ impl Host {
                 continue;
             }
             held.insert(intent.dispatch.assignment_id);
+            let takeover = self
+                .takeovers
+                .lock()
+                .map_err(engine_unavailable)?
+                .remove(&intent.generation);
+            if let Some(takeover) = takeover {
+                let mut host = self.clone();
+                let job = std::thread::Builder::new()
+                    .name("host-execution".into())
+                    .spawn(move || {
+                        if let Err(error) = host.go_on(intent, cut_file, cut, takeover) {
+                            tracing::warn!(condition = "host_executor_execution_held", permit, %error, "resumed container held");
+                        }
+                    })
+                    .map_err(engine_unavailable)?;
+                jobs.insert(permit, job);
+                continue;
+            }
             if reaper.recovery.is_none() {
                 recovery.push((intent, cut_file, cut));
             }
@@ -1405,7 +1578,7 @@ impl Host {
             // otherwise for one of a service.
             return Err(local("host_executor_workload_unsupported"));
         };
-        if project.organisation_id != self.settings.organisation {
+        if Some(project.organisation_id) != self.settings.organisation {
             return Err(local("host_executor_organisation_mismatch"));
         }
         let scope = registry::RegistryProject {
@@ -1475,10 +1648,10 @@ impl Host {
             }
             let checkpoint = member.verified_checkpoint()?;
             // Before any control contact, which would only answer unavailable.
-            let (control, roster, epoch) = sole_control_voter(checkpoint)?;
+            let (roster, epoch) = control_voters(checkpoint)?;
             let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
                 .ok_or_else(crypto_error)?;
-            self.refresh_floor(vec![intent.generation])?;
+            after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
             if self
                 .networks()?
                 .floors
@@ -1487,11 +1660,6 @@ impl Host {
             {
                 return Err(local("host_executor_assignment_fenced"));
             }
-            let issuer = checkpoint
-                .peers
-                .get(&control)
-                .ok_or_else(crypto_error)?
-                .identity;
             let target = ss::Target {
                 installation: subject.installation_id,
                 host: subject.node_id,
@@ -1537,12 +1705,7 @@ impl Host {
                 runtime: Arc::clone(&self.runtime),
                 owner,
                 watchdog: Mutex::new(None),
-                kept: self.keeper.clone().map(|keeper| driver::Kept {
-                    keeper,
-                    service: work.object.id,
-                    launch: container_launch_digest(&intent.dispatch.spec, &intent.dispatch.images)
-                        .bytes(),
-                }),
+                kept: self.kept(&intent),
                 phase: Mutex::new(Phase::Empty),
                 armed_until: Default::default(),
                 forced: Default::default(),
@@ -1586,43 +1749,46 @@ impl Host {
                 retry: false,
             };
             let (probe, _unused) = mesh::probe_channel();
-            let reply = self
-                .io
-                .block_on(member::contact_placement(
+            let reply = after_rate_limit(|| {
+                self.io.block_on(member::contact_placement(
                     &member,
                     &key,
                     placement::Request::Authorize {
                         claim: Box::new(challenge),
                     },
-                    probe,
+                    probe.clone(),
                 ))
-                .inspect_err(|error| {
-                    let field = match error {
-                        Failure::Api(ErrorCode::InvalidRequest) => "admission",
-                        Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
-                        _ => "",
-                    };
-                    tracing::warn!(
-                        condition = "host_executor_execution_held",
-                        request = "authorize",
-                        path = "placement_v1/authorize",
-                        field,
-                        %error,
-                        "container execution held at first-placement authority"
-                    );
-                })?;
+            })
+            .inspect_err(|error| {
+                let field = match error {
+                    Failure::Api(ErrorCode::InvalidRequest) => "admission",
+                    Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
+                    _ => "",
+                };
+                tracing::warn!(
+                    condition = "host_executor_execution_held",
+                    request = "authorize",
+                    path = "placement_v1/authorize",
+                    field,
+                    %error,
+                    "container execution held at first-placement authority"
+                );
+            })?;
             let placement::Reply::Authority { grant } = reply else {
                 return Err(crypto_error());
             };
-            let authority = grant.verify(
-                challenge,
-                subject,
-                NodeActor {
-                    node_id: control,
-                    incarnation: issuer.incarnation,
-                },
-                checkpoint,
-            )?;
+            // Whichever voter leads. The contact held it to its certificate,
+            // and the lease counts for every voter of the list.
+            let issuer = grant
+                .issuer()
+                .and_then(|voter| checkpoint.peers.get(&voter))
+                .ok_or_else(crypto_error)?
+                .identity;
+            let issuer = NodeActor {
+                node_id: issuer.node_id,
+                incarnation: issuer.incarnation,
+            };
+            let authority = grant.verify(challenge, subject, issuer, checkpoint)?;
             if !matches!(
                 binding.dispatch(ss::Event::Authority(&authority)).outcome,
                 Some(ss::Outcome::Accepted(_))
@@ -1653,14 +1819,7 @@ impl Host {
                 &launch,
             );
             drop(binding);
-            if driver.fence_natural_end().is_err() {
-                driver.fence();
-            }
-            let exit = driver.exit.lock().ok().and_then(|exit| *exit);
-            if exit.is_some() {
-                cut.natural_exit = exit;
-                save(&cut_file, &cut, true)?;
-            }
+            keep_exit(&driver, &mut cut, &cut_file)?;
             started
         })();
         if let Err(error) = &started {
@@ -1677,6 +1836,164 @@ impl Host {
         started.and(cleanup)
     }
 
+    fn kept(&self, intent: &Intent) -> Option<driver::Kept> {
+        let RemoteDispatch {
+            work, spec, images, ..
+        } = &intent.dispatch;
+        self.keeper.clone().map(|keeper| driver::Kept {
+            keeper,
+            service: work.object.id,
+            launch: container_launch_digest(spec, images).bytes(),
+        })
+    }
+
+    /// Goes on with a replica that the previous executor of this host
+    /// started. It keeps its permit and its lease, so control sees nothing
+    /// but later renewals. When anything about it cannot be confirmed, it
+    /// ends as any other replica does.
+    fn go_on(
+        &mut self,
+        intent: Intent,
+        cut_file: PathBuf,
+        mut cut: Cut,
+        takeover: takeover::Takeover,
+    ) -> Result<(), Failure> {
+        let work = intent.dispatch.work;
+        let assignment = intent.generation.try_into().map_err(engine_unavailable)?;
+        let private = self.queue.root.join(intent.generation.to_string());
+        let network_id = takeover.endpoint.spec.network;
+        let execution = settled::execution(work, intent.dispatch.assignment_id)?;
+        if let Some(armed) = self.queue.renewed_deadline(&intent) {
+            cut.armed_deadline = armed;
+        }
+        let ran = self.resume(
+            &intent, network_id, assignment, &private, &cut_file, &mut cut, takeover,
+        );
+        let cleanup = self.cleanup(
+            &intent, execution, network_id, assignment, &private, &cut_file, &mut cut, true,
+        );
+        ran.and(cleanup)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resume(
+        &self,
+        intent: &Intent,
+        network_id: network::Network,
+        assignment: network::AssignmentId,
+        private: &Path,
+        cut_file: &Path,
+        cut: &mut Cut,
+        takeover: takeover::Takeover,
+    ) -> Result<(), Failure> {
+        let takeover::Takeover {
+            guard,
+            deadline,
+            endpoint,
+        } = takeover;
+        let work = intent.dispatch.work;
+        let unconfirmed = || local("host_executor_resume_authority_unconfirmed");
+        let member = self.member()?;
+        let subject = member.local_identity()?.0;
+        if subject != self.queue.subject {
+            return Err(local("host_executor_enrolment_changed"));
+        }
+        let checkpoint = member.verified_checkpoint()?;
+        let (roster, epoch) = control_voters(checkpoint)?;
+        let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
+            .ok_or_else(crypto_error)?;
+        let target = ss::Target {
+            installation: subject.installation_id,
+            host: subject.node_id,
+            workload: intent.dispatch.assignment_id,
+        };
+        let placement = ss::Placement {
+            epoch: epoch.get(),
+            incarnation: subject.incarnation,
+            generation: work.generation(),
+        };
+        let memory = self
+            .queue
+            .live_execution(intent.generation)
+            .map_err(engine_unavailable)?;
+        let mut store =
+            ss::FileStore::new(memory.join("authority")).with_fallback(private.to_owned());
+        let record = ss::Store::load(&store).map_err(|_| unconfirmed())?;
+        // Another policy would switch its renewals off for good.
+        if record.target != target
+            || record.placement != placement
+            || record.pinned_renewal_policy()
+                != Some(roster.policy(wire::LeaseDuration(LEASE_DURATION_NS)))
+        {
+            return Err(unconfirmed());
+        }
+        let exit_path = private.join("natural-exit.json");
+        let instance = InstanceHandle::issue(target.installation, target.workload);
+        let driver = Arc::new(ContainerDriver {
+            instance: instance.clone(),
+            generation: intent.generation,
+            epoch,
+            execution: settled::execution(work, intent.dispatch.assignment_id)?,
+            clock: BootClock::open().ok_or_else(crypto_error)?,
+            runtime: Arc::clone(&self.runtime),
+            owner: record.supervisor_token,
+            watchdog: Mutex::new(Some(guard)),
+            kept: self.kept(intent),
+            phase: Mutex::new(Phase::Released),
+            armed_until: deadline.into(),
+            forced: Default::default(),
+            exit: Mutex::new(NaturalExit::recover(&exit_path, intent.generation)),
+            exit_path,
+        });
+        let mut binding = ss::DriverBinding::resume(
+            Arc::clone(&driver),
+            &mut store,
+            instance,
+            ss::Config {
+                target,
+                boot: self.queue.sample().ok_or_else(crypto_error)?.0,
+                timing: timing()?,
+                protected: true,
+                has_other_node: true,
+            },
+            Duration::from_secs(8),
+            ss::GuardedRun {
+                generation: intent.generation,
+                due: Instant(deadline),
+            },
+        )
+        .map_err(engine_unavailable)?;
+        binding
+            .apply_renewal_configuration(Some(trust.configuration()))
+            .map_err(engine_unavailable)?;
+        if !self.output.register(work, driver.execution) {
+            tracing::warn!(
+                condition = "host_executor_output_replica_limit",
+                permit = work.permit.id,
+                "container output unavailable"
+            );
+        }
+        let namespace = Arc::new(File::open(private.join("netns")).map_err(engine_unavailable)?);
+        let attached = Attached {
+            handle: endpoint.handle,
+            installed: endpoint.spec.deadline.ok_or_else(unconfirmed)?,
+            entrance: clients::Entrance::of(intent, Arc::clone(&namespace), endpoint.address),
+            probes: super::probes::Probes::open(&self.queue, intent, namespace, endpoint.address)?,
+        };
+        let ending = Ending {
+            driver: &driver,
+            intent,
+            network_id,
+            assignment,
+            private,
+            cut_file,
+        };
+        let ran = self.supervise(&ending, attached, cut, &mut binding, trust);
+        drop(binding);
+        keep_exit(&driver, cut, cut_file)?;
+        ran
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn prepare_and_run(
         &mut self,
@@ -1690,7 +2007,7 @@ impl Host {
         cut: &mut Cut,
         driver: &Arc<ContainerDriver>,
         binding: &mut ss::DriverBinding<'_, ContainerDriver, ss::FileStore>,
-        mut trust: HostRenewalTrust,
+        trust: HostRenewalTrust,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
         let (spec, images) = self
@@ -1700,19 +2017,7 @@ impl Host {
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
         // replica of an organisation on this host still unpacks inside create.
-        let preparer = self
-            .runtime
-            .lock()
-            .map_err(engine_unavailable)?
-            .image_preparer(driver.execution);
-        if let Some(Err(error)) = preparer.map(|preparer| preparer.prepare(&images)) {
-            tracing::debug!(
-                condition = "host_executor_image_unpack_in_create",
-                permit = intent.dispatch.work.permit.id,
-                ?error,
-                "images unpack inside create instead"
-            );
-        }
+        self.prepare_images(intent.dispatch.work, driver.execution, &images)?;
         launch.reached("images_ready");
         let work = intent.dispatch.work;
         let op = |offset| driver.operation(offset).operation;
@@ -1781,20 +2086,16 @@ impl Host {
             )
             .map_err(engine_unavailable)?;
         if result != containers::Outcome::Applied(containers::Effect::Create) {
-            return Err(local(prepare_refusal(&result, || {
-                self.runtime
-                    .lock()
-                    .map_err(engine_unavailable)?
-                    .namespace_claim(driver.execution)
-                    .map_err(engine_unavailable)
-            })));
+            let foreign = |previous| self.report_foreign_namespace(previous);
+            let refusal = prepare_refusal(&result, || self.namespace_claim(), foreign);
+            return Err(local(refusal));
         }
         launch.reached("created");
         let deadline = binding
             .report()
             .authority
             .ok_or_else(|| local("host_executor_lease_unavailable"))?;
-        let mut installed = attachment_deadline(binding.report().origin.boot, deadline.due)?;
+        let installed = attachment_deadline(binding.report().origin.boot, deadline.due)?;
         if network_binding.is_some_and(|binding| binding.subnet != subnet) {
             return Err(local("host_executor_network_binding_unconfirmed"));
         }
@@ -1849,7 +2150,7 @@ impl Host {
         if let Some(binding) = network_binding {
             self.activate_routed(work, binding)?;
         }
-        self.refresh_floor(vec![intent.generation])?;
+        after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
         if self
             .networks()?
             .floors
@@ -1860,8 +2161,7 @@ impl Host {
         }
         let probe_namespace = Arc::new(probe_namespace);
         let entrance = clients::Entrance::of(intent, Arc::clone(&probe_namespace), address);
-        let mut probes =
-            super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
+        let probes = super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         let started = cut.issue(
             recovery::Effect::Start,
             |cut| save(cut_file, cut, true),
@@ -1880,6 +2180,47 @@ impl Host {
             due: armed.deadline.due,
         });
         save(cut_file, cut, true)?;
+        let ending = Ending {
+            driver,
+            intent,
+            network_id,
+            assignment,
+            private,
+            cut_file,
+        };
+        let attached = Attached {
+            handle,
+            installed,
+            entrance,
+            probes,
+        };
+        self.supervise(&ending, attached, cut, binding, trust)
+    }
+
+    /// Keeps a running replica under its lease, from the moment that it
+    /// started or that this executor took it over, until it ends.
+    fn supervise(
+        &self,
+        ending: &Ending<'_>,
+        attached: Attached,
+        cut: &mut Cut,
+        binding: &mut ss::DriverBinding<'_, ContainerDriver, ss::FileStore>,
+        mut trust: HostRenewalTrust,
+    ) -> Result<(), Failure> {
+        let &Ending {
+            driver,
+            intent,
+            network_id,
+            assignment,
+            ..
+        } = ending;
+        let Attached {
+            handle,
+            mut installed,
+            entrance,
+            mut probes,
+        } = attached;
+        let work = intent.dispatch.work;
         self.publications()?.insert(
             intent.generation,
             Publication {
@@ -1905,14 +2246,6 @@ impl Host {
         // The supervisor boot, lease due and last observation of the task.
         let mut lease: Option<(Uuid, Instant, Instant)> = None;
         let mut last_renewal = None;
-        let ending = Ending {
-            driver,
-            intent,
-            network_id,
-            assignment,
-            private,
-            cut_file,
-        };
         loop {
             #[cfg(all(test, feature = "native-host-fixture"))]
             if let Some(control) = &self.fixture_control {
@@ -2012,7 +2345,7 @@ impl Host {
                     match liveness::after_unconfirmed_renewal(fenced_here, transient, cutoff, now) {
                         liveness::DeadlineRenewal::Retry => {}
                         liveness::DeadlineRenewal::Fenced => {
-                            self.end_cleanly(&ending, due);
+                            self.end_cleanly(ending, due);
                             self.queue.record_authority_loss(
                                 intent,
                                 liveness::AuthorityLoss::AssignmentFenced,
@@ -2090,7 +2423,7 @@ impl Host {
                     .fenced_assignments
                     .contains(&assignment);
                 if fenced_here {
-                    self.end_cleanly(&ending, due);
+                    self.end_cleanly(ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2120,7 +2453,7 @@ impl Host {
                     let network = self.networks().ok()?;
                     Some(network.floors.fenced_assignments.contains(&assignment))
                 }) {
-                    self.end_cleanly(&ending, due);
+                    self.end_cleanly(ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2601,6 +2934,7 @@ impl Host {
         }
         cut.done = true;
         save(cut_file, cut, true)?;
+        self.containers_ended.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
     fn recover_attachment(
@@ -2635,12 +2969,20 @@ impl Host {
 
 /// What ending a running task on request needs.
 struct Ending<'a> {
-    driver: &'a ContainerDriver,
+    driver: &'a Arc<ContainerDriver>,
     intent: &'a Intent,
     network_id: network::Network,
     assignment: network::AssignmentId,
     private: &'a Path,
     cut_file: &'a Path,
+}
+
+/// How a running replica is reached, and until when its network lets it.
+struct Attached {
+    handle: network::AttachmentHandle,
+    installed: network::Deadline,
+    entrance: clients::Entrance,
+    probes: super::probes::Probes,
 }
 
 struct Cleanup<'a> {
@@ -2697,10 +3039,16 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_network(&mut self) -> Result<(), Failure> {
         let mut networks = self.host.networks()?;
         let mut fence = |operation| {
-            networks.execute(
-                operation,
-                network::Command::Fence(self.network_id, self.assignment),
-                None,
+            recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        operation,
+                        network::Command::Fence(self.network_id, self.assignment),
+                        None,
+                    )
+                },
             )
         };
         // An earlier attempt may have been refused while a reboot had taken
@@ -2763,18 +3111,31 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             (_, handle) => handle,
         };
         if let Some(handle) = attach {
-            let detached = self.host.networks()?.execute(
-                self.op(10),
-                network::Command::Detach(
-                    handle,
-                    network::DetachProof {
-                        retired: handle,
-                        evidence: self.op(4),
-                    },
-                ),
-                None,
+            let mut networks = self.host.networks()?;
+            let detached = recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        self.op(10),
+                        network::Command::Detach(
+                            handle,
+                            network::DetachProof {
+                                retired: handle,
+                                evidence: self.op(4),
+                            },
+                        ),
+                        None,
+                    )
+                },
             )?;
             if detached != network::Outcome::Detached {
+                tracing::warn!(
+                    condition = "host_executor_detach_unconfirmed",
+                    permit = self.intent.dispatch.work.permit.id,
+                    outcome = ?detached,
+                    "the network of an ended execution was not removed"
+                );
                 return Err(local("host_executor_detach_unconfirmed"));
             }
         }
@@ -2794,6 +3155,20 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     }
 }
 
+/// Asks again when control already took this host's requests for the period.
+/// Control refuses those before it looks at them, and a start that gave up
+/// on one would have to begin again with a new permit. The period is five
+/// seconds, so one of these falls in the next.
+fn after_rate_limit<T>(mut ask: impl FnMut() -> Result<T, Failure>) -> Result<T, Failure> {
+    for _ in 0..RATE_LIMIT_RETRIES {
+        match ask() {
+            Err(Failure::Api(ErrorCode::RateLimited)) => std::thread::sleep(RATE_LIMIT_PAUSE),
+            answer => return answer,
+        }
+    }
+    ask()
+}
+
 fn refusal_condition(error: &Failure) -> &'static str {
     match error {
         Failure::Local(condition) => condition,
@@ -2801,6 +3176,19 @@ fn refusal_condition(error: &Failure) -> &'static str {
         Failure::Network => "host_executor_authority_unreachable",
         _ => "host_executor_preparation_refused",
     }
+}
+
+/// Saves the exit of a task that ended by itself, before its records go.
+fn keep_exit(driver: &ContainerDriver, cut: &mut Cut, cut_file: &Path) -> Result<(), Failure> {
+    if driver.fence_natural_end().is_err() {
+        driver.fence();
+    }
+    let exit = driver.exit.lock().ok().and_then(|exit| *exit);
+    if exit.is_some() {
+        cut.natural_exit = exit;
+        save(cut_file, cut, true)?;
+    }
+    Ok(())
 }
 
 fn attachment_deadline(boot: Uuid, deadline: Instant) -> Result<network::Deadline, Failure> {
@@ -2820,4 +3208,44 @@ fn timing() -> Result<ss::Timing, Failure> {
         timer_quantum_ns: 25_000_000,
     })
     .map_err(engine_unavailable)
+}
+
+#[cfg(test)]
+mod rate_limit_tests {
+    use super::*;
+
+    /// A start whose request comes too much in this period goes on in the
+    /// next one. Every other refusal still ends it at once, and so does a
+    /// limit that stays.
+    #[test]
+    fn a_start_waits_for_the_next_period_instead_of_giving_up() {
+        let limited = || Err::<i32, _>(Failure::Api(ErrorCode::RateLimited));
+        let mut asked = 0;
+        let answer = after_rate_limit(|| {
+            asked += 1;
+            if asked < 3 {
+                limited()
+            } else {
+                Ok(asked)
+            }
+        });
+        assert!(matches!(answer, Ok(3)));
+        let mut asked = 0;
+        let answer = after_rate_limit(|| {
+            asked += 1;
+            Err::<(), _>(Failure::Api(ErrorCode::PermanentReportAuthority))
+        });
+        assert!(matches!(
+            answer,
+            Err(Failure::Api(ErrorCode::PermanentReportAuthority))
+        ));
+        assert_eq!(asked, 1);
+        let mut asked = 0;
+        assert!(after_rate_limit(|| {
+            asked += 1;
+            limited()
+        })
+        .is_err());
+        assert_eq!(asked, RATE_LIMIT_RETRIES + 1);
+    }
 }

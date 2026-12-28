@@ -17,7 +17,7 @@ const consoleShards = 4;
 const crateGroups = {
   sdk: ['canaveral-sdk', 'canaveral-sdk-codegen', 'canaveral-stack', 'canaveral-api', 'canaveral-api-gen', 'canaveral-contract-probe'],
   machines: ['canaveral-vm', 'canaveral-boot-bundle', 'canaveral-agent', 'canaveral-agent-protocol', 'canaveral-capability',
-    'canaveral-mobile', 'canaveral-mobile-native', 'canaveral-apple-native'],
+    'canaveral-mobile', 'canaveral-mobile-control', 'canaveral-mobile-native', 'canaveral-apple-native'],
   hosts: ['canaveral-container', 'canaveral-network', 'canaveral-mesh', 'canaveral-volume', 'canaveral-image-cache', 'canaveral-install'],
 };
 // The suites of local-suites.yaml that need root, network namespaces, KVM or a
@@ -32,6 +32,7 @@ const nativeSuites = {
   'core/vm-firecracker': { packages: [], fixture: 'tools/ci/build-firecracker-fixture.sh' },
   'core/host-executor-native': { packages: ['conntrack', 'nftables'], arm: true },
   'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'], arm: true },
+  'core/restore-linux': { packages: ['conntrack', 'jq', 'nftables'] },
   'core/container-native': { packages: [], arm: true },
   'core/project-network-native': { packages: ['conntrack', 'iputils-arping', 'iputils-ping', 'nftables', 'tcpdump'], arm: true },
   // Its other half needs an ARM64 machine with KVM.
@@ -56,6 +57,14 @@ export function nativeGroups(selected, suites, skipped) {
   const arm = groups.filter(({ id }) => nativeSuites[id.replace('native-', 'core/')].arm)
     .map(group => ({ ...group, id: group.id + '-arm', name: group.name.replace('Native', 'Native on ARM64'), cache: '', arm: true }));
   return [...groups, ...arm];
+}
+
+/** The map against the Console's compiled tests. The check allows no time to compile, so that comes first. */
+export function consoleCoverage(selected, suites) {
+  if (!selected.includes('core/console')) return [];
+  const { steps } = suites['core/console'], tests = steps.find(step => step.run.startsWith('cargo test '));
+  return [{ id: 'console-coverage', name: 'Console coverage map', cache: '', console: true, tools: true,
+    prepare: [bash(tests.run + ' --no-run', { 'working-directory': tests['working-directory'] })], checks: [bash(steps.at(-1).run)] }];
 }
 
 // These tests start programs that the plan builds first.
@@ -311,7 +320,8 @@ async function plan() {
   const head = git('rev-parse', 'HEAD');
   const base = git('merge-base', 'refs/remotes/origin/main', head);
   const { checks, suites } = planChecks(process.cwd(), base, head);
-  const groups = [...groupChecks(checks.map(portable)), ...nativeGroups(suites, parse(readFileSync('tools/ci/local-suites.yaml', 'utf8')), skippedTests)];
+  const steps = parse(readFileSync('tools/ci/local-suites.yaml', 'utf8'));
+  const groups = [...groupChecks(checks.map(portable)), ...consoleCoverage(suites, steps), ...nativeGroups(suites, steps, skippedTests)];
   return { base, head, started: Math.floor(Date.now() / 1000), partial: partialSuites(suites), groups };
 }
 

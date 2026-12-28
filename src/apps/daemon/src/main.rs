@@ -9,12 +9,16 @@ mod config;
 mod host_keeper;
 #[cfg(unix)]
 mod host_network;
+#[cfg(unix)]
+mod host_runtime;
 #[cfg(any(feature = "installer", all(unix, test)))]
 mod install_cli;
 #[cfg(unix)]
 mod local_cli;
 #[cfg(unix)]
 mod local_status;
+#[cfg(unix)]
+mod microvm_scheduler;
 #[cfg(unix)]
 mod node_enrolment;
 #[cfg(unix)]
@@ -26,6 +30,10 @@ mod registry_fixture;
 mod remote_placement;
 #[cfg(unix)]
 mod service_secrets;
+#[cfg(unix)]
+mod state_backup;
+#[cfg(all(feature = "installer", target_os = "linux"))]
+mod takeover;
 
 #[cfg(unix)]
 use clap::{CommandFactory, Parser};
@@ -56,6 +64,24 @@ fn main() -> ExitCode {
                 return run_supervisor(command);
             }
         }
+    }
+    // Canaveral OS starts this with rights that the daemon does not have. It
+    // reads no arguments, environment or configuration.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().skip(1).eq(["--machine-control"]) {
+        use std::io::Write;
+        return match canaverald::node_system::serve_boundary() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                let _ = writeln!(std::io::stderr(), "refused a request: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    // The daemon starts itself as the helper that keeps a borrowed simulator
+    // to its deadline.
+    if let Some(code) = canaveral_mobile_native::lease_helper() {
+        return code;
     }
     // This installer probe must bypass CLI environment and config parsing.
     if std::env::args_os().skip(1).eq(["--state-format-version"]) {
@@ -301,7 +327,7 @@ fn main() -> ExitCode {
     }
 
     let args = Args::parse();
-    match args.command.run() {
+    match args.command.run(None) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             match args.output {

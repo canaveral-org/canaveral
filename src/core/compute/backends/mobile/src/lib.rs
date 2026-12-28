@@ -23,6 +23,7 @@ mod lease;
 mod native;
 mod removal;
 mod store;
+mod traces;
 
 pub use android::{
     foreign_mapping, AndroidConfig, AndroidDriver, GUEST_HOST_ALIAS, LEASE_ISOLATION_ARGUMENTS,
@@ -37,6 +38,6 @@ pub use host::{
     RunFailure, SimulatorTree, Supervised, SupervisorState, SupervisorStatus, TreeProbe, TreeState,
     SUPERVISOR_REFUSED,
 };
-pub use ios::{IosConfig, IosDriver, IosImage, SimulatorTarget};
+pub use ios::{IosConfig, IosDriver, IosImage, SimulatorTarget, SimulatorTools};
 pub use lease::{Grant, GrantSource};
 pub use native::{NativeHost, ProcessRunner};

@@ -1,4 +1,42 @@
 paths:
+  /organisations/{organisationId}/projects/{projectId}/system-images:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: listSystemImages
+      x-domain-binding: "QueryKind::List(Permanent)"
+      summary: List the systems a VM can start from
+      description: >-
+        Every image is one exact build with its publisher's checksum. A newer
+        build gets an ID of its own, and the older one stays for the VMs that
+        started from it.
+      x-authorization:
+        - action: read_permanent
+          actors: [project_admin, member, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SystemImageList"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/vms:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -261,6 +299,53 @@ paths:
         "503": {$ref: "#/components/responses/Problem503"}
 components:
   schemas:
+    SystemImageList:
+      type: object
+      additionalProperties: false
+      required: [images]
+      properties:
+        images:
+          type: array
+          description: The whole list, the newest build of each system first.
+          items: {$ref: "#/components/schemas/SystemImage"}
+    SystemImage:
+      type: object
+      description: One exact image. A VM names it by its ID.
+      additionalProperties: false
+      required: [id, system, version, name, build, architecture, downloadBytes, source, checksum, superseded, usedBy]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        system: {type: string, minLength: 1, maxLength: 64}
+        version:
+          description: The version of the system, or null when it is not known.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 64}
+            - {type: "null"}
+        name: {type: string, minLength: 1, maxLength: 128}
+        build:
+          description: The publisher's own name for this build, or null when it has none.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 64}
+            - {type: "null"}
+        architecture: {enum: [aarch64, x86_64]}
+        downloadBytes:
+          description: The size of the download, or null when it is not known yet.
+          anyOf:
+            - {type: integer, minimum: 1, maximum: 9007199254740991}
+            - {type: "null"}
+        source:
+          description: The address a node downloads it from, or null when it has none.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 2048}
+            - {type: "null"}
+        checksum: {type: string, pattern: '^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$'}
+        superseded: {type: boolean, description: A newer build of the same system is listed.}
+        usedBy:
+          type: array
+          description: >-
+            The VMs of this project that start from it. A VM whose image is not
+            in the list appears nowhere here.
+          items: {$ref: "#/components/schemas/Id"}
     PermanentVmBoot:
       oneOf:
         - type: object
@@ -298,6 +383,15 @@ components:
           items: { $ref: "#/components/schemas/SecretRef" }
           minItems: 0
           maxItems: 8
+        stopped:
+          type: boolean
+          description: While true the machine is off and uses no CPU or memory. Its disk and every setting stay. Omitted or false means it runs, also after its node restarts. Linux guests only.
+        sshKeys:
+          type: array
+          description: Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. Changing them restarts a running machine.
+          items: { type: string, minLength: 1, maxLength: 2048 }
+          minItems: 0
+          maxItems: 16
     VmSpec:
       type: object
       required: [ schemaVersion, name, workload ]

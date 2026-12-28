@@ -1,9 +1,11 @@
 use crate::journal::{Boundary, Journal};
 use crate::registry::{LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use crate::*;
+use canaveral_domain::ProjectImage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::Duration;
 use uuid::Uuid;
 
 mod settled;
@@ -175,6 +177,14 @@ pub(crate) trait PrepareImages: Send + Sync {
         project: RegistryProject,
         pin: &ResolvedImage,
     ) -> Result<LocalImage, Error>;
+    fn unused(&self, images: &UnusedImages) -> Result<BTreeSet<ProjectImage>, Error>;
+    fn sweep(&self, images: &UnusedImages, passed: Duration) -> Result<usize, Error>;
+    fn make_room(
+        &self,
+        images: &UnusedImages,
+        bytes: u64,
+        needed: &BTreeSet<ProjectImage>,
+    ) -> Result<usize, Error>;
 }
 
 /// Unpacks a replica's verified images into the engine before create,
@@ -208,6 +218,38 @@ impl ImagePreparer {
     }
 }
 
+/// The organisation's images that nothing on this machine uses: no container,
+/// no replica in the journal and no copy that is being started. Works on the
+/// engine without holding the runtime.
+#[derive(Clone)]
+pub struct UnusedImages {
+    engine: std::sync::Arc<dyn PrepareImages>,
+    pub(crate) root: Uuid,
+    pub(crate) owner: Execution,
+    /// The images of the replicas in the journal.
+    pub(crate) reserved: BTreeSet<String>,
+}
+
+impl UnusedImages {
+    /// What the projects that fetched them call these images.
+    pub fn fetched(&self) -> Result<BTreeSet<ProjectImage>, Error> {
+        self.engine.unused(self)
+    }
+
+    /// Removes each image that nothing used for a week. `passed` is the time
+    /// since the last call. Returns how many images it removed.
+    pub fn sweep(&self, passed: Duration) -> Result<usize, Error> {
+        self.engine.sweep(self, passed)
+    }
+
+    /// Removes images until `bytes` are free, those that `needed` names only
+    /// after all the others. Returns how many images it removed, which may
+    /// not have been enough.
+    pub fn make_room(&self, bytes: u64, needed: &BTreeSet<ProjectImage>) -> Result<usize, Error> {
+        self.engine.make_room(self, bytes, needed)
+    }
+}
+
 pub(crate) trait Engine: Send {
     #[cfg(target_os = "linux")]
     fn directory_bindings(&mut self) -> Option<&mut crate::attached_volumes::DirectoryBindings> {
@@ -226,6 +268,24 @@ pub(crate) trait Engine: Send {
     fn arm_stop_watchdog(&mut self, _: &Target<'_>, _: u64) -> Result<StopWatchdog, Error> {
         Err(Error::EngineUnavailable)
     }
+    /// Guards the group with this number, whose processes already run.
+    #[cfg(target_os = "linux")]
+    fn resume_stop_watchdog(
+        &mut self,
+        _: &Target<'_>,
+        _: u64,
+        _: u64,
+    ) -> Result<StopWatchdog, Error> {
+        Err(Error::EngineUnavailable)
+    }
+    /// Goes on reading the output of a replica that already runs.
+    #[cfg(target_os = "linux")]
+    fn resume_output(&mut self, _: &Target<'_>) -> Result<(), Error> {
+        Err(Error::EngineUnavailable)
+    }
+    /// Drops what an earlier process left to read of every other replica.
+    #[cfg(target_os = "linux")]
+    fn discard_output_left(&mut self) {}
     #[cfg(target_os = "linux")]
     fn fence_execution(&mut self, _: &Target<'_>) -> Result<(), Error> {
         Err(Error::EngineUnavailable)
@@ -246,17 +306,15 @@ pub(crate) trait Engine: Send {
         Ok(BTreeMap::new())
     }
     /// Reads the journal label on the organisation's namespace, with no effect.
-    fn namespace_claim(
-        &mut self,
-        root: Uuid,
-        execution: Execution,
-    ) -> Result<NamespaceClaim, Error>;
+    fn namespace_claim(&mut self, root: Uuid, organisation: Id) -> Result<NamespaceClaim, Error>;
     /// Removes the organisation namespace labelled by `root` and the images
-    /// that root labelled, only when nothing else remains in it.
+    /// that root labelled, only when nothing else remains in it. With
+    /// `keep_images` an image keeps the namespace too.
     fn remove_namespace(
         &mut self,
         root: Uuid,
         organisation: Id,
+        keep_images: bool,
     ) -> Result<Result<usize, ClearRefusal>, Error>;
     fn exclusion_inventory(&mut self, target: &Target<'_>) -> Result<ExclusionInventory, Error>;
     fn prune(
@@ -650,8 +708,9 @@ impl Runtime {
     /// Reads which journal the organisation's engine namespace names, with
     /// no effect. It names an `Ownership` refusal on create: a namespace that
     /// another journal left behind refuses every create from this one.
-    pub fn namespace_claim(&mut self, execution: Execution) -> Result<NamespaceClaim, Error> {
-        self.engine.namespace_claim(self.root, execution)
+    pub fn namespace_claim(&mut self) -> Result<NamespaceClaim, Error> {
+        self.engine
+            .namespace_claim(self.root, self.state.organisation)
     }
 
     /// Removes, at an operator's request, the organisation namespace that
@@ -668,13 +727,12 @@ impl Runtime {
             return Ok(Err(ClearRefusal::LiveJournal));
         }
         self.engine
-            .remove_namespace(previous, self.state.organisation)
+            .remove_namespace(previous, self.state.organisation, false)
     }
 
-    /// Removes this journal's own organisation namespace, with its images,
-    /// once the journal accounts for no replica that is not destroyed and no
-    /// operation is pending, so a host removed after a clean drain leaves
-    /// nothing a later journal would refuse. The caller must also hold off
+    /// Removes this journal's own organisation namespace once the last image
+    /// is gone from it, the journal accounts for no replica that is not
+    /// destroyed and no operation is pending. The caller must also hold off
     /// image preparers. `None` means the journal owns no namespace. A refusal
     /// or engine error leaves the namespace and its ownership in place for a
     /// later retry; only a confirmed removal forgets the founding execution.
@@ -694,14 +752,15 @@ impl Runtime {
         }
         // Remove first: a namespace left with a forgotten owner label would
         // refuse this journal's next create.
-        let removed = match self
-            .engine
-            .remove_namespace(self.root, self.state.organisation)?
-        {
-            Ok(images) => images,
-            Err(ClearRefusal::Absent) => 0,
-            Err(refusal) => return Ok(Some(Err(refusal))),
-        };
+        let removed =
+            match self
+                .engine
+                .remove_namespace(self.root, self.state.organisation, true)?
+            {
+                Ok(images) => images,
+                Err(ClearRefusal::Absent) => 0,
+                Err(refusal) => return Ok(Some(Err(refusal))),
+            };
         self.state.namespace_owner = None;
         self.journal.store(&self.state)?;
         Ok(Some(Ok(removed)))
@@ -765,6 +824,46 @@ impl Runtime {
         }
         let target = entry.target(self.root, self.namespace_owner(execution));
         self.engine.arm_stop_watchdog(&target, stop_at_boottime_ns)
+    }
+
+    /// Guard a replica that an earlier process started and left running,
+    /// under the deadline a keeper still holds for its group. Volumes and
+    /// secrets are bound to the process that handed them over, so a replica
+    /// that has any cannot be resumed.
+    #[cfg(target_os = "linux")]
+    pub fn resume_stop_watchdog(
+        &mut self,
+        execution: Execution,
+        group: u64,
+        stop_at_boottime_ns: u64,
+        floors: &AuthorityFloors,
+    ) -> Result<StopWatchdog, Error> {
+        self.journal.healthy()?;
+        self.refresh_floors(floors)?;
+        if self.reject_destroyed(execution, floors)? {
+            return Err(Error::NoEffect);
+        }
+        let index = self.find(execution).ok_or(Error::NoEffect)?;
+        let entry = &self.state.replicas[index];
+        if entry.phase != Phase::Started
+            || entry.pending.is_some()
+            || entry.network.is_none()
+            || entry.spec.needs_delivery()
+        {
+            return Err(Error::NoEffect);
+        }
+        let target = entry.target(self.root, self.namespace_owner(execution));
+        let guard = self
+            .engine
+            .resume_stop_watchdog(&target, group, stop_at_boottime_ns)?;
+        self.engine.resume_output(&target)?;
+        Ok(guard)
+    }
+
+    /// Call once every replica that goes on has been resumed.
+    #[cfg(target_os = "linux")]
+    pub fn discard_output_left(&mut self) {
+        self.engine.discard_output_left();
     }
 
     #[cfg(target_os = "linux")]
@@ -905,6 +1004,20 @@ impl Runtime {
             root: self.root,
             owner,
             execution,
+        })
+    }
+
+    /// The images to keep for a while or to remove, once this runtime owns
+    /// the engine namespace of its organisation.
+    pub fn unused_images(&self) -> Option<UnusedImages> {
+        let replicas = self.state.replicas.iter();
+        let live = replicas.filter(|entry| entry.phase != Phase::Destroyed);
+        let members = live.flat_map(|entry| &entry.spec.containers);
+        Some(UnusedImages {
+            engine: self.engine.image_preparer()?,
+            root: self.root,
+            owner: self.state.namespace_owner?,
+            reserved: members.map(|member| member.image.as_str().into()).collect(),
         })
     }
 

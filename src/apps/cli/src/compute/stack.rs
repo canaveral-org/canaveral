@@ -1,4 +1,5 @@
 use super::{
+    context,
     render::{safe, Format, View},
     Api, Failure,
 };
@@ -117,9 +118,12 @@ impl Command {
         // As everywhere: a person at a terminal reads text, a pipe gets JSON.
         let json = !matches!(format, Format::Person(_));
         let print = |value: Value| print!("{}", View::Document.render(&value, format));
+        let mut place = String::new();
         if !json {
+            // It may come from `canaveral use`, so say what will change.
+            place = context::describe(api, organisation, project).await;
             print!(
-                "{}",
+                "In {place}:\n{}",
                 Text {
                     plan: &plan,
                     file: &shown
@@ -144,7 +148,7 @@ impl Command {
             if !ask {
                 return Err(Failure::StackNeedsYes);
             }
-            if !agreed(&question(&plan)) {
+            if !agreed(&question(&plan, &place)) {
                 return Err(Failure::StackBlocked);
             }
         }
@@ -171,7 +175,7 @@ impl Command {
 }
 
 /// What a person has to agree to before a plan is carried out.
-fn question(plan: &Plan) -> String {
+fn question(plan: &Plan, place: &str) -> String {
     let some = |what: &str, wanted: &dyn Fn(&Step) -> bool| {
         let steps = plan.steps.iter().filter(|step| wanted(step));
         let names: Vec<_> = steps
@@ -189,7 +193,7 @@ fn question(plan: &Plan) -> String {
         .into_iter()
         .flatten()
         .collect();
-    format!("This {}.", effects.join(" and "))
+    format!("In {place}, this {}.", effects.join(" and "))
 }
 
 fn agreed(question: &str) -> bool {
@@ -738,8 +742,8 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         let support = Support::of(&json!({}));
         let plan = plan(&file, PROJECT, &live, support, &Choices::default());
         assert_eq!(
-            question(&plan),
-            "This removes service old and stops for a while service web."
+            question(&plan, "project Shop of organisation Acme"),
+            "In project Shop of organisation Acme, this removes service old and stops for a while service web."
         );
         let text = shown(&live, &Choices::default());
         assert!(
@@ -784,8 +788,9 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         };
         let plan = canaveral_sdk::stack::plan(&file, PROJECT, &live, all, &Choices::default());
         assert_eq!(
-            question(&plan),
-            "This takes a volume from service web and gives a new and empty volume to service web."
+            question(&plan, "project Shop"),
+            "In project Shop, this takes a volume from service web and gives a new and empty volume \
+             to service web."
         );
     }
 

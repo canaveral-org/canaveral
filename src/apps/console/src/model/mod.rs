@@ -3,6 +3,8 @@
 
 #[path = "../access/model/account.rs"]
 pub mod account;
+#[path = "../update/model/compatibility.rs"]
+pub mod compatibility;
 #[path = "../storage/model/databases.rs"]
 pub mod databases;
 pub mod errors;
@@ -28,7 +30,8 @@ pub mod services;
 pub mod session;
 pub mod specs;
 pub mod text;
-pub mod tone;
 pub mod usage;
+#[path = "../storage/model/volume_use.rs"]
+pub mod volume_use;
 #[path = "../storage/model/volumes.rs"]
 pub mod volumes;

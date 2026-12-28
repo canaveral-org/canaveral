@@ -21,10 +21,11 @@ mod visit;
 
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
-    RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE,
+    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
 };
-pub use readiness::{healthy, probe_check, running, valid_until, Health};
+pub use readiness::{healthy, last_seen, observed, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 pub use visit::{
     plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, ServiceSlot, VisitAction,
@@ -438,6 +439,17 @@ pub fn service_launch_digest(
     Fingerprint::of(&bytes)
 }
 
+/// An image as a project names it: by the digest its services are pinned to.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectImage {
+    pub project_id: Uuid,
+    pub digest: String,
+}
+
+/// How many images a host asks about at once. They fit in one request.
+pub const MAX_PROJECT_IMAGES: usize = 100;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedServiceImages {
@@ -517,18 +529,23 @@ impl ServiceSpec {
 
 /// Whether an enrolled dedicated Linux node can host a remote service.
 pub fn eligible(node: &Node, project: ProjectScope) -> bool {
-    serves(node, project) && !node.cluster.placement.draining
+    eligible_as(node, project, HostRole::Container)
+}
+
+/// The same for a workload that needs `role` on its host.
+pub fn eligible_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
+    serves_as(node, project, role) && !node.cluster.placement.draining
 }
 
 /// Whether the node may finish what it already holds. A draining node takes
 /// nothing new, but it still has to let go of the old.
-pub fn serves(node: &Node, project: ProjectScope) -> bool {
+pub fn serves_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     node.inventory.platform == HostPlatform::Linux
         && node.cluster.tenancy
             == NodeTenancy::Dedicated {
                 organisation_id: project.organisation_id,
             }
-        && node.cluster.roles.host.contains(&HostRole::Container)
+        && node.cluster.roles.host.contains(&role)
         && node.cluster.state == NodeState::Active
         && node.cluster.identity.enrolment_public_key.is_some()
         && !node.cluster.placement.fenced
