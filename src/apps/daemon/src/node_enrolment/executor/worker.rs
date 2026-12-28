@@ -1597,7 +1597,7 @@ impl Host {
             }
             let checkpoint = member.verified_checkpoint()?;
             // Before any control contact, which would only answer unavailable.
-            let (control, roster, epoch) = sole_control_voter(checkpoint)?;
+            let (roster, epoch) = control_voters(checkpoint)?;
             let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
                 .ok_or_else(crypto_error)?;
             after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
@@ -1609,11 +1609,6 @@ impl Host {
             {
                 return Err(local("host_executor_assignment_fenced"));
             }
-            let issuer = checkpoint
-                .peers
-                .get(&control)
-                .ok_or_else(crypto_error)?
-                .identity;
             let target = ss::Target {
                 installation: subject.installation_id,
                 host: subject.node_id,
@@ -1736,15 +1731,18 @@ impl Host {
             let placement::Reply::Authority { grant } = reply else {
                 return Err(crypto_error());
             };
-            let authority = grant.verify(
-                challenge,
-                subject,
-                NodeActor {
-                    node_id: control,
-                    incarnation: issuer.incarnation,
-                },
-                checkpoint,
-            )?;
+            // Whichever voter leads. The contact held it to its certificate,
+            // and the lease counts for every voter of the list.
+            let issuer = grant
+                .issuer()
+                .and_then(|voter| checkpoint.peers.get(&voter))
+                .ok_or_else(crypto_error)?
+                .identity;
+            let issuer = NodeActor {
+                node_id: issuer.node_id,
+                incarnation: issuer.incarnation,
+            };
+            let authority = grant.verify(challenge, subject, issuer, checkpoint)?;
             if !matches!(
                 binding.dispatch(ss::Event::Authority(&authority)).outcome,
                 Some(ss::Outcome::Accepted(_))

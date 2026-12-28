@@ -50,6 +50,7 @@ const staticAssetCrates = new Set([
 const localCommands = new Set([
   'Serve', 'Join', 'ControlRequest', 'Install', 'Uninstall', 'SetupCredential',
   'MeshWorker', 'MeshLink', 'HostNetwork', 'HostRuntime', 'HostKeeper', 'HostExecutor', 'HostExecutorClearNamespace', 'HostExecutorTrustControl', 'MicrovmHost', 'Simulators', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
+  'Restore',
 ]);
 
 export function coreDependencyViolations(metadata, sources = []) {

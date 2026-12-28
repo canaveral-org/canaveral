@@ -30,6 +30,8 @@ mod registry_fixture;
 mod remote_placement;
 #[cfg(unix)]
 mod service_secrets;
+#[cfg(unix)]
+mod state_backup;
 #[cfg(all(feature = "installer", target_os = "linux"))]
 mod takeover;
 

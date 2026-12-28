@@ -30,6 +30,14 @@ pub mod control_proof;
 pub mod control_renewal;
 mod cursor;
 use access::remote as capability_channel;
+/// The targets of nodes that connect to this one, for the daemon's program.
+#[doc(hidden)]
+pub mod capability_lines {
+    pub use crate::access::{
+        contract_error, Answer, Ask, CarriedConnector, CarriedTargets, Carrier, Job,
+        DISPLAY_FRAME_BYTES,
+    };
+}
 
 mod diagnostics;
 #[doc(hidden)]
@@ -92,8 +100,9 @@ pub use api::{
 
 pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};
 pub use host::{
-    executor_features_beside, initialise, initialise_durable, initialise_durable_with_loss_policy,
-    inventory, Bootstrap, LossBootstrap, NodeIdentity, EXECUTOR_FEATURES_FILE,
+    executor_features_beside, host_inventory, initialise, initialise_durable,
+    initialise_durable_with_loss_policy, inventory, Bootstrap, LossBootstrap, NodeIdentity,
+    CONTROL_CHANGE_FEATURE, EXECUTOR_FEATURES_FILE,
 };
 pub use limits::Limits;
 pub use secret_custody::{Sealing, SecretCustody, SecretIntent};

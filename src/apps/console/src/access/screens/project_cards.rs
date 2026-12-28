@@ -185,7 +185,9 @@ impl ProjectCards {
             // As the canvas does while what it shows may be old.
             let is_old = matches!(seen, Some(Seen::Old(_)));
             let picture = div()
-                .when(is_old, |picture| picture.opacity(0.5))
+                .when(is_old, |picture| {
+                    picture.opacity(kit::system::faded(0.5, cx))
+                })
                 .child(kit::miniature(picture, cx));
             inside.push(picture.into_any_element());
         }

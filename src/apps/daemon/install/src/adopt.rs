@@ -162,7 +162,7 @@ impl<H: Host> Installer<'_, H> {
 
     /// Stop what makes containers and volumes, and only then look for any that
     /// the earlier setup could not continue. If there are some, the node goes
-    /// on as it was.
+    /// on as it was. The keeper makes none, and would end those that run.
     pub(crate) fn hold_for_return(&self, manifest: &Manifest) -> Result<()> {
         if manifest.deployment.runtime.is_none() {
             return Ok(());
@@ -170,9 +170,9 @@ impl<H: Host> Installer<'_, H> {
         let held = self
             .stop_workers(&manifest.deployment)
             .and_then(|()| self.returnable(manifest));
-        if held.is_err() && manifest.active {
+        if let (Err(_), true, Some(release)) = (&held, manifest.active, &manifest.release) {
             // The first problem is the one to report.
-            let _ = self.start_companions(&manifest.deployment);
+            let _ = self.start_companions(&manifest.deployment, release);
         }
         held
     }
@@ -196,17 +196,20 @@ impl<H: Host> Installer<'_, H> {
             .iter()
             .flat_map(|adoption| &adoption.moves)
             .any(|step| step.to == volumes);
-        if !moved
-            && self.host.entry(&volumes)?.is_some()
-            && self
-                .host
-                .children(&volumes)?
-                .iter()
-                .any(|name| name.starts_with("volume-"))
-        {
+        let snapshots = format!("{volumes}/.snapshots");
+        let has = |directory: &str, kind: &str| -> Result<bool> {
+            Ok(self.host.entry(directory)?.is_some()
+                && self
+                    .host
+                    .children(directory)?
+                    .iter()
+                    .any(|name| name.starts_with(kind)))
+        };
+        if !moved && (has(&volumes, "volume-")? || has(&snapshots, "snapshot-")?) {
             return Err(Error::Invalid(
                 "the earlier setup had no volumes, so it has no place for the ones in \
-                 /var/lib/canaveral-containers/data/volumes; delete those volumes first",
+                 /var/lib/canaveral-containers/data/volumes; delete those volumes and their \
+                 snapshots first",
             ));
         }
         Ok(())

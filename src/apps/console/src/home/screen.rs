@@ -370,7 +370,9 @@ fn machine(machine: &Machine, cx: &App) -> impl IntoElement {
         .child(
             div()
                 .flex_none()
-                .when(machine.condition.is_gone(), |this| this.opacity(0.5))
+                .when(machine.condition.is_gone(), |this| {
+                    this.opacity(kit::system::faded(0.5, cx))
+                })
                 .child(kit::machine::machine(machine.shape, 54., lamp)),
         )
         .child(

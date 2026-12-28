@@ -6,11 +6,11 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
         label::Label,
-        ActiveTheme as _, IconName, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Icon, IconName, StyledExt as _,
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, relative, AnyElement, App, Bounds, DefiniteLength, Div, ElementId, Hsla,
+    px, relative, AnyElement, App, Bounds, ClickEvent, DefiniteLength, Div, ElementId, Hsla,
     InteractiveElement as _, IntoElement, ParentElement, PathBuilder, Pixels, RenderOnce, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     Window,
@@ -382,6 +382,9 @@ fn panel(
         .w(super::points(360.))
         .h_full()
         .bg(hsla(palette(cx).grouped))
+        .when(super::system::is_lined(cx), |panel| {
+            panel.border_l_1().border_color(hsla(palette(cx).edge))
+        })
 }
 
 /// What only someone who looks for it needs, such as identifiers. It is
@@ -395,6 +398,34 @@ pub fn technical(
 ) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let is_open = *open.read(cx);
+    let chevron = if is_open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    let hovered = cx.theme().foreground;
+    // The words go on below each other where large text has little room.
+    let surface = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .px_2()
+        .py_1()
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .rounded(px(8.))
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .hover(move |this| this.text_color(hovered))
+        .child(Icon::new(chevron).size_4().flex_none())
+        .child(div().min_w_0().child(text::TECHNICAL));
+    let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        open.update(cx, |open, cx| {
+            *open = !*open;
+            cx.notify();
+        });
+    };
     div()
         .id(id)
         .flex()
@@ -402,27 +433,8 @@ pub fn technical(
         .gap_3()
         .child(
             // The words, not the edge of the button, line up with the rest.
-            div().flex().ml(px(-8.)).child(
-                Button::new("toggle")
-                    .ghost()
-                    .small()
-                    .icon(if is_open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .label(text::TECHNICAL)
-                    .accessibility_label(if is_open {
-                        text::TECHNICAL_OPEN
-                    } else {
-                        text::TECHNICAL_CLOSED
-                    })
-                    .on_click(move |_, _, cx| {
-                        open.update(cx, |open, cx| {
-                            *open = !*open;
-                            cx.notify();
-                        });
-                    }),
+            div().flex().min_w_0().ml(px(-9.)).child(
+                super::pressable("toggle", text::TECHNICAL, surface, toggle).expanded(is_open),
             ),
         )
         .when(is_open, |this| this.child(content))

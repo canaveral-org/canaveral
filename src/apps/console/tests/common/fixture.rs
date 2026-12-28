@@ -1592,7 +1592,7 @@ impl Fixture {
                 (
                     "explainPlacement",
                     json!({
-                        "decision": { "kind": "blocked", "reason": "insufficient_budget" },
+                        "decision": { "kind": "blocked", "reason": "insufficient_cpu" },
                         "nodes": [],
                     }),
                 ),
