@@ -8,7 +8,7 @@ use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddrV4},
     num::NonZeroU64,
     os::unix::fs::PermissionsExt,
     sync::Mutex,
@@ -17,6 +17,7 @@ use std::{
 mod clients;
 mod driver;
 mod ingress;
+mod internet;
 mod routed;
 mod volumes;
 use driver::{ContainerDriver, Phase};
@@ -85,6 +86,8 @@ struct Settings {
     containerd_socket: PathBuf,
     containerd_version: String,
     cgroup_parent: PathBuf,
+    /// Absent on hosts that were set up before the keeper existed.
+    keeper_socket: Option<PathBuf>,
     cpu_millis: u32,
     memory_bytes: u64,
     process_limit: u32,
@@ -121,6 +124,27 @@ impl Settings {
                 processes: self.process_limit,
             },
         }
+    }
+
+    /// The process that ends this host's containers when this one cannot.
+    fn keeper(&self) -> Result<Option<Arc<containers::keeper::Client>>, Failure> {
+        let Some(socket) = &self.keeper_socket else {
+            tracing::warn!(
+                condition = "host_executor_without_keeper",
+                "no keeper is configured; containers outlive an executor that stops for good"
+            );
+            return Ok(None);
+        };
+        containers::keeper::Client::open(socket.clone())
+            .map(|keeper| Some(Arc::new(keeper)))
+            .map_err(|failure| {
+                tracing::error!(
+                    condition = "host_executor_keeper_unavailable",
+                    ?failure,
+                    "the keeper does not answer; no container can start"
+                );
+                local("host_executor_keeper_unavailable")
+            })
     }
 
     fn container_config(&self) -> Result<containers::ContainerdConfig, Failure> {
@@ -254,6 +278,7 @@ struct Host {
     usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
     restart_contained_at: Option<(Uuid, Instant)>,
+    keeper: Option<Arc<containers::keeper::Client>>,
     network: Arc<Mutex<Networks>>,
     /// Serves project DNS on a thread of its own; it never takes `network`.
     dns: network::DnsServer,
@@ -641,6 +666,7 @@ impl Worker {
             .map_err(|_| local("host_executor_restart_containment_unconfirmed"))?;
         let restart_contained_at =
             BootClock::open().and_then(|clock| clock.sample_non_decreasing());
+        let keeper = settings.keeper()?;
 
         let state = self.state_dir.clone();
         let identity = match daemon {
@@ -694,14 +720,21 @@ impl Worker {
         if !disjoint_workload_range(settings.range.base, settings.range.prefix) {
             return Err(local("host_executor_project_network_range_conflict"));
         }
+        let routed = settings.routed_network.is_some();
         let network_config = network::LinuxConfig {
             ip: settings.ip.network()?,
             nsenter: settings.nsenter.network()?,
             nft: settings.nft.network()?,
             conntrack: settings.conntrack.network()?,
-            uplink: None,
+            // Named in the rules of a project only once a workload of it asks
+            // for the internet, and none can ask yet.
+            uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
-            upstream: Vec::new(),
+            upstream: network::PUBLIC_RESOLVERS
+                .into_iter()
+                .filter(|_| routed)
+                .map(|resolver| SocketAddrV4::new(resolver, 53))
+                .collect(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {
@@ -753,6 +786,7 @@ impl Worker {
             output: Arc::new(super::output::HostOutput::new(output_reader)),
             restart_cutoffs: Arc::new(restart_cutoffs),
             restart_contained_at,
+            keeper,
             dns: network.dns_server(),
             publications: Arc::default(),
             project_reads: Arc::default(),
@@ -808,6 +842,7 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
+        let mut internet = internet::keep(self)?;
         let output = Arc::clone(&self.output);
         let identity = self.identity.clone();
         let subject = self.queue.subject;
@@ -885,6 +920,9 @@ impl Host {
             dns.check();
             if let Some(prefixes) = &mut prefixes {
                 prefixes.check();
+            }
+            if let Some(internet) = &mut internet {
+                internet.check();
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1499,6 +1537,12 @@ impl Host {
                 runtime: Arc::clone(&self.runtime),
                 owner,
                 watchdog: Mutex::new(None),
+                kept: self.keeper.clone().map(|keeper| driver::Kept {
+                    keeper,
+                    service: work.object.id,
+                    launch: container_launch_digest(&intent.dispatch.spec, &intent.dispatch.images)
+                        .bytes(),
+                }),
                 phase: Mutex::new(Phase::Empty),
                 armed_until: Default::default(),
                 forced: Default::default(),
