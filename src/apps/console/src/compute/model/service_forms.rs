@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn a_container_form_is_checked_before_it_is_sent() {
         let spec = spec(0);
-        const AMOUNTS: &str = "250, 128 MiB, 0, 0";
+        const AMOUNTS: &str = "250, 128 MB, 0, 0";
         let read = |form: &ContainerForm<'_>| container(form, &spec, 0);
         let entry = read(&form(AMOUNTS, "http 8080, metrics 9090", " http ")).unwrap();
         assert_eq!(entry.resources.memory_bytes, 128 << 20);
