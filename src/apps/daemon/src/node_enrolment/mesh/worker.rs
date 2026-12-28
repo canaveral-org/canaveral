@@ -435,6 +435,13 @@ mod native {
                         _ = poll.tick() => {
                             last_audit = Some(tokio::time::Instant::now());
                             deferred = None;
+                            if running.mesh.link_replaced() {
+                                tracing::warn!(
+                                    condition = "mesh_link_replaced",
+                                    "the host replaced the mesh interface; opening it again"
+                                );
+                                return Err(unavailable());
+                            }
                             paths.reconcile(running);
                             paths.poll(running)?;
                         }

@@ -198,3 +198,11 @@ ip -n "$mesh_b" link del cnvwg0
 start_member_worker
 wait_for 60 traffic
 echo 'ASSERT DAEMON_MESH_HOST_SOCKET_RESTART'
+
+# Root replaces the link while the worker keeps running.
+ip -n "$mesh_b" link del cnvwg0
+[[ $(prepare_link "$host_b" "$mesh_b" "$member_node" | jq .created) == true ]]
+wait_for 60 traffic
+kill -0 "$worker_pid"
+grep -q mesh_link_replaced "$scratch/member-worker.log"
+echo 'ASSERT DAEMON_MESH_HOST_SOCKET_REPLACED_LINK'

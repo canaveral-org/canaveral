@@ -98,11 +98,15 @@ impl Lab {
 
     /// Open the adapter as the worker does, inside the mesh namespace.
     fn open(&self, number: u8) -> io::Result<LinuxAdapter> {
+        self.open_as(number, Transport::HostSocket)
+    }
+
+    fn open_as(&self, number: u8, transport: Transport) -> io::Result<LinuxAdapter> {
         LinuxAdapter::open(LinuxConfig {
             scope: scope(),
             node: node(number),
             wireguard: LINK.into(),
-            transport: Transport::HostSocket,
+            transport,
             bpffs: self.pins(),
             runtime: self.directory.path().to_owned(),
         })
@@ -282,6 +286,17 @@ fn host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued()
     assert!(lab.prepare(1).unwrap());
     assert!(!lab.prepare(1).unwrap());
     assert!(lab.prepare(2).unwrap());
+    // A worker that forwards would send past its own gate on this link.
+    must(&format!("ip -n {} link set {LINK} up", lab.mesh(1)));
+    let forwarded = Transport::Bridged {
+        inside: "mesh-in".into(),
+        outside: "mesh-out".into(),
+        underlay: "mesh-br".into(),
+    };
+    let refused = in_namespace(&lab.mesh(1), || lab.open_as(1, forwarded).err().unwrap());
+    assert!(refused.to_string().contains("--host-socket"), "{refused}");
+    let up = in_namespace(&lab.mesh(1), || netlink::link(LINK).unwrap().unwrap().up);
+    assert!(!up, "a refused link kept sending");
 
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -337,9 +352,12 @@ fn host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued()
                 assert!(!ping(2));
                 admit(&mut a, 2, long);
                 assert!(wait_for_ping(2));
-                drop(a);
+                assert!(!a.link_replaced());
                 must(&format!("ip -n {} link del {LINK}", lab.mesh(1)));
+                assert!(!a.link_replaced());
                 assert!(lab.prepare(1).unwrap());
+                assert!(a.link_replaced());
+                drop(a);
                 let mut a = lab.start(1, 3);
                 admit(&mut a, 3, long);
                 assert!(wait_for_ping(2));

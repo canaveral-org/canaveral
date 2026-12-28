@@ -79,6 +79,25 @@ pub(super) fn prepared(interface: &str, owner: &str) -> io::Result<u32> {
     wire::owned_wireguard(Some(link), interface, owner)?.ok_or_else(wire::malformed)
 }
 
+/// Refuse a link the host prepared, for a worker that forwards its packets.
+/// Their socket is on the host, so the gate around the forwarded path would
+/// never see them. The owner's own link is also taken down.
+pub(super) fn refuse_prepared(interface: &str, owner: &str) -> io::Result<()> {
+    let Some(link) = netlink::link(interface)?.filter(from_host) else {
+        return Ok(());
+    };
+    if link.owner == owner {
+        netlink::route()?.command(
+            wire::NEW_LINK,
+            0,
+            &wire::link_request(link.index, Some(false)),
+        )?;
+    }
+    Err(io::Error::other(format!(
+        "WireGuard interface {interface} was prepared from the host; start the mesh worker with --host-socket, or remove the interface with mesh-link remove"
+    )))
+}
+
 fn from_host(link: &wire::Link) -> bool {
     link.kind == "wireguard" && link.group == Some(wire::HOST_LINK_GROUP)
 }

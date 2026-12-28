@@ -179,6 +179,17 @@ impl<S: RevisionStore> Mesh<LinuxAdapter, LinuxClock, S> {
         }
         Ok(())
     }
+
+    /// Whether the host replaced the link this mesh was opened on. Only
+    /// opening the mesh again takes the new one into use.
+    pub fn link_replaced(&self) -> bool {
+        let adapter = &self.adapter;
+        adapter.boundary.is_none()
+            && adapter.wireguard.is_some_and(|opened| {
+                super::host_link::prepared(&adapter.config.wireguard, &adapter.owner)
+                    .is_ok_and(|index| index != opened)
+            })
+    }
 }
 
 impl LinuxAdapter {
@@ -249,6 +260,7 @@ impl LinuxAdapter {
             return Err(invalid("mesh transport has no bridges"));
         };
         let owner = config.ownership_marker();
+        super::host_link::refuse_prepared(&config.wireguard, &owner)?;
         let inside = owned_link(inside, &owner, "veth")?;
         let outside = owned_link(outside, &owner, "veth")?;
         if inside.index == outside.index

@@ -104,7 +104,7 @@ pub struct Settings {
     /// WireGuard UDP address other members can reach, or `auto` for this node's
     /// address on its path to control. Its absence disables the mesh.
     #[arg(long, env = "CANAVERAL_CORE_MESH_ADVERTISE")]
-    pub mesh_advertise: Option<crate::node_enrolment::mesh::Advertise>,
+    pub mesh_advertise: Option<crate::node_enrolment::MeshAdvertise>,
     #[arg(long, env = "CANAVERAL_CORE_MESH_LISTEN_PORT")]
     pub mesh_listen_port: Option<u16>,
     #[arg(long, env = "CANAVERAL_CORE_MESH_INTERFACE")]
