@@ -341,7 +341,7 @@ pub const SERVICE_HAS_DATABASE: Wording = w(
 /// The removal of a service that is not under direct management.
 pub const SERVICE_MANAGED: Wording = w(
     "Something else manages this service.",
-    "Change its management to direct changes first, then remove it.",
+    "Change its management to people and keys first, then remove it.",
 );
 
 /// The text for a failed change of a service.
@@ -473,15 +473,15 @@ pub const STACK_ID_INVALID: Wording = w(
 
 /// A spec typed as JSON that is not a JSON object.
 pub const SPEC_NOT_JSON: Wording = w(
-    "The spec is not a JSON object.",
-    "Paste the spec as the command line tool takes it in a file.",
+    "The description is not a JSON object.",
+    "Paste the description as the command line tool takes it in a file.",
 );
 
 /// A new spec typed as JSON that does not match the contract, or that has a
 /// field this version does not know. The command line tool refuses it too.
 pub const SPEC_UNKNOWN: Wording = w(
-    "The spec does not match this kind of resource, or has a field this Console does not know.",
-    "Check the spec against the contract, then try again.",
+    "The description does not match this kind of resource, or has a field this Console does not know.",
+    "Check the description against the contract, then try again.",
 );
 
 /// A database name that is not a DNS label, as the contract asks.
@@ -520,10 +520,22 @@ pub const HOSTNAME_MISSING: Wording = w(
     "Enter a hostname, such as app.example.com.",
 );
 
-/// A backend whose service or ephemeral request ID is not a UUID.
-pub const BACKEND_ID_INVALID: Wording = w(
+/// A backend whose service is neither a name of one nor an ID.
+pub const SERVICE_UNKNOWN: Wording = w(
     "This project has no service with that name.",
-    "Enter the name of a service, or the ID of an ephemeral request, of this project.",
+    "Enter the name of a service of this project, or its ID.",
+);
+
+/// A service typed by its name while the services are not read.
+pub const SERVICES_UNREAD: Wording = w(
+    "The services of this project are not read yet, so the name can't be looked up.",
+    "Try again in a moment, or enter the ID of the service.",
+);
+
+/// A backend whose ephemeral request is not an ID.
+pub const REQUEST_ID_INVALID: Wording = w(
+    "An ephemeral request is found by its ID, and this is not one.",
+    "Enter the ID of an ephemeral request of this project.",
 );
 
 /// A backend without a port.

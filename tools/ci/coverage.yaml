@@ -8341,6 +8341,7 @@ coverage:
       - job: core/console
         tests:
           - members::an_audit_record_shows_its_details
+          - members::nobody_is_called_a_former_member_before_the_members_are_read
           - canaveral_console::model::text::members::tests::an_audit_record_names_people_it_knows
   - capabilities:
       - feature:console-projects
@@ -8521,6 +8522,9 @@ coverage:
           - routes::a_tcp_publication_is_withdrawn_and_published
           - routes::a_route_is_created_from_the_form_and_from_json
           - routes::a_route_finds_its_service_by_name
+          - routes::a_target_is_looked_up_only_where_that_can_work
+          - routes::an_edit_keeps_its_service_when_another_takes_its_name
+          - routes::an_edit_keeps_its_service_while_the_services_cannot_be_read
           - routes::a_route_edited_meanwhile_is_read_again
           - routes::a_route_is_managed_and_its_deletion_refused_while_published
           - canaveral_console::model::specs::tests::a_route_form_is_checked_before_it_is_sent

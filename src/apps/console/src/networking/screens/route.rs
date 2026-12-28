@@ -25,7 +25,7 @@ use crate::{
 use super::{
     change_dialog::{self, Change, ChangeDialog, Done, Form},
     permanent::{self, field, Reload},
-    routes::{route_choices, route_fields, route_form, service_names, target_id, Services},
+    routes::{route_choices, route_fields, route_form, service_names, target_id, Services, Shown},
     Navigate,
 };
 
@@ -86,6 +86,11 @@ impl RouteScreen {
 
     pub fn route(&self) -> &Entity<Live<WithSpec<RouteResource>>> {
         &self.route
+    }
+
+    /// The services of the project, whose names the route shows.
+    pub fn services(&self) -> &Services {
+        &self.services
     }
 
     /// The hostname claim of an HTTPS route, once the route is read.
@@ -149,6 +154,9 @@ impl RouteScreen {
     ) {
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
+        if let Some(read) = self.loaded(cx) {
+            change_dialog::about(&self.dialog, read.resource.spec.name, cx);
+        }
     }
 
     fn place(&self) -> api::Place {
@@ -182,9 +190,15 @@ impl RouteScreen {
             return;
         };
         let mut fill = specs::route_fill(&read.resource.spec);
-        if let Ok(id) = fill.target.parse() {
+        let id = fill.target.clone();
+        if let Ok(id) = id.parse() {
             fill.target = service_names(&self.services, cx).of(id);
         }
+        let shown = Shown {
+            backend: fill.backend,
+            text: fill.target.clone(),
+            id,
+        };
         let services = self.services.clone();
         let form = route_choices(&fill);
         let (place, version, reload) = (self.place(), read.resource.version, self.reload());
@@ -195,7 +209,7 @@ impl RouteScreen {
             route_fields(fill),
             shared::SAVE,
             Box::new(move |values, cx| {
-                let target = target_id(&values.text[2], &services, cx);
+                let target = target_id(values, Some(&shown), &services, cx)?;
                 let entry = specs::route(&route_form(values, &target))?;
                 let reload = reload.clone();
                 api::edit_route(place, version, &spec, &entry, move |cx| reload(cx), cx)
@@ -248,7 +262,7 @@ impl RouteScreen {
             (self.navigate.clone(), Route::Routes),
         );
         self.open(change, Form::default(), Some(done), window, cx);
-        change_dialog::takes_away(&self.dialog, read.resource.spec.name, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Opens the dialog that claims the route's hostname, on the route's
@@ -364,9 +378,7 @@ impl RouteScreen {
             }),
         );
         self.open(change, Form::default(), None, window, cx);
-        if let Some(read) = self.loaded(cx) {
-            change_dialog::takes_away(&self.dialog, read.resource.spec.name, cx);
-        }
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     fn actions(&self, name: &str, cx: &mut Context<Self>) -> AnyElement {

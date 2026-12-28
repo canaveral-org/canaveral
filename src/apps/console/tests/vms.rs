@@ -170,6 +170,7 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
     let (window, shell) = on_builder(cx, &fixture).await;
     assert_eq!(cx.update(|cx| shell.read(cx).route()), builder_route());
     assert!(request(&fixture, "getVm").path.ends_with(BUILDER));
+    assert_eq!(common::screen_title(cx, window), "Example Builder");
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Virtual machine""#,

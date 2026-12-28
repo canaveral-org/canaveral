@@ -256,6 +256,7 @@ async fn a_project_that_is_not_empty_is_not_deleted(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, shell) = on_website(cx, &fixture).await;
+    assert_eq!(common::screen_title(cx, window), "Example Website");
     // The screen carries the project's name, and so does the dialog.
     let named = |tree: &str| tree.matches(r#": "Example Website""#).count();
     let before = named(&spoken(cx, window));

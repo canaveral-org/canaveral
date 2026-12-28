@@ -14,7 +14,7 @@ pub const NEW_INTRO: &str =
     "The virtual machine is permanent: the installation keeps it as described until it is deleted.";
 pub const NEW_JSON_TITLE: &str = "New virtual machine from JSON";
 pub const EDIT_TITLE: &str = "Edit virtual machine";
-pub const EDIT_INTRO: &str = "Saving sends the whole spec on the version shown. Fields that this form does not show are kept as they are.";
+pub const EDIT_INTRO: &str = "What this form does not show stays as it is.";
 pub const EDIT_JSON_TITLE: &str = "Edit virtual machine as JSON";
 pub const DELETE_TITLE: &str = "Delete virtual machine";
 pub const DELETE_INTRO: &str = "The virtual machine is marked for deletion, and the installation removes it. Its volumes stay.";

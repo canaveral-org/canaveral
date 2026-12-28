@@ -14,6 +14,7 @@ use crate::{
     kit::{self, ListRow},
     model::{
         databases::ServiceName,
+        errors::{self, Wording},
         route::Route,
         specs::{self, RouteFill, RouteForm},
         text,
@@ -28,6 +29,9 @@ use super::{
     Navigate,
 };
 
+/// The choice of [`words::BACKEND`] that is a service.
+const SERVICE_BACKEND: usize = 0;
+
 /// The project chosen, and its routes.
 struct Chosen {
     key: (Id, Id),
@@ -37,7 +41,7 @@ struct Chosen {
     _observing: [Subscription; 2],
 }
 
-pub(super) type Services = Entity<Live<Vec<ServiceName>>>;
+pub type Services = Entity<Live<Vec<ServiceName>>>;
 
 /// The names of the services read, by their ID.
 pub(super) fn service_names(services: &Services, cx: &App) -> Names {
@@ -49,14 +53,48 @@ pub(super) fn service_names(services: &Services, cx: &App) -> Names {
         .collect()
 }
 
-/// The ID behind what a person typed: a service's name, or an ID as it is.
-pub(super) fn target_id(typed: &str, services: &Services, cx: &App) -> String {
-    let services = services.read(cx).state().loaded();
-    services
-        .into_iter()
-        .flatten()
-        .find(|service| service.name == typed.trim())
-        .map_or_else(|| typed.to_owned(), |service| service.id.to_string())
+/// Where the route sends as its form showed it at first.
+pub(super) struct Shown {
+    pub(super) backend: Option<usize>,
+    pub(super) text: String,
+    pub(super) id: String,
+}
+
+/// The ID of where the form sends: an ephemeral request by its ID, a service
+/// by its ID or its name. What the form showed at first stays the same
+/// service, also when it has another name by now or can't be read.
+pub(super) fn target_id(
+    values: &Values,
+    shown: Option<&Shown>,
+    services: &Services,
+    cx: &App,
+) -> Result<String, Wording> {
+    let (typed, backend) = (&values.text[2], values.choices[1]);
+    if let Some(shown) = shown {
+        if shown.backend == backend && shown.text == *typed {
+            return Ok(shown.id.clone());
+        }
+    }
+    let typed = typed.trim();
+    if backend != Some(SERVICE_BACKEND) {
+        return Ok(typed.to_owned());
+    }
+    let id: Option<Id> = typed.parse().ok();
+    let read = services.read(cx).state();
+    if !read.has_answered() {
+        return id.map(|id| id.to_string()).ok_or(errors::SERVICES_UNREAD);
+    }
+    let services = read.loaded().map_or(&[][..], Vec::as_slice);
+    if services.iter().any(|service| Some(service.id) == id) {
+        return Ok(typed.to_owned());
+    }
+    let mut named = services
+        .iter()
+        .filter(|service| service.name.trim() == typed);
+    Ok(match (named.next(), named.next()) {
+        (Some(service), None) => service.id.to_string(),
+        _ => typed.to_owned(),
+    })
 }
 
 pub struct RoutesScreen {
@@ -94,6 +132,11 @@ impl RoutesScreen {
     /// The routes of the project chosen.
     pub fn routes(&self) -> Option<&Entity<Live<Vec<RouteResource>>>> {
         self.chosen.as_ref().map(|chosen| &chosen.routes)
+    }
+
+    /// The services of the project chosen, whose names the routes show.
+    pub fn services(&self) -> Option<&Services> {
+        self.chosen.as_ref().map(|chosen| &chosen.services)
     }
 
     /// The dialog that creates a route, while it is open.
@@ -146,7 +189,7 @@ impl RoutesScreen {
             route_fields(fill),
             shared::CREATE,
             Box::new(move |values, cx| {
-                let target = target_id(&values.text[2], &services, cx);
+                let target = target_id(values, None, &services, cx)?;
                 let entry = specs::route(&route_form(values, &target))?;
                 let reload = reload.clone();
                 api::create_route(organisation, project, &entry, move |cx| reload(cx), cx)

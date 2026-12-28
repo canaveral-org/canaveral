@@ -186,6 +186,7 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
         cx.update(|cx| shell.read(cx).route()),
         Route::RouteDetail(id(LAB), id(PROJECT), id(WEB))
     );
+    assert_eq!(common::screen_title(cx, window), "Example Web");
     // An HTTPS route has no TCP publication to read.
     assert_eq!(count(&fixture, "getIngressPublication"), 0);
     let tree = spoken(cx, window);
@@ -469,6 +470,11 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
     let fixture = Fixture::signed_in();
     let (window, shell) = on_database(cx, &fixture, common::publication()).await;
     click(cx, window, "manage");
+    let manage = dialog(cx, &shell, DATABASE);
+    cx.update(|cx| {
+        assert!(!manage.read(cx).is_destructive());
+        assert_eq!(manage.read(cx).note()[0], "Example Database");
+    });
     click(cx, window, "manager-direct");
     fixture
         .api
@@ -489,6 +495,10 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
 
     click(cx, window, "delete");
     let delete = dialog(cx, &shell, DATABASE);
+    cx.update(|cx| {
+        assert!(delete.read(cx).is_destructive());
+        assert_eq!(delete.read(cx).note(), ["Example Database"]);
+    });
     fixture.api.reply(
         "deleteRoute",
         FakeResponse::problem(409, "ingress_withdrawal_pending"),
@@ -500,6 +510,107 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
         refused(ErrorCode::IngressWithdrawalPending)
     );
     assert!(spoken(cx, window).contains(&*errors::code(&ErrorCode::IngressWithdrawalPending).what));
+}
+
+/// Edits only the port of the web route, after `services` answered the next
+/// read of the services, and checks that the route keeps its service.
+async fn edit_the_port_after(cx: &mut TestAppContext, services: FakeResponse) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_web(cx, &fixture, FakeResponse::new(200, common::hostname())).await;
+    click(cx, window, "edit");
+    let edit = dialog(cx, &shell, WEB);
+    let target = field(cx, &edit, 2);
+    assert_eq!(target.value(cx), "Example API");
+
+    fixture.api.reply("listServices", services);
+    let screen = route_screen(cx, &shell, WEB);
+    cx.update(|cx| {
+        let services = screen.read(cx).services().clone();
+        services.update(cx, |services, cx| services.reload(cx));
+    });
+    settle(cx);
+    assert_eq!(count(&fixture, "listServices"), 2);
+
+    let port = field(cx, &edit, 3);
+    retype(cx, window, &port, "https");
+    fixture
+        .api
+        .reply("editRoute", FakeResponse::new(200, common::web()));
+    answer_reload(
+        &fixture,
+        common::web(),
+        ("getHostname", FakeResponse::new(200, common::hostname())),
+    );
+    click(cx, window, "submit");
+    let sent = request(&fixture, "editRoute");
+    assert_eq!(
+        sent.body["spec"]["workload"]["config"]["backend"],
+        json!({ "kind": "service", "serviceId": SERVICE, "port": "https" })
+    );
+    assert!(!dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
+async fn an_edit_keeps_its_service_while_the_services_cannot_be_read(cx: &mut TestAppContext) {
+    edit_the_port_after(cx, FakeResponse::problem(403, "permission_denied")).await;
+}
+
+#[gpui_kit::test]
+async fn an_edit_keeps_its_service_when_another_takes_its_name(cx: &mut TestAppContext) {
+    let mut services = common::services();
+    services["items"][0]["spec"]["name"] = json!("Example API, old");
+    services["items"][1]["spec"]["name"] = json!("Example API");
+    edit_the_port_after(cx, FakeResponse::new(200, services)).await;
+}
+
+#[gpui_kit::test]
+async fn a_target_is_looked_up_only_where_that_can_work(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, common::routes()));
+    fixture.api.reply(
+        "listServices",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    visit(cx, window, &shell, Route::Routes);
+    click(cx, window, "new-route");
+    let dialog = list_dialog(cx, &shell);
+    for (index, text) in ["Example Shop", "shop.example.com", "Example API", "80"]
+        .into_iter()
+        .enumerate()
+    {
+        let field = field(cx, &dialog, index);
+        retype(cx, window, &field, text);
+    }
+    // The services could not be read, so nobody knows whether it is one.
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICES_UNREAD))
+    );
+
+    // An ephemeral request has no name, not even one of a service.
+    let screen = cx.update(|cx| shell.read(cx).screens().routes().unwrap().clone());
+    fixture
+        .api
+        .reply("listServices", FakeResponse::new(200, common::services()));
+    cx.update(|cx| {
+        let services = screen.read(cx).services().unwrap().clone();
+        services.update(cx, |services, cx| services.reload(cx));
+    });
+    settle(cx);
+    click(cx, window, "backend-environment");
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::REQUEST_ID_INVALID))
+    );
+    assert_eq!(count(&fixture, "createRoute"), 0);
 }
 
 #[gpui_kit::test]
@@ -519,7 +630,7 @@ async fn a_route_finds_its_service_by_name(cx: &mut TestAppContext) {
     click(cx, window, "submit");
     assert_eq!(
         stage(cx, &dialog),
-        Stage::Editing(Some(errors::BACKEND_ID_INVALID))
+        Stage::Editing(Some(errors::SERVICE_UNKNOWN))
     );
     let target = field(cx, &dialog, 2);
     retype(cx, window, &target, "Example API");

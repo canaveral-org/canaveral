@@ -288,6 +288,16 @@ impl ChangeDialog {
         self.title
     }
 
+    /// Whether it is marked as one that takes something away.
+    pub fn is_destructive(&self) -> bool {
+        self.destructive
+    }
+
+    /// What it is about and what the change does to it, below the introduction.
+    pub fn note(&self) -> &[String] {
+        &self.note
+    }
+
     pub fn stage(&self) -> &Stage {
         &self.stage
     }

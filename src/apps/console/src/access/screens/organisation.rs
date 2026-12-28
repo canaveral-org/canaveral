@@ -280,6 +280,7 @@ impl OrganisationScreen {
             window,
             cx,
         );
+        change_dialog::about(&self.dialog, words::name(member), cx);
     }
 
     /// Opens the dialog that issues the first owner's setup credential, for
@@ -456,13 +457,8 @@ impl OrganisationScreen {
 
     fn audit_section(&self, owner: &Owner, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let audit = owner.audit.clone();
-        let known: Vec<_> = owner
-            .members
-            .read(cx)
-            .state()
-            .loaded()
-            .cloned()
-            .unwrap_or_default();
+        let known = owner.members.read(cx).state().loaded().cloned();
+        let known = known.as_deref();
         let this = cx.entity().downgrade();
         let list = kit::live(
             "audit-data",
@@ -479,14 +475,14 @@ impl OrganisationScreen {
                         let this = this.clone();
                         let setup = record.id;
                         ListRow {
-                            main: words::audit_for(record, &known),
-                            beside: words::audit_detail(record, &known),
-                            name: words::audit_row(record, &known),
+                            main: words::audit_for(record, known),
+                            beside: words::audit_detail(record, known),
+                            name: words::audit_row(record, known),
                             current: false,
                             actions: vec![kit::action(
                                 ElementId::Name(format!("audit-details-{setup}").into()),
                                 words::AUDIT_DETAILS,
-                                Some(words::audit_details_name(record, &known)),
+                                Some(words::audit_details_name(record, known)),
                                 true,
                                 move |_, _, cx| {
                                     let _ = this.update(cx, |this, cx| this.show_record(setup, cx));
@@ -515,11 +511,11 @@ impl OrganisationScreen {
                     move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
                     |record| {
                         let mut fields = vec![
-                            (words::ISSUED_FOR, words::audit_for(record, &known)),
-                            (words::ISSUED_BY, words::audit_by(record, &known)),
+                            (words::ISSUED_FOR, words::audit_for(record, known)),
+                            (words::ISSUED_BY, words::audit_by(record, known)),
                             (words::ISSUED, format::moment(record.created_at)),
                             (words::EXPIRES, format::moment(record.expires_at)),
-                            (words::OUTCOME, words::outcome(record, &known)),
+                            (words::OUTCOME, words::outcome(record, known)),
                         ];
                         if let Some(note) = &record.note {
                             fields.push((words::NOTE, note.clone()));
