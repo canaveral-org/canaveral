@@ -15152,10 +15152,13 @@ coverage:
       - registry-error:Busy
       - feature:registry-project-access-before-cache
       - feature:registry-no-cross-origin-credentials
+      - feature:registry-sign-in-asks-only-for-its-own-repository
+      - feature:registry-layer-type-from-object-storage
     checks:
       - job: core/container
         tests:
           - canaveral_container::registry::tests::project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect
+          - canaveral_container::registry::tests::a_layer_may_carry_the_names_that_public_registries_send
           - canaveral_container::registry::tests::foreign_challenge_is_ignored_and_login_stays_at_exact_token_url
   - capabilities:
       - registry-error:Redirect
