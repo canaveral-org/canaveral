@@ -7,6 +7,7 @@
 //! [`screen`] shows it.
 
 mod adding;
+mod changes;
 mod details;
 pub mod layout;
 pub mod map;
