@@ -10,6 +10,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// Replicas tried for one request before it is refused.
 const DIAL_ATTEMPTS: usize = 3;
+/// A refresh that is a moment late leaves the replicas without an admission
+/// window. A request waits this long for the next one.
+const LATE_REFRESH: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 });
 
 #[derive(Clone)]
 pub struct Upstream {
@@ -59,32 +62,23 @@ impl Lease {
 impl Upstream {
     /// Dial the next ready replica from the hostname's own source address.
     pub async fn connect(&self) -> Result<(TcpStream, Lease), DialError> {
-        let policy = self.policy.borrow().clone();
-        let publication = policy
-            .as_ref()
-            .and_then(|policy| policy.publications.get(&self.listener.route))
-            .filter(|publication| publication.generation == self.listener.generation);
-        let (Some(policy), Some(publication)) = (&policy, publication) else {
-            return Err(DialError::NoReadyReplica);
-        };
         let start = self.next.fetch_add(1, Ordering::Relaxed);
-        let count = publication.backends.len();
-        let ready: Vec<_> = (0..count)
-            .map(|offset| StreamKey {
-                route: publication.route,
-                generation: publication.generation,
-                backend: publication.backends[(start % count + offset) % count],
-            })
-            .filter(|key| {
-                let clock = self.clock.as_ref();
-                policy.permits(clock, *key)
-                    && policy.gate_live(clock, key.route, key.backend.permit, true)
-            })
-            .take(DIAL_ATTEMPTS)
-            .collect();
-        if ready.is_empty() {
-            return Err(DialError::NoReadyReplica);
-        }
+        let until = tokio::time::Instant::now() + LATE_REFRESH;
+        let mut updates = self.policy.clone();
+        let (policy, ready) = loop {
+            let policy = updates.borrow_and_update().clone();
+            let (policy, ready) = policy
+                .and_then(|policy| self.ready(&policy, start).map(|ready| (policy, ready)))
+                .ok_or(DialError::NoReadyReplica)?;
+            if !ready.is_empty() {
+                break (policy, ready);
+            }
+            match tokio::time::timeout_at(until, updates.changed()).await {
+                Ok(Ok(())) => {}
+                _ => return Err(DialError::NoReadyReplica),
+            }
+        };
+        let publication = &policy.publications[&self.listener.route];
         for key in ready {
             if let Ok(stream) = dial(self.connector.as_ref(), publication, key.backend).await {
                 let lease = Lease {
@@ -96,6 +90,30 @@ impl Upstream {
             }
         }
         Err(DialError::Unreachable)
+    }
+
+    /// The replicas that admit a connection now, beginning at `start`. `None`
+    /// means that the controller names no replica at all.
+    fn ready(&self, policy: &Policy, start: usize) -> Option<Vec<StreamKey>> {
+        let publication = policy
+            .publications
+            .get(&self.listener.route)
+            .filter(|publication| publication.generation == self.listener.generation)
+            .filter(|publication| !publication.backends.is_empty())?;
+        let count = publication.backends.len();
+        let clock = self.clock.as_ref();
+        let ready = (0..count)
+            .map(|offset| StreamKey {
+                route: publication.route,
+                generation: publication.generation,
+                backend: publication.backends[(start % count + offset) % count],
+            })
+            .filter(|key| {
+                policy.permits(clock, *key)
+                    && policy.gate_live(clock, key.route, key.backend.permit, true)
+            })
+            .take(DIAL_ATTEMPTS);
+        Some(ready.collect())
     }
 
     pub fn activity(&self) -> Activity {
