@@ -25,10 +25,25 @@ enum Kept {
     Here(At),
 }
 
+/// Where someone put a block, which is not saved yet.
+#[derive(Debug)]
+struct Move {
+    at: BlockPosition,
+    /// The places that the project had for it since, and those that were sent.
+    /// Any other place is someone else's.
+    seen: Vec<(i64, i64)>,
+    /// It could not be saved at once, so others may have moved it later.
+    late: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Places {
     kept: Kept,
-    moved: At,
+    moved: BTreeMap<Thing, Move>,
+    /// Blocks without a place, which stay where they stand once another one
+    /// was moved. Nobody put them there, so any place that someone gives them
+    /// comes first.
+    held: At,
     sending: At,
 }
 
@@ -64,6 +79,7 @@ impl Places {
     /// Takes in what the project keeps, or that this cluster keeps nothing.
     /// `shown` is where the blocks are now.
     pub fn read(&mut self, answer: Option<&[CanvasPlace]>, shown: &At) {
+        let first = matches!(self.kept, Kept::Unread);
         self.kept = match answer {
             None => Kept::Never,
             Some(places) => {
@@ -82,20 +98,49 @@ impl Places {
                 Kept::Here(places.collect())
             }
         };
+        if let Kept::Here(kept) = &self.kept {
+            self.held.retain(|thing, _| !kept.contains_key(thing));
+            let before = self.moved.len();
+            self.moved.retain(|thing, moved| {
+                let Some(at) = kept.get(thing).map(|at| whole(*at)) else {
+                    return true;
+                };
+                if first {
+                    moved.seen.push(at);
+                }
+                // Someone else moved it after a move that was never saved.
+                !moved.late || moved.seen.contains(&at) || self.sending.contains_key(thing)
+            });
+            // What they were held for is not saved any more.
+            if self.moved.is_empty() && before > 0 {
+                self.held.clear();
+            }
+        }
         self.hold(shown);
     }
 
     /// Someone moved these blocks to where they are shown now.
     pub fn moved(&mut self, things: impl IntoIterator<Item = Thing>, shown: &At) {
-        let things = things.into_iter();
-        self.moved
-            .extend(things.filter_map(|thing| Some((thing, *shown.get(&thing)?))));
+        for thing in things {
+            let Some(at) = shown.get(&thing).copied() else {
+                continue;
+            };
+            let kept = match &self.kept {
+                Kept::Here(kept) => kept.get(&thing).map(|at| whole(*at)),
+                Kept::Unread | Kept::Never => None,
+            };
+            let mut seen = self.moved.remove(&thing).map_or(Vec::new(), |it| it.seen);
+            seen.extend(kept);
+            let late = false;
+            self.moved.insert(thing, Move { at, seen, late });
+            self.held.remove(&thing);
+        }
         self.hold(shown);
     }
 
     /// A move also fixes every block without a place where it stands, so that
     /// nothing jumps when the project grows. Not before it is known which
-    /// those are, or a save would undo what others arranged.
+    /// those are.
     fn hold(&mut self, shown: &At) {
         let kept = match &self.kept {
             _ if self.moved.is_empty() => return,
@@ -104,8 +149,9 @@ impl Places {
             Kept::Here(kept) => Some(kept),
         };
         for (thing, at) in shown {
-            if !kept.is_some_and(|kept| kept.contains_key(thing)) {
-                self.moved.entry(*thing).or_insert(*at);
+            let placed = kept.is_some_and(|kept| kept.contains_key(thing));
+            if !placed && !self.moved.contains_key(thing) {
+                self.held.entry(*thing).or_insert(*at);
             }
         }
     }
@@ -116,19 +162,36 @@ impl Places {
             Kept::Here(kept) => kept.clone(),
             Kept::Unread | Kept::Never => At::new(),
         };
-        places.extend(self.moved.iter().map(|(thing, at)| (*thing, *at)));
+        places.extend(self.held.iter().map(|(thing, at)| (*thing, *at)));
+        places.extend(self.moved.iter().map(|(thing, moved)| (*thing, moved.at)));
         places
+    }
+
+    /// Whether anything is not saved yet.
+    pub fn unsaved(&self) -> bool {
+        !self.moved.is_empty() || !self.held.is_empty()
+    }
+
+    /// Whether the places are to be read again before the next save, as it
+    /// could undo what someone else arranged since they were read.
+    pub fn unsure(&self) -> bool {
+        let ready = matches!(self.kept, Kept::Here(_)) && self.sending.is_empty();
+        ready && (!self.held.is_empty() || self.moved.values().any(|moved| moved.late))
     }
 
     /// What to save now, if there is anything and no save is on its way. Call
     /// [`Places::sent`] once it has settled.
     pub fn send(&mut self) -> Option<Vec<CanvasPlace>> {
         let ready = matches!(self.kept, Kept::Here(_)) && self.sending.is_empty();
-        if !ready || self.moved.is_empty() {
+        if !ready || !self.unsaved() {
             return None;
         }
-        let moved = self.moved.iter().take(AT_ONCE);
-        self.sending = moved.map(|(thing, at)| (*thing, *at)).collect();
+        let moved = self.moved.iter_mut().map(|(thing, moved)| {
+            moved.seen.push(whole(moved.at));
+            (*thing, moved.at)
+        });
+        let held = self.held.iter().map(|(thing, at)| (*thing, *at));
+        self.sending = moved.chain(held).take(AT_ONCE).collect();
         let sending = self.sending.iter();
         Some(
             sending
@@ -139,31 +202,47 @@ impl Places {
 
     /// The save has settled. What moved again meanwhile is still to be saved.
     pub fn sent(&mut self, saved: bool) {
-        let sent = std::mem::take(&mut self.sending);
-        let Kept::Here(kept) = &mut self.kept else {
-            return;
-        };
-        if !saved {
-            return;
-        }
-        for (thing, at) in sent {
-            kept.insert(thing, at);
-            if self.moved.get(&thing) == Some(&at) {
+        for (thing, at) in std::mem::take(&mut self.sending) {
+            let same = self.moved.get_mut(&thing).filter(|moved| moved.at == at);
+            if !saved {
+                if let Some(moved) = same {
+                    moved.late = true;
+                }
+                continue;
+            }
+            if same.is_some() {
                 self.moved.remove(&thing);
+            }
+            self.held.remove(&thing);
+            if let Kept::Here(kept) = &mut self.kept {
+                kept.insert(thing, at);
             }
         }
     }
 
-    /// Gives up following the save that is on its way, as nobody will hear how
-    /// it went. What it takes along is not sent again.
-    pub fn leave(&mut self) {
-        let sent = std::mem::take(&mut self.sending);
-        self.moved.retain(|thing, at| sent.get(thing) != Some(at));
+    /// The places could not be read, so what was moved waits.
+    pub fn delayed(&mut self) {
+        // Before the first answer nobody knows what a move was made from.
+        if matches!(self.kept, Kept::Here(_)) {
+            let moved = self.moved.values_mut();
+            moved.for_each(|moved| moved.late = true);
+        }
     }
 
-    /// Whether a move waits for the first answer of the project.
+    /// Gives up following the save that is on its way, as nobody will hear how
+    /// it went. What it takes along is not sent again, and neither is what
+    /// could undo the work of others: the places are not read again.
+    pub fn leave(&mut self) {
+        let sent = std::mem::take(&mut self.sending);
+        self.moved
+            .retain(|thing, moved| !moved.late && sent.get(thing) != Some(&moved.at));
+        self.held.clear();
+    }
+
+    /// Whether a move waits for an answer of the project before it is saved.
     pub fn waiting(&self) -> bool {
-        matches!(self.kept, Kept::Unread) && !self.moved.is_empty()
+        let unread = matches!(self.kept, Kept::Unread) && !self.moved.is_empty();
+        unread || self.unsure()
     }
 
     /// Whether blocks were moved on a cluster that does not keep places.
@@ -230,6 +309,84 @@ mod tests {
     }
 
     #[test]
+    fn a_first_move_gives_way_where_others_arranged_blocks_meanwhile() {
+        let mut places = Places::default();
+        let mut shown = shown();
+        places.read(Some(&[]), &shown);
+        assert!(!places.unsure());
+        shown.insert(service(1), at(50., 50.));
+        places.moved([service(1)], &shown);
+        assert!(places.unsure(), "the other block was put nowhere by anyone");
+
+        let theirs = [
+            place(service(1), at(700., 7.)),
+            place(service(2), at(-900., 7.)),
+        ];
+        places.read(Some(&theirs), &shown);
+        assert_eq!(places.all()[&service(2)], at(-900., 7.));
+        assert!(!places.unsure());
+        assert_eq!(places.send(), Some(vec![place(service(1), at(50., 50.))]));
+    }
+
+    #[test]
+    fn a_move_that_could_not_be_saved_gives_way_to_a_later_one() {
+        let shown = shown();
+        let ours = place(service(1), at(0., 0.));
+        let theirs = [
+            place(service(1), at(700., 7.)),
+            place(service(2), at(-900., 7.)),
+        ];
+        // It was sent in vain, or the places could not be read before.
+        for sent in [true, false] {
+            let mut places = Places::default();
+            places.read(Some(&[]), &shown);
+            places.moved([service(1)], &shown);
+            if sent {
+                assert_eq!(places.send().unwrap().len(), 2);
+                places.sent(false);
+            } else {
+                places.delayed();
+            }
+            assert!(places.unsure() && places.unsaved());
+            places.read(Some(&theirs), &shown);
+            assert_eq!(places.all()[&service(1)], at(700., 7.));
+            assert_eq!(places.all()[&service(2)], at(-900., 7.));
+            assert!(!places.unsaved());
+            assert_eq!(places.send(), None);
+        }
+
+        // The save got there although its answer was lost. Nobody else moved
+        // it, so a move after that counts.
+        let mut places = Places::default();
+        places.read(Some(&[]), &shown);
+        places.moved([service(1)], &shown);
+        places.send().unwrap();
+        places.sent(false);
+        places.read(Some(std::slice::from_ref(&ours)), &shown);
+        assert!(places.unsaved());
+        assert_eq!(places.send().unwrap().len(), 2);
+        places.sent(true);
+        assert!(!places.unsaved());
+    }
+
+    #[test]
+    fn a_move_from_before_the_first_answer_is_no_later_one_of_others() {
+        let mut places = Places::default();
+        let shown = shown();
+        places.moved([service(1)], &shown);
+        places.delayed();
+        assert!(places.waiting());
+        let old = place(service(1), at(700., 7.));
+        places.read(Some(std::slice::from_ref(&old)), &shown);
+        places.send().unwrap();
+        places.sent(false);
+        places.read(Some(std::slice::from_ref(&old)), &shown);
+        assert_eq!(places.all()[&service(1)], at(0., 0.));
+        places.read(Some(&[place(service(1), at(1., 1.))]), &shown);
+        assert_eq!(places.all()[&service(1)], at(1., 1.));
+    }
+
+    #[test]
     fn a_move_outlasts_an_older_answer_and_a_failed_save() {
         let mut places = Places::default();
         let mut shown = shown();
@@ -263,6 +420,9 @@ mod tests {
         assert_eq!(places.send().unwrap().len(), 2);
         shown.insert(service(1), at(90., 0.));
         places.moved([service(1)], &shown);
+        // Nobody knows by now whether others put it somewhere.
+        shown.insert(service(3), at(900., 0.));
+        places.read(Some(&[]), &shown);
         places.leave();
         assert_eq!(places.send(), Some(vec![place(service(1), at(90., 0.))]));
         places.leave();

@@ -255,9 +255,10 @@ async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppCo
     create(cx, window, &fixture, &mut shop);
     let api = &fixture.api;
     api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
-    // The places are read again after a save, here from just before it.
-    let before = FakeResponse::new(200, json!({ "places": [] }));
-    api.reply("getProjectCanvas", before);
+    // The places are read again before and after a save, here both times from
+    // before it.
+    answer_places(&fixture, &json!([]));
+    answer_places(&fixture, &json!([]));
     stop_moving(cx);
     let [saved] = &saves(&fixture)[..] else {
         panic!("one service is one save: {:?}", saves(&fixture));
