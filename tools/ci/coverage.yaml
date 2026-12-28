@@ -8328,7 +8328,7 @@ coverage:
           - nodes::revocation::a_real_session_revocation_clears_the_nodes_screen
           - session::an_unreachable_installation_loses_the_connection
           - canaveral_console::model::text::tests::every_session_says_where_it_stands
-          - canaveral_console::model::text::tests::a_signed_out_person_learns_how_to_sign_in
+          - canaveral_console::model::text::tests::a_signed_out_person_learns_about_the_command
   - capabilities:
       - feature:console-shares-cli-profiles
     checks:
@@ -8341,8 +8341,6 @@ coverage:
           - session::a_sign_in_by_another_program_is_noticed
           - session::a_sign_out_by_another_program_is_noticed
           - session::a_lone_session_file_is_not_polled
-          - canaveral_console::model::text::tests::a_profile_other_than_default_is_named
-          - canaveral_console::model::text::tests::a_profile_says_how_to_sign_in_to_it_again
   - capabilities:
       - feature:console-account-screen
     checks:
