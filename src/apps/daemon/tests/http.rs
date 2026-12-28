@@ -369,6 +369,7 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
+            metrics: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {
@@ -2710,6 +2711,8 @@ async fn tenant_matrix() {
                     "getInstallationDiagnostics"
                         | "lookUpModel"
                         | "getNodeUsage"
+                        | "listNodeMetrics"
+                        | "getNodeMetrics"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2754,6 +2757,8 @@ async fn tenant_matrix() {
                         name,
                         "listNodes"
                             | "getNodeUsage"
+                            | "listNodeMetrics"
+                            | "getNodeMetrics"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
@@ -2766,6 +2771,9 @@ async fn tenant_matrix() {
                 {
                     let missing = match name {
                         "getNodeUsage" => format!("/nodes/{}/usage", id(9999)),
+                        "listNodeMetrics" | "getNodeMetrics" => {
+                            format!("/nodes/{}/metrics", id(9999))
+                        }
                         "rotateNodeIdentity" | "setNodeDefaults" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
@@ -6219,6 +6227,68 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
         .await
         .json();
     assert!(page["items"][0].get("replicaOutput").is_none());
+    server.stop().await;
+}
+
+/// Operators read the use of machines, and those who may read the output of a
+/// service read its use. Nobody learns more than from the resource itself.
+#[tokio::test]
+async fn metrics_keep_machines_for_operators_and_services_for_their_admins() {
+    let fixture = Fixture::build().await;
+    let server = fixture.serve().await;
+    let get = async |path: &str, name: &str| {
+        server
+            .send(Method::GET, path, fixture.auth(name), None, None)
+            .await
+    };
+    let machine = format!("/nodes/{}/metrics", fixture.node);
+    let one = get(&machine, "operator").await;
+    one.assert_status(200);
+    let one = one.json();
+    assert_eq!(one["nodeId"], json!(fixture.node));
+    assert_eq!(one["state"], "none");
+    assert!(one["message"].is_string() && one.get("latest").is_none());
+    let all = get("/node-metrics?step=60", "operator").await.json();
+    let machines = all["nodes"].as_array().unwrap();
+    assert!(machines.iter().any(|node| node["nodeId"] == one["nodeId"]));
+    for path in ["/node-metrics?step=7", "/node-metrics?since=1"] {
+        get(path, "operator").await.code(ErrorCode::InvalidRequest);
+    }
+    get(&format!("/nodes/{}/metrics", id(9999)), "operator")
+        .await
+        .code(ErrorCode::NotFound);
+
+    let path = format!("{}/services/{}", fixture.project_path(), id(496));
+    let missing = format!("{}/services/{}/metrics", fixture.project_path(), id(495));
+    let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
+    spec["workload"]["config"]["replicas"] = json!(2);
+    server
+        .send(
+            Method::PUT,
+            &path,
+            fixture.auth("project_admin"),
+            Some(json!({"spec": spec})),
+            None,
+        )
+        .await
+        .assert_status(201);
+    let path = format!("{path}/metrics");
+    for name in ["project_admin", "project_key"] {
+        let reply = get(&path, name).await;
+        reply.assert_status(200);
+        let copies = reply.json()["copies"].clone();
+        assert_eq!(copies.as_array().unwrap().len(), 2, "{name}");
+        assert_eq!(copies[1]["replica"], 1);
+        assert_eq!(copies[1]["reason"], "not_placed");
+    }
+    for name in ["member", "viewer"] {
+        get(&path, name).await.code(ErrorCode::Forbidden);
+    }
+    for name in ["foreign_organisation_owner", "foreign_project_key"] {
+        let reply = get(&path, name).await;
+        assert_ne!(reply.status, 200, "{name}");
+        reply.identical_problem(&get(&missing, name).await);
+    }
     server.stop().await;
 }
 

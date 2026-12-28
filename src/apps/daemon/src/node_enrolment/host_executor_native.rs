@@ -529,7 +529,9 @@ async fn run(case: Case) {
         }
     });
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
+    let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
     let serve = |socket| {
+        let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
         let control_store = fixture.store.clone();
         let control_state = fixture.directory.path().to_owned();
@@ -537,6 +539,7 @@ async fn run(case: Case) {
         async move {
             let mut listener = Listener {
                 output,
+                metrics,
                 socket: Some(socket),
                 ..Listener::new(None)
             };
@@ -1375,6 +1378,25 @@ async fn run(case: Case) {
     })
     .await
     .expect("running output did not arrive through the authenticated host");
+    // What the server really uses arrives on the same connection. Its rates
+    // need two rounds.
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let _ = host_member.pass(&probe, Some(&queue), &mut exchange).await;
+            let (measured, _) = metrics_hub.copy(subject.actor(), running_slot);
+            if measured.latest().is_some_and(|sample| {
+                sample.memory_bytes.is_some_and(|bytes| bytes > 0)
+                    && sample.cpu_millicores.is_some()
+                    && sample.receive_rate.is_some()
+                    && sample.disk_bytes.is_none()
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(750)).await;
+        }
+    })
+    .await
+    .expect("the server's measured use did not reach control");
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
     assert_eq!(shared.features, all_features());

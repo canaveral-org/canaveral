@@ -11509,6 +11509,40 @@ coverage:
         tests:
           - profiles::profiles_keep_a_sign_in_per_installation
   - capabilities:
+      - api:listNodeMetrics
+      - api:getNodeMetrics
+      - api:getServiceMetrics
+      - state:MetricsState.current
+      - state:MetricsState.outdated
+      - state:MetricsState.none
+      - feature:live-machine-and-service-use
+      - cli:usage
+      - cli:usage node
+      - cli:usage service
+    checks:
+      - job: core/foundation
+        tests:
+          - http::openapi_conformance
+          - http::tenant_matrix
+          - http::metrics_keep_machines_for_operators_and_services_for_their_admins
+          - canaverald::metrics::tests::rates_need_two_close_readings_of_a_total_that_grew
+          - canaverald::metrics::tests::the_hub_keeps_one_bounded_hour_of_every_machine
+          - canaverald::metrics::tests::a_chart_shows_what_was_not_measured_as_a_gap
+          - canaverald::metrics::tests::a_machine_without_numbers_says_why
+          - canaverald::metrics::tests::a_copy_shows_only_the_numbers_of_the_machine_that_holds_it
+          - canaverald::metrics::tests::a_copy_that_does_not_run_says_so
+          - canaverald::metrics::machine::tests::reads_a_machine_and_leaves_out_what_it_cannot_read
+          - canaverald-bin::node_enrolment::metrics::tests::a_machine_sends_only_news_and_a_restarted_control_node_gets_all
+          - canaverald-bin::node_enrolment::metrics::tests::control_refuses_copies_of_an_organisation_the_machine_does_not_serve
+          - canaveral-bin::cli::usage::tests::usage_reads_machines_one_machine_or_a_service
+      - job: core/container
+        tests:
+          - canaveral_container::usage::reader::tests::reads_a_replica_and_never_reports_a_missing_value_as_zero
+          - canaveral_container::usage::reader::tests::interface_totals_need_a_counted_interface
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
+  - capabilities:
       - api:getNodeUsage
       - query:NodeUsage
       - api:getJoinMaterial
