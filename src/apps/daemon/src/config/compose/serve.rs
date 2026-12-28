@@ -620,6 +620,9 @@ pub(super) struct Launch {
 
 /// Starts the listeners and tasks and waits for shutdown.
 pub(super) async fn run(composition: Composition, launch: Launch) -> Result<(), Failure> {
+    // The control role seals and opens the values of service secrets.
+    crate::service_secrets::keep_out_of_dumps()
+        .map_err(|_| local("could not turn off core dumps"))?;
     match composition {
         Composition::Member(member) => run_member(*member).await,
         // Boxed: the control role future is too deep to lay out inline.
@@ -772,6 +775,11 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let hub = Arc::clone(&enrolment.metrics);
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
+        let custody = Arc::new(crate::service_secrets::Custody::new(
+            Arc::clone(&store),
+            service_secrets_key_file,
+        ));
+        enrolment.set_secrets(Arc::clone(&custody));
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -819,10 +827,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.metrics = Arc::clone(&hub);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
-                diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
-                    Arc::clone(&store),
-                    service_secrets_key_file,
-                )));
+                diagnostics.secrets = Some(custody);
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
                         tracing::warn!("models cannot be looked up: no usable TLS client");

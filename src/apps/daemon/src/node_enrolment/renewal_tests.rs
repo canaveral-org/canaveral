@@ -1080,12 +1080,17 @@ pub(super) fn serve_renewal_listener(
     lane: Arc<renewal::Lane>,
 ) -> (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>) {
     let (stop, receiver) = tokio::sync::watch::channel(());
+    let secrets = Arc::new(crate::service_secrets::Custody::new(
+        Arc::clone(&store),
+        directory.join("service-secrets-key"),
+    ));
     let server = {
         tokio::spawn(async move {
             listen(
                 Listener {
                     socket: Some(listener),
                     replicated: true,
+                    secrets: Some(secrets),
                     renewal: OrdinaryRenewal::FixedEpoch,
                     test_renewal_lane: Some(lane),
                     ..Listener::new(None)

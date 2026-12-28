@@ -36,6 +36,9 @@ mod usage;
 pub use attached_network::AttachedNetwork;
 #[cfg(all(test, not(target_os = "linux")))]
 use attached_network::AttachedNetwork;
+pub use attached_volumes::SECRETS_DIRECTORY;
+#[cfg(target_os = "linux")]
+pub use attached_volumes::{GUEST_UID, RAMFS_MAGIC};
 #[cfg(target_os = "linux")]
 pub use native::OutputReader;
 #[cfg(target_os = "linux")]
