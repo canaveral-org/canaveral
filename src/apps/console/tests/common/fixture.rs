@@ -566,6 +566,9 @@ impl Fixture {
         self.answer_role_history();
         self.api
             .reply("listProjectKeys", FakeResponse::new(200, project_keys()));
+        let places = json!({ "places": [] });
+        self.api
+            .reply("getProjectCanvas", FakeResponse::new(200, places));
     }
 }
 
@@ -1310,6 +1313,10 @@ impl Fixture {
         }
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        for used in app_uses(count, id) {
+            self.api
+                .reply("getServiceMetrics", FakeResponse::new(200, used));
+        }
     }
 
     /// Everything that the map of `count` machines reads, once each: the
@@ -1342,25 +1349,16 @@ impl Fixture {
         reply("listOrganisations", organisations);
         reply("listProjects", page(vec![project()]));
 
-        const NAMES: [&str; 12] = [
-            "web", "api", "orders", "mailer", "search", "blog", "metrics", "queue", "images",
-            "auth", "reports", "docs",
-        ];
-        let apps = if count < 2 {
-            3
-        } else {
-            (count + 1).min(NAMES.len())
-        };
-        let mut services: Vec<_> = NAMES[..apps]
+        let mut services: Vec<_> = app_homes(count)
             .iter()
             .enumerate()
-            .map(|(index, name)| {
-                let copies = 1 + (count / 4).min(9) / (index % 3 + 1);
-                let nodes: Vec<_> = (0..copies)
-                    .map(|copy| (index + copy * (index % 4 + 1)) % count)
-                    .map(|node| if count == 4 { node.max(1) } else { node })
-                    .collect();
-                spread(index, name, &nodes)
+            .map(|(index, (name, nodes))| {
+                let mut service = spread(index, name, nodes);
+                let container = &mut service["spec"]["workload"]["config"]["containers"][0];
+                let cpu = [250, 500, 1000, 250, 500, 750][index % 6];
+                let mib = [512, 1024, 1536, 256, 2048, 768][index % 6];
+                container["resources"] = amounts(cpu, mib << 20, 1 << 30);
+                service
             })
             .collect();
         // The third app keeps its data on a volume.
@@ -1407,6 +1405,58 @@ impl Fixture {
     }
 }
 
+/// The name of each app on the map of `count` machines, and where its copies
+/// are.
+fn app_homes(count: usize) -> Vec<(&'static str, Vec<usize>)> {
+    const NAMES: [&str; 12] = [
+        "web", "api", "orders", "mailer", "search", "blog", "metrics", "queue", "images", "auth",
+        "reports", "docs",
+    ];
+    let apps = if count < 2 {
+        3
+    } else {
+        (count + 1).min(NAMES.len())
+    };
+    let homes = NAMES[..apps].iter().enumerate().map(|(index, name)| {
+        let copies = 1 + (count / 4).min(9) / (index % 3 + 1);
+        let nodes = (0..copies)
+            .map(|copy| (index + copy * (index % 4 + 1)) % count)
+            .map(|node| if count == 4 { node.max(1) } else { node });
+        (*name, nodes.collect())
+    });
+    homes.collect()
+}
+
+/// What `getServiceMetrics` answers for each app on the machine `id` among
+/// `count`. Together they use most of what the machine does. Nobody asks where
+/// the machine itself is not measured now.
+fn app_uses(count: usize, id: &str) -> Vec<Value> {
+    let metrics = machine_metrics(count);
+    let Some(at) = metrics.iter().position(|of| of["nodeId"] == id) else {
+        return Vec::new();
+    };
+    if metrics[at]["state"] != "current" {
+        return Vec::new();
+    }
+    let latest = &metrics[at]["latest"];
+    let homes = app_homes(count);
+    let here = homes.iter().filter(|(_, nodes)| nodes.contains(&at));
+    let here: Vec<_> = here.collect();
+    let weight = |index: usize| (index as u64 * 3 + 2) % 5 + 1;
+    let all: u64 = (0..here.len()).map(weight).sum::<u64>() + 2;
+    let each = here.iter().enumerate().map(|(index, (_, nodes))| {
+        let copies = nodes.iter().filter(|node| **node == at).count() as u64;
+        let part = |amount: &Value| amount.as_u64().unwrap() * weight(index) / all / copies;
+        let copies = nodes.iter().enumerate().map(|(replica, node)| {
+            json!({ "replica": replica, "nodeId": machine_id(*node), "state": "current",
+                    "latest": { "at": latest["at"], "cpuMillicores": part(&latest["cpuMillicores"]),
+                                "memoryBytes": part(&latest["memoryBytes"]) } })
+        });
+        json!({ "now": latest["at"], "copies": copies.collect::<Vec<_>>() })
+    });
+    each.collect()
+}
+
 impl Fixture {
     /// Every read of every screen, `times` over, for Ada Example as an
     /// operator who owns Example Lab. A test that goes through all the
@@ -1437,6 +1487,7 @@ impl Fixture {
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),
                 ("getRoute", web()),
                 ("getHostname", hostname()),
