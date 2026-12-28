@@ -8,6 +8,7 @@ use canaveral_sdk::{
     CredentialKind, Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
 };
 use clap::{Parser, Subcommand, ValueEnum};
+use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
@@ -40,10 +41,13 @@ mod output;
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
+pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "compute/stack.rs"]
+mod stack;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
@@ -53,7 +57,11 @@ mod volume;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Output {
+    /// Tables on a terminal, and indented JSON in a pipe or a file
     Text,
+    /// Tables, also in a pipe or a file
+    Table,
+    /// JSON on one line, for scripts
     Json,
 }
 
@@ -62,6 +70,13 @@ pub enum Output {
 pub struct Args {
     #[arg(long, global = true, value_enum, default_value = "text")]
     pub output: Output,
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "output",
+        help = "Short for --output json"
+    )]
+    pub json: bool,
     #[arg(
         long,
         global = true,
@@ -280,6 +295,41 @@ enum Operation {
         #[command(subcommand)]
         command: resources::Key,
     },
+    /// Deploy a whole app from one file.
+    Stack {
+        #[arg(long)]
+        organisation: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[command(subcommand)]
+        command: stack::Command,
+    },
+}
+
+impl Args {
+    /// How a person sees the result of the command.
+    pub fn view(&self) -> View {
+        let listing = match &self.command {
+            Operation::Openapi => return View::Document,
+            Operation::RecoveryKey { command } if command.prints_document() => {
+                return View::Document
+            }
+            Operation::Node { command } => command.listing(),
+            Operation::JoinToken { command } => command.listing(),
+            Operation::Environment { command, .. } => command.listing(),
+            Operation::Org { command } => command.listing(),
+            Operation::Member {
+                project, command, ..
+            } => command.listing(project.is_some()),
+            Operation::Project { command, .. } => command.listing(),
+            Operation::Database { command, .. } => command.listing(),
+            Operation::Volume { command, .. } => command.listing(),
+            Operation::Permanent { kind, command, .. } => command.listing(*kind),
+            Operation::Key { command, .. } => command.listing(),
+            _ => None,
+        };
+        listing.map_or(View::Fields, View::Listing)
+    }
 }
 
 /// A refusal as the API reported it, or as the CLI reports one that it found
@@ -399,14 +449,34 @@ pub enum Failure {
         status: Option<u16>,
         refusal: Option<Refusal>,
     },
+    /// Mistakes in a stack file: each line, and the message with its place.
+    StackFile {
+        problems: Vec<(usize, String)>,
+    },
+    /// The plan was printed and cannot be applied.
+    StackBlocked,
+    /// A plan removes or stops something, and nobody could be asked.
+    StackNeedsYes,
+    /// A stack was applied up to this resource.
+    StackStopped {
+        item: String,
+        reason: String,
+        /// What the next run needs to finish a removal that was begun.
+        remove: Option<String>,
+        cause: Option<Box<Failure>>,
+    },
 }
 
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) | Self::Image(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
+            Self::Local(_) | Self::Image(_) | Self::StackFile { .. } => 2,
+            Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
+            Self::StackStopped {
+                cause: Some(cause), ..
+            } => cause.exit_code(),
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
@@ -448,6 +518,28 @@ impl Failure {
                 "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
                 "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
             }),
+            Self::StackFile { problems } => json!({
+                "code": "invalid_stack_file",
+                "title": "The stack file has mistakes",
+                "problems": problems
+                    .iter()
+                    .map(|(line, message)| json!({"line": line, "message": message}))
+                    .collect::<Vec<_>>(),
+            }),
+            Self::StackBlocked => json!({"code": "stack_blocked", "title": self.to_string()}),
+            Self::StackNeedsYes => json!({"code": "stack_needs_yes", "title": self.to_string()}),
+            Self::StackStopped {
+                item,
+                remove,
+                cause,
+                ..
+            } => json!({
+                "code": "stack_stopped",
+                "title": self.to_string(),
+                "resource": item,
+                "nextRunNeeds": remove,
+                "cause": cause.as_ref().map(|cause| cause.json()),
+            }),
             _ => json!({"code": "local_error", "title": self.to_string()}),
         }
     }
@@ -479,6 +571,36 @@ impl fmt::Display for Failure {
             ),
             Self::Local(message) => out.write_str(message),
             Self::Image(message) => out.write_str(message),
+            Self::StackFile { problems } => {
+                for (index, (_, message)) in problems.iter().enumerate() {
+                    if index > 0 {
+                        out.write_str("\n")?;
+                    }
+                    out.write_str(message)?;
+                }
+                Ok(())
+            }
+            Self::StackBlocked => out.write_str("Nothing was changed."),
+            Self::StackNeedsYes => out.write_str(
+                "Nothing was changed. This removes something, or stops it for a while. Look at the \
+                 plan, and add --yes to do it.",
+            ),
+            Self::StackStopped {
+                item,
+                reason,
+                remove,
+                ..
+            } => {
+                write!(
+                    out,
+                    "Stopped at {item}: {reason}. What was done before it stays. Run the same \
+                     command again"
+                )?;
+                if let Some(flag) = remove {
+                    write!(out, " with {flag}")?;
+                }
+                out.write_str(" to continue.")
+            }
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {
@@ -641,10 +763,13 @@ fn connect(
     Ok(CanaveralClient::new(options)?)
 }
 
+#[derive(Clone)]
 struct Api {
     client: CanaveralClient,
     store: SessionStore,
     operation_id: Option<Uuid>,
+    /// Whether a person reads the result, for whom a list may read more.
+    person: bool,
 }
 
 /// The profile that a command signs in to.
@@ -700,6 +825,7 @@ impl Api {
             client,
             store,
             operation_id,
+            person: false,
         })
     }
 
@@ -782,13 +908,14 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         .as_ref()
         .and_then(|signing| signing.ca_certificate.clone());
     let url = url.unwrap_or_else(local_api);
-    let api = Api::open(
+    let mut api = Api::open(
         url,
         store,
         args.operation_id,
         args.ca_cert.as_deref(),
         saved,
     )?;
+    api.person = matches!(Format::detect(args.output), Format::Person(_));
     let client = &api.client;
     let result = match args.command {
         Operation::Mcp(_) => unreachable!(),
@@ -956,7 +1083,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command,
         } => {
             let explain =
-                project.is_some() && command.sets_role() && matches!(args.output, Output::Text);
+                project.is_some() && command.sets_role() && !matches!(args.output, Output::Json);
             let member = command.run(&api, organisation, project).await?;
             // On stderr, so the member stays the only thing on stdout.
             if let Some(note) = explain.then(|| resources::role_note(&member)).flatten() {
@@ -997,6 +1124,14 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             project,
             command,
         } => command.run(&api, organisation, project).await?,
+        Operation::Stack {
+            organisation,
+            project,
+            command,
+        } => {
+            let format = Format::detect(args.output);
+            return command.run(&api, organisation, project, format).await;
+        }
     };
     Ok(Some(result))
 }
@@ -1059,6 +1194,7 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         client: fake.client_with(options),
         store: SessionStore::new(directory.join("session.json")),
         operation_id: None,
+        person: false,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
     api.store.save(api.client.origin(), token.expose()).unwrap();
