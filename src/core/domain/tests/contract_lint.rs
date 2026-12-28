@@ -578,7 +578,9 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                     .is_some_and(|s| {
                         !s.is_empty() && s.bytes().all(|ch| ch.is_ascii_lowercase() || ch == b'_')
                     }),
-                "^[a-z0-9_.]{1,64}$" => value.as_str().is_some_and(canaveral_domain::settings::is_key),
+                "^[a-z0-9_.]{1,64}$" => value
+                    .as_str()
+                    .is_some_and(canaveral_domain::settings::is_key),
                 "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" | "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" => value
                     .as_str()
                     .is_some_and(canaveral_domain_foundation::label),
@@ -971,6 +973,8 @@ fn permanent_condition_types_match_contract() {
         ManagementDrift,
         DeletionPending,
         ScalingDown,
+        Stopping,
+        Stopped,
         PlacementBlocked,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();

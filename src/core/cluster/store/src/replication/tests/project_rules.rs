@@ -291,7 +291,7 @@ async fn voters_agree_on_settings_and_refuse_one_under_an_earlier_rule() {
     let earlier = Prepared::Command {
         command: Box::new(change(8300, 1, Some(30))),
         forwarded_by: None,
-        rules: CommandRules::ServiceInputs,
+        rules: CommandRules::ServiceStop,
     };
     let refused = group.node(leader).raft.client_write(earlier).await.unwrap();
     assert_eq!(

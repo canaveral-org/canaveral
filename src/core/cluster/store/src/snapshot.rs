@@ -2999,6 +2999,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
                 args: None,
                 environment: None,
             }],
+            stopped: false,
         }),
     };
     let create_service = Mutation::CreatePermanent {

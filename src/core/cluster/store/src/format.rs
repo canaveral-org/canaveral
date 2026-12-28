@@ -3,6 +3,9 @@
 //! Schema 64 gates stored settings and the record of their changes. An earlier
 //! reader knows neither the rows nor the commands.
 //!
+//! Schema 62 gates stopped services. An earlier reader would drop the field on
+//! a typed create, reject it on a raw edit and place the service again.
+//!
 //! Schema 61 gates service images named by digest, service environment
 //! variables and the features a node reports. An earlier reader would refuse
 //! the image, and lose the variables and features, so its rows would differ.
@@ -34,6 +37,15 @@ pub(crate) mod before_settings {
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/39-vm-dispatch";
 }
 
+#[cfg(test)]
+pub(crate) mod before_service_stop {
+    pub(crate) const SCHEMA_VERSION: u32 = 61;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/37";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/37-vm-dispatch";
+}
+
+/// Older formats, to prove that they are still refused or migrated.
 #[cfg(test)]
 pub(crate) mod before_service_inputs {
     pub(crate) const SCHEMA_VERSION: u32 = 60;

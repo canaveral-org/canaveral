@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{ExplainPlacementOptions, ListOptions, RemoveNodeOptions};
+use crate::generated::options::{ExplainPlacementOptions, GetNodeMetricsOptions, ListNodeMetricsOptions, ListOptions, RemoveNodeOptions};
 
 crate::operations::operations! {
     /// Read installation settings.
@@ -112,6 +112,12 @@ crate::operations::operations! {
     revoke_join_token: REVOKE_JOIN_TOKEN
         (join_token_id) if_match [version]
         -> ();
+    /// Read the measured use of every machine.
+    ///
+    /// `listNodeMetrics`: `GET /node-metrics`
+    list_node_metrics: LIST_NODE_METRICS
+        () query [options: ListNodeMetricsOptions]
+        -> crate::types::NodeMetricsList;
     /// List nodes.
     ///
     /// `listNodes`: `GET /nodes`
@@ -142,6 +148,12 @@ crate::operations::operations! {
     rotate_node_identity: ROTATE_NODE_IDENTITY
         (node_id) if_match [version] json [body: crate::types::NodeIdentityPatch]
         -> crate::types::Node;
+    /// Read the measured use of one machine.
+    ///
+    /// `getNodeMetrics`: `GET /nodes/{nodeId}/metrics`
+    get_node_metrics: GET_NODE_METRICS
+        (node_id) query [options: GetNodeMetricsOptions]
+        -> crate::types::NodeMetrics;
     /// Drain or undrain a node for planned moves.
     ///
     /// `setNodePlacement`: `PUT /nodes/{nodeId}/placement`
