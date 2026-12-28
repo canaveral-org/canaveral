@@ -4727,6 +4727,31 @@ coverage:
         tests:
           - http::openapi_conformance
   - capabilities:
+      - api:getWorkQueue
+      - api:getProjectWorkQueue
+      - query:WorkQueue
+      - query:ProjectWorkQueue
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::ephemeral_http_hides_foreign_requests_and_reservations
+  - capabilities:
+      - feature:work-queue-order-and-reasons
+      - feature:work-queue-tenant-isolation
+      - feature:work-queue-smallest-room
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::work_queue::work_queue_order_is_the_order_requests_are_admitted_in
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::work_queue::work_queue_says_why_each_request_waits
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::work_queue::work_queue_keeps_other_tenants_out_of_sight
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_says_what_runs_and_what_an_app_waits_for
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_says_why_a_virtual_machine_waits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_run
+          - canaveral_domain_cluster::work::tests::making_room_names_no_more_work_than_is_needed
+          - canaveral_domain_cluster::work::tests::making_room_names_nothing_when_it_would_not_be_enough
+  - capabilities:
       - api:explainPlacement
     checks:
       - job: core/foundation
@@ -8264,6 +8289,7 @@ coverage:
           - services::a_member_sees_the_copies_and_who_reads_what_they_wrote
           - services::copies_that_wait_for_different_reasons_are_told_apart
           - services::the_number_of_copies_is_changed_on_the_version_read
+          - services::a_service_is_stopped_and_started_again
           - services::a_change_is_sent_on_the_newest_version_with_the_same_settings
           - services::a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack
           - services::what_copies_with_other_settings_wrote_is_not_shown
@@ -12194,6 +12220,7 @@ coverage:
       - cli:environment policy
       - cli:environment set-policy
       - cli:queue
+      - cli:work
       - cli:org policy
       - cli:org set-policy
       - cli:org ceiling
@@ -14396,6 +14423,14 @@ coverage:
       - job: core/foundation-store
         tests:
           - contract_lint::resource_event_and_problem_samples_match_the_contract
+  - capabilities:
+      - feature:services-hold-back-another-control-node
+      - membership-op:knows_membership_operation
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::another_control_node_is_refused_while_a_service_exists
+          - canaverald::control_membership::tests::only_a_change_that_ends_the_sole_control_node_is_held_back
   - capabilities:
       - feature:ephemeral-single-voter-clock
       - feature:installation-watch-operator-role-loss
@@ -17094,6 +17129,7 @@ coverage:
           - http::tenant_matrix
           - http::project_permissions::legacy_viewer_uses_member_access_without_invalidating_its_watch
           - http::project_permissions::earlier_role_words_grant_the_current_roles
+          - http::project_permissions::project_actions_match_the_role_table
           - http::project_permissions::role_history_lists_committed_changes_for_project_admins_only
           - http::capability_routes::lease_keys_and_open_sessions_follow_current_owner_access
 
@@ -17173,6 +17209,7 @@ coverage:
           - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
           - canaveral_console::project_canvas::tests::a_hostname_does_as_its_claim_says
           - canaveral_console::project_canvas::tests::the_worst_copy_decides_how_a_service_does
+          - canaveral_console::project_canvas::tests::a_service_that_someone_stopped_is_not_shown_as_broken
           - canaveral_console::project_canvas::tests::a_volume_says_the_worst_of_what_is_wrong_with_it
           - canaveral_console::project_canvas::tests::the_layout_is_the_same_each_time_and_covers_no_block
           - canaveral_console::project_canvas::tests::saved_places_stay_and_new_blocks_find_a_free_one

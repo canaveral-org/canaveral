@@ -22,7 +22,7 @@ use crate::{
         format,
         live::LiveState,
         route::Route,
-        services::{self, Copy, CopyState},
+        services::{self, Copy, CopyState, Rest},
         text::{permanent as shared, services as list_words, TRY_AGAIN},
         usage::{self, Measure, Usage},
     },
@@ -95,18 +95,24 @@ impl ServicePanel {
         let word = words::glance(&glance);
         let status = list_words::status_of(service, copies);
         let count = match glance {
-            Glance::All(CopyState::Healthy) => list_words::count(copies.len()),
+            Glance::All(CopyState::Healthy) => Some(list_words::count(copies.len())),
             Glance::Removing => {
                 let left = list_words::count(copies.len());
-                format!("{left} left")
+                Some(format!("{left} left"))
             }
-            _ => status.clone(),
+            Glance::Rest(rest) => words::since(rest),
+            _ => Some(status.clone()),
+        };
+        let name = match glance {
+            // It starts with the word already.
+            Glance::Rest(_) => status,
+            _ => format!("{word}. {status}"),
         };
         let colors = colors(cx);
         div()
             .id("glance")
             .role(Role::Group)
-            .aria_label(SharedString::from(format!("{word}. {status}")))
+            .aria_label(SharedString::from(name))
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -118,11 +124,11 @@ impl ServicePanel {
                     })
                     .child(look::status("state", glance.tone(), word, cx)),
             )
-            .child(
+            .children(count.map(|count| {
                 said("count", count)
                     .text_size(px(12.))
-                    .text_color(colors.quiet),
-            )
+                    .text_color(colors.quiet)
+            }))
             .into_any_element()
     }
 
@@ -371,6 +377,17 @@ impl ServicePanel {
     /// counted by what stands in their way, with what lifts it.
     fn copies(&self, service: &ServiceResource, copies: &[Copy], cx: &App) -> AnyElement {
         let colors = colors(cx);
+        if let (Some(rest), []) = (services::rest(service), copies) {
+            let none = said(
+                "no-copy",
+                match rest {
+                    Rest::Stopping => list_words::NO_COPY_REPORTED,
+                    Rest::Stopped(_) => list_words::NO_COPY,
+                },
+            );
+            let none = none.text_color(colors.quiet);
+            return look::part("copies", words::COPIES, None, none, cx);
+        }
         let nodes = self.service.read(cx).nodes(cx);
         let several = copies.len() > 1;
         let cards = facts::by_node(copies).into_iter().map(|(at, here)| {
@@ -633,7 +650,16 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.remove(window, cx))
         };
+        let stop_or_start: Act = |this, window, cx| {
+            this.service
+                .update(cx, |service, cx| service.stop_or_start(window, cx))
+        };
+        let (id, label) = match services::rest(service) {
+            None => ("stop", list_words::STOP),
+            Some(_) => ("start", list_words::START),
+        };
         let actions = vec![
+            self.act(id, label, enabled, stop_or_start, cx),
             self.act("change", words::CHANGE, enabled, toggle, cx),
             self.act("remove", list_words::REMOVE, enabled, remove, cx),
         ];
