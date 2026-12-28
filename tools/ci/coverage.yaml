@@ -43,6 +43,7 @@ coverage:
         tests:
           - canaveral-bin::cli::context::tests::a_remembered_project_is_used_only_in_its_own_organisation
           - canaveral-bin::cli::context::tests::a_name_that_fits_two_things_is_never_guessed
+          - canaveral-bin::cli::outcome_tests::shared_options_never_replace_the_help_of_a_command
   - capabilities:
       - feature:cli-status-overview
     checks:
