@@ -281,7 +281,7 @@ impl Render for QueueScreen {
             .gap_6()
             .max_w_128()
             .child(installation)
-            .child(self.choice.clone());
+            .children(ProjectChoice::instead(&self.choice, cx));
         if let Some((list, policies)) = project {
             content = content.child(list).child(policies);
         }
