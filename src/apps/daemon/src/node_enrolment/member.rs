@@ -2048,6 +2048,7 @@ pub(super) async fn exchange(
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
             | Reply::MicroVmV1 { .. }
+            | Reply::MicroVmAgentV1 {}
             | Reply::OutputOfferV1 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }
