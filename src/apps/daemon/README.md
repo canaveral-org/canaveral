@@ -49,6 +49,7 @@ during setup. Move it offline and keep it secret.
 | `join` | Enrol this machine with a join string from stdin or `--offer-file`. |
 | `control-request` | Create a control learner request for this enrolled node. |
 | `mesh-worker` | Run the WireGuard mesh worker (Linux). |
+| `mesh-link` | Create or remove the WireGuard link for `mesh-worker --host-socket`, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |

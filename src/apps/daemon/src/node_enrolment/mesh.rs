@@ -14,9 +14,11 @@ use std::{
     net::Ipv6Addr,
 };
 use std::{net::IpAddr, path::PathBuf};
+mod link;
 #[cfg(test)]
 pub(super) mod tests;
 mod worker;
+pub(crate) use link::Link;
 pub(crate) use worker::Worker;
 
 pub(super) const REPLY_BYTES: usize = 512 * 1024;
