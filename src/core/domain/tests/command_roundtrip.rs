@@ -656,8 +656,27 @@ fn samples() -> Golden {
             Actor::Session(verifier),
             Mutation::IssueFirstOwnerSetup {
                 organisation_id: id,
-                setup,
+                setup: setup.clone(),
                 note: None,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::InviteOperator {
+                operator_id: id,
+                setup,
+                note: Some("For a new operator".into()),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::RemoveOperator { operator_id: id },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ChangePassword {
+                checked_version: 1,
+                password: password.clone(),
             },
         ),
         (
@@ -1772,6 +1791,20 @@ fn samples() -> Golden {
             expires_at,
             redeemed_at: Some(at + 1),
             note: None,
+            version,
+        }),
+        Resource::Operator(Operator {
+            id,
+            state: OperatorState::Removed,
+            account_id: Some(id),
+            display_name: None,
+            created_by: id,
+            created_at: at,
+            expires_at: Some(expires_at),
+            joined_at: Some(at + 1),
+            removed_by: Some(id),
+            removed_at: Some(at + 2),
+            note: Some("For a new operator".into()),
             version,
         }),
         Resource::Account(Account {

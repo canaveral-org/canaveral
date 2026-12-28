@@ -136,87 +136,6 @@ impl Validate for AccountPatch {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AppFavourite {
-    pub favourite: bool,
-}
-
-impl Validate for AppFavourite {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.favourite.validate().map_err(|e| e.within("favourite"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum AppIcon {
-    #[serde(rename = "app")]
-    App,
-    #[serde(rename = "book")]
-    Book,
-    #[serde(rename = "calendar")]
-    Calendar,
-    #[serde(rename = "camera")]
-    Camera,
-    #[serde(rename = "chart")]
-    Chart,
-    #[serde(rename = "chat")]
-    Chat,
-    #[serde(rename = "checklist")]
-    Checklist,
-    #[serde(rename = "code")]
-    Code,
-    #[serde(rename = "document")]
-    Document,
-    #[serde(rename = "folder")]
-    Folder,
-    #[serde(rename = "game")]
-    Game,
-    #[serde(rename = "home")]
-    Home,
-    #[serde(rename = "mail")]
-    Mail,
-    #[serde(rename = "music")]
-    Music,
-    #[serde(rename = "shop")]
-    Shop,
-    #[serde(rename = "video")]
-    Video,
-}
-
-impl AppIcon {
-    pub const ALL: &'static [Self] = &[Self::App, Self::Book, Self::Calendar, Self::Camera, Self::Chart, Self::Chat, Self::Checklist, Self::Code, Self::Document, Self::Folder, Self::Game, Self::Home, Self::Mail, Self::Music, Self::Shop, Self::Video];
-
-    /// The value on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::App => "app",
-            Self::Book => "book",
-            Self::Calendar => "calendar",
-            Self::Camera => "camera",
-            Self::Chart => "chart",
-            Self::Chat => "chat",
-            Self::Checklist => "checklist",
-            Self::Code => "code",
-            Self::Document => "document",
-            Self::Folder => "folder",
-            Self::Game => "game",
-            Self::Home => "home",
-            Self::Mail => "mail",
-            Self::Music => "music",
-            Self::Shop => "shop",
-            Self::Video => "video",
-        }
-    }
-}
-
-impl Validate for AppIcon {
-    fn validate(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppId {
     pub app: String,
 }
@@ -272,128 +191,6 @@ impl Validate for AppPage {
         self.entries.validate().map_err(|e| e.within("entries"))?;
         validate::field(&self.skipped, "skipped", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(4294967295))])?;
         self.skipped.validate().map_err(|e| e.within("skipped"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum AppState {
-    #[serde(rename = "works")]
-    Works,
-    #[serde(rename = "starting")]
-    Starting,
-    #[serde(rename = "updating")]
-    Updating,
-    #[serde(rename = "broken")]
-    Broken,
-}
-
-impl AppState {
-    pub const ALL: &'static [Self] = &[Self::Works, Self::Starting, Self::Updating, Self::Broken];
-
-    /// The value on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Works => "works",
-            Self::Starting => "starting",
-            Self::Updating => "updating",
-            Self::Broken => "broken",
-        }
-    }
-}
-
-impl Validate for AppState {
-    fn validate(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum AppTarget {
-    Port(AppTargetPort),
-    Address(AppTargetAddress),
-}
-
-impl<'de> Deserialize<'de> for AppTarget {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let mut fallback = None;
-        if let Some((variant, valid)) = validate::variant::<AppTargetPort>(&value) {
-            if valid {
-                return Ok(Self::Port(variant));
-            }
-            fallback.get_or_insert(Self::Port(variant));
-        }
-        if let Some((variant, valid)) = validate::variant::<AppTargetAddress>(&value) {
-            if valid {
-                return Ok(Self::Address(variant));
-            }
-            fallback.get_or_insert(Self::Address(variant));
-        }
-        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of AppTarget"))
-    }
-}
-
-impl Validate for AppTarget {
-    fn validate(&self) -> Result<(), Invalid> {
-        match self {
-            Self::Port(value) => value.validate(),
-            Self::Address(value) => value.validate(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AppTargetAddress {
-    pub kind: String,
-    pub route_id: Id,
-}
-
-impl Validate for AppTargetAddress {
-    fn validate(&self) -> Result<(), Invalid> {
-        validate::field(&self.kind, "kind", &[Check::Const("\"address\"")])?;
-        self.kind.validate().map_err(|e| e.within("kind"))?;
-        self.route_id.validate().map_err(|e| e.within("routeId"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AppTargetPort {
-    pub kind: String,
-    pub port: String,
-}
-
-impl Validate for AppTargetPort {
-    fn validate(&self) -> Result<(), Invalid> {
-        validate::field(&self.kind, "kind", &[Check::Const("\"port\"")])?;
-        self.kind.validate().map_err(|e| e.within("kind"))?;
-        validate::field(&self.port, "port", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")])?;
-        self.port.validate().map_err(|e| e.within("port"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AppTile {
-    pub description: String,
-    pub icon: AppIcon,
-    pub name: String,
-    pub opens: AppTarget,
-}
-
-impl Validate for AppTile {
-    fn validate(&self) -> Result<(), Invalid> {
-        validate::field(&self.description, "description", &[Check::MinLength(1), Check::MaxLength(160), Check::Pattern("[^\\s]")])?;
-        self.description.validate().map_err(|e| e.within("description"))?;
-        self.icon.validate().map_err(|e| e.within("icon"))?;
-        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(64), Check::Pattern("[^\\s]")])?;
-        self.name.validate().map_err(|e| e.within("name"))?;
-        self.opens.validate().map_err(|e| e.within("opens"))?;
         Ok(())
     }
 }
@@ -4456,10 +4253,8 @@ pub enum ErrorCode {
     LastOwner,
     #[serde(rename = "last_admin")]
     LastAdmin,
-    #[serde(rename = "app_limit")]
-    AppLimit,
-    #[serde(rename = "app_target_invalid")]
-    AppTargetInvalid,
+    #[serde(rename = "last_operator")]
+    LastOperator,
     #[serde(rename = "cursor_expired")]
     CursorExpired,
     #[serde(rename = "version_conflict")]
@@ -4613,7 +4408,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -4704,8 +4499,7 @@ impl ErrorCode {
             Self::MembershipFanoutExceeded => "membership_fanout_exceeded",
             Self::LastOwner => "last_owner",
             Self::LastAdmin => "last_admin",
-            Self::AppLimit => "app_limit",
-            Self::AppTargetInvalid => "app_target_invalid",
+            Self::LastOperator => "last_operator",
             Self::CursorExpired => "cursor_expired",
             Self::VersionConflict => "version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
@@ -6491,12 +6285,15 @@ impl Validate for LifecycleSnapshotId {
 pub struct Me {
     pub account: Account,
     pub memberships: Vec<OrganisationMember>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_change: Option<PasswordChange>,
 }
 
 impl Validate for Me {
     fn validate(&self) -> Result<(), Invalid> {
         self.account.validate().map_err(|e| e.within("account"))?;
         self.memberships.validate().map_err(|e| e.within("memberships"))?;
+        self.password_change.validate().map_err(|e| e.within("passwordChange"))?;
         Ok(())
     }
 }
@@ -7748,6 +7545,116 @@ impl Validate for NodeUsage {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Operator {
+    #[serde(deserialize_with = "validate::present")]
+    pub account_id: Option<Id>,
+    pub created_at: Timestamp,
+    pub created_by: Id,
+    #[serde(deserialize_with = "validate::present")]
+    pub display_name: Option<Name>,
+    #[serde(deserialize_with = "validate::present")]
+    pub expires_at: Option<Timestamp>,
+    pub id: Id,
+    #[serde(deserialize_with = "validate::present")]
+    pub joined_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<Name>,
+    #[serde(deserialize_with = "validate::present")]
+    pub removed_at: Option<Timestamp>,
+    #[serde(deserialize_with = "validate::present")]
+    pub removed_by: Option<Id>,
+    pub state: OperatorState,
+    pub version: Version,
+}
+
+impl Validate for Operator {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.account_id.validate().map_err(|e| e.within("accountId"))?;
+        self.created_at.validate().map_err(|e| e.within("createdAt"))?;
+        self.created_by.validate().map_err(|e| e.within("createdBy"))?;
+        self.display_name.validate().map_err(|e| e.within("displayName"))?;
+        self.expires_at.validate().map_err(|e| e.within("expiresAt"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.joined_at.validate().map_err(|e| e.within("joinedAt"))?;
+        self.note.validate().map_err(|e| e.within("note"))?;
+        self.removed_at.validate().map_err(|e| e.within("removedAt"))?;
+        self.removed_by.validate().map_err(|e| e.within("removedBy"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OperatorPage {
+    pub items: Vec<Operator>,
+    #[serde(deserialize_with = "validate::present")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(deserialize_with = "validate::present")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Validate for OperatorPage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.items.validate().map_err(|e| e.within("items"))?;
+        self.next_cursor.validate().map_err(|e| e.within("nextCursor"))?;
+        self.watch_cursor.validate().map_err(|e| e.within("watchCursor"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OperatorPut {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
+    pub note: Option<Option<Name>>,
+    pub token: SetupToken,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_seconds: Option<u64>,
+}
+
+impl Validate for OperatorPut {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.note.validate().map_err(|e| e.within("note"))?;
+        self.token.validate().map_err(|e| e.within("token"))?;
+        validate::field(&self.ttl_seconds, "ttlSeconds", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(86400))])?;
+        self.ttl_seconds.validate().map_err(|e| e.within("ttlSeconds"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum OperatorState {
+    #[serde(rename = "invited")]
+    Invited,
+    #[serde(rename = "active")]
+    Active,
+    #[serde(rename = "removed")]
+    Removed,
+}
+
+impl OperatorState {
+    pub const ALL: &'static [Self] = &[Self::Invited, Self::Active, Self::Removed];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Invited => "invited",
+            Self::Active => "active",
+            Self::Removed => "removed",
+        }
+    }
+}
+
+impl Validate for OperatorState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Organisation {
     pub created_at: Timestamp,
     pub id: Id,
@@ -8042,6 +7949,36 @@ impl From<Password> for String {
 
 impl Validate for Password {
     fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PasswordChange {
+    pub changed_at: Timestamp,
+    pub session_id: Id,
+}
+
+impl Validate for PasswordChange {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.changed_at.validate().map_err(|e| e.within("changedAt"))?;
+        self.session_id.validate().map_err(|e| e.within("sessionId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PasswordPut {
+    pub current_password: Password,
+    pub new_password: Password,
+}
+
+impl Validate for PasswordPut {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.current_password.validate().map_err(|e| e.within("currentPassword"))?;
+        self.new_password.validate().map_err(|e| e.within("newPassword"))?;
         Ok(())
     }
 }
@@ -10916,75 +10853,6 @@ impl Validate for SharedWebListeners {
         self.addresses.validate().map_err(|e| e.within("addresses"))?;
         validate::field(&self.ports, "ports", &[Check::MaxItems(2), Check::UniqueItems, Check::Items(&[Check::Enum(&["80", "443"])])])?;
         self.ports.validate().map_err(|e| e.within("ports"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ShownApp {
-    pub description: String,
-    pub favourite: bool,
-    pub icon: AppIcon,
-    pub id: Id,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opens: Option<AppTarget>,
-    #[serde(deserialize_with = "validate::present")]
-    pub reported_at: Option<Timestamp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reported_by: Option<String>,
-    #[serde(deserialize_with = "validate::present")]
-    pub since: Option<Timestamp>,
-    pub state: AppState,
-    #[serde(deserialize_with = "validate::present")]
-    pub url: Option<String>,
-}
-
-impl Validate for ShownApp {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.description.validate().map_err(|e| e.within("description"))?;
-        self.favourite.validate().map_err(|e| e.within("favourite"))?;
-        self.icon.validate().map_err(|e| e.within("icon"))?;
-        self.id.validate().map_err(|e| e.within("id"))?;
-        self.name.validate().map_err(|e| e.within("name"))?;
-        self.opens.validate().map_err(|e| e.within("opens"))?;
-        self.reported_at.validate().map_err(|e| e.within("reportedAt"))?;
-        self.reported_by.validate().map_err(|e| e.within("reportedBy"))?;
-        self.since.validate().map_err(|e| e.within("since"))?;
-        self.state.validate().map_err(|e| e.within("state"))?;
-        self.url.validate().map_err(|e| e.within("url"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ShownApps {
-    pub admins: Vec<String>,
-    pub clock: ShownAppsClock,
-    pub items: Vec<ShownApp>,
-    pub manages: bool,
-}
-
-impl Validate for ShownApps {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.admins.validate().map_err(|e| e.within("admins"))?;
-        self.clock.validate().map_err(|e| e.within("clock"))?;
-        validate::field(&self.items, "items", &[Check::MaxItems(50)])?;
-        self.items.validate().map_err(|e| e.within("items"))?;
-        self.manages.validate().map_err(|e| e.within("manages"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ShownAppsClock {
-}
-
-impl Validate for ShownAppsClock {
-    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

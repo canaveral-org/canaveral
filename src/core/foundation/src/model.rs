@@ -82,6 +82,8 @@ pub enum Collection {
         project: ProjectScope,
         priority: u8,
     },
+    /// The accounts that run the installation, one row per invitation.
+    Operators,
     Organisations,
     OrganisationMembers {
         organisation_id: Uuid,
@@ -123,6 +125,7 @@ impl Collection {
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
             | Self::Organisations
+            | Self::Operators
             | Self::JoinTokens
             | Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
@@ -210,6 +213,7 @@ errors! {
     LastAdmin => ("last_admin", 409, "At least one project admin is required"),
     AppLimit => ("app_limit", 409, "The project already shows as many apps as it can"),
     AppTargetInvalid => ("app_target_invalid", 409, "The service has no such port or public address"),
+    LastOperator => ("last_operator", 409, "At least one operator is required"),
     LastOwner => ("last_owner", 409, "At least one owner is required"),
     CursorExpired => ("cursor_expired", 410, "Cursor expired"),
     VersionConflict => ("version_conflict", 412, "Resource version changed"),

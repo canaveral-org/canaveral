@@ -192,6 +192,8 @@ pub enum ErrorCode {
     LastAdmin,
     /// `last_control_node`
     LastControlNode,
+    /// `last_operator`
+    LastOperator,
     /// `last_owner`
     LastOwner,
     /// `lease_key_already_issued`
@@ -434,6 +436,7 @@ impl ErrorCode {
         Self::Io,
         Self::LastAdmin,
         Self::LastControlNode,
+        Self::LastOperator,
         Self::LastOwner,
         Self::LeaseKeyAlreadyIssued,
         Self::LeaseKeyClaimRaced,
@@ -602,6 +605,7 @@ impl ErrorCode {
             Self::Io => "io",
             Self::LastAdmin => "last_admin",
             Self::LastControlNode => "last_control_node",
+            Self::LastOperator => "last_operator",
             Self::LastOwner => "last_owner",
             Self::LeaseKeyAlreadyIssued => "lease_key_already_issued",
             Self::LeaseKeyClaimRaced => "lease_key_claim_raced",
@@ -773,6 +777,7 @@ impl From<&str> for ErrorCode {
             "io" => Self::Io,
             "last_admin" => Self::LastAdmin,
             "last_control_node" => Self::LastControlNode,
+            "last_operator" => Self::LastOperator,
             "last_owner" => Self::LastOwner,
             "lease_key_already_issued" => Self::LeaseKeyAlreadyIssued,
             "lease_key_claim_raced" => Self::LeaseKeyClaimRaced,

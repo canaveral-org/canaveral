@@ -235,6 +235,7 @@ pub(in crate::apply) fn authorize<'r>(
                                 | Collection::PermanentRuns { .. }
                                 | Collection::ShownApps { .. } => false,
                                 Collection::Nodes
+                                | Collection::Operators
                                 | Collection::JoinTokens
                                 | Collection::EphemeralWaiting
                                 | Collection::EphemeralHoldDeadline

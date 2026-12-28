@@ -252,7 +252,7 @@ pub(crate) fn logged(path: &Path, id: u128) -> Option<String> {
 }
 
 /// The state a member left at schema 57 is kept: what they built, their
-/// receipts and their role. From schema 58 on they can borrow, from schema 63
+/// receipts and their role. From schema 58 on they can borrow, from schema 64
 /// on they no longer see what was built. Neither a retry of an earlier build
 /// nor a new one is accepted from them.
 #[tokio::test]

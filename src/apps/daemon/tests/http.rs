@@ -78,6 +78,8 @@ mod exchanges;
 mod hostname_cases;
 #[path = "http/ingress.rs"]
 mod ingress_cases;
+#[path = "http/operators.rs"]
+mod operators;
 #[path = "http/project_permissions.rs"]
 mod project_permissions;
 #[path = "http/recovery_key.rs"]
@@ -1732,6 +1734,14 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),
         ),
+        (
+            "operatorId",
+            if operation == "getOperator" {
+                f.operator_account
+            } else {
+                id(if actor == "operator_member" { 912 } else { 913 })
+            },
+        ),
     ]);
     let setup = || {
         json!({
@@ -1899,6 +1909,12 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "setOrganisationEphemeralPolicy"
         | "setProjectEphemeralPolicy"
         | "setOrganisationEphemeralCeiling" => Some(json!(EphemeralPolicy::default())),
+        "inviteOperator" => {
+            Some(json!({"token": credential(CredentialKind::Setup), "ttlSeconds": 1800}))
+        }
+        "changePassword" => {
+            Some(json!({"currentPassword": PASSWORD, "newPassword": "another long password"}))
+        }
         "editMe" => Some(json!({"displayName": "New name"})),
         "redeemSetup" => {
             let unknown;
@@ -2560,6 +2576,23 @@ async fn tenant_matrix() {
                 }
             }
         }
+        if name == "removeOperator" {
+            for number in [912, 913] {
+                let token = credential(CredentialKind::Setup);
+                proposal(
+                    &f.s,
+                    f.operator,
+                    Mutation::InviteOperator {
+                        operator_id: id(number),
+                        setup: grant(number, &token, time() + 1800),
+                        note: None,
+                    },
+                    None,
+                    time(),
+                )
+                .await;
+            }
+        }
         seed_ephemeral_matrix(&f, name).await;
         let server = f.serve().await;
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
@@ -2583,6 +2616,10 @@ async fn tenant_matrix() {
             let mut actors = f.auth.keys().copied().collect::<Vec<_>>();
             // Failures must see the state before any allowed edit or deletion.
             actors.retain(|actor| *actor != "viewer");
+            if name == "changePassword" {
+                // The operator's change ends this session of the same account.
+                actors.retain(|actor| *actor != "operator_member");
+            }
             actors.sort_by_key(|actor| (is_allowed(*actor), *actor));
             for (index, actor) in actors.into_iter().enumerate() {
                 let mut case = route_case(template, name, actor, &f);
@@ -2649,9 +2686,8 @@ async fn tenant_matrix() {
                     // actor to avoid baking state changes into the matrix.
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
-                        | "rotateNodeIdentity" | "setNodePlacement" | "setNodeDefaults" => {
-                            f.auth("operator")
-                        }
+                        | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
+                        | "setNodeDefaults" => f.auth("operator"),
                         "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
                             f.auth("project_admin")
                         }
@@ -2837,9 +2873,20 @@ async fn tenant_matrix() {
                         reply.identical_missing(&missing);
                     }
                 }
-                if name == "issueFirstOwnerSetup" {
+                if matches!(
+                    name,
+                    "issueFirstOwnerSetup"
+                        | "listOperators"
+                        | "getOperator"
+                        | "inviteOperator"
+                        | "removeOperator"
+                ) {
                     if is_allowed(actor) {
-                        reply.assert_status(204);
+                        reply.assert_status(match name {
+                            "listOperators" | "getOperator" => 200,
+                            "inviteOperator" => 201,
+                            _ => 204,
+                        });
                     } else if matches!(
                         actor,
                         "unauthenticated"
@@ -3014,7 +3061,11 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
     let mut input = json!({
         "memberId": id(8), "token": credential(CredentialKind::Setup), "ttlSeconds": 1800,
     });
-    for bad_note in [" ", CredentialKind::Session.prefix()] {
+    for bad_note in [
+        " ",
+        CredentialKind::Session.prefix(),
+        CredentialKind::LeaseKey.prefix(),
+    ] {
         input["note"] = json!(bad_note);
         server
             .send(
