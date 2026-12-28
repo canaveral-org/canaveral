@@ -2039,6 +2039,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::ObserveHostnameNode { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
+        | Mutation::SetCertificateClock { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
