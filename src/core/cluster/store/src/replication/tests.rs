@@ -8500,6 +8500,10 @@ async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
         group.node(0).raft.metrics().borrow_watched().state,
         ServerState::Leader
     );
+    // Another node does not wait for the leader that it still knows.
+    let asked = tokio::time::Instant::now();
+    assert_eq!(read(1).await, ErrorCode::Unavailable);
+    assert!(asked.elapsed() < Duration::from_millis(crate::raft::RPC_DEADLINE_MS));
     assert_eq!(read(0).await, ErrorCode::Unavailable);
     let successor = group.leader(0).await;
     assert!(admitted(read(successor).await));
