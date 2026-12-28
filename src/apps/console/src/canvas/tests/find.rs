@@ -247,6 +247,8 @@ fn what_was_found_grows_with_the_text_and_stays_in_sight(cx: &mut TestAppContext
         };
         assert_eq!(heights(window), [32.; 3]);
         kit::text_size::set(200, cx);
+        // What the root of the application's window does.
+        window.set_rem_size(px(32.));
         window.render_frame(cx);
         assert_eq!(heights(window), [64.; 3]);
         for name in ["Counter 3", "Counter 9", "Counter 1"] {

@@ -41,9 +41,9 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
     px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Toggled, Window,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Toggled, Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};

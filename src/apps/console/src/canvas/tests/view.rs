@@ -328,6 +328,8 @@ fn a_reason_grows_with_the_text_and_stays_on_the_canvas(cx: &mut TestAppContext)
         window.render_frame(cx);
         let usual = window.find("reason").bounds();
         kit::text_size::set(200, cx);
+        // What the root of the application's window does.
+        window.set_rem_size(px(32.));
         window.render_frame(cx);
         let large = window.find("reason").bounds();
         assert!(large.size.height > usual.size.height * 1.5, "{large:?}");
