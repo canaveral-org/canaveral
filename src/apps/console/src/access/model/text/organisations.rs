@@ -6,8 +6,12 @@ pub const LIST: &str = "Organisations";
 pub const EMPTY: &str = "There is no organisation to show.";
 pub const NEW: &str = "New organisation";
 pub const NEW_INTRO: &str =
-    "The first owner manages the organisation. Enter the account ID of someone who has an account on this installation.";
-pub const FIRST_OWNER: &str = "First owner account ID";
+    "The first owner manages the organisation and its members. Someone else gets a setup credential, which is shown once. Give it to them: with it they set up an account or, signed in, accept the invitation.";
+/// Who can be the first owner, as ids and words.
+pub const FIRST_OWNERS: [(&str, &str); 2] =
+    [("owner-invited", "Someone else"), ("owner-self", "You")];
+/// The place of someone else in [`FIRST_OWNERS`].
+pub const INVITED: usize = 0;
 pub const CREATE: &str = "Create";
 pub const OPEN: &str = "Open";
 pub const DETAILS_SECTION: &str = "Details";

@@ -5,6 +5,9 @@ mod linux {
     mod routed {
         include!("project_network_native/routed.rs");
     }
+    mod internet {
+        include!("project_network_native/internet.rs");
+    }
     use sha2::{Digest, Sha256};
     use std::fs::File;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -17,6 +20,7 @@ mod linux {
 
     const CASE: &str = "single_node_project_packets";
     const ROUTED_CASE: &str = "two_host_project_packets";
+    const INTERNET_CASE: &str = "internet_access_packets";
     const FIXTURE: &str = "CNV_NETWORK_FIXTURE";
     const DNS: u16 = 53;
     const UPSTREAM: u16 = 5354;
@@ -1422,6 +1426,7 @@ mod linux {
         if args.iter().any(|arg| arg == "--list") {
             println!("{CASE}: test");
             println!("{ROUTED_CASE}: test");
+            println!("{INTERNET_CASE}: test");
             return;
         }
         if std::env::var_os(FIXTURE).is_none() {
@@ -1445,6 +1450,7 @@ mod linux {
             }
             [mode, address] if mode == "--listen" => listen_client(address),
             [mode, address] if mode == "--listen-routed-tcp" => routed::listen_tcp(address),
+            [mode] if mode == "--serve" => internet::serve(),
             [mode, address] if mode == "--try-routed-tcp" => routed::try_tcp(address),
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),
@@ -1453,17 +1459,25 @@ mod linux {
             }
             [mode, address] if mode == "--upstream" => upstream_client(address),
             [mode, source, destination] if mode == "--send" => send_client(source, destination),
-            [mode] if mode == "--privileged" => {
-                run();
-                routed::run();
+            [mode, cases @ ..] if mode == "--privileged" => {
+                for (case, run) in [
+                    (CASE, run as fn()),
+                    (ROUTED_CASE, routed::run),
+                    (INTERNET_CASE, internet::run),
+                ] {
+                    if cases.is_empty() || cases.iter().any(|name| name == case) {
+                        run();
+                    }
+                }
             }
-            [] => {
+            // Every case, or only the named ones.
+            cases if cases.iter().all(|case| !case.starts_with('-')) => {
                 let status = Process::new("sudo").args([
                     "-n", "unshare", "--mount", "--net", "--fork", "--kill-child",
                     "bash", "-ec",
-                    "mount --make-rprivate /; mkdir -p /run/netns; mount -t tmpfs tmpfs /run/netns; sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0; if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then sysctl -qw net.bridge.bridge-nf-call-iptables=0; fi; export CNV_NETWORK_FIXTURE=1; exec \"$1\" --privileged",
+                    "mount --make-rprivate /; mkdir -p /run/netns; mount -t tmpfs tmpfs /run/netns; sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0; if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then sysctl -qw net.bridge.bridge-nf-call-iptables=0; fi; export CNV_NETWORK_FIXTURE=1; exec \"$1\" --privileged \"${@:2}\"",
                     "fixture",
-                ]).arg(std::env::current_exe().unwrap()).status().unwrap();
+                ]).arg(std::env::current_exe().unwrap()).args(cases).status().unwrap();
                 assert!(status.success(), "namespace fixture failed: {status}");
             }
             _ => panic!("invalid fixture arguments"),

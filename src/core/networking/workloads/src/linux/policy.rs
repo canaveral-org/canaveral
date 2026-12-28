@@ -2,7 +2,8 @@ use crate::{Deadline, Egress, Endpoint, EndpointState, Error, Subnet};
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-const INTERNAL: &str = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3";
+/// Ranges no workload reaches through an uplink.
+pub(crate) const INTERNAL: &str = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3";
 
 /// DNS queries one source may send each second, with the same burst. The
 /// resolver applies the same budget per attachment.
@@ -52,10 +53,10 @@ pub(crate) fn check_routed_egress(
     uplink: Option<&str>,
     upstream: Option<SocketAddrV4>,
 ) -> Result<(), Error> {
-    // The mesh gate refuses routes through an independent WAN link, and the
-    // forwarder opens upstream sockets in the polling thread's namespace.
-    // Keep both options closed until routes and DNS can use the same isolated path.
-    if uplink.is_some() || upstream.is_some() {
+    // The mesh gate refuses routes through any other link. The forwarder
+    // opens upstream sockets in the polling thread's namespace, so upstream
+    // DNS stays closed until it can use the same isolated path.
+    if uplink.is_some_and(|uplink| uplink != crate::internet_rules::LINK) || upstream.is_some() {
         return Err(Error::RoutedEgressUnavailable);
     }
     Ok(())
@@ -256,7 +257,10 @@ impl Filter<'_> {
         // The host's own processes reach a project only as root: that is the
         // executor and its resolver. Kernel packets without a socket pass.
         writeln!(rules, " chain output_guard {{ type filter hook output priority -100; policy accept;\n  oifname \"{b}\" meta skuid != 0 drop\n }}").expect("String writes");
-        writeln!(rules, " chain forward_guard {{ type filter hook forward priority -100; policy accept;\n{mesh_forwarding}  iifname \"{b}\" ip daddr @denied drop\n  iifname \"{b}\" oifname \"{uplink}\" ip saddr @outbound ct state new,established,related accept\n  oifname \"{b}\" iifname \"{uplink}\" ip daddr @outbound ip saddr != @denied ct state established,related accept\n  iifname \"{b}\" drop\n  oifname \"{b}\" drop\n }}").expect("String writes");
+        // A router on the way, often with a private address, reports a
+        // smaller path MTU or a dead route. Connection tracking ties that
+        // report to a flow the workload opened itself.
+        writeln!(rules, " chain forward_guard {{ type filter hook forward priority -100; policy accept;\n{mesh_forwarding}  iifname \"{b}\" ip daddr @denied drop\n  iifname \"{b}\" oifname \"{uplink}\" ip saddr @outbound ct state new,established,related accept\n  oifname \"{b}\" iifname \"{uplink}\" ip daddr @outbound ct state related icmp type {{ destination-unreachable, time-exceeded }} accept\n  oifname \"{b}\" iifname \"{uplink}\" ip daddr @outbound ip saddr != @denied ct state established,related accept\n  iifname \"{b}\" drop\n  oifname \"{b}\" drop\n }}").expect("String writes");
         writeln!(rules, " chain snat_egress {{ type nat hook postrouting priority srcnat; policy accept;\n  iifname \"{b}\" oifname \"{uplink}\" ip saddr @outbound ip daddr != @denied masquerade\n }}\n}}").expect("String writes");
         rules
     }
@@ -309,8 +313,10 @@ mod tests {
     fn routed_egress_configuration_requires_an_isolated_uplink_and_dns_path() {
         let dns = Some(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 53), 53));
         assert!(check_routed_egress(None, None).is_ok());
+        assert!(check_routed_egress(Some("cvl-wan"), None).is_ok());
         for (uplink, upstream) in [
             (None, dns),
+            (Some("cvl-wan"), dns),
             (Some("wan0"), None),
             (Some("wan0"), dns),
             (Some("mesh0"), dns),
