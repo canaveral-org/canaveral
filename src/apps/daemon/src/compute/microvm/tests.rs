@@ -2,7 +2,7 @@ use super::*;
 use canaveral_domain::{EphemeralLease, EphemeralSpec, NetworkAccess, Resources};
 use canaveral_vm::{
     testing::{Injection, MemoryDriver, Operation},
-    BootDisk, ErrorCode, Limits,
+    BootDisk, Limits,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -313,6 +313,40 @@ fn validates_project_image_resources_and_kvm_before_provisioning() {
         panic!("a microVM boots a kernel directly");
     };
     assert_eq!(*command_line, sandbox_command_line(lease));
+}
+
+#[test]
+fn a_start_that_can_never_succeed_fails_and_a_passing_refusal_is_retried() {
+    let refuse = |fx: &Fixture, code| {
+        let refusal = DriverError::Refused(code);
+        fx.provider
+            .engine
+            .inject(Operation::Prepare, Injection::Before, refusal);
+        apply(&fx.runtime(), &fx.request, 10)
+    };
+    let fx = Fixture::new();
+    assert!(matches!(
+        refuse(&fx, ErrorCode::BaseImageVerificationFailed),
+        Err(LeaseError::Unstartable(
+            ErrorCode::BaseImageVerificationFailed
+        ))
+    ));
+    // Control may not have heard of it yet. It is not started after all.
+    assert_eq!(
+        apply(&fx.runtime(), &fx.request, 10).unwrap(),
+        LeaseProgress::Failed
+    );
+    assert!(fx.provider.preparation.lock().unwrap().is_none());
+
+    let fx = Fixture::new();
+    assert!(matches!(
+        refuse(&fx, ErrorCode::FirecrackerIdentityExhausted),
+        Err(LeaseError::Driver(_))
+    ));
+    assert!(matches!(
+        apply(&fx.runtime(), &fx.request, 10),
+        Ok(LeaseProgress::Ready { .. })
+    ));
 }
 
 #[test]
