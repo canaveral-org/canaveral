@@ -1781,7 +1781,7 @@ pub static OPERATIONS: &[Operation] = &[
         query: &[],
         request_body: None,
         success: &[200],
-        problems: &[400, 401, 403, 404, 405, 408, 500, 503],
+        problems: &[400, 401, 403, 404, 405, 408, 429, 500, 503],
         versioned: false,
         takes_operation_id: false,
         actions: &[Action { name: "read_permanent", actors: &["project_admin", "member", "project_key"], scope: "project" }],
