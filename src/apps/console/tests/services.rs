@@ -28,7 +28,8 @@ use common::{
     PROJECT, SERVICE,
 };
 use gpui_kit::{
-    px, size, test::TestWindowExt as _, AnyWindowHandle, Entity, TestAppContext, VisualTestContext,
+    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    VisualTestContext,
 };
 use serde_json::{json, Value};
 
