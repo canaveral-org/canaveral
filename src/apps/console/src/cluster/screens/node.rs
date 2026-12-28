@@ -2,7 +2,7 @@
 //! runs there, a few facts, and the changes an operator can make to it. What
 //! is technical stays closed until it is asked for.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
@@ -13,10 +13,19 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, gauge::gauge, hue, mark::mark, meter::meter},
+    kit::{
+        self,
+        gauge::gauge,
+        hue,
+        mark::mark,
+        meter::{gauge_bar, meter},
+    },
     model::{
+        fills::{self, Fills, Takes, Uses},
         forms::{self, BudgetForm},
-        map::{Condition, Gauge, Machine, Share, Tile},
+        live::LiveState,
+        map::{Condition, Gauge, Kind, Machine, Share, Tile},
+        route::Route,
         text::{map, nodes as words},
         tone::Tone,
     },
@@ -34,16 +43,29 @@ struct Reads {
     _observing: [Subscription; 2],
 }
 
+/// The read of what each app on the machine uses now.
+struct Apps {
+    of: Vec<(Id, Id, Id)>,
+    live: Entity<Live<Uses>>,
+    _observing: Subscription,
+}
+
 /// Says that an app is pointed at, or no longer.
 pub(super) type Point = Rc<dyn Fn(Id, bool, &mut App)>;
+
+/// How wide the bars beside an app are.
+const BAR: f32 = 72.;
 
 pub struct NodeScreen {
     session: Entity<Session>,
     id: Id,
     reads: Option<Reads>,
     navigate: Navigate,
-    /// What the map has of it. The Nodes screen sets it before this is drawn.
-    pub(super) machine: Option<Machine>,
+    /// What the map has of it. See [`Self::show`].
+    machine: Option<Machine>,
+    apps: Option<Apps>,
+    /// What the apps on it use, as it was read last.
+    uses: Uses,
     /// Hears which app is under the pointer or the keyboard.
     pub(super) point: Option<Point>,
     dialog: Option<WeakEntity<ChangeDialog>>,
@@ -72,6 +94,8 @@ impl NodeScreen {
             reads: None,
             navigate,
             machine: None,
+            apps: None,
+            uses: Uses::new(),
             point: None,
             dialog: None,
             _session: observing,
@@ -103,6 +127,47 @@ impl NodeScreen {
             node,
             usage,
         });
+    }
+
+    /// What the map has of it now. The Nodes screen says so before each time
+    /// that this is drawn.
+    pub(super) fn show(&mut self, machine: Option<Machine>, cx: &mut Context<Self>) {
+        // Where the machine is not measured, its apps are not either.
+        let measured = machine
+            .as_ref()
+            .filter(|machine| super::map::measured(machine) && !machine.condition.is_gone());
+        let tiles = measured.map(|machine| machine.tiles.as_slice());
+        let mut of: Vec<_> = tiles
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|tile| match tile.opens {
+                Some(Route::Service(organisation, project, id)) => {
+                    Some((organisation, project, id))
+                }
+                _ => None,
+            })
+            .collect();
+        of.sort_unstable();
+        self.machine = machine;
+        if of.is_empty() {
+            self.apps = None;
+            self.uses.clear();
+        } else if self.apps.as_ref().is_none_or(|apps| apps.of != of) {
+            // The numbers of the apps that stay are kept until the new answer.
+            let live = api::service_uses(of.clone(), cx);
+            let observing = cx.observe(&live, |this, live, cx| {
+                this.uses = live.read(cx).state().loaded().cloned().unwrap_or_default();
+                cx.notify();
+            });
+            self.apps = Some(Apps {
+                of,
+                live,
+                _observing: observing,
+            });
+        }
+        if let Some(apps) = &self.apps {
+            apps.live.update(cx, |live, cx| live.seen(cx));
+        }
     }
 
     pub fn node(&self) -> Option<&Entity<Live<Node>>> {
@@ -385,27 +450,8 @@ impl NodeScreen {
             let text = message.unwrap_or_else(|| map::unmeasured(why).into());
             quiet(text, cx)
         });
-        let places = super::map::placed("panel", machine.tiles.iter().collect());
-        let tiles = div()
-            .id("runs-here")
-            .role(Role::List)
-            .aria_label(map::RUNS_HERE)
-            .flex()
-            .flex_wrap()
-            // The edge of each tile, so that the first is where the heading is.
-            .ml(px(-1.))
-            .gap(px(4.))
-            .when(gone, |this| this.opacity(0.75))
-            .children(places.into_iter().map(|(place, item)| {
-                div()
-                    .id(ElementId::Name(place.clone()))
-                    .role(Role::ListItem)
-                    .aria_label(SharedString::from(map::tile_name(item)))
-                    .max_w_full()
-                    .child(self.tile(&place, item, cx))
-            }));
         let runs = match (machine.tiles.is_empty(), machine.empty) {
-            (false, _) => tiles.into_any_element(),
+            (false, _) => self.runs(machine, cx),
             (true, true) => quiet(map::NOTHING_HERE, cx).into_any_element(),
             (true, false) => quiet(map::NOT_KNOWN_HERE, cx).into_any_element(),
         };
@@ -429,6 +475,119 @@ impl NodeScreen {
                 .children(why)
                 .child(kit::section("runs", map::RUNS_HERE, runs, cx))
             })
+            .into_any_element()
+    }
+
+    /// What runs here: how much of the machine each app takes, and the rest.
+    fn runs(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
+        let quiet = kit::colors(cx).quiet;
+        let Fills { apps, rest } = fills::fills(machine, &self.uses);
+        let column = || div().flex_none().w(px(BAR));
+        let line = || div().flex().items_center().gap(px(12.));
+        let bars = |takes: &Takes| {
+            let bar = |of: Gauge, color| {
+                let part = |share: Option<Share>| share.map(Share::fraction);
+                column().child(gauge_bar(part(of.used), part(of.reserved), color, cx))
+            };
+            [
+                bar(takes.processor, hue::processor(cx)),
+                bar(takes.memory, hue::memory(cx)),
+            ]
+        };
+        let heads = (!apps.is_empty()).then(|| {
+            let head = |text: &'static str| column().child(text);
+            line()
+                .text_size(px(11.))
+                .text_color(quiet)
+                .child(div().flex_1())
+                .child(head(map::PROCESSOR))
+                .child(head(map::MEMORY))
+        });
+        let item = |place: SharedString, name: String| {
+            div()
+                .id(ElementId::Name(place))
+                .role(Role::ListItem)
+                .aria_label(SharedString::from(name))
+        };
+        let takes: HashMap<Id, Takes> = apps
+            .iter()
+            .map(|(tile, takes)| (tile.app, *takes))
+            .collect();
+        let tiles = apps.iter().map(|(tile, _)| *tile).collect();
+        let rows = super::map::placed("panel", tiles);
+        let rows: Vec<_> = rows
+            .into_iter()
+            .map(|(place, tile)| {
+                let takes = &takes[&tile.app];
+                let shown = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .child(self.tile(&place, tile, cx));
+                item(place, map::takes(map::tile_name(tile), takes))
+                    .child(line().child(shown).children(bars(takes)))
+            })
+            .collect();
+        // Without apps it is all there is, and the rings say that.
+        let known = !rows.is_empty() && rest != Takes::default();
+        let rest = known.then(|| {
+            let name = div().flex_1().min_w_0().pl(px(10.)).text_color(quiet);
+            item("runs-rest".into(), map::takes(map::REST.into(), &rest)).child(
+                line()
+                    .h(px(26.))
+                    .text_size(px(12.))
+                    .child(name.truncate().child(map::REST))
+                    .children(bars(&rest)),
+            )
+        });
+        let others = machine.tiles.iter().filter(|tile| tile.kind != Kind::App);
+        let others = super::map::placed("panel", others.collect());
+        let others = (!others.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .children(others.into_iter().map(|(place, tile)| {
+                    item(place.clone(), map::tile_name(tile))
+                        .max_w_full()
+                        .child(self.tile(&place, tile, cx))
+                }))
+        });
+        let failed = self.apps.as_ref().and_then(|apps| {
+            let LiveState::Failed(why) = apps.live.read(cx).state() else {
+                return None;
+            };
+            let live = &apps.live;
+            Some(super::map::failed(
+                "retry-uses",
+                map::USES_FAILED,
+                why,
+                live,
+                cx,
+            ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .id("runs-here")
+                    .role(Role::List)
+                    .aria_label(map::RUNS_HERE)
+                    .flex()
+                    .flex_col()
+                    // The edge of each tile, so that the first is where the
+                    // heading is.
+                    .ml(px(-1.))
+                    .gap(px(4.))
+                    .when(machine.condition.is_gone(), |this| this.opacity(0.75))
+                    .children(heads)
+                    .children(rows)
+                    .children(rest)
+                    .children(others),
+            )
+            .children(failed)
             .into_any_element()
     }
 

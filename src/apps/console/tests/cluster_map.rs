@@ -131,6 +131,74 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn a_machine_says_how_much_of_it_each_app_takes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Processor 37% in use, 6% reserved. Memory ",
+            "Processor 12% in use, 13% reserved. Memory ",
+            &format!("{}. Processor 25% in use, ", words::REST),
+        ],
+    );
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+/// The panel of the machine at 1, where the API answers `answer` about what
+/// each of its two apps uses.
+async fn on_machine_where(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    answer: FakeResponse,
+) -> AnyWindowHandle {
+    for _ in 0..2 {
+        fixture.api.reply("getServiceMetrics", answer.clone());
+    }
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, fixture).await;
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    window
+}
+
+#[gpui_kit::test]
+async fn without_access_to_its_use_an_app_has_only_what_it_reserves(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = on_machine_where(cx, &fixture, FakeResponse::problem(403, "forbidden")).await;
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Processor 6% reserved. Memory ",
+            "Processor 13% reserved. Memory ",
+            &format!("{}. Processor ", words::REST),
+        ],
+    );
+    let rest = format!("{}. Processor 25% in use", words::REST);
+    assert!(!tree.contains(&rest), "{tree}");
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_what_apps_use_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = on_machine_where(cx, &fixture, FakeResponse::problem(500, "internal")).await;
+    assert_spoken(
+        &spoken(cx, window),
+        &["Processor 6% reserved. Memory ", words::USES_FAILED],
+    );
+    click(cx, window, "retry-uses");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Processor 37% in use, 6% reserved. Memory "]);
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn a_machine_that_the_map_lacks_has_no_state(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
