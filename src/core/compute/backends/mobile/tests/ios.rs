@@ -1038,7 +1038,7 @@ fn a_removal_takes_what_macos_kept_about_its_simulator() {
             // One that nobody may read does not hold up the removal.
             report("Hello-6.ips", &simulator(&other)),
         ];
-        let nobody = std::os::unix::fs::PermissionsExt::from_mode(0);
+        let nobody = std::os::unix::fs::PermissionsExt::from_mode(0o000);
         fs::set_permissions(others.last().unwrap(), nobody).unwrap();
         if resumed {
             lab.world.state().delete = Tool::Uncertain;
