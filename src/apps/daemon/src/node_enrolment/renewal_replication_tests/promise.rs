@@ -163,6 +163,7 @@ async fn assert_applied_trust_claims_nothing_current(
                 offer: canaveral_mobile::SimulatorControl::advertisement(),
             },
         ),
+        ("client", Request::ClientPollV1),
     ];
     // Keep each batch below the per-prefix TLS handshake limit.
     for batch in requests.chunks(3) {

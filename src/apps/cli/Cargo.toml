@@ -17,7 +17,7 @@ base64 = "0.22"
 ed25519-dalek = "3"
 getrandom = "0.4"
 sha2 = "0.10"
-canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials"] }
+canaveral-sdk = { path = "../../sdk/rust", features = ["stack", "stored-credentials"] }
 clap = { version = "4", features = ["derive", "env"] }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
