@@ -211,6 +211,10 @@ async fn decode(
         }
         (Model, &Method::PUT) => {
             let input: ModelPut = body(request).await?;
+            // Loading a file of another kind, such as a pickle, can run code.
+            if !input.files.iter().all(|file| file.path.ends_with(".gguf")) {
+                return Err(ErrorCode::InvalidRequest);
+            }
             Mutation::AddModel {
                 id: endpoint.object(ids)?.id,
                 spec: Box::new(ModelSpec {
