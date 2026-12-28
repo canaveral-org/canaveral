@@ -11,8 +11,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Ports below this need a capability that no service container has.
-const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
 const MAX_LISTED_PORTS: usize = 32;
 /// Answers are kept in memory, so an image may not decide how long one is.
 const MAX_LISTED_VOLUMES: usize = 8;
@@ -42,7 +40,6 @@ pub struct PlatformSummary {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ImageProblem {
     RunsAsRoot,
-    PrivilegedPort(u16),
     WorkingDirectory,
     /// The directories the image keeps data in and has no volume for.
     ImageVolumes(ImageVolumes),
@@ -86,7 +83,6 @@ impl ImageProblem {
     pub fn code(&self) -> &'static str {
         match self {
             Self::RunsAsRoot => "runs_as_root",
-            Self::PrivilegedPort(_) => "privileged_port",
             Self::WorkingDirectory => "working_directory",
             Self::ImageVolumes(_) => "image_volumes",
             Self::HealthCheck => "health_check",
@@ -98,14 +94,13 @@ impl ImageProblem {
 
     /// Whether the container is refused as it is. The others may still work.
     pub fn blocking(&self) -> bool {
-        !matches!(self, Self::RunsAsRoot | Self::PrivilegedPort(_))
+        !matches!(self, Self::RunsAsRoot)
     }
 
     /// The problem, and what helps, in words for the person who chose it.
     pub fn detail(&self) -> String {
         match self {
             Self::RunsAsRoot => "This image expects to run as root. Canaveral runs it as an ordinary user, so it may stop right after it starts.".into(),
-            Self::PrivilegedPort(port) => format!("This image listens on port {port}. Canaveral only lets it listen on ports from {FIRST_UNPRIVILEGED_PORT}."),
             Self::WorkingDirectory => "This image starts in a directory of its own. Canaveral can't do that yet.".into(),
             Self::ImageVolumes(volumes) if volumes.unusable => {
                 "This image keeps its data in a directory where Canaveral can't add a volume yet.".into()
@@ -363,12 +358,6 @@ impl RegistryClient {
             .into_iter()
             .chain(blocking)
             .chain(hints.root().then_some(ImageProblem::RunsAsRoot))
-            .chain(
-                ports
-                    .iter()
-                    .find(|&&port| port < FIRST_UNPRIVILEGED_PORT)
-                    .map(|&port| ImageProblem::PrivilegedPort(port)),
-            )
             .collect();
         Ok(PlatformSummary {
             architecture: platform?.architecture(),

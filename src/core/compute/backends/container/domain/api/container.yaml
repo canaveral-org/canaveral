@@ -351,7 +351,7 @@ components:
       type: object
       required: [ code, blocking, detail ]
       properties:
-        code: { enum: [ runs_as_root, privileged_port, working_directory, image_volumes, health_check, start_command, environment, too_large ] }
+        code: { enum: [ runs_as_root, working_directory, image_volumes, health_check, start_command, environment, too_large ] }
         blocking: { type: boolean, description: "Whether the container cannot start as it is." }
         detail: { type: string, description: "The problem, and what helps, as a sentence for people." }
     PermanentRestartPolicy:

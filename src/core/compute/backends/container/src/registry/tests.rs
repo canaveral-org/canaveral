@@ -566,10 +566,7 @@ fn inspection_describes_each_platform_without_a_layer() {
         assert_eq!(first.entrypoint, ["/entry"]);
         assert_eq!(first.cmd, ["amd64"]);
         assert_eq!(first.ports, [80, 8080]);
-        assert_eq!(
-            first.problems,
-            [ImageProblem::RunsAsRoot, ImageProblem::PrivilegedPort(80)]
-        );
+        assert_eq!(first.problems, [ImageProblem::RunsAsRoot]);
         assert!(first.download_bytes > 0);
         let missing =
             RegistryReference::parse(&format!("{}/acme/app:none", registry.address)).unwrap();
