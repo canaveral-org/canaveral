@@ -239,9 +239,10 @@ fn later_part(path: &str) -> bool {
 /// The weights that the engine loads with this first file, a quarter more for
 /// what it keeps per conversation, and 1 GiB for the engine itself.
 fn memory(model: &ModelSpec, first: &str) -> u64 {
-    let whole = |path| split(path).map(|(name, _, total)| (name, total));
-    let loaded =
-        |path: &str| path == first || (whole(path).is_some() && whole(path) == whole(first));
+    let parts = split(first).map(|(name, _, total)| (name, total));
+    let loaded = |path: &str| {
+        path == first || split(path).is_some_and(|(name, _, total)| parts == Some((name, total)))
+    };
     let weights: u64 = model
         .files
         .iter()
