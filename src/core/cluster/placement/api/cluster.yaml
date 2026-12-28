@@ -1206,7 +1206,7 @@ components:
                   code: {enum: [unavailable, enrolment_unavailable]}
   schemas:
     PlacementBlockReason:
-      description: Why no host can take a service replica.
+      description: Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.
       enum:
         [
           no_eligible_host,
@@ -1220,6 +1220,7 @@ components:
           host_not_enrolled,
           host_outdated,
           mesh_admission_missing,
+          internet_access_unavailable,
           project_network_pool_exhausted,
           project_host_slices_exhausted,
           project_host_addresses_exhausted,

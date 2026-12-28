@@ -10801,6 +10801,8 @@ impl Validate for PermanentRouteConfigListenerTcp {
 pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     pub containers: Vec<PermanentContainer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub internet_access: Option<bool>,
     pub replicas: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<bool>,
@@ -10811,6 +10813,7 @@ impl Validate for PermanentServiceConfig {
         self.architecture.validate().map_err(|e| e.within("architecture"))?;
         validate::field(&self.containers, "containers", &[Check::MinItems(1), Check::MaxItems(8)])?;
         self.containers.validate().map_err(|e| e.within("containers"))?;
+        self.internet_access.validate().map_err(|e| e.within("internetAccess"))?;
         validate::field(&self.replicas, "replicas", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(32))])?;
         self.replicas.validate().map_err(|e| e.within("replicas"))?;
         self.stopped.validate().map_err(|e| e.within("stopped"))?;
@@ -11147,6 +11150,8 @@ pub enum PlacementBlockReason {
     HostOutdated,
     #[serde(rename = "mesh_admission_missing")]
     MeshAdmissionMissing,
+    #[serde(rename = "internet_access_unavailable")]
+    InternetAccessUnavailable,
     #[serde(rename = "project_network_pool_exhausted")]
     ProjectNetworkPoolExhausted,
     #[serde(rename = "project_host_slices_exhausted")]
@@ -11174,7 +11179,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable];
+    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -11190,6 +11195,7 @@ impl PlacementBlockReason {
             Self::HostNotEnrolled => "host_not_enrolled",
             Self::HostOutdated => "host_outdated",
             Self::MeshAdmissionMissing => "mesh_admission_missing",
+            Self::InternetAccessUnavailable => "internet_access_unavailable",
             Self::ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
             Self::ProjectHostAddressesExhausted => "project_host_addresses_exhausted",

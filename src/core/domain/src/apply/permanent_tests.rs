@@ -34,6 +34,7 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                 })
                 .collect(),
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Tcp { port: 8080 },

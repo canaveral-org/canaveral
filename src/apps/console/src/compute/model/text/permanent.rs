@@ -103,6 +103,9 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         HostNotEnrolled => "the machine is not enrolled",
         HostOutdated => "the machine runs an earlier version that cannot run it",
         MeshAdmissionMissing => "the machine is not admitted to the mesh",
+        InternetAccessUnavailable => {
+            "it asks for internet access, and no machine has a verified internet connection now"
+        }
         ProjectNetworkPoolExhausted => "the project's network addresses are used up",
         ProjectHostSlicesExhausted => "the project's network slices on machines are used up",
         ProjectHostAddressesExhausted => "the project's addresses on the machine are used up",

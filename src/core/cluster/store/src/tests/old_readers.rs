@@ -4,7 +4,7 @@ use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
     before_client_ports, before_hostname_backends, before_service_inputs,
-    before_service_moves as before_gate, before_service_stop, before_volume_destinations,
+    before_service_internet as before_gate, before_service_stop, before_volume_destinations,
     before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
@@ -159,6 +159,15 @@ async fn client_port_edits_replay_the_rule_of_the_original_entry() {
         )
         .await;
     }
+}
+
+/// The same for the internet access that schema 72 added.
+#[tokio::test]
+async fn service_internet_edits_replay_the_rule_of_the_original_entry() {
+    service_edits_replay("host_drain", before_gate::SCHEMA_VERSION, |service| {
+        service.internet_access = true;
+    })
+    .await;
 }
 
 /// `envelope` is the log encoding of a raw patch at `schema`, the last

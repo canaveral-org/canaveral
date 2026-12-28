@@ -4388,6 +4388,7 @@ pub(super) mod tests {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         };
         for (command, label) in [
@@ -4767,6 +4768,7 @@ pub(super) mod tests {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         };
         for (command, label) in [
