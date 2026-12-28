@@ -97,6 +97,14 @@ pub const ADD_PROFILE: &str = "Add an address by hand";
 pub const SAVE_PROFILE: &str = "Save profile";
 pub const CLOSE: &str = "Close";
 pub const TECHNICAL: &str = "Technical details";
+/// The button on a card that shows more of it, and then less again.
+pub const DETAILS: &str = "Details";
+pub const HIDE_DETAILS: &str = "Hide details";
+
+/// When something was made, below its name.
+pub fn made(at: u64) -> String {
+    format!("Made on {}", super::format::date(at))
+}
 /// Said for a number that is not known, which is not the same as nothing.
 pub const NO_READING: &str = "No reading";
 pub const CANCEL: &str = "Cancel";

@@ -1458,6 +1458,16 @@ pub(crate) const CONNECT_SERVICE: Route = Route {
     body: false,
 };
 
+/// `restartService`: `POST /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart`
+pub(crate) const RESTART_SERVICE: Route = Route {
+    operation_id: "restartService",
+    method: "POST",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listProjectSettingChanges`: `GET /organisations/{organisationId}/projects/{projectId}/setting-changes`
 pub(crate) const LIST_PROJECT_SETTING_CHANGES: Route = Route {
     operation_id: "listProjectSettingChanges",
@@ -1875,6 +1885,7 @@ pub(crate) const ROUTES: &[Route] = &[
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
+    RESTART_SERVICE,
     LIST_PROJECT_SETTING_CHANGES,
     LIST_PROJECT_SETTINGS,
     CHANGE_PROJECT_SETTING,

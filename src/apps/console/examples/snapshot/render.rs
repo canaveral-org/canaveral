@@ -287,6 +287,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_projects();
             fixture.answer_project();
             fixture.answer_settings("listSettings", Some("listSettingChanges"));
+            // The details of a key and of an invitation, once someone opens them.
+            for (operation, body) in [
+                ("getProjectKey", &fixture::project_keys()["items"][0]),
+                ("getSetupAudit", &fixture::setup_audit()["items"][0]),
+            ] {
+                let answer = FakeResponse::new(200, body.clone());
+                fixture.api.reply(operation, answer);
+            }
             if snapshot.route == Route::Projects {
                 fixture.answer_empty_projects();
             }

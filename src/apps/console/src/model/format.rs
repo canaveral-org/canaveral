@@ -94,12 +94,15 @@ pub fn duration(seconds: u64) -> String {
         .join(" ")
 }
 
+/// The time here, in seconds since 1970.
+pub fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
+}
+
 /// How long ago something was, in its largest unit, such as "12 minutes ago".
 pub fn ago(unix_seconds: u64) -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let seconds = now
-        .map_or(0, |now| now.as_secs())
-        .saturating_sub(unix_seconds);
+    let seconds = now().saturating_sub(unix_seconds);
     // The clocks of the two machines may differ by a little.
     let time = duration(seconds.max(1));
     let words: Vec<_> = time.split(' ').take(2).collect();
