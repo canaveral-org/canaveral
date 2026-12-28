@@ -651,6 +651,54 @@ fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
     database_reply(f.send(None, postgresql(again, "orders", small())));
 }
 
+/// The data leaves in a step that nobody asks for again, so a copy of it must
+/// not be in the way then.
+#[test]
+fn a_database_is_deleted_only_when_no_snapshot_of_it_is_being_made() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    let host = f.host();
+    let mut node = fixture_node(&f.tx, host);
+    let feature = VOLUME_SNAPSHOT_FEATURE.to_owned();
+    node.inventory.features.insert(feature);
+    put_node(&mut f.tx, node);
+    let volume_id = f.volume().id;
+    let object = volume_snapshot_object(f.project, id(1_900));
+    let take = Mutation::CreateVolumeSnapshot { object, volume_id };
+    let Applied::Resource(Resource::VolumeSnapshot(made)) = f.send(None, take) else {
+        panic!("no snapshot of a running database");
+    };
+    assert_eq!(made.state, VolumeSnapshotState::Creating);
+    let refused = Applied::Rejected(ErrorCode::VolumeSnapshotInProgress);
+    assert_eq!(f.delete(), refused);
+    let state = f.read().runtime.unwrap().state;
+    assert_eq!(state, DatabaseState::Running);
+
+    let report = VolumeSnapshotReport::Created {
+        result: VolumeSnapshotResult {
+            taken_at: AT,
+            stored_bytes: 4_096,
+            shares_data: false,
+            paused_milliseconds: Some(5),
+            took_seconds: 1,
+        },
+    };
+    let report = Mutation::ReportVolumeSnapshot { object, report };
+    assert_eq!(f.by(Actor::Node(host), None, report), Applied::Empty);
+    database_reply(f.delete());
+    // The server may still run, but its data is on the way out.
+    let object = volume_snapshot_object(f.project, id(1_901));
+    let take = Mutation::CreateVolumeSnapshot { object, volume_id };
+    let refused = Applied::Rejected(ErrorCode::VolumeNotReady);
+    assert_eq!(f.send(None, take), refused);
+    f.leave(work);
+    assert_eq!(f.storage(VolumeOperation::Delete), Applied::Empty);
+    // The snapshot outlives the database it was made of.
+    let object = volume_snapshot_object(f.project, id(1_900));
+    assert!(read_resource(&f.tx, f.owner, object).is_ok());
+}
+
 /// The volume of a database refuses a direct delete, so whichever step is
 /// last has to finish the deletion.
 #[test]
