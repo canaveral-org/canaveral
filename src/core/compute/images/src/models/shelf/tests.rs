@@ -212,6 +212,31 @@ async fn a_model_appears_only_when_all_of_it_is_checked() {
     assert!(shelf.complete(&one));
 }
 
+/// A stop can come between storing the last file and building the model.
+#[tokio::test]
+async fn a_stored_file_is_used_after_a_stop_and_everyone_may_read_the_model() {
+    let site = Site::start(&[]).await;
+    let one = model(1, "example/one", &[("deep/a.gguf", b"bytes")]);
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = shelf(folder.path());
+    let stored = shelf.file(one.files[0].sha256.0);
+    fs::write(&stored, b"bytes").unwrap();
+    fs::set_permissions(&stored, Permissions::from_mode(0o600)).unwrap();
+
+    let go = Cancellation::default();
+    shelf.fetch(&one, &site.publisher, &go).await.unwrap();
+    assert!(site.asked().is_empty());
+    let path = shelf.path(one.id).unwrap();
+    for (path, mode) in [
+        (path.clone(), 0o755),
+        (path.join("deep"), 0o755),
+        (path.join("deep/a.gguf"), 0o444),
+    ] {
+        let found = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(found & 0o777, mode, "{}", path.display());
+    }
+}
+
 #[tokio::test]
 async fn a_model_that_does_not_fit_is_refused_before_any_request() {
     let site = Site::start(&[]).await;

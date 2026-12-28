@@ -37,6 +37,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
 /// The largest models make a page of this many fit in one reply.
 const PAGE: u16 = 8;
 const MAX_REPORTS: usize = 64;
+/// Between two requests of one round. A control node takes 32 in five seconds.
+const STEP: Duration = Duration::from_millis(200);
 
 /// What a machine's own settings say about downloads.
 #[derive(Clone, Debug)]
@@ -216,12 +218,20 @@ impl Link<'_> {
             if after.is_none() {
                 return Ok(all);
             }
+            self.step().await;
+        }
+    }
+
+    async fn step(&self) {
+        if let Self::Member(_) = self {
+            tokio::time::sleep(STEP).await;
         }
     }
 
     async fn report(&self, reports: Vec<(Uuid, ModelReport)>) -> Result<(), Failure> {
         for reports in reports.chunks(MAX_REPORTS) {
             let reports = reports.to_vec();
+            self.step().await;
             self.ask(Request::Report { reports }).await?;
         }
         Ok(())
@@ -271,6 +281,13 @@ struct Download {
     model: Uuid,
     task: JoinSet<Result<(), DownloadError>>,
     cancellation: Cancellation,
+}
+
+/// Ends the work on the disk too, which a daemon that stops waits for.
+impl Drop for Download {
+    fn drop(&mut self) {
+        self.cancellation.cancel();
+    }
 }
 
 struct Worker {

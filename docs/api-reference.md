@@ -293,7 +293,7 @@ Open one TCP connection to a service port over WebSocket
 
 `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect`
 
-SDK: built by hand.
+SDK: `CanaveralClient::connect_service`.
 
 Path parameters:
 
