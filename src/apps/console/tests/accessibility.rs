@@ -27,7 +27,7 @@ use common::{
 use gpui_kit::{
     px,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Focusable as _, Pixels,
+    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Focusable as _, Pixels, Role,
     TestAppContext, VisualTestContext,
 };
 
@@ -599,15 +599,15 @@ async fn the_blocks_and_lines_of_a_canvas_can_be_read(cx: &mut TestAppContext) {
     let item = |name: &str, description: &str, level| {
         (name.to_owned(), description.to_owned(), Some(level))
     };
-    let first = "Lamp 3, 1 of 2 with this name";
-    let second = "Lamp 3, 2 of 2 with this name";
+    let first = "Lamp 3 (1 of 2 with this name)";
+    let second = "Lamp 3 (2 of 2 with this name)";
     assert_eq!(
         read(&tree),
         [
-            item("Shelf, 2 blocks", "Connected to Lamp 3", 1),
+            item("Shelf, 2 blocks", &format!("Connected to {first}"), 1),
             item(first, "Connected to Shelf", 1),
             item(second, "Not connected", 1),
-            item("Line from Shelf to Lamp 3", "", 1),
+            item(&format!("Line from Shelf to {first}"), "", 1),
         ]
     );
     assert_eq!(items(&tree)[0].expanded, Some(false));
@@ -640,11 +640,11 @@ async fn the_blocks_and_lines_of_a_canvas_can_be_read(cx: &mut TestAppContext) {
         read(&tree),
         [
             item("Shelf, 2 blocks", "", 1),
-            item("Lamp 1", "Connected to Lamp 3", 2),
+            item("Lamp 1", &format!("Connected to {first}"), 2),
             item("Lamp 2", "Not connected", 2),
             item(first, "Connected to Lamp 1", 1),
             item(second, "Not connected", 1),
-            item("Line from Lamp 1 to Lamp 3", "", 1),
+            item(&format!("Line from Lamp 1 to {first}"), "", 1),
         ]
     );
     assert_eq!(items(&tree)[0].expanded, Some(true));
@@ -724,6 +724,13 @@ fn frames(
 async fn the_items_of_a_canvas_are_where_the_blocks_are(cx: &mut TestAppContext) {
     let mut canvas = canvas_with_a_collapsed_group();
     canvas.set_group_collapsed(GroupId(1), false).unwrap();
+    // These two are side by side, so the line between them is straight.
+    let end = |block, port: &str| Endpoint {
+        block: BlockId(block),
+        port: port.into(),
+    };
+    let ends = (end(1, "next"), end(3, "power"));
+    canvas.observe_connection(ends.0, ends.1).unwrap();
     let (window, _, view) = on_a_canvas(cx, canvas).await;
     let mut seen = Vec::new();
     for key in ["f", "right", "secondary-=", "secondary-=", "secondary--"] {
@@ -736,8 +743,51 @@ async fn the_items_of_a_canvas_are_where_the_blocks_are(cx: &mut TestAppContext)
             assert!(near(item.size.width, block.size.width), "{key}: {item:?}");
         }
         seen.push(frames[0].1);
+        let empty = cx.update_window(window, |_, window, _| {
+            let items = window.elements().into_iter();
+            let items = items.filter(|it| it.role() == Some(Role::TreeItem));
+            let sizes: Vec<_> = items.map(|it| it.bounds().size).collect();
+            assert_eq!(sizes.len(), 5, "a group, its two, one more and a line");
+            sizes
+                .iter()
+                .any(|it| it.width < px(8.) || it.height < px(8.))
+        });
+        assert!(!empty.unwrap(), "{key}: an item has no size");
     }
     assert_ne!(seen[1], seen[3], "the canvas never moved");
+}
+
+/// Also a group and a block, which are in one list.
+#[gpui_kit::test]
+async fn groups_of_a_canvas_with_one_name_are_told_apart(cx: &mut TestAppContext) {
+    let mut canvas = canvas_with_a_collapsed_group();
+    canvas.set_group_collapsed(GroupId(1), false).unwrap();
+    for (id, block, label) in [(2, 3, "Shelf"), (3, 14, "Lamp 1")] {
+        let place = BlockPosition { x: 800., y: 0. };
+        if block == 14 {
+            canvas.observe_block_at(BlockId(14), "lamp", place).unwrap();
+        }
+        canvas.create_group(GroupId(id), label).unwrap();
+        canvas
+            .set_block_group(BlockId(block), Some(GroupId(id)))
+            .unwrap();
+    }
+    let (window, ..) = on_a_canvas(cx, canvas).await;
+    let tree = Tree::read(cx, window);
+    let names: Vec<_> = items(&tree).into_iter().map(|it| &*it.name).collect();
+    assert_eq!(
+        names,
+        [
+            "Shelf (1 of 2 with this name), 2 blocks",
+            "Lamp 1 (1 of 2 with this name)",
+            "Lamp 2",
+            "Shelf (2 of 2 with this name), 1 block",
+            "Lamp 3",
+            "Lamp 1 (2 of 2 with this name), 1 block",
+            "Lamp 4",
+        ]
+    );
+    report(walk::problems(cx, window));
 }
 
 /// A screen reader that starts later finds the mark where it is.

@@ -14,7 +14,7 @@ use super::{
     geometry::{Place, Rect},
     scene::{count, Frame, Item, Line, Node},
     view::{CanvasView, Gesture},
-    ConnectionId, ConnectionState,
+    BlockRow, ConnectionId, ConnectionState,
 };
 
 /// Adds to each name that is there more than once which one of them it is.
@@ -29,7 +29,7 @@ pub(super) fn told_apart(mut names: Vec<String>) -> Vec<String> {
         if of > 1 {
             let number = seen.entry(name.clone()).or_default();
             *number += 1;
-            *name = format!("{name}, {number} of {of} with this name");
+            *name = format!("{name} ({number} of {of} with this name)");
         }
     }
     names
@@ -39,6 +39,17 @@ pub(super) fn told_apart(mut names: Vec<String>) -> Vec<String> {
 trait ItemElement: StatefulInteractiveElement + ParentElement + Styled + IntoElement {}
 
 impl<E: StatefulInteractiveElement + ParentElement + Styled + IntoElement> ItemElement for E {}
+
+/// How each block and group is called, in every item that names it.
+struct Names {
+    /// For the nodes of the scene, in their order.
+    nodes: Vec<String>,
+    /// For the groups that are not collapsed.
+    frames: Vec<String>,
+}
+
+/// A line that runs straight is an item with a size as well.
+const LEAST: f32 = 8.;
 
 /// The items of one level, with their place among each other.
 struct Level {
@@ -59,7 +70,7 @@ impl CanvasView {
             return None;
         }
         let nodes = &self.scene.nodes;
-        let names = told_apart(nodes.iter().map(Self::name).collect());
+        let names = self.names();
         let framed = |index: &usize| {
             let mut frames = self.scene.frames.iter();
             frames.any(|frame| frame.nodes.contains(index))
@@ -71,29 +82,30 @@ impl CanvasView {
             size: self.scene.frames.len() + single.len(),
         };
         let frames = self.scene.frames.iter().enumerate();
-        let frames =
-            frames.map(|(position, frame)| self.frame_item(frame, &names, &top, position + 1, cx));
+        let frames = frames.map(|(index, frame)| self.frame_item((index, frame), &names, &top, cx));
         let position = self.scene.frames.len() + 1;
-        let single = single.iter().enumerate().map(|(place, &index)| {
-            self.node_item(&nodes[index], &names[index], &top, position + place, cx)
-        });
+        let single = single
+            .iter()
+            .enumerate()
+            .map(|(place, &index)| self.node_item(index, &names, &top, position + place, cx));
         let blocks = tree("blocks", "Blocks").children(frames).children(single);
 
         let lines = &self.scene.lines;
-        let names = told_apart(lines.iter().map(|line| self.line_words(line)).collect());
+        let words = lines.iter().map(|line| self.line_words(line, &names));
+        let words = told_apart(words.collect());
         let top = Level {
             size: lines.len(),
             ..top
         };
-        let items = lines.iter().zip(&names).enumerate();
+        let items = lines.iter().zip(&words).enumerate();
         let items = items.map(|(place, (line, name))| {
-            let ends = [line.start, line.end].map(|tip| self.scene.dot(tip).at);
+            let end = |tip| self.scene.end(tip, |id| self.moved(id)).at;
             let marked = self.selected_line == Some(line.id);
             let id = line.id;
             let item = self.item(
                 ("line", id.number()),
                 name,
-                Rect::between(ends[0], ends[1]),
+                Rect::between(end(line.start), end(line.end)),
                 &top,
                 place + 1,
             );
@@ -111,26 +123,50 @@ impl CanvasView {
         Some(div().absolute().size_full().child(blocks).children(lines))
     }
 
-    /// The name of a block, with all that its picture says at a glance.
-    pub(super) fn name(node: &Node) -> String {
+    fn names(&self) -> Names {
+        let nodes = self.scene.nodes.iter().map(|node| &node.visual.label);
+        let frames = self.scene.frames.iter().map(|frame| &frame.label);
+        let mut nodes = told_apart(nodes.chain(frames).cloned().collect());
+        let frames = nodes.split_off(self.scene.nodes.len());
+        Names { nodes, frames }
+    }
+
+    /// All that the picture of a block says at a glance.
+    fn glance(node: &Node, name: &str) -> String {
         let visual = &node.visual;
-        let state = visual.state.as_ref().map(|state| state.text.clone());
-        let parts = [Some(visual.label.clone()), visual.detail.clone(), state];
+        let state = visual.state.as_ref().map(|state| state.text.as_str());
+        let parts = [Some(name), visual.detail.as_deref(), state];
         parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 
-    fn connected_to(&self, node: &Node) -> String {
-        let ends = |line: &Line| [line.start, line.end].map(|tip| &self.scene.nodes[tip.node]);
-        let lines = self.scene.lines.iter().map(ends);
-        let others: Vec<_> = lines
-            .filter_map(
-                |[start, end]| match (start.id == node.id, end.id == node.id) {
-                    (true, _) => Some(end.visual.label.as_str()),
-                    (_, true) => Some(start.visual.label.as_str()),
-                    _ => None,
-                },
-            )
-            .collect();
+    /// What its picture says on a closer look: its rows and its lines.
+    fn details(&self, index: usize, names: &Names) -> String {
+        let rows = self.scene.nodes[index]
+            .visual
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
+                    Some(format!("{name}: {value}. "))
+                }
+                // Its values have no unit here to say them with.
+                BlockRow::Chart(_) => None,
+            });
+        rows.chain([self.connected_to(index, names)]).collect()
+    }
+
+    fn connected_to(&self, index: usize, names: &Names) -> String {
+        let lines = self.scene.lines.iter();
+        let ends = lines.map(|line| (line.start.node, line.end.node));
+        let others = ends.filter_map(|(start, end)| {
+            let other = match (start == index, end == index) {
+                (true, _) => end,
+                (_, true) => start,
+                _ => return None,
+            };
+            Some(names.nodes[other].as_str())
+        });
+        let others: Vec<_> = others.collect();
         if others.is_empty() {
             "Not connected".into()
         } else {
@@ -138,8 +174,7 @@ impl CanvasView {
         }
     }
 
-    pub(super) fn line_words(&self, line: &Line) -> String {
-        let name = |tip: super::scene::Tip| &self.scene.nodes[tip.node].visual.label;
+    fn line_words(&self, line: &Line, names: &Names) -> String {
         let state = match (&line.drawn, line.removal) {
             (ConnectionState::Draft, None) => ", draft",
             (ConnectionState::Draft, Some(_)) => ", to be removed",
@@ -147,7 +182,7 @@ impl CanvasView {
             (ConnectionState::Busy, Some(_)) => ", being removed",
             _ => "",
         };
-        let (start, end) = (name(line.start), name(line.end));
+        let [start, end] = [line.start, line.end].map(|tip| &names.nodes[tip.node]);
         format!("Line from {start} to {end}{state}")
     }
 
@@ -160,6 +195,13 @@ impl CanvasView {
         position: usize,
     ) -> impl ItemElement + use<> {
         let place = self.camera.project(area);
+        let (wide, high) = (place.width.max(LEAST), place.height.max(LEAST));
+        let place = Rect {
+            x: place.x - (wide - place.width) / 2.,
+            y: place.y - (high - place.height) / 2.,
+            width: wide,
+            height: high,
+        };
         div()
             .id(id)
             .test_support()
@@ -177,20 +219,22 @@ impl CanvasView {
 
     fn node_item(
         &self,
-        node: &Node,
-        name: &str,
+        index: usize,
+        names: &Names,
         within: &Level,
         position: usize,
         cx: &Context<Self>,
     ) -> impl ItemElement + use<> {
+        let node = &self.scene.nodes[index];
+        let name = Self::glance(node, &names.nodes[index]);
         let area = node.area.moved(self.moved(node.id));
         let id = match node.id {
             Item::Block(id) => ("block", id.0),
             Item::Group(id) => ("group", id.0),
         };
         let item = self
-            .item(id, name, area, within, position)
-            .aria_description(self.connected_to(node))
+            .item(id, &name, area, within, position)
+            .aria_description(self.details(index, names))
             .aria_selected(self.selection.contains(&node.id));
         let id = node.id;
         let item = with_actions(item, cx.weak_entity(), move |view, cx| {
@@ -218,26 +262,24 @@ impl CanvasView {
     /// A group that is not collapsed, around its blocks.
     fn frame_item(
         &self,
-        frame: &Frame,
-        names: &[String],
+        (place, frame): (usize, &Frame),
+        names: &Names,
         within: &Level,
-        position: usize,
         cx: &Context<Self>,
     ) -> impl ItemElement + use<> {
         let area = self.scene.frame_area(frame, |id| self.moved(id));
-        let place = self.camera.project(area);
+        let origin = self.camera.project(area);
         let inner = Level {
-            origin: point(place.x, place.y),
+            origin: point(origin.x, origin.y),
             level: within.level + 1,
             size: frame.nodes.len(),
         };
-        let nodes = frame.nodes.iter().enumerate().map(|(place, &index)| {
-            let node = &self.scene.nodes[index];
-            self.node_item(node, &names[index], &inner, place + 1, cx)
-        });
-        let name = format!("{}, {}", frame.label, count(frame.nodes.len()));
+        let nodes = frame.nodes.iter().enumerate();
+        let nodes =
+            nodes.map(|(place, &index)| self.node_item(index, names, &inner, place + 1, cx));
+        let name = format!("{}, {}", names.frames[place], count(frame.nodes.len()));
         let (group, view) = (frame.id, cx.weak_entity());
-        self.item(("group", group.0), &name, area, within, position)
+        self.item(("group", group.0), &name, area, within, place + 1)
             .aria_expanded(true)
             .on_a11y_action(AccessibleAction::Collapse, move |_, _, cx| {
                 act(&view, cx, |view, cx| view.fold(group, true, cx));
@@ -265,10 +307,15 @@ impl CanvasView {
     pub fn read_out(&self) -> String {
         let line = self.selected_line;
         let line = line.and_then(|id| self.scene.lines.iter().find(|line| line.id == id));
-        let node = self.current.and_then(|id| self.scene.node(id));
-        match (line, node) {
-            (Some(line), _) => self.line_words(line),
-            (None, Some(node)) => format!("{}. {}", Self::name(node), self.connected_to(node)),
+        let nodes = &self.scene.nodes;
+        let current = nodes.iter().position(|node| self.current == Some(node.id));
+        let names = self.names();
+        match (line, current) {
+            (Some(line), _) => self.line_words(line, &names),
+            (None, Some(index)) => {
+                let glance = Self::glance(&nodes[index], &names.nodes[index]);
+                format!("{glance}. {}", self.details(index, &names))
+            }
             (None, None) => String::new(),
         }
     }

@@ -463,7 +463,8 @@ fn everything_works_with_only_the_keyboard(cx: &mut TestAppContext) {
         keys(&["right"], window, cx);
         assert_eq!(stage.selection(cx), [READOUT]);
         let view = stage.view.read(cx);
-        assert_eq!(view.read_out(), "Readout. Not connected");
+        let words = "Readout. Highest: 1,204. Full: 72%. Not connected";
+        assert_eq!(view.read_out(), words);
         assert_eq!(view.spoken.as_ref(), "", "the item says it");
         keys(&["left", "down"], window, cx);
         assert_eq!(stage.selection(cx), [OTHER_COUNTER]);
