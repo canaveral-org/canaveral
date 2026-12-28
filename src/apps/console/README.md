@@ -36,8 +36,9 @@ architecture. Installing a later one replaces it and keeps the sign-ins, which
 are in the home folder:
 
 ```sh
-node ../../../tools/release/console-deb.mjs build --output /tmp/console-deb
-sudo apt install /tmp/console-deb/canaveral-console_*.deb
+out=$(mktemp -d)/deb
+node ../../../tools/release/console-deb.mjs build --output "$out"
+sudo apt install "$out"/canaveral-console_*.deb
 ```
 
 Tests run GPUI without a display, use a fake API and touch neither the network
@@ -48,7 +49,7 @@ nor your session. They do not show how the window looks.
 `examples/snapshot` draws the real shell to a PNG file and opens no window:
 
 ```sh
-cargo run --example snapshot -- nodes.png --route nodes --appearance dark
+cargo run --example snapshot -- cluster.png --route cluster --appearance dark
 cargo run --example snapshot -- focus.png --size 900x600 --scale 2 --keys tab,down
 cargo run --example snapshot -- account.png --route account --session signed-in
 ```
