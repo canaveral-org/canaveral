@@ -57,3 +57,14 @@ impl Link {
         Err(local("mesh_unavailable: the mesh link requires Linux"))
     }
 }
+
+/// The mark on the link of the node that is enrolled in `state`, whose files
+/// belong to `account`.
+#[cfg(target_os = "linux")]
+pub(crate) fn link_owner(state: &std::path::Path, account: u32) -> Result<String, Failure> {
+    let subject = crate::node_enrolment::MemberState::subject_of(state, account)?;
+    Ok(canaveral_mesh::linux::ownership_marker(
+        subject.installation_id,
+        subject.node_id,
+    ))
+}
