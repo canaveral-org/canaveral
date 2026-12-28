@@ -3,7 +3,7 @@
 mod common;
 
 use canaveral_console::{
-    model::{route::Route, text, text::projects as words},
+    model::{errors, route::Route, text, text::projects as words},
     screens::{change_dialog::Stage, project::ProjectScreen},
     shell::Shell,
 };
@@ -20,6 +20,7 @@ async fn on_website(
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
     let website = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, &shell, website);
@@ -76,6 +77,7 @@ async fn a_new_key_is_registered_then_shown_once(cx: &mut TestAppContext) {
     fixture.answer_project();
     let (window, shell) = on_website(cx, &fixture).await;
     new_key(cx, window, &shell, "CI");
+    click(cx, window, "key-may-connect");
     let tree = spoken(cx, window);
     for expected in [
         words::NEW_KEY_INTRO,
@@ -83,13 +85,14 @@ async fn a_new_key_is_registered_then_shown_once(cx: &mut TestAppContext) {
         r#""label": "Read the project""#,
         r#""label": "Request ephemeral machines""#,
         r#""label": "Change permanent workloads""#,
+        r#""label": "Connect to services from a computer""#,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     let created = key(
         "4b000000-0000-4000-8000-000000000002",
         "CI",
-        json!(["project:read"]),
+        json!(["project:read", "client:connect"]),
     );
     fixture
         .api
@@ -111,7 +114,7 @@ async fn a_new_key_is_registered_then_shown_once(cx: &mut TestAppContext) {
     fields.sort_unstable();
     assert_eq!(fields, ["actions", "name", "token"]);
     assert_eq!(body["name"], "CI");
-    assert_eq!(body["actions"], json!(["project:read"]));
+    assert_eq!(body["actions"], json!(["project:read", "client:connect"]));
     let shown = body["token"].as_str().unwrap().to_owned();
     assert!(shown.starts_with("cnv_key_"), "{shown}");
     assert!(sent[0].operation_id.is_some());
@@ -267,4 +270,20 @@ async fn a_key_shows_its_details(cx: &mut TestAppContext) {
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+}
+
+#[gpui_kit::test]
+async fn a_key_that_may_do_nothing_is_not_made(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_project();
+    let (window, shell) = on_website(cx, &fixture).await;
+    new_key(cx, window, &shell, "CI");
+    // The helper ticks one thing; this clears it.
+    click(cx, window, "key-may-read");
+    click(cx, window, "submit");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&*errors::KEY_ACTION_MISSING.what), "{tree}");
+    let asked = common::operations(&fixture);
+    assert!(!asked.contains(&"createProjectKey".to_owned()), "{asked:?}");
 }

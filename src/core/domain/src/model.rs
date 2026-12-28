@@ -1,28 +1,18 @@
 use crate::{
     Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy,
     EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken,
-    KeyAction, LeaseScope, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeDefaults,
-    NodeInventory, NodeRoles, NodeTenancy, Operator, Organisation, OrganisationMember,
-    OrganisationRole, OrganisationState, PasswordHash, PermanentManager, PermanentResource,
-    PermanentSpec, PlacementHold, PlacementRequest, PriorityLevels, PriorityLevelsEdit, Project,
-    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
-    Session, SetupAudit, SetupGrant, Verifier,
+    KeyAction, LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles,
+    NodeTenancy, Operator, Organisation, OrganisationMember, OrganisationRole, OrganisationState,
+    PasswordHash, PermanentManager, PermanentResource, PermanentSpec, PlacementHold,
+    PlacementRequest, Project, ProjectKey, ProjectMember, ProjectRole, PublicControlCa,
+    PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
-    issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
-    Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
+    ProjectScope, Timestamp, Version, CLOCK_TICK_CAP,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-/// What a start of a database commits: its settings when it had none, and
-/// the server to run.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DatabaseStart {
-    pub server: crate::DatabaseServer,
-    pub launch: crate::DatabaseLaunch,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
@@ -30,14 +20,12 @@ pub enum Resource {
     Installation(Installation),
     Node(Node),
     NodeDefaults(NodeDefaults),
-    PriorityLevels(Box<PriorityLevels>),
     SettingChange(Box<crate::settings::SettingChange>),
     JoinToken(JoinToken),
     Ephemeral(Box<EphemeralRequest>),
     Permanent(Box<PermanentResource>),
     Volume(Box<crate::Volume>),
     Database(Box<crate::Database>),
-    VolumeSnapshot(Box<crate::VolumeSnapshot>),
     Model(Box<crate::Model>),
     Secret(Box<crate::Secret>),
     Organisation(Organisation),
@@ -82,13 +70,11 @@ impl Resource {
             Self::Installation(value) => value.version,
             Self::Node(value) => value.version,
             Self::NodeDefaults(value) => value.version,
-            Self::PriorityLevels(value) => value.version,
             Self::SettingChange(_) => 1,
             Self::JoinToken(value) => value.version,
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
             Self::Database(value) => value.version,
-            Self::VolumeSnapshot(value) => value.version,
             Self::Model(value) => value.version,
             Self::Secret(value) => value.version,
             Self::Ephemeral(value) => value.version,
@@ -109,13 +95,11 @@ impl Resource {
             Self::Installation(value) => value.version = version,
             Self::Node(value) => value.version = version,
             Self::NodeDefaults(value) => value.version = version,
-            Self::PriorityLevels(value) => value.version = version,
             Self::SettingChange(_) => unreachable!("setting changes are append-only"),
             Self::JoinToken(value) => value.version = version,
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
             Self::Database(value) => value.version = version,
-            Self::VolumeSnapshot(value) => value.version = version,
             Self::Model(value) => value.version = version,
             Self::Secret(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
@@ -276,17 +260,6 @@ pub enum Mutation {
     CreateDatabase {
         object: Object,
         spec: crate::DatabaseSpec,
-        /// The server to run. An entry without one only declares.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        launch: Option<Box<crate::DatabaseLaunch>>,
-    },
-    /// Starts the server of a database, or stops it when `start` is absent.
-    SetDatabaseRunning {
-        object: Object,
-        start: Option<Box<crate::DatabaseStart>>,
-    },
-    DeleteDatabase {
-        object: Object,
     },
     BindDatabase {
         object: Object,
@@ -317,9 +290,6 @@ pub enum Mutation {
         spec: crate::VolumeSpec,
         #[serde(default, skip_serializing_if = "crate::PermanentManager::is_direct")]
         manager: crate::PermanentManager,
-        /// Fill the volume from this snapshot before anything uses it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        snapshot_id: Option<Uuid>,
     },
     /// Before schema 65, the only change to a volume. Kept so that a log
     /// from then gives the same results: it never grows a volume in use.
@@ -346,18 +316,6 @@ pub enum Mutation {
     },
     DeleteVolume {
         object: Object,
-    },
-    CreateVolumeSnapshot {
-        object: Object,
-        volume_id: Uuid,
-    },
-    DeleteVolumeSnapshot {
-        object: Object,
-    },
-    /// What the node made of its work on a snapshot.
-    ReportVolumeSnapshot {
-        object: Object,
-        report: crate::VolumeSnapshotReport,
     },
     AllocateVolume {
         object: Object,
@@ -393,35 +351,6 @@ pub enum Mutation {
         copy_id: Uuid,
         epoch: Version,
     },
-    StartVolumeMove {
-        object: Object,
-        id: Uuid,
-        copy_id: Uuid,
-        node_id: Uuid,
-        keep_seconds: u64,
-    },
-    CancelVolumeMove {
-        object: Object,
-        id: Uuid,
-    },
-    /// Remove the second copy before its time.
-    RemoveVolumeMoveCopy {
-        object: Object,
-        id: Uuid,
-        /// Also while the volume itself is lost or its node is away.
-        even_if_last: bool,
-    },
-    ReportVolumeMove {
-        object: Object,
-        id: Uuid,
-        report: crate::VolumeMoveReport,
-    },
-    /// The step that control finds due.
-    AdvanceVolumeMove {
-        object: Object,
-        id: Uuid,
-        give_up: bool,
-    },
 
     CreatePermanent {
         object: Object,
@@ -436,12 +365,6 @@ pub enum Mutation {
     EditPermanent {
         object: Object,
         patch: serde_json::Value,
-        manager: PermanentManager,
-    },
-    /// Gives a service the settings and images of an earlier generation.
-    RollBackService {
-        object: Object,
-        generation: Version,
         manager: PermanentManager,
     },
     DeletePermanent {
@@ -543,28 +466,6 @@ pub enum Mutation {
         place: crate::settings::SettingsPlace,
         key: String,
         edit: crate::settings::SettingEdit,
-    },
-    SetPriorityLevels {
-        edit: Box<PriorityLevelsEdit>,
-    },
-    /// The highest level a project may choose. `None` follows the cluster.
-    SetProjectPriorityMaximum {
-        project: ProjectScope,
-        maximum: Option<LevelId>,
-    },
-    /// The level of one app, virtual machine or database. `None` takes the
-    /// default of its kind again.
-    SetWorkPriority {
-        project: ProjectScope,
-        work_kind: LevelKind,
-        id: Uuid,
-        level: Option<LevelId>,
-    },
-    /// The copies of apps and virtual machines that wait for room now, in
-    /// order. Sent by the leader's scheduler when they change.
-    NoteWaiting {
-        node: NodeActor,
-        slots: Vec<(Object, u16)>,
     },
     CreateJoinToken {
         id: Uuid,
@@ -798,7 +699,15 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
     },
+    /// Admits the head of the queue as planned from committed state alone.
     AdmitEphemeral {
+        expected: EphemeralAdmission,
+        lease_id: Uuid,
+    },
+    /// Admits the request the scheduler planned from the nodes' current
+    /// offers. Offers are not committed, so this checks that the plan still
+    /// holds instead of planning again.
+    AdmitOfferedEphemeral {
         expected: EphemeralAdmission,
         lease_id: Uuid,
     },

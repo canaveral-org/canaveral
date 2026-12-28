@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP65` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP58` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -720,13 +720,6 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP56"
             | b"CNVSNP57"
             | b"CNVSNP58"
-            | b"CNVSNP59"
-            | b"CNVSNP60"
-            | b"CNVSNP61"
-            | b"CNVSNP62"
-            | b"CNVSNP63"
-            | b"CNVSNP64"
-            | b"CNVSNP65"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1107,13 +1100,6 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP56",
         b"CNVSNP57",
         b"CNVSNP58",
-        b"CNVSNP59",
-        b"CNVSNP60",
-        b"CNVSNP61",
-        b"CNVSNP62",
-        b"CNVSNP63",
-        b"CNVSNP64",
-        b"CNVSNP65",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1441,13 +1427,6 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP56",
         b"CNVSNP57",
         b"CNVSNP58",
-        b"CNVSNP59",
-        b"CNVSNP60",
-        b"CNVSNP61",
-        b"CNVSNP62",
-        b"CNVSNP63",
-        b"CNVSNP64",
-        b"CNVSNP65",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -2631,7 +2610,6 @@ async fn volume_dispatch_and_ledger_survive_restart_and_snapshot() {
             7_002,
             None,
             Mutation::CreateVolume {
-                snapshot_id: None,
                 manager: Default::default(),
                 object,
                 spec: VolumeSpec {
@@ -3154,101 +3132,6 @@ async fn models_and_their_copies_survive_restart_and_snapshot() {
 }
 
 #[tokio::test]
-async fn a_member_catches_up_while_a_volume_snapshot_exists() {
-    use crate::tests::{
-        assert_same_snapshot, bootstrap, copy_snapshot, create, operator, seed_ephemeral_queue,
-    };
-    use canaveral_domain::*;
-
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("store.db");
-    let store = create(&path).await;
-    bootstrap(&store).await;
-    let (node, project, _, _) = seed_ephemeral_queue(&store).await;
-    let marker = store.marker();
-    store.shutdown().await.unwrap();
-
-    // The two rows that a snapshot has for as long as it exists.
-    let snapshot = Resource::VolumeSnapshot(Box::new(VolumeSnapshot {
-        id: Uuid::from_u128(720),
-        project,
-        version: 2,
-        volume: VolumeSnapshotSource {
-            id: Uuid::from_u128(721),
-            name: "orders".into(),
-            database: false,
-        },
-        node_id: node.node_id,
-        size_bytes: 4096,
-        state: VolumeSnapshotState::Ready,
-        created_at: 1,
-        result: None,
-        failure: None,
-    }));
-    let db = Connection::open(&path).unwrap();
-    for collection in [
-        Collection::VolumeSnapshots { project },
-        Collection::LiveVolumeSnapshots { project },
-    ] {
-        let id = Uuid::from_u128(720);
-        let key = RecordKey::Subject(Subject::Object(Object { collection, id }));
-        db.execute(
-            "INSERT INTO records (key, data, collection, object_id) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                encode(&key).unwrap(),
-                encode(&Record::Resource(snapshot.clone())).unwrap(),
-                encode(&collection).unwrap(),
-                id.as_bytes().as_slice()
-            ],
-        )
-        .unwrap();
-    }
-    drop(db);
-
-    let store = crate::SqliteStore::open(&path, marker).await.unwrap();
-    let mut image = build(&store.database).await.unwrap();
-    let receiver_directory = tempfile::tempdir().unwrap();
-    let receiver = crate::SqliteStore::create_empty_member(
-        receiver_directory.path().join("receiver.db"),
-        StoreMarker {
-            node_id: Uuid::new_v4(),
-            ..marker
-        },
-    )
-    .await
-    .unwrap();
-    install(
-        &receiver.database,
-        image.meta.clone(),
-        copy_snapshot(&mut image.snapshot),
-    )
-    .await
-    .unwrap();
-    let mut restored = build(&receiver.database).await.unwrap();
-    assert_same_snapshot(&mut image.snapshot, &mut restored.snapshot);
-    let list = Query {
-        actor: operator(),
-        at: 0,
-        kind: QueryKind::List {
-            collection: Collection::VolumeSnapshots { project },
-            after: None,
-            limit: 10,
-        },
-    };
-    // No group runs here, so read what the member stored.
-    let read = receiver
-        .database
-        .snapshot(move |rows| read_view(rows, list))
-        .await;
-    let View::Page(page) = read.unwrap().unwrap().value else {
-        panic!("no list")
-    };
-    assert_eq!(page.items, [snapshot]);
-    receiver.shutdown().await.unwrap();
-    store.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn database_binding_and_receipts_survive_restart_and_snapshot() {
     use crate::tests::{bootstrap, command, copy_snapshot, create, operator, seed_ephemeral_queue};
     use canaveral_domain::*;
@@ -3273,7 +3156,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 1,
-            engine: None,
             containers: vec![ServiceContainer {
                 name: "app".into(),
                 image: ImageRef {
@@ -3292,7 +3174,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
                 command: None,
                 args: None,
                 environment: None,
-                temporary_folders: None,
             }],
             stopped: false,
         }),
@@ -3317,7 +3198,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
     let spec = DatabaseSpec {
         name: "watchlist".into(),
         engine: DatabaseEngine::Sqlite,
-        server: None,
     };
     let create_database = command(
         operator(),
@@ -3326,7 +3206,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         Mutation::CreateDatabase {
             object,
             spec: spec.clone(),
-            launch: None,
         },
     );
     let bind = command(
@@ -3345,19 +3224,8 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             version,
             spec: spec.clone(),
             service_id,
-            runtime: None,
-            status: None,
         }))
     };
-    let mut declared = desired(2, Some(service.id));
-    let Resource::Database(read) = &mut declared else {
-        unreachable!()
-    };
-    read.status = Some(canaveral_domain::DatabaseStatus {
-        phase: canaveral_domain::DatabasePhase::Declared,
-        reason: None,
-        address: None,
-    });
     let unbound = Outcome::from(Applied::Resource(desired(1, None)));
     let bound = Outcome::from(Applied::Resource(desired(2, Some(service.id))));
     assert_eq!(
@@ -3393,7 +3261,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         let queries = [
             (
                 QueryKind::Get(Subject::Object(object)),
-                View::Resource(declared.clone()),
+                View::Resource(desired(2, Some(service.id))),
             ),
             (
                 QueryKind::Replay(Box::new(create_database.clone())),
@@ -3426,7 +3294,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             let duplicate = Mutation::CreateDatabase {
                 object: database_object(project, Uuid::from_u128(713)),
                 spec: spec.clone(),
-                launch: None,
             };
             assert_eq!(
                 database

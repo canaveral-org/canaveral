@@ -533,9 +533,8 @@ fn project_actions_match_the_role_table() {
         "manage_project_settings",
     ];
     // An organisation owner, the operator or a lease key, without a role.
-    const NEITHER: [&str; 5] = [
+    const NEITHER: [&str; 4] = [
         "manage_projects",
-        "manage_cluster",
         "edit_node",
         "configure_ingress",
         "invoke_capability",

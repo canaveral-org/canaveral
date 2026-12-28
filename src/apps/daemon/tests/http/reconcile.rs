@@ -2648,8 +2648,6 @@ impl Store for WideStore {
                             object,
                             replicas: self.template.resource.spec.replica_count(),
                             retiring: None,
-                            standins: Vec::new(),
-                            moving: false,
                         })
                         .collect(),
                     next_after: items.map(|object| object.id),
@@ -3426,8 +3424,6 @@ impl Store for ReplicaScan {
                             object,
                             replicas: 1,
                             retiring: None,
-                            standins: Vec::new(),
-                            moving: false,
                         })
                         .collect(),
                     next_after: items.map(|object| object.id),
@@ -4251,7 +4247,6 @@ async fn volume_first_create_waits_for_the_whole_replica_attachment() {
             &f.store,
             f.owner,
             Mutation::CreateVolume {
-                snapshot_id: None,
                 manager: Default::default(),
                 object: volume,
                 spec: VolumeSpec {

@@ -210,7 +210,7 @@ impl ProjectScreen {
     /// Opens the dialog that deletes the project. Once it is done, the
     /// Console goes back to the projects.
     pub fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, version)) = self.version(cx) else {
+        let Some((name, version)) = self.version(cx) else {
             return;
         };
         let (organisation, id, reload) = (self.organisation, self.id, self.reload_project());
@@ -230,11 +230,26 @@ impl ProjectScreen {
         };
         let back: Done = Box::new(move |window, cx| navigate(Route::Projects, window, cx));
         self.open(change, Form::default(), Some(back), window, cx);
+        change_dialog::takes_away(&self.dialog, name, cx);
+    }
+
+    /// The members of the organisation who have no access yet, once they are
+    /// read. The installation also offers people who have.
+    fn without_access(&self, cx: &App) -> Option<Vec<GrantCandidate>> {
+        let mut candidates = self.candidates.read(cx).state().loaded()?.clone();
+        if let Some(members) = self.members.read(cx).state().loaded() {
+            candidates.retain(|candidate| {
+                !members
+                    .iter()
+                    .any(|member| member.organisation_member_id == candidate.membership_id)
+            });
+        }
+        Some(candidates)
     }
 
     /// Opens the dialog that gives a member of the organisation access.
     pub fn grant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(candidates) = self.candidates.read(cx).state().loaded().cloned() else {
+        let Some(candidates) = self.without_access(cx) else {
             return;
         };
         let (organisation, id, reload) = (self.organisation, self.id, self.reload_access());
@@ -352,6 +367,7 @@ impl ProjectScreen {
             ..Form::default()
         };
         self.open(change, form, None, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Opens the dialog that creates a key, which shows it once after the
@@ -367,6 +383,7 @@ impl ProjectScreen {
                         "key-may-read",
                         "key-may-use-ephemeral",
                         "key-may-write-permanent",
+                        "key-may-connect",
                     ])
                     .map(|(action, id)| CheckSpec {
                         id,
@@ -384,6 +401,9 @@ impl ProjectScreen {
                 .filter(|(_, checked)| **checked)
                 .map(|(action, _)| action.clone())
                 .collect();
+            if actions.is_empty() {
+                return Err(errors::KEY_ACTION_MISSING);
+            }
             let reload = reload.clone();
             api::create_key(
                 organisation,
@@ -442,6 +462,7 @@ impl ProjectScreen {
             }),
         );
         self.open(change, Form::default(), None, window, cx);
+        change_dialog::takes_away(&self.dialog, key.name.clone(), cx);
     }
 
     /// Opens the details of a key: `getProjectKey`.
@@ -559,6 +580,7 @@ impl ProjectScreen {
             cx,
         );
         let candidates = self.candidates.clone();
+        let nobody = self.without_access(cx).is_some_and(|left| left.is_empty());
         let grant = kit::live(
             "candidates-data",
             self.candidates.read(cx).state(),
@@ -568,6 +590,10 @@ impl ProjectScreen {
             },
             move |_, _, cx| candidates.update(cx, |live, cx| live.reload(cx)),
             |_| {
+                if nobody {
+                    let texts = vec![words::CANDIDATES_EMPTY.into()];
+                    return kit::paragraphs("nobody-left", texts, cx).into_any_element();
+                }
                 kit::action(
                     "grant-access",
                     words::GRANT,

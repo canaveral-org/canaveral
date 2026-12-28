@@ -76,5 +76,31 @@
     "size": 432603136,
     "packing": "qcow2",
     "superseded": false
+  },
+  {
+    "id": "50bdc5e7-0f6a-84f5-8093-2d15411c1c6a",
+    "system": "fedora",
+    "version": "45",
+    "name": "Fedora 45",
+    "build": "45-1.4",
+    "architecture": "x86_64",
+    "url": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+    "checksum": "sha256:50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0",
+    "size": 606732288,
+    "packing": "qcow2",
+    "superseded": false
+  },
+  {
+    "id": "1632acc8-bc14-845b-ac95-96a0acc71b07",
+    "system": "fedora",
+    "version": "45",
+    "name": "Fedora 45",
+    "build": "45-1.4",
+    "architecture": "aarch64",
+    "url": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images/Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2",
+    "checksum": "sha256:1632acc8bc14d45b6c9596a0acc71b070d3748d1abdcf1a519be5c983bb0286c",
+    "size": 596705280,
+    "packing": "qcow2",
+    "superseded": false
   }
 ]

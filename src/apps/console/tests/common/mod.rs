@@ -76,6 +76,25 @@ pub fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     .unwrap()
 }
 
+/// The texts of the regions that are read out when they change.
+pub fn said_aloud(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    let nodes = walk::Tree::read(cx, window).nodes.into_iter();
+    nodes
+        .filter(|node| node.role == "Status")
+        .map(|node| node.name)
+        .collect()
+}
+
+/// The title that the bar at the top of the window shows.
+pub fn screen_title(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    spoken(cx, window);
+    cx.update_window(window, |_, window, _| {
+        let title = window.find("screen-title");
+        title.label().expect("the screen has a title").to_owned()
+    })
+    .unwrap()
+}
+
 /// A field of the Connection screen, chosen by `pick`.
 pub fn field(
     cx: &mut TestAppContext,

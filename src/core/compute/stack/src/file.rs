@@ -381,7 +381,7 @@ impl Check {
             }
             Ok(size)
         })?;
-        Some(Volume { size })
+        Some(Volume { size, fixed: false })
     }
 
     fn service(&mut self, named: &Named<'_>) -> Option<Service> {
@@ -425,6 +425,7 @@ impl Check {
         let service = Service {
             architecture: architecture?,
             replicas: replicas.unwrap_or(1),
+            stopped: false,
             internet: internet.unwrap_or(false),
             containers,
         };
@@ -1022,19 +1023,22 @@ fn image(text: &str) -> Result<Image, String> {
         Some((repository, tag)) if !tag.contains('/') => (repository, Some(tag)),
         _ => (name, None),
     };
+    let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     let piece = |part: &str| {
-        part.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && part.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && part.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._".contains(&byte)
+        part.starts_with(word)
+            && part.ends_with(word)
+            && part.split(word).all(|between| {
+                matches!(between, "" | "." | "_" | "__") || between.bytes().all(|byte| byte == b'-')
             })
     };
     let registry = |part: &str| {
         let (host, port) = part.split_once(':').unwrap_or((part, "1"));
         // An address ends in a number, a name does not.
+        let last = host.rsplit('.').next().unwrap_or_default();
         host.contains('.')
             && host.split('.').all(label)
-            && !host.ends_with(|last: char| last.is_ascii_digit())
+            && last.starts_with(|c: char| c.is_ascii_lowercase())
+            && !port.starts_with('0')
             && digits(port).is_some_and(|port| (1..=65535).contains(&port))
     };
     let tag_valid = tag.is_none_or(|tag| {
@@ -1052,7 +1056,7 @@ fn image(text: &str) -> Result<Image, String> {
         Some(_) => (format!("docker.io/{repository}"), "", repository),
         None => (format!("docker.io/library/{repository}"), "", repository),
     };
-    if !tag_valid || full.is_empty() || full.len() > 311 || !path.split('/').all(piece) {
+    if !tag_valid || full.is_empty() || full.len() > 255 || !path.split('/').all(piece) {
         return Err(format!(
             "{text:?} is not an image. Write it as ghcr.io/example/web:1.4@sha256:<digest>"
         ));

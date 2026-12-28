@@ -29,21 +29,27 @@ pub fn timeline(
     // The line that matters is painted last, over the others.
     lines.sort_by_key(|line| line.first);
     let quiet = cx.theme().muted_foreground;
+    let pale = super::system::contrast(cx).line(0.4);
     div()
         .id(id)
         .role(Role::Image)
         .aria_label(name)
         .w_full()
-        .h(px(56.))
+        .h(super::points(56.))
         .child(
             canvas(
                 |_, _, _| (),
                 move |bounds, (), window, _| {
-                    across(bounds, 0., quiet.opacity(0.4), &[], window);
+                    across(bounds, 0., quiet.opacity(pale), &[], window);
                     if let Some(limit) = limit {
                         across(bounds, limit, quiet, &LIMIT, window);
                     }
                     for line in &lines {
+                        let color = if line.first {
+                            color
+                        } else {
+                            color.opacity(pale)
+                        };
                         paint(bounds, line, color, window);
                     }
                 },
@@ -60,8 +66,8 @@ pub fn limit_mark(cx: &App) -> impl IntoElement {
     };
     div()
         .flex_none()
-        .w(px(18.))
-        .h(px(8.))
+        .w(super::points(18.))
+        .h(super::points(8.))
         .child(canvas(|_, _, _| (), mark).size_full())
 }
 
@@ -122,11 +128,6 @@ fn paint(bounds: Bounds<Pixels>, line: &Line, color: Hsla, window: &mut Window) 
         }
     }
     if let Ok(stroke) = stroke.build() {
-        let color = if line.first {
-            color
-        } else {
-            color.opacity(0.4)
-        };
         window.paint_path(stroke, color);
     }
 }

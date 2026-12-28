@@ -6,8 +6,16 @@ use canaveral_domain::{
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "durable/microvm_host.rs"]
+mod microvm_host;
 #[path = "durable/secrets.rs"]
 mod secrets;
+#[cfg(target_os = "macos")]
+#[path = "durable/simulator_host.rs"]
+mod simulator_host;
+#[path = "durable/state_backup.rs"]
+mod state_backup;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -21,7 +29,7 @@ use std::{
         process::ExitStatusExt,
     },
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Output, Stdio},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -43,6 +51,28 @@ struct WorkingDirectory {
 }
 
 impl WorkingDirectory {
+    /// The names in the runtime directory of a running daemon, once it has
+    /// written its status report. A start removes the old report, and each
+    /// write goes through an unfinished one, which can be there at any moment.
+    async fn settled_runtime_files(&self) -> std::collections::BTreeSet<String> {
+        timeout(TIMEOUT, async {
+            loop {
+                let names: std::collections::BTreeSet<_> =
+                    std::fs::read_dir(self.path().join("run"))
+                        .unwrap()
+                        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                        .filter(|name| !name.starts_with(".canaveral-report-"))
+                        .collect();
+                if names.contains("status.json") {
+                    return names;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the daemon wrote no status report")
+    }
+
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.json");
@@ -438,7 +468,7 @@ async fn acknowledged_cli_writes_survive_sigkill() {
         .await;
     let key_id = key["key"]["id"].as_str().unwrap();
     let port = daemon.address.port();
-    let setup_files = std::fs::read_dir(work.path().join("run")).unwrap().count();
+    let setup_files = work.settled_runtime_files().await;
     daemon.kill().await;
     daemon.logs.await.unwrap();
     let local = work.local_status().await;
@@ -492,10 +522,7 @@ async fn acknowledged_cli_writes_survive_sigkill() {
             .await["items"][0]["id"],
         key_id
     );
-    assert_eq!(
-        std::fs::read_dir(work.path().join("run")).unwrap().count(),
-        setup_files
-    );
+    assert_eq!(work.settled_runtime_files().await, setup_files);
     daemon.stop("-TERM").await;
 }
 
@@ -1421,9 +1448,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (78, 47));
+    assert_eq!((schema, raft), (71, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP66");
+    assert_eq!(snapshot, "CNVSNP59");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1572,6 +1599,67 @@ async fn a_daemon_outlives_the_readers_of_its_output() {
     assert!(signalled.success());
     let ended = timeout(TIMEOUT, process.wait()).await.unwrap().unwrap();
     assert!(ended.success(), "{ended}");
+}
+
+/// Raft never goes on after a failed write, and every request fails then. The
+/// daemon ends itself, so that its service manager starts it again.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn control_ends_after_a_failed_write_and_starts_again() {
+    use rustix::process::{prlimit, Pid, Resource, Rlimit};
+    for command in [Daemon::command, Daemon::replicated_command] {
+        let work = &WorkingDirectory::new();
+        // An operator session belongs to one address, so both starts share it.
+        let command = command(work, replication_address().port());
+        // A write past the limit then fails, instead of ending the process.
+        let mut limited = Command::new("/bin/sh");
+        limited
+            .args(["-c", "trap '' XFSZ; exec \"$@\"", "sh", BIN])
+            .args(command.as_std().get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut daemon = Daemon::from_child(limited.spawn().unwrap()).await;
+        daemon.login(work).await;
+        let created = daemon
+            .cli(work, &["org", "create", "Kept", "--self-owner"])
+            .await;
+
+        prlimit(
+            Pid::from_raw(daemon.process.id().unwrap() as i32),
+            Resource::Fsize,
+            Rlimit {
+                current: Some(1),
+                maximum: Some(1),
+            },
+        )
+        .unwrap();
+        // Control writes its clock every second.
+        let ended = timeout(TIMEOUT, daemon.process.wait())
+            .await
+            .expect("control kept running on a store that can't go on")
+            .unwrap();
+        assert_eq!(ended.code(), Some(2));
+        let logs = daemon.logs.await.unwrap().join("\n");
+        assert!(logs.contains("control_store_stopped"), "{logs}");
+        assert!(
+            logs.contains("control ended because its store could not read or save its data"),
+            "{logs}"
+        );
+
+        let mut again = Command::new(BIN);
+        again
+            .args(command.as_std().get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let daemon = Daemon::from_child(again.spawn().unwrap()).await;
+        let kept = daemon.cli(work, &["org", "list"]).await;
+        assert_eq!(kept["items"][0]["id"], created["organisation"]["id"]);
+        daemon.stop("-TERM").await;
+    }
 }
 
 #[tokio::test]
@@ -4136,4 +4224,98 @@ async fn recovery_key_lifecycle_keeps_private_keys_on_the_operator_machine() {
         }
     }
     assert!(scanned > 0);
+}
+
+/// The list of allowed hosts names none that exists, so no request leaves this
+/// machine, and the refusal is what comes back.
+#[tokio::test]
+async fn a_joined_machine_reports_and_removes_its_models() {
+    let (control, member) = (WorkingDirectory::new(), WorkingDirectory::new());
+    let mut daemon = Daemon::from_child(
+        Daemon::command(&control, 0)
+            .args(["--enrolment-bind", "127.0.0.1:0"])
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    daemon.login(&control).await;
+    let node = join_replication_fixture(&daemon, &control, &member).await;
+    std::fs::write(
+        &member.config,
+        br#"{"installed_join":true,"control":false,"model_download_hosts":["files.example.invalid"]}"#,
+    )
+    .unwrap();
+    member.stage_managed_join().await;
+
+    let session: Value = serde_json::from_slice(&std::fs::read(&control.session).unwrap()).unwrap();
+    let token = session["token"].as_str().unwrap();
+    let client = Client::new();
+    let model = format!("{}/api/v1/models/{}", daemon.origin(), Uuid::new_v4());
+    let call = |method: Method| {
+        client
+            .request(method, &model)
+            .bearer_auth(token)
+            .header("Operation-Id", Uuid::new_v4().to_string())
+    };
+    let added = call(Method::PUT)
+        .json(&json!({
+            "repository": "example/tiny",
+            "revision": "0".repeat(40),
+            "license": null,
+            "files": [{"path": "tiny.gguf", "sizeBytes": 5, "sha256": "a".repeat(64)}],
+            "nodes": [node],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        added.status().is_success(),
+        "{}",
+        added.text().await.unwrap()
+    );
+
+    let mut child = member.managed_serve().spawn().unwrap();
+    let shown = timeout(TIMEOUT, async {
+        loop {
+            let shown: Value = call(Method::GET)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if shown["copies"][0]["progress"]["status"] == "refused" {
+                return shown;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the machine did not report its copy");
+    assert_eq!(shown["copies"][0]["nodeId"], node.as_str());
+    assert_eq!(shown["copies"][0]["progress"]["reason"], "host_not_allowed");
+
+    let version = shown["version"].as_u64().unwrap();
+    let removed = call(Method::DELETE)
+        .header("If-Match", format!("\"{version}\""))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        removed.status().is_success(),
+        "{}",
+        removed.text().await.unwrap()
+    );
+    // A machine asks again when it starts.
+    child.kill().await.unwrap();
+    let mut child = member.managed_serve().spawn().unwrap();
+    timeout(TIMEOUT, async {
+        while call(Method::GET).send().await.unwrap().status() != reqwest::StatusCode::NOT_FOUND {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the machine did not remove its copy");
+    child.kill().await.unwrap();
+    daemon.stop("-TERM").await;
 }

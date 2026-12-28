@@ -110,7 +110,7 @@ async fn upgraded_voters_agree_on_earlier_entries_and_never_adopt_an_uncommitted
         let path = group.path(index);
         assert!(!logged(&path, 820).unwrap().contains("owners_build"));
         assert!(logged(&path, 821).is_none(), "seed {seed}: voter {index}");
-        assert!(logged(&path, 822).unwrap().contains("settings"));
+        assert!(logged(&path, 822).unwrap().contains("\"settings\""));
     }
 }
 
@@ -291,7 +291,7 @@ async fn voters_agree_on_settings_and_refuse_one_under_an_earlier_rule() {
     let earlier = Prepared::Command {
         command: Box::new(change(8300, 1, Some(30))),
         forwarded_by: None,
-        rules: CommandRules::ServiceHistory,
+        rules: CommandRules::VmSettings,
     };
     let refused = group.node(leader).raft.client_write(earlier).await.unwrap();
     assert_eq!(

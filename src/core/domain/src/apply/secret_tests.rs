@@ -481,39 +481,6 @@ fn a_reference_stays_inside_its_project_and_holds_the_secret() {
     assert_eq!(f.send(f.owner, Some(2), delete), Applied::Empty);
 }
 
-/// A kept version of a service does not hold on to a secret, and going back to
-/// one asks for the same permission as an edit.
-#[test]
-fn going_back_to_a_version_that_names_a_secret_is_checked_like_an_edit() {
-    let mut f = with_key();
-    let own = secret_object(f.project, id(800));
-    secret(f.send(f.owner, None, create(own, "token")));
-    let actions = [KeyAction::ProjectRead, KeyAction::PermanentWrite];
-    let writer = project_key(&mut f, 40, &actions);
-    let app = service(f.project, 700);
-    let built = f.send(f.owner, None, create_service(app, &[own.id]));
-    let mut spec = serde_json::to_value(permanent_tests::spec(PermanentKind::Service, 1)).unwrap();
-    let containers = spec["workload"]["config"]["containers"].take();
-    let without = serde_json::json!({"workload": {"config": {"containers": containers}}});
-    let cleared = f.send(f.owner, Some(version(&built)), edit(app, without));
-    let at = Some(version(&cleared));
-    let back = Mutation::RollBackService {
-        object: app,
-        generation: 1,
-        manager: PermanentManager::Direct,
-    };
-    assert_eq!(
-        f.send(writer, at, back.clone()),
-        Applied::Rejected(ErrorCode::Forbidden)
-    );
-    let delete = Mutation::DeleteSecret { object: own };
-    assert_eq!(f.send(f.owner, Some(1), delete), Applied::Empty);
-    assert_eq!(
-        f.send(f.owner, at, back),
-        Applied::Rejected(ErrorCode::SecretUnresolved)
-    );
-}
-
 /// Before schema 68 a service could name any ID. An entry logged then keeps
 /// the answer it got, and such a service can still be changed and removed.
 #[test]

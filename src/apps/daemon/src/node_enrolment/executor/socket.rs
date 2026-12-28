@@ -59,7 +59,9 @@ pub(super) struct Served {
     pub(super) daemon: Daemon,
 }
 
-/// The directory of `path`, if only this account can change it.
+/// The directory of `path`, if only this account can change it. Nobody but
+/// root may be able to replace a directory above it either, and the path may
+/// not lead through a link.
 pub(super) fn own_directory(path: &Path) -> std::io::Result<&Path> {
     use std::io::{Error, ErrorKind};
     let parent = path
@@ -70,6 +72,7 @@ pub(super) fn own_directory(path: &Path) -> std::io::Result<&Path> {
     if !directory.is_dir()
         || directory.uid() != rustix::process::geteuid().as_raw()
         || directory.mode() & 0o022 != 0
+        || !parent.ancestors().skip(1).all(only_root_replaces)
     {
         return Err(Error::new(
             ErrorKind::PermissionDenied,
@@ -77,6 +80,15 @@ pub(super) fn own_directory(path: &Path) -> std::io::Result<&Path> {
         ));
     }
     Ok(parent)
+}
+
+fn only_root_replaces(directory: &Path) -> bool {
+    std::fs::symlink_metadata(directory).is_ok_and(|entry| {
+        let sticky = entry.uid() == 0 && entry.mode() & 0o1000 != 0;
+        entry.is_dir()
+            && (entry.uid() == 0 || entry.uid() == rustix::process::geteuid().as_raw())
+            && (sticky || entry.mode() & 0o022 == 0)
+    })
 }
 
 impl Served {
