@@ -183,18 +183,6 @@ async fn the_panel_says_of_a_service_what_its_block_says(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-async fn the_panel_says_of_a_service_what_its_block_says(cx: &mut TestAppContext) {
-    let fixture = Fixture::signed_in();
-    // One of its copies works, and others do not.
-    let service = common::api_service();
-    let read: ServiceResource = serde_json::from_value(service.clone()).unwrap();
-    let (_, words, _) = standing(&read);
-    assert!(words.starts_with("1 of 4 healthy. "), "{words}");
-    let (window, _) = beside(cx, &fixture, service).await;
-    expect(&said(cx, window), &[&words]);
-}
-
-#[gpui_kit::test]
 async fn an_address_is_copied_with_one_click(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
