@@ -2,8 +2,9 @@ use crate::host::CONTROL_CHANGE_FEATURE;
 use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
     control_relay_allows, eligible_control_learner, remove_control_authority, Actor, Collection,
-    Command, ErrorCode, Node, NodeActor, PermanentKind, PublicControlCa, Query, QueryKind,
-    StorageResult, Store, View, CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE, LINUX_VM_FEATURE,
+    Command, ErrorCode, HostPlatform, Node, NodeActor, PermanentKind, PermanentProtection,
+    PublicControlCa, Query, QueryKind, StorageResult, Store, View, CONTROL_ROLE_EFFECT_VERSION,
+    DEFAULT_PAGE_SIZE,
 };
 use canaveral_store::{
     replication::{
@@ -330,7 +331,9 @@ async fn keep_services_running(
 }
 
 /// The machines on which work has its place that runs on leases from the
-/// leader: a container service, or a VM where an executor runs those too.
+/// leader: a container service, or a VM that stays on its Linux machine. What
+/// the machine reports now does not matter, as its executor may be an earlier
+/// one again. A Mac runs its own VMs without such a lease.
 async fn lease_hosts(
     store: &SqliteStore,
     committed: &Configuration,
@@ -342,9 +345,9 @@ async fn lease_hosts(
         .get(&local)
         .map(|peer| Actor::Node(node_actor(peer.identity)))
         .ok_or(ErrorCode::Unavailable)?;
-    let runs_vms = |id: &Uuid| {
+    let linux = |id: &Uuid| {
         let node = nodes.iter().find(|node| node.id == *id);
-        node.is_some_and(|node| node.inventory.features.contains(LINUX_VM_FEATURE))
+        node.is_some_and(|node| node.inventory.platform == HostPlatform::Linux)
     };
     let mut hosts = BTreeSet::new();
     let mut after = None;
@@ -379,7 +382,8 @@ async fn lease_hosts(
             let permitted = slot.permit.map(|permit| permit.node.node_id);
             let reserved = slot.reservation.map(|reservation| reservation.node.node_id);
             let places = permitted.into_iter().chain(reserved);
-            hosts.extend(places.filter(|id| kind == PermanentKind::Service || runs_vms(id)));
+            let stays = slot.protection == PermanentProtection::Local;
+            hosts.extend(places.filter(|id| kind == PermanentKind::Service || stays && linux(id)));
         }
         if next_after.is_none() {
             return Ok(hosts);

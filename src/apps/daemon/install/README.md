@@ -174,10 +174,11 @@ A control node needs more steps, because the cluster must admit it first:
    second `{"action":"apply","expectedRevision":REVISION}`.
 5. Run `sudo ./canaverald install` again. It checks the admission before it
    starts the service. Wait until the node has caught up before you promote it.
-6. If the cluster orders certificates, give the new node a copy of the first
-   control node's `hostname-wrapping-key`, in its state directory, with the
-   daemon's account as its owner and mode 0600. Certificates are not renewed
-   while a control node without that key leads.
+6. If the cluster orders certificates, give the new node the same settings for
+   them, such as `acme_accept_terms`, and a copy of the first control node's
+   `hostname-wrapping-key` in its state directory, with the daemon's account as
+   its owner and mode 0600. Certificates are not renewed while a control node
+   without both leads.
 
 ### The mesh network (Linux)
 

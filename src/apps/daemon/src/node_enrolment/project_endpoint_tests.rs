@@ -868,6 +868,22 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
     .await;
     assert_eq!(joined, Applied::Empty);
     assert!(slice().await.routed);
+    // An earlier executor on that host cannot follow, and the VM still runs.
+    let earlier = Mutation::ReportInventory {
+        node_id: node.node_id,
+        incarnation: node.incarnation,
+        inventory: NodeInventory {
+            reported_at: inventory.reported_at + 1,
+            ..container_inventory()
+        },
+    };
+    propose(store.as_ref(), None, Actor::Node(node), earlier, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        vote(932).await,
+        Some(ServicesAtRisk::EarlierVersion(_))
+    ));
     stop.send(()).unwrap();
     server.await.unwrap();
 }
