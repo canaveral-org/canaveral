@@ -1894,6 +1894,10 @@ coverage:
         tests:
           - http::openapi_conformance
           - http::tenant_matrix
+          - http::access_table::every_operation_has_an_answer_for_every_caller
+          - http::access_table::lease_and_recovery_key_answers
+          - http::access_table::only_the_owner_deletes_a_project_in_use
+          - http::access_table::only_people_accept_an_invitation
           - http::discovery_serves_the_contract_to_signed_in_callers
           - http::every_bound_route_reaches_its_handler
           - canaverald::api::tests::bind_reports_missing_duplicate_unknown_and_misplaced_bindings
@@ -9752,6 +9756,24 @@ coverage:
           - canaverald::ephemeral_scheduler::tests::unavailable_clock_or_stale_control_refuses_scheduler_writes
 
   - capabilities:
+      - command:AdmitOfferedEphemeral
+      - query:PlanOfferedEphemeral
+      - feature:ephemeral-node-offers
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::a_request_that_no_node_offers_to_run_does_not_hold_up_the_next
+          - canaverald::ephemeral_scheduler::tests::only_an_offer_of_the_current_node_that_is_large_enough_counts
+          - canaverald::ephemeral_scheduler::tests::an_offer_counts_until_it_is_withdrawn_or_old
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_offered_admission_picks_only_what_a_node_offers
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_offered_admission_is_refused_once_its_plan_no_longer_holds
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_offered_admission_uses_the_place_that_was_cleared_for_it
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_offer_covers_only_whole_sizes_up_to_its_largest
+          - command_roundtrip::command_roundtrip
+
+  - capabilities:
       - feature:ios-simulator-daemon-cleanup
     checks:
       - job: core/foundation
@@ -14454,6 +14476,9 @@ coverage:
         tests: [project_network_native::internet_access_packets]
   - capabilities:
       - network-error:InternetNotClosed
+      - network-error:InternetNotIsolated
+      - network-error:InternetProbePort
+      - feature:internet-link-proves-its-isolation-before-it-opens
       - feature:internet-link-bounds-connections-per-workload-and-node
       - feature:internet-link-only-for-workloads-that-ask
       - feature:internet-link-refuses-machine-local-mesh-and-control-addresses
@@ -18061,6 +18086,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::compute::microvm::tests::a_guest_is_ready_only_once_its_agent_answers
+          - canaverald::compute::microvm::tests::a_start_that_can_never_succeed_fails_and_a_passing_refusal_is_retried
           - canaverald::compute::microvm::tests::a_guest_whose_agent_never_answers_is_removed
           - canaverald::compute::microvm::tests::slow_preparation_or_a_restart_leaves_the_guest_its_whole_boot_time
   - capabilities:
@@ -18088,6 +18114,19 @@ coverage:
     checks:
       - job: core/microvm-native
         tests: [microvm_native::a_node_without_kvm_says_so_and_starts_nothing]
+  - capabilities:
+      - query:NodeEphemerals
+      - feature:linux-microvm-runs-from-the-queue
+    checks:
+      - job: core/microvm-native
+        tests: [durable::microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind, durable::microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join]
+  - capabilities:
+      - feature:linux-microvm-never-sent-to-a-node-without-kvm
+    checks:
+      - job: core/foundation-store
+        tests: [canaveral_domain::apply::cluster_tests::ephemeral_tests::a_sandbox_explains_that_no_node_has_kvm]
+      - job: core/microvm-native
+        tests: [durable::microvm_host::a_node_without_kvm_never_gets_a_microvm]
 
   - capabilities:
       - feature:model-local-verified-import
