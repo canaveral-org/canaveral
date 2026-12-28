@@ -2015,6 +2015,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2049,6 +2050,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2076,6 +2078,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2111,6 +2114,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2146,6 +2150,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2173,6 +2178,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2250,6 +2256,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2283,6 +2290,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2404,6 +2412,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2437,6 +2446,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2470,6 +2480,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2580,6 +2591,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2614,6 +2626,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2688,6 +2701,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2723,6 +2737,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2750,6 +2765,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2878,6 +2894,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2912,6 +2929,7 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3584,6 +3602,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3619,6 +3638,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3660,6 +3680,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3695,6 +3716,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3737,6 +3759,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3779,6 +3802,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3821,6 +3845,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3862,6 +3887,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3995,6 +4021,7 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
