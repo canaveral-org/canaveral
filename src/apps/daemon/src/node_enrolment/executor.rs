@@ -58,8 +58,8 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Every spec feature this executor carries out, and whether the machine's
-/// internet link is open now.
+/// Every spec feature this executor carries out, and whether the machine has
+/// a checked way to the internet now.
 #[cfg(any(target_os = "linux", test))]
 fn features(internet: bool) -> Vec<&'static str> {
     SERVICE_FEATURES

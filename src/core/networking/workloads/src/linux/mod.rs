@@ -597,8 +597,8 @@ impl Linux {
     }
 
     /// Whether a workload that asked for the internet can be attached: the
-    /// uplink exists and, on a routed host, both the link and the rules
-    /// beside it are in place.
+    /// uplink exists and, on a routed host, both the link and the rules of an
+    /// open one are in place. A closed link has no set of workloads.
     fn uplink_ready(&self) -> Result<bool, Error> {
         let Some(uplink) = &self.config.uplink else {
             return Ok(false);
@@ -615,7 +615,10 @@ impl Linux {
                     .as_ref()
                     .is_some_and(|alias| alias.starts_with("canaveral-internet:"))
         }) && self
-            .nft(&["list", "table", "inet", internet_rules::TABLE], None)
+            .nft(
+                &["list", "set", "inet", internet_rules::TABLE, "workloads"],
+                None,
+            )
             .is_ok())
     }
 

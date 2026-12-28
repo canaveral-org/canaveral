@@ -261,8 +261,7 @@ struct Host {
     project_reads: Arc<Mutex<project_endpoints::Projects>>,
     project_exchange: Arc<project_endpoints::Exchange>,
     mesh_prefixes: routed::Installed,
-    /// Whether the last check of the internet link left it open.
-    internet: Arc<std::sync::atomic::AtomicBool>,
+    internet: Arc<internet::Access>,
     settings: Arc<Settings>,
     io: Arc<tokio::runtime::Runtime>,
     #[cfg(all(test, feature = "native-host-fixture"))]
@@ -1651,7 +1650,11 @@ impl Host {
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
         let egress = internet::egress(&intent.dispatch.spec);
-        self.internet_ready(egress)?;
+        // Held until this copy has ended.
+        let asking = match egress {
+            network::Egress::Outbound => Some(self.internet.ask()?),
+            network::Egress::None => None,
+        };
         let (spec, images) = self
             .io
             .block_on(self.pull(intent, scope, driver.execution))?;
@@ -1673,6 +1676,9 @@ impl Host {
             );
         }
         launch.reached("images_ready");
+        if let Some(asking) = &asking {
+            asking.opened(internet::OPENING)?;
+        }
         let work = intent.dispatch.work;
         let op = |offset| driver.operation(offset).operation;
         let attachment = intent.generation.try_into().map_err(engine_unavailable)?;

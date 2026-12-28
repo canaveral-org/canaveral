@@ -1,11 +1,14 @@
-//! Keeps the node's internet link on a routed host. The link exists only
-//! beside a mesh worker that admits it, and its way out is checked again
-//! after every routing or firewall change of the machine. No outcome here
-//! affects the mesh, or a workload that did not ask for the internet.
+//! Keeps the node's internet link prepared on a routed host. The link exists
+//! only beside a mesh worker that admits it, and its way out is checked again
+//! after every routing or firewall change of the machine. It is open only
+//! while a workload that asks is here, because opening it changes how the
+//! machine treats every connection. No outcome here affects the mesh, or a
+//! workload that did not ask.
 
 use super::*;
 use mesh::InternetLink;
-use network::{Internet, InternetChanges, InternetPath, InternetTools};
+use network::{Internet, InternetChanges, InternetPath, InternetTools, Tool};
+use std::sync::Condvar;
 
 /// How soon a change in the mesh's report is seen. A change of the machine
 /// ends the wait at once.
@@ -13,20 +16,52 @@ const WAIT: Duration = Duration::from_millis(500);
 /// Between checks without a change: not everything announces itself, such as
 /// rules of the older iptables.
 const PERIOD: Duration = Duration::from_secs(600);
-/// After a failed check, whose own clean-up counts as a change as well.
+/// Between checks on a machine that keeps changing. The first change after a
+/// quiet time is checked at once.
+const GAP: Duration = Duration::from_secs(1);
+/// After a failed check, whose own clean-up counts as a change as well. It
+/// doubles with every failure in a row.
 const RETRY: Duration = Duration::from_secs(2);
+const LONGEST_RETRY: Duration = Duration::from_secs(64);
+/// Between looks at a machine that keeps changing.
+const PAUSE: Duration = Duration::from_millis(100);
+/// How long a launch waits for the link it asked for. Opening takes well
+/// under a second.
+pub(super) const OPENING: Duration = Duration::from_secs(10);
 
 trait Link {
-    fn open(&mut self, nodes: &[Ipv4Addr]) -> Result<Internet, network::Error>;
+    fn check(&mut self, nodes: &[Ipv4Addr], asked: bool) -> Result<Internet, network::Error>;
+    fn close(&mut self) -> Result<(), network::Error>;
     fn remove(&mut self) -> Result<(), network::Error>;
 }
 
+/// Docker and its iptables can come and go while the executor runs.
+fn iptables() -> Result<Option<Tool>, network::Error> {
+    Tool::installed("iptables")
+}
+
 impl Link for InternetPath {
-    fn open(&mut self, nodes: &[Ipv4Addr]) -> Result<Internet, network::Error> {
-        self.open(&network::PUBLIC_RESOLVERS, nodes)
+    fn check(&mut self, nodes: &[Ipv4Addr], asked: bool) -> Result<Internet, network::Error> {
+        match iptables() {
+            Ok(tool) => self.use_iptables(tool),
+            Err(error) => {
+                return Err(Link::close(self).map_or(network::Error::InternetNotClosed, |()| error));
+            }
+        }
+        if asked {
+            self.open(&network::PUBLIC_RESOLVERS, nodes)
+        } else {
+            self.prepare(&network::PUBLIC_RESOLVERS, nodes)
+        }
+    }
+
+    fn close(&mut self) -> Result<(), network::Error> {
+        self.use_iptables(iptables().ok().flatten());
+        self.close()
     }
 
     fn remove(&mut self) -> Result<(), network::Error> {
+        self.use_iptables(iptables().ok().flatten());
         self.remove()
     }
 }
@@ -34,6 +69,8 @@ impl Link for InternetPath {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum State {
     Checked(Internet),
+    /// Closed because the mesh has not named the other nodes yet.
+    Shut,
     Removed,
     Failed,
 }
@@ -41,9 +78,15 @@ enum State {
 struct Keeper<L> {
     link: L,
     /// The other nodes' addresses, which no workload may reach. Absent until
-    /// the mesh has named them, and there is no link before that.
+    /// the mesh has named them, and there is no new link before that.
     nodes: Option<BTreeSet<Ipv4Addr>>,
     state: Option<State>,
+    /// Whether a workload here asks for the internet.
+    asked: bool,
+    /// Something changed that no check has seen.
+    changed: bool,
+    last: Option<std::time::Instant>,
+    failures: u32,
     next: std::time::Instant,
 }
 
@@ -53,47 +96,73 @@ impl<L: Link> Keeper<L> {
             link,
             nodes: None,
             state: None,
+            asked: false,
+            changed: false,
+            last: None,
+            failures: 0,
             next: now,
         }
     }
 
+    /// The first workload that asks does not wait for the next check, and a
+    /// link nobody needs any more closes at once.
+    fn ask(&mut self, asked: bool, now: std::time::Instant) {
+        if self.asked != asked {
+            self.asked = asked;
+            self.next = now;
+        }
+    }
+
     fn step(&mut self, changed: bool, mesh: InternetLink, now: std::time::Instant) {
-        let mut due = now >= self.next || (changed && self.state != Some(State::Failed));
+        self.changed |= changed && self.state != Some(State::Failed);
         match mesh {
             InternetLink::Refused => {
                 self.nodes = None;
-                if self.state == Some(State::Removed) || (self.state == Some(State::Failed) && !due)
-                {
-                    return;
+                let waits = self.state == Some(State::Failed) && now < self.next;
+                if self.state != Some(State::Removed) && !waits {
+                    let removed = self.link.remove();
+                    self.record(removed.map(|()| State::Removed), now);
                 }
-                let removed = self.link.remove();
-                self.record(removed.map(|()| State::Removed), now);
                 return;
             }
             InternetLink::Admitted(Some(nodes)) => {
                 if self.nodes.as_ref() != Some(&nodes) {
                     self.nodes = Some(nodes);
-                    due = true;
+                    self.changed = true;
                 }
             }
             // A mesh that says nothing for a while changes nothing. A link
             // that is there still follows the machine's changes.
             InternetLink::Admitted(None) | InternetLink::Unknown => {}
         }
-        let Some(nodes) = self.nodes.as_ref().filter(|_| due) else {
+        let Some(nodes) = &self.nodes else {
+            // Nobody can check a link from before a restart, so it closes.
+            if self.state.is_none() || (self.state == Some(State::Failed) && now >= self.next) {
+                let closed = self.link.close();
+                self.record(closed.map(|()| State::Shut), now);
+            }
             return;
         };
+        let rested = self.last.is_none_or(|last| now >= last + GAP);
+        if now < self.next && !(self.changed && rested) {
+            return;
+        }
         let nodes: Vec<_> = nodes.iter().copied().collect();
-        let checked = self.link.open(&nodes);
+        let checked = self.link.check(&nodes, self.asked);
+        self.last = Some(now);
         self.record(checked.map(State::Checked), now);
     }
 
     fn record(&mut self, result: Result<State, network::Error>, now: std::time::Instant) {
+        self.changed = false;
         let state = *result.as_ref().unwrap_or(&State::Failed);
         self.next = now
             + if state == State::Failed {
-                RETRY
+                let wait = RETRY * 2_u32.pow(self.failures.min(5));
+                self.failures += 1;
+                wait.min(LONGEST_RETRY)
             } else {
+                self.failures = 0;
                 PERIOD
             };
         if self.state.replace(state) == Some(state) {
@@ -102,14 +171,22 @@ impl<L: Link> Keeper<L> {
         match result {
             Ok(State::Checked(Internet::Open)) => tracing::info!(
                 condition = "host_executor_internet_link_open",
-                "the internet link is ready for services that ask for it"
+                "the internet link is open for a service that asks for it"
+            ),
+            Ok(State::Checked(Internet::Ready)) => tracing::info!(
+                condition = "host_executor_internet_link_ready",
+                "this machine has an isolated way to the internet for services that ask for it"
             ),
             Ok(State::Checked(Internet::Closed(cause))) => tracing::warn!(
                 condition = "host_executor_internet_link_closed",
                 ?cause,
                 "this machine offers no isolated way to the internet"
             ),
-            Ok(_) => tracing::info!(
+            Ok(State::Shut) => tracing::debug!(
+                condition = "host_executor_internet_link_waits",
+                "the internet link waits for the mesh to name the other nodes"
+            ),
+            Ok(State::Removed | State::Failed) => tracing::info!(
                 condition = "host_executor_internet_link_removed",
                 "the running mesh worker does not know the internet link"
             ),
@@ -132,9 +209,8 @@ fn open_path(host: &Host, settings: &routed::Settings) -> Result<InternetPath, F
         ip: host.settings.ip.network()?,
         nft: host.settings.nft.network()?,
         nsenter: host.settings.nsenter.network()?,
-        // It holds Docker's rules.
-        iptables: network::Tool::installed("iptables")
-            .map_err(|_| local("host_executor_network_tool_unverified"))?,
+        // It holds Docker's rules, and is looked up for every check.
+        iptables: None,
     };
     InternetPath::new(
         tools,
@@ -149,33 +225,133 @@ fn open_path(host: &Host, settings: &routed::Settings) -> Result<InternetPath, F
 /// poll then starts anew.
 type Held = Option<(Keeper<InternetPath>, InternetChanges)>;
 
-/// Whether the link is open after this look at it.
-fn poll(host: &Host, settings: &routed::Settings, held: &Mutex<Held>) -> Result<bool, Failure> {
+/// The machine's changes go unseen from here on, so the link closes.
+fn unwatched(link: &mut impl Link, error: std::io::Error) -> Failure {
+    if let Err(error) = link.close() {
+        tracing::error!(
+            condition = "host_executor_internet_link_not_closed",
+            %error,
+            "the internet link cannot be watched and could not be closed"
+        );
+    }
+    engine_unavailable(error)
+}
+
+/// What the link offers after this look at it, if it was checked.
+fn poll(
+    host: &Host,
+    settings: &routed::Settings,
+    held: &Mutex<Held>,
+) -> Result<Option<Internet>, Failure> {
     let taken = held.lock().map_err(|_| crypto_error())?.take();
     let (mut keeper, changes) = match taken {
         Some(held) => held,
         None => {
-            // Listening starts first, so no change is missed.
-            let changes = InternetChanges::listen().map_err(engine_unavailable)?;
-            let path = open_path(host, settings)?;
+            let mut path = open_path(host, settings)?;
+            // Listening starts before the first check, so no change is missed.
+            let changes = InternetChanges::listen().map_err(|error| unwatched(&mut path, error))?;
             (Keeper::new(path, std::time::Instant::now()), changes)
         }
     };
-    let changed = changes.wait(WAIT).map_err(engine_unavailable)?;
+    let asked = host.internet.asked();
+    let wait = if keeper.changed || keeper.asked != asked {
+        Duration::ZERO
+    } else {
+        WAIT
+    };
+    let changed = changes
+        .wait(wait)
+        .map_err(|error| unwatched(&mut keeper.link, error))?;
     let mesh = mesh::internet_link(&settings.mesh_runtime, &host.state_dir, host.daemon_uid());
-    keeper.step(changed, mesh, std::time::Instant::now());
-    let open = keeper.state == Some(State::Checked(Internet::Open));
+    let now = std::time::Instant::now();
+    keeper.ask(asked, now);
+    keeper.step(changed, mesh, now);
+    let offered = match keeper.state {
+        Some(State::Checked(offered)) => Some(offered),
+        _ => None,
+    };
+    if keeper.changed {
+        std::thread::sleep(PAUSE);
+    }
     *held.lock().map_err(|_| crypto_error())? = Some((keeper, changes));
-    Ok(open)
+    Ok(offered)
 }
 
-/// Tells the daemon whether this machine offers the internet, and repeats it
-/// until the daemon can read it. The daemon only passes it on, so that no
-/// service which asks is placed here for nothing. The executor itself goes
-/// by the link.
+/// The link as the rest of the executor sees it.
+#[derive(Default)]
+pub(super) struct Access(Mutex<Shared>, Condvar);
+
+#[derive(Default)]
+struct Shared {
+    /// The copies here that ask for the internet, from before their launch
+    /// until they ended.
+    asking: usize,
+    offered: Option<Internet>,
+}
+
+impl Access {
+    fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+        // Both fields are whole at any time.
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn asked(&self) -> bool {
+        self.shared().asking > 0
+    }
+
+    fn offer(&self, offered: Option<Internet>) {
+        self.shared().offered = offered;
+        self.1.notify_all();
+    }
+
+    /// Ask for the link for one copy, or refuse at once where the last check
+    /// found no way out.
+    pub(super) fn ask(self: &Arc<Self>) -> Result<Asking, Failure> {
+        let mut shared = self.shared();
+        if !matches!(shared.offered, Some(Internet::Ready | Internet::Open)) {
+            return Err(local(UNAVAILABLE));
+        }
+        shared.asking += 1;
+        Ok(Asking(Arc::clone(self)))
+    }
+}
+
+const UNAVAILABLE: &str = "host_executor_internet_unavailable";
+
+/// Keeps the link open for one copy.
+pub(super) struct Asking(Arc<Access>);
+
+impl Asking {
+    /// Returns once the link is open. The network refuses the copy without
+    /// one, and this names the reason.
+    pub(super) fn opened(&self, limit: Duration) -> Result<(), Failure> {
+        let waits = |shared: &mut Shared| shared.offered == Some(Internet::Ready);
+        let (shared, _) = self
+            .0
+             .1
+            .wait_timeout_while(self.0.shared(), limit, waits)
+            .map_err(engine_unavailable)?;
+        match shared.offered {
+            Some(Internet::Open) => Ok(()),
+            _ => Err(local(UNAVAILABLE)),
+        }
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.0.shared().asking -= 1;
+    }
+}
+
+/// Tells the daemon whether this machine can offer the internet, and repeats
+/// it until the daemon can read it. It only keeps the control node from
+/// placing a service here for nothing: the executor itself goes by the link.
 struct Announcer<P> {
     publish: P,
-    /// What the daemon can read. The executor starts with a closed link.
+    /// What the daemon can read. The executor starts without a checked link.
     told: Option<bool>,
 }
 
@@ -187,12 +363,12 @@ impl<P: Fn(bool) -> Result<(), Failure>> Announcer<P> {
         }
     }
 
-    fn tell(&mut self, open: bool) {
-        if self.told == Some(open) {
+    fn tell(&mut self, ready: bool) {
+        if self.told == Some(ready) {
             return;
         }
-        match (self.publish)(open) {
-            Ok(()) => self.told = Some(open),
+        match (self.publish)(ready) {
+            Ok(()) => self.told = Some(ready),
             Err(error) => {
                 if self.told.take().is_some() {
                     tracing::warn!(
@@ -206,8 +382,8 @@ impl<P: Fn(bool) -> Result<(), Failure>> Announcer<P> {
     }
 }
 
-/// Only a service that asks gets a way out. The control node signs its launch
-/// over the whole spec, so nothing on this machine can ask in its place.
+/// Only a service that asks gets a way out. The control node authorizes each
+/// launch over the whole spec, so nothing on this machine can ask for it.
 pub(super) fn egress(spec: &PermanentSpec) -> network::Egress {
     match &spec.workload {
         PermanentConfig::Service(service) if service.internet_access => network::Egress::Outbound,
@@ -216,20 +392,10 @@ pub(super) fn egress(spec: &PermanentSpec) -> network::Egress {
 }
 
 impl Host {
-    /// Refuse a launch that asks for the internet while the link is not
-    /// open. The network refuses it too, but only after the images arrived.
-    pub(super) fn internet_ready(&self, egress: network::Egress) -> Result<(), Failure> {
-        let open = self.internet.load(std::sync::atomic::Ordering::Acquire);
-        if egress == network::Egress::Outbound && !open {
-            return Err(local("host_executor_internet_unavailable"));
-        }
-        Ok(())
-    }
-
-    fn publish_internet(&self, open: bool) -> Result<(), Failure> {
+    fn publish_internet(&self, ready: bool) -> Result<(), Failure> {
         match &self.served {
-            Some(served) => served.publish_features(open).map_err(engine_unavailable),
-            None => super::super::publish_features(&self.queue.root, open),
+            Some(served) => served.publish_features(ready).map_err(engine_unavailable),
+            None => super::super::publish_features(&self.queue.root, ready),
         }
     }
 }
@@ -244,19 +410,18 @@ pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
     let failed = std::sync::atomic::AtomicBool::new(false);
     let announcer = {
         let host = host.clone();
-        Mutex::new(Announcer::new(move |open| host.publish_internet(open)))
+        Mutex::new(Announcer::new(move |ready| host.publish_internet(ready)))
     };
     threads::Polling::start(&threads::INTERNET_LINK, move || {
         let Some(settings) = &host.settings.routed_network else {
             return;
         };
         let result = poll(&host, settings, &held);
-        // A link nobody can check counts as closed.
-        let open = matches!(result, Ok(true));
-        host.internet
-            .store(open, std::sync::atomic::Ordering::Release);
+        // A link nobody can check is no offer.
+        let offered = result.as_ref().ok().copied().flatten();
+        host.internet.offer(offered);
         if let Ok(mut announcer) = announcer.lock() {
-            announcer.tell(open);
+            announcer.tell(matches!(offered, Some(Internet::Ready | Internet::Open)));
         }
         let before = failed.swap(result.is_err(), std::sync::atomic::Ordering::Relaxed);
         if let Err(error) = result {
@@ -280,10 +445,55 @@ mod tests {
     use network::InternetBlock;
 
     #[test]
+    fn the_link_opens_for_the_first_that_asks_and_closes_after_the_last() {
+        let now = std::time::Instant::now();
+        let mut keeper = Keeper::new(Fake::default(), now);
+        keeper.step(false, nodes(3), now);
+        for (asked, call) in [(true, "open [192.0.2.3]"), (false, "prepare [192.0.2.3]")] {
+            calls(&mut keeper);
+            for _ in 0..2 {
+                keeper.ask(asked, now);
+                keeper.step(false, InternetLink::Unknown, now);
+            }
+            assert_eq!(calls(&mut keeper), [call]);
+        }
+    }
+
+    #[test]
+    fn a_copy_that_asks_starts_only_beside_an_open_link() {
+        let access = Arc::new(Access::default());
+        let short = Duration::from_millis(1);
+        for offered in [None, Some(Internet::Closed(InternetBlock::NoRoute))] {
+            access.offer(offered);
+            assert!(access.ask().is_err(), "{offered:?}");
+        }
+        assert!(!access.asked(), "a refused copy asks for nothing");
+        access.offer(Some(Internet::Ready));
+        let (first, second) = (access.ask().unwrap(), access.ask().unwrap());
+        assert!(access.asked());
+        assert!(
+            first.opened(short).is_err(),
+            "the link did not open in time"
+        );
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| second.opened(OPENING));
+            access.offer(Some(Internet::Open));
+            waiting.join().unwrap().unwrap();
+        });
+        // It closed while the images were on their way.
+        access.offer(None);
+        assert!(first.opened(OPENING).is_err());
+        drop(first);
+        assert!(access.asked());
+        drop(second);
+        assert!(!access.asked());
+    }
+
+    #[test]
     fn the_daemon_hears_each_change_until_it_can_read_it() {
         let (said, broken) = (std::cell::RefCell::new(vec![]), std::cell::Cell::new(false));
-        let mut announcer = Announcer::new(|open| {
-            said.borrow_mut().push(open);
+        let mut announcer = Announcer::new(|ready| {
+            said.borrow_mut().push(ready);
             if broken.get() {
                 return Err(crypto_error());
             }
@@ -311,12 +521,21 @@ mod tests {
     }
 
     impl Link for Fake {
-        fn open(&mut self, nodes: &[Ipv4Addr]) -> Result<Internet, network::Error> {
-            self.calls.push(format!("open {nodes:?}"));
+        fn check(&mut self, nodes: &[Ipv4Addr], asked: bool) -> Result<Internet, network::Error> {
+            let check = if asked { "open" } else { "prepare" };
+            self.calls.push(format!("{check} {nodes:?}"));
             if self.broken {
                 return Err(network::Error::Engine);
             }
             Ok(Internet::Closed(InternetBlock::NoRoute))
+        }
+
+        fn close(&mut self) -> Result<(), network::Error> {
+            self.calls.push("close".into());
+            if self.broken {
+                return Err(network::Error::Engine);
+            }
+            Ok(())
         }
 
         fn remove(&mut self) -> Result<(), network::Error> {
@@ -343,24 +562,27 @@ mod tests {
         for silent in [InternetLink::Unknown, InternetLink::Admitted(None)] {
             keeper.step(true, silent, now);
         }
-        assert!(calls(&mut keeper).is_empty(), "no link without an answer");
+        // Without an answer there is no link, and one from before a restart
+        // carries nothing.
+        assert_eq!(calls(&mut keeper), ["close"]);
         keeper.step(false, nodes(3), now);
-        assert_eq!(calls(&mut keeper), ["open [192.0.2.3]"]);
+        assert_eq!(calls(&mut keeper), ["prepare [192.0.2.3]"]);
         keeper.step(false, nodes(3), now);
         assert!(calls(&mut keeper).is_empty(), "nothing changed");
+        let now = now + GAP;
         keeper.step(false, nodes(4), now);
-        assert_eq!(calls(&mut keeper), ["open [192.0.2.4]"], "another node");
+        assert_eq!(calls(&mut keeper), ["prepare [192.0.2.4]"], "another node");
         // The mesh is silent while the machine changes.
-        keeper.step(true, InternetLink::Unknown, now);
-        keeper.step(true, InternetLink::Admitted(None), now);
-        assert_eq!(calls(&mut keeper), ["open [192.0.2.4]"; 2]);
+        keeper.step(true, InternetLink::Unknown, now + GAP);
+        keeper.step(true, InternetLink::Admitted(None), now + GAP * 2);
+        assert_eq!(calls(&mut keeper), ["prepare [192.0.2.4]"; 2]);
         // An older worker closes the mesh over the link.
         keeper.step(false, InternetLink::Refused, now + PERIOD);
         keeper.step(true, InternetLink::Refused, now + PERIOD);
         keeper.step(true, InternetLink::Unknown, now + PERIOD);
         assert_eq!(calls(&mut keeper), ["remove"]);
         keeper.step(false, nodes(4), now + PERIOD);
-        assert_eq!(calls(&mut keeper), ["open [192.0.2.4]"]);
+        assert_eq!(calls(&mut keeper), ["prepare [192.0.2.4]"]);
     }
 
     #[test]
@@ -396,5 +618,37 @@ mod tests {
         keeper.step(false, nodes(3), now + PERIOD + RETRY);
         assert_eq!(calls(&mut keeper).len(), 1);
         assert_ne!(keeper.state, Some(State::Failed));
+    }
+
+    #[test]
+    fn a_machine_that_keeps_changing_or_failing_is_not_checked_without_a_pause() {
+        let mut now = std::time::Instant::now();
+        let start = now;
+        let mut keeper = Keeper::new(Fake::default(), now);
+        while now < start + GAP * 10 {
+            keeper.step(true, nodes(3), now);
+            now += PAUSE;
+        }
+        assert_eq!(calls(&mut keeper).len(), 10);
+        // The last change is not forgotten.
+        keeper.step(false, InternetLink::Unknown, now);
+        assert_eq!(calls(&mut keeper).len(), 1);
+        assert!(!keeper.changed);
+        keeper.link.broken = true;
+        let start = now + PERIOD;
+        now = start;
+        while now < start + LONGEST_RETRY * 3 {
+            keeper.step(true, nodes(3), now);
+            now += PAUSE;
+        }
+        // After 0, 2, 6, 14, 30, 62 and 126 seconds, then every 64.
+        assert_eq!(calls(&mut keeper).len(), 8);
+        // A link that cannot be closed is tried again as well.
+        let mut keeper = Keeper::new(Fake::default(), now);
+        keeper.link.broken = true;
+        keeper.step(false, InternetLink::Unknown, now);
+        keeper.step(false, InternetLink::Unknown, now);
+        keeper.step(false, InternetLink::Unknown, now + RETRY);
+        assert_eq!(calls(&mut keeper), ["close"; 2]);
     }
 }
