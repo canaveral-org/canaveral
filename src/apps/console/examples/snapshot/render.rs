@@ -228,6 +228,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.answer_machine(count, &id.to_string());
             }
             fixture.answer_cluster(count);
+            if snapshot.route == Route::Home {
+                // Its project cards read what is in the projects once more.
+                fixture.answer_cluster(count);
+                for _ in 0..2 {
+                    let routes = FakeResponse::new(200, fixture::routes());
+                    fixture.api.reply("listRoutes", routes);
+                }
+                let claim = FakeResponse::new(200, fixture::hostname());
+                fixture.api.reply("getHostname", claim);
+                let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
+                fixture.api.reply("getProjectCanvas", places);
+            }
         }
         FakeSession::SignedIn if snapshot.projects.is_some() => {
             answer_projects(&fixture, snapshot.projects.unwrap_or(1));
