@@ -176,13 +176,17 @@ impl Container<'_> {
     }
 
     /// The voter that stays may not know the authority of the certificate any
-    /// more. That is no refusal, so the host keeps what it has.
+    /// more. That is no refusal, so the host keeps what it has. A voter that
+    /// hangs up on a read of readable names is asked again without them.
     async fn read_or_wait(&self, work: PermanentWork, step: &str) {
         for (name, answer, _) in self.answers(work).await {
             assert!(
                 matches!(
                     answer,
-                    Ok(()) | Err(Failure::Network | Failure::Api(ErrorCode::Unavailable))
+                    Ok(())
+                        | Err(Failure::Network
+                            | Failure::Api(ErrorCode::Unavailable)
+                            | Failure::Local(placement::NAMES_UNANSWERED))
                 ),
                 "{step}: {name}: {answer:?}"
             );
