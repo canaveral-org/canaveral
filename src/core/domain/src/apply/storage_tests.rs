@@ -3,6 +3,8 @@ use crate::apply::storage::keys::testing as storage_keys;
 
 #[path = "storage_tests/growth.rs"]
 mod growth;
+#[path = "storage_tests/schedule.rs"]
+mod schedule;
 #[path = "storage_tests/snapshots.rs"]
 mod snapshots;
 

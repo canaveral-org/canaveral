@@ -6829,6 +6829,11 @@ components:
           - $ref: '#/components/schemas/Id'
           - type: 'null'
           description: The snapshot the volume was filled from.
+        snapshotSchedule:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotSchedule'
+          - type: 'null'
+          description: The snapshots that the volume gets by itself. Null when it gets none.
         spec:
           $ref: '#/components/schemas/VolumeSpec'
         state:
@@ -6851,6 +6856,7 @@ components:
       - observed
       - usage
       - restoredFrom
+      - snapshotSchedule
       - conditions
       type: object
     VolumeSnapshotBlock:
@@ -6934,6 +6940,17 @@ components:
       - pauseSeconds
       - measured
       type: object
+    VolumeSnapshotProblem:
+      additionalProperties: false
+      properties:
+        at:
+          $ref: '#/components/schemas/Timestamp'
+        reason:
+          $ref: '#/components/schemas/VolumeSnapshotFailure'
+      required:
+      - at
+      - reason
+      type: object
     VolumeSnapshotResource:
       additionalProperties: false
       properties:
@@ -6953,6 +6970,9 @@ components:
           anyOf:
           - $ref: '#/components/schemas/VolumeSnapshotResult'
           - type: 'null'
+        scheduled:
+          description: The schedule of the volume made it and removes it in time.
+          type: boolean
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
         state:
@@ -6972,6 +6992,7 @@ components:
       - createdAt
       - result
       - failure
+      - scheduled
       type: object
     VolumeSnapshotResult:
       additionalProperties: false
@@ -7003,6 +7024,52 @@ components:
       - sharesData
       - pausedMilliseconds
       - tookSeconds
+      type: object
+    VolumeSnapshotSchedule:
+      additionalProperties: false
+      description: A next time in the past means that the node cannot make a snapshot now, for example because it is off. It then makes one later, and not one for each time it missed.
+      properties:
+        everyHours:
+          maximum: 720
+          minimum: 1
+          type: integer
+        keep:
+          description: How many of its own snapshots stay.
+          maximum: 90
+          minimum: 1
+          type: integer
+        lastReadyAt:
+          anyOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: When the last good snapshot was started.
+        nextAt:
+          $ref: '#/components/schemas/Timestamp'
+        problem:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotProblem'
+          - type: 'null'
+          description: Why the last snapshot did not work. It is tried again after an hour.
+      required:
+      - everyHours
+      - keep
+      - nextAt
+      - lastReadyAt
+      - problem
+      type: object
+    VolumeSnapshotScheduleInput:
+      additionalProperties: false
+      properties:
+        everyHours:
+          default: 24
+          maximum: 720
+          minimum: 1
+          type: integer
+        keep:
+          default: 7
+          maximum: 90
+          minimum: 1
+          type: integer
       type: object
     VolumeSnapshotSource:
       additionalProperties: false
@@ -15179,6 +15246,141 @@ paths:
       required: true
       schema:
         $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule:
+    delete:
+      description: The snapshots that exist stay until somebody deletes them.
+      operationId: removeVolumeSnapshotSchedule
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Stop the snapshots that a volume gets by itself
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::SetVolumeSnapshotSchedule
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: The first snapshot is made as soon as the node of the volume can. Once a new one is ready, the oldest ones that the schedule made are removed until no more than keep remain. Snapshots that people made always stay. A project key cannot set a schedule, because one that keeps less removes snapshots.
+      operationId: setVolumeSnapshotSchedule
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VolumeSnapshotScheduleInput'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set how often a volume gets a snapshot
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::SetVolumeSnapshotSchedule
   /organisations/{organisationId}/projects/{projectId}/work-queue:
     get:
       description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.

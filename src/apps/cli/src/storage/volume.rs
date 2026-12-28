@@ -120,6 +120,26 @@ pub(super) enum SnapshotCommand {
         #[arg(long)]
         version: u64,
     },
+    /// Make snapshots of a volume by itself. The first comes right away
+    Schedule {
+        volume: Uuid,
+        /// The version of the volume
+        #[arg(long)]
+        version: u64,
+        #[arg(long, default_value_t = 24)]
+        every_hours: u16,
+        /// How many of these stay. Older ones are deleted once a new one is
+        /// ready, and snapshots that you made yourself always stay
+        #[arg(long, default_value_t = 7)]
+        keep: u16,
+    },
+    /// Stop the schedule of a volume. The snapshots that exist stay
+    Unschedule {
+        volume: Uuid,
+        /// The version of the volume
+        #[arg(long)]
+        version: u64,
+    },
 }
 
 impl SnapshotCommand {
@@ -145,6 +165,20 @@ impl SnapshotCommand {
             Self::Delete { id, version } => {
                 client.delete_volume_snapshot(org, project, id, version)
             }
+            Self::Schedule {
+                volume,
+                version,
+                every_hours,
+                keep,
+            } => {
+                let body = json!({"everyHours": every_hours, "keep": keep});
+                client
+                    .set_volume_snapshot_schedule(org, project, volume, version, Body::raw(body))
+                    .untyped()
+            }
+            Self::Unschedule { volume, version } => client
+                .remove_volume_snapshot_schedule(org, project, volume, version)
+                .untyped(),
         };
         api.send(call).await
     }

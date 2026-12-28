@@ -136,6 +136,8 @@ pub struct Volume {
     /// The snapshot that the volume was filled from when it was made.
     #[serde(default)]
     pub restored_from: Option<Uuid>,
+    #[serde(default)]
+    pub snapshot_schedule: Option<crate::VolumeSnapshotSchedule>,
     pub conditions: Vec<VolumeCondition>,
 }
 

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 pub(super) mod database;
 mod images;
 pub(in crate::apply) mod keys;
+pub(in crate::apply) mod schedule;
 pub(in crate::apply) mod snapshots;
 pub(super) use images::{forget_images, pin_images, pinned_images};
 use keys::{
@@ -56,7 +57,8 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
         }
         Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeUsage { .. }
-        | Mutation::BeginVolumeOperation { .. } => host(reader, identity).map(|_| ()),
+        | Mutation::BeginVolumeOperation { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. } => host(reader, identity).map(|_| ()),
         _ => Ok(()),
     }
 }
@@ -1066,6 +1068,7 @@ pub(super) fn prepare(
                 observed: None,
                 usage: None,
                 restored_from: *snapshot_id,
+                snapshot_schedule: None,
                 conditions: Vec::new(),
             },
             None,

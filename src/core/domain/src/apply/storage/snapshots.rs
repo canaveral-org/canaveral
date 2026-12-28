@@ -49,7 +49,10 @@ pub(super) fn row(reader: &impl Reader, object: Object) -> Decision<VolumeSnapsh
     }
 }
 
-fn data(reader: &impl Reader, object: Object) -> StorageResult<Option<VolumeSnapshotData>> {
+pub(super) fn data(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Option<VolumeSnapshotData>> {
     Ok(view(reader).get(&SnapshotDataKey::new(object))?.flatten())
 }
 
@@ -98,7 +101,7 @@ fn publish(plan: &mut Plan, object: Object, mut value: VolumeSnapshot) -> Decisi
 }
 
 /// What keeps a volume from getting a snapshot now.
-fn obstacle(
+pub(super) fn obstacle(
     reader: &impl Reader,
     object: Object,
     value: &Volume,
@@ -223,7 +226,7 @@ pub(in crate::apply) fn prepare(
 ) -> Decision<Plan> {
     match command.mutation {
         Mutation::CreateVolumeSnapshot { object, volume_id } => {
-            create(reader, object, volume_id, command.at)
+            create(reader, object, volume_id, command.at, false)
         }
         Mutation::DeleteVolumeSnapshot { object } => {
             delete(reader, object, command.if_match, command.at)
@@ -236,7 +239,13 @@ pub(in crate::apply) fn prepare(
     }
 }
 
-fn create(reader: &impl Reader, object: Object, volume_id: Uuid, at: Timestamp) -> Decision<Plan> {
+pub(super) fn create(
+    reader: &impl Reader,
+    object: Object,
+    volume_id: Uuid,
+    at: Timestamp,
+    scheduled: bool,
+) -> Decision<Plan> {
     let project = scope(object)?;
     required(reader, project_object(project))?;
     if object.id.is_nil() {
@@ -283,6 +292,7 @@ fn create(reader: &impl Reader, object: Object, volume_id: Uuid, at: Timestamp) 
         created_at: maintenance::clock(reader)?.at,
         result: None,
         failure: None,
+        scheduled,
     };
     publish(&mut plan, object, snapshot)?;
     Ok(plan)
@@ -366,14 +376,23 @@ fn delete(
         ))),
         (_, Some(kept)) => {
             let mut plan = Plan::new(Applied::Empty);
-            value.state = VolumeSnapshotState::Deleting;
-            let key = work_key(kept.node.node_id, object);
-            stage(&mut plan, key, Some(object));
-            publish(&mut plan, object, value)?;
+            remove(&mut plan, object, value, &kept)?;
             Ok(plan)
         }
         (_, None) => Err(StoreError::Corrupt.into()),
     }
+}
+
+/// Have the node remove the data. The row stays until it has.
+pub(super) fn remove(
+    plan: &mut Plan,
+    object: Object,
+    mut value: VolumeSnapshot,
+    kept: &VolumeSnapshotData,
+) -> Decision<()> {
+    value.state = VolumeSnapshotState::Deleting;
+    stage(plan, work_key(kept.node.node_id, object), Some(object));
+    publish(plan, object, value)
 }
 
 fn report(
@@ -416,10 +435,20 @@ fn report(
             deactivate(&mut plan, reader, object, &value)?;
             value.state = VolumeSnapshotState::Ready;
             value.result = Some(result);
+            if value.scheduled {
+                schedule::finished(&mut plan, reader, &value, None, at)?;
+            }
             publish(&mut plan, object, value)?;
         }
         (VolumeSnapshotState::Creating, VolumeSnapshotReport::Failed { failure }) => {
             plan = release(reader, object, &value, &kept, at)?;
+            if value.scheduled {
+                // The volume says why, and a row for each hour helps nobody.
+                schedule::finished(&mut plan, reader, &value, Some(failure), at)?;
+                plan.delete(object, value.version)?;
+                plan.outcome = Applied::Empty;
+                return Ok(plan);
+            }
             value.state = VolumeSnapshotState::Failed;
             value.failure = Some(failure);
             publish(&mut plan, object, value)?;
@@ -441,8 +470,13 @@ pub(in crate::apply) fn work(
     reader: &impl Reader,
     identity: Identity,
     after: Option<Uuid>,
+    at: Timestamp,
 ) -> Decision<View> {
     let node = host(reader, identity)?;
+    let due = match after {
+        None => schedule::next_due(reader, node, at)?,
+        Some(_) => None,
+    };
     let collection = Collection::VolumeSnapshotWork {
         node_id: node.node_id,
     };
@@ -450,6 +484,7 @@ pub(in crate::apply) fn work(
         return Ok(View::VolumeSnapshotWork {
             job: None,
             next_after: None,
+            due,
         });
     };
     let Record::Grant(object) = record else {
@@ -470,6 +505,7 @@ pub(in crate::apply) fn work(
     Ok(View::VolumeSnapshotWork {
         job,
         next_after: Some(index.id),
+        due,
     })
 }
 

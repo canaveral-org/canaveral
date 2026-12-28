@@ -278,6 +278,16 @@ pub enum Mutation {
         object: Object,
         report: crate::VolumeSnapshotReport,
     },
+    /// Turn the volume's own snapshots on, change them or turn them off.
+    SetVolumeSnapshotSchedule {
+        object: Object,
+        times: Option<crate::VolumeSnapshotTimes>,
+    },
+    /// Make the snapshot that is due, for the node that has the volume.
+    RunVolumeSnapshotSchedule {
+        object: Object,
+        snapshot_id: Uuid,
+    },
     AllocateVolume {
         object: Object,
         copy_id: Uuid,

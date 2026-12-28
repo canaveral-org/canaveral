@@ -12354,6 +12354,37 @@ coverage:
         tests:
           - contract_lint::contract_lint
   - capabilities:
+      - api:setVolumeSnapshotSchedule
+      - api:removeVolumeSnapshotSchedule
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::volume_snapshot_schedule_is_set_by_an_owner_and_shows_how_it_goes
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume snapshot schedule
+      - cli:volume snapshot unschedule
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_snapshot_cli_says_the_cost_and_restores
+  - capabilities:
+      - command:SetVolumeSnapshotSchedule
+      - command:RunVolumeSnapshotSchedule
+      - feature:volume-snapshot-schedule
+      - feature:volume-snapshot-retention
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_schedule_makes_one_snapshot_for_all_the_times_it_missed
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_schedule_waits_for_a_snapshot_that_somebody_makes
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::the_oldest_go_only_after_a_new_one_is_ready
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_full_disk_costs_one_old_snapshot_and_never_the_last
+          - command_roundtrip::command_roundtrip
+  - capabilities:
       - cli:volume restore
       - cli:volume snapshot
       - cli:volume snapshot preview
