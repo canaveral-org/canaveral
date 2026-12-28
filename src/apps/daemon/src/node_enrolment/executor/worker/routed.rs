@@ -12,10 +12,11 @@ pub(super) fn prefix_refresh(host: &Host) -> Result<Option<threads::Polling>, Fa
         return Ok(None);
     };
     let (runtime, state) = (settings.mesh_runtime.clone(), host.state_dir.clone());
+    let daemon = host.daemon_uid();
     threads::refreshing(
         &threads::MESH_PREFIXES,
         host.mesh_prefixes.clone(),
-        move || mesh::installed_project_prefixes(&runtime, &state),
+        move || mesh::installed_project_prefixes(&runtime, &state, daemon),
     )
     .map(Some)
     .map_err(engine_unavailable)
@@ -31,16 +32,27 @@ pub(super) struct Settings {
 }
 
 impl Settings {
-    pub(super) fn namespace(&self) -> Result<network::NetNamespace, Failure> {
+    /// `daemon` is set when the daemon has an account of its own. Its mesh
+    /// report is then read as a claim, and the guard goes in a directory
+    /// that only the executor can change.
+    pub(super) fn namespace(
+        &self,
+        daemon: Option<Daemon>,
+    ) -> Result<network::NetNamespace, Failure> {
         if !self.namespace.is_absolute()
             || !self.mesh_runtime.is_absolute()
             || !self.project_guard.is_absolute()
         {
             return Err(local("host_executor_network_namespace_invalid"));
         }
-        private_file::private_state_dir(&self.mesh_runtime).map_err(engine_unavailable)?;
-        let parent = self.project_guard.parent().ok_or_else(crypto_error)?;
-        private_file::private_state_dir(parent).map_err(engine_unavailable)?;
+        if daemon.is_some() {
+            socket::own_directory(&self.project_guard)
+                .map_err(|_| local("host_executor_project_guard_directory_unsafe"))?;
+        } else {
+            private_file::private_state_dir(&self.mesh_runtime).map_err(engine_unavailable)?;
+            let parent = self.project_guard.parent().ok_or_else(crypto_error)?;
+            private_file::private_state_dir(parent).map_err(engine_unavailable)?;
+        }
         network::NetNamespace::new(File::open(&self.namespace).map_err(engine_unavailable)?)
             .map_err(engine_unavailable)
     }
@@ -105,6 +117,26 @@ impl Sweep {
 }
 
 impl Host {
+    /// The account that writes the mesh report.
+    pub(super) fn daemon_uid(&self) -> u32 {
+        self.daemon.map_or_else(
+            || rustix::process::geteuid().as_raw(),
+            |daemon| daemon.account,
+        )
+    }
+
+    /// Tell the mesh worker that this namespace keeps projects apart.
+    pub(super) fn publish_guard(
+        &self,
+        settings: &Settings,
+        guard: &mesh::ProjectGuard,
+    ) -> Result<(), Failure> {
+        guard.publish(
+            &settings.project_guard,
+            self.daemon.map(|daemon| daemon.group),
+        )
+    }
+
     pub(super) fn network_sync(
         &self,
         change: Option<placement::NetworkChange>,
@@ -185,14 +217,13 @@ impl Host {
             .controller
             .routed_boundary(binding.subnet)
             .map_err(|_| local("host_executor_project_network_range_conflict"))?;
-        save(
-            &settings.project_guard,
+        self.publish_guard(
+            settings,
             &mesh::ProjectGuard {
                 boot,
                 device: identity.device,
                 inode: identity.inode,
             },
-            true,
         )?;
         let generation = binding.network.generation.get();
         let project = work.object.collection.project().ok_or_else(crypto_error)?;

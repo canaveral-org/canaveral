@@ -20,7 +20,7 @@ mod volumes;
 use driver::{ContainerDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
-use socket::Served;
+use socket::{Daemon, Served};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -244,6 +244,7 @@ struct FenceFloor {
 struct Host {
     state_dir: PathBuf,
     identity: member::host_trust::Identity,
+    daemon: Option<Daemon>,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
@@ -565,7 +566,7 @@ impl Worker {
             (Some(socket), Some(account)) => Some(Served::new(socket.clone(), account)?),
             _ => None,
         };
-        let (host, _owner) = self.build_host(served.as_ref().map(|served| served.account))?;
+        let (host, _owner) = self.build_host(served.as_ref().map(|served| served.daemon))?;
         let _door = served
             .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
@@ -582,14 +583,18 @@ impl Worker {
         control: Arc<FixtureControl>,
     ) -> Result<(), Failure> {
         // The fixture has one account, so it stands for both sides here.
-        let own = (
-            nix::unistd::geteuid().as_raw(),
-            nix::unistd::getegid().as_raw(),
-        );
+        let own = Daemon {
+            account: nix::unistd::geteuid().as_raw(),
+            group: nix::unistd::getegid().as_raw(),
+        };
         if socket.is_some() {
             let _stopped = own_queue(&queue)?;
-            member::host_trust::Pin::accept(&state_dir, own.0)?
-                .store(&queue, &state_dir, own.0, false)?;
+            member::host_trust::Pin::accept(&state_dir, own.account)?.store(
+                &queue,
+                &state_dir,
+                own.account,
+                false,
+            )?;
         }
         let (mut host, _owner) = Self {
             state_dir,
@@ -598,13 +603,12 @@ impl Worker {
             socket: None,
             daemon_account: None,
         }
-        .build_host(socket.as_ref().map(|_| own.0))?;
+        .build_host(socket.as_ref().map(|_| own))?;
         let _door = socket
             .map(|socket| {
                 Served {
                     socket,
-                    account: own.0,
-                    group: own.1,
+                    daemon: own,
                 }
                 .open(&host.io, host.queue.clone())
             })
@@ -617,14 +621,10 @@ impl Worker {
         host.run_loop(|| control.stop.load(std::sync::atomic::Ordering::Acquire))
     }
 
-    /// `daemon` is the account of a daemon that is not the executor's own.
-    fn build_host(self, daemon: Option<u32>) -> Result<(Host, File), Failure> {
+    /// `daemon` is set when the daemon has an account of its own.
+    fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
         let settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
-        // The mesh worker's report and guard are still files of one account.
-        if daemon.is_some() && settings.routed_network.is_some() {
-            return Err(local("host_executor_routed_network_needs_shared_account"));
-        }
         let owner = own_queue(&self.queue)?;
         let restart_cutoffs = settings
             .cgroups()
@@ -635,7 +635,7 @@ impl Worker {
 
         let state = self.state_dir.clone();
         let identity = match daemon {
-            Some(account) => Identity::pinned(state, account, &self.queue),
+            Some(daemon) => Identity::pinned(state, daemon.account, &self.queue),
             None => Identity::Shared { state },
         };
         let (subject, _) = identity.member()?.local_identity()?;
@@ -687,7 +687,7 @@ impl Worker {
         let engine = match &settings.routed_network {
             Some(routed) => network::Linux::new_routed(
                 network_config,
-                routed.namespace()?,
+                routed.namespace(daemon)?,
                 routed.interface.clone(),
             ),
             None => network::Linux::new(network_config),
@@ -718,6 +718,7 @@ impl Worker {
         let host = Host {
             state_dir: self.state_dir,
             identity,
+            daemon,
             queue,
             writers: settings
                 .volume_mount

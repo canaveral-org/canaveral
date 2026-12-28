@@ -15,11 +15,15 @@ use std::{
 };
 use std::{net::IpAddr, path::PathBuf};
 mod address;
+#[cfg(any(test, target_os = "linux"))]
+mod guard;
 mod link;
 #[cfg(test)]
 pub(super) mod tests;
 mod worker;
 pub(crate) use address::Advertise;
+#[cfg(target_os = "linux")]
+pub(super) use guard::ProjectGuard;
 pub(crate) use link::Link;
 pub(crate) use worker::Worker;
 
@@ -267,15 +271,6 @@ impl Default for ProjectNetworkProjection {
             routes: Vec::new(),
         }
     }
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ProjectGuard {
-    pub(super) boot: Uuid,
-    pub(super) device: u64,
-    pub(super) inode: u64,
 }
 
 fn unavailable() -> Failure {
@@ -902,10 +897,12 @@ pub(crate) fn status(runtime: &Path, state: &Path, live: bool) -> serde_json::Va
 pub(super) fn installed_project_prefixes(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
 ) -> BTreeSet<(NodeActor, canaveral_mesh::ProjectPrefix)> {
     installed_project_prefixes_at(
         runtime,
         state,
+        daemon,
         canaveral_mesh::linux::LinuxClock::open().ok(),
     )
 }
@@ -918,12 +915,13 @@ pub(super) fn installed_project_prefixes(
 fn installed_project_prefixes_at(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     clock: Option<impl ContinuousClock>,
 ) -> BTreeSet<(NodeActor, canaveral_mesh::ProjectPrefix)> {
     let Some(clock) = clock else {
         return BTreeSet::new();
     };
-    let Some(report) = fresh_report(runtime, state, &clock) else {
+    let Some(report) = fresh_report(runtime, state, daemon, &clock) else {
         return BTreeSet::new();
     };
     if !(ahead(&clock, report.status.kernel_deadline)
@@ -953,16 +951,17 @@ pub(crate) fn clear_status(runtime: &Path) -> Result<(), Failure> {
         .map_err(|_| local("could not clear the previous mesh status report"))
 }
 
-/// The report the daemon wrote for this state directory, while its
+/// The report the account `daemon` wrote for this state directory, while its
 /// freshness bound is still ahead on `clock`. A report without one, from
 /// another boot, or from a daemon that stopped refreshing it yields none.
 #[cfg(any(test, target_os = "linux"))]
 fn fresh_report(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     clock: &impl ContinuousClock,
 ) -> Option<StatusReport> {
-    let report = load::<StatusReport>(&runtime.join(STATUS_FILE)).ok()??;
+    let report = load_from::<StatusReport>(&runtime.join(STATUS_FILE), daemon).ok()??;
     (ahead(clock, report.fresh_until)
         && state
             .canonicalize()
@@ -979,12 +978,14 @@ fn ahead(clock: &impl ContinuousClock, bound: Option<(Uuid, Duration)>) -> bool 
 pub(super) fn runtime_grant(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     subject: SubjectId,
     controller: Uuid,
 ) -> Option<Grant> {
     runtime_grant_at(
         runtime,
         state,
+        daemon,
         subject,
         controller,
         &canaveral_mesh::linux::LinuxClock::open().ok()?,
@@ -993,21 +994,23 @@ pub(super) fn runtime_grant(
 
 /// The grant to `controller` in a fresh report. Ingress stops trusting the
 /// report on the same freshness bound as project discovery, so a daemon
-/// that stops refreshing it closes both within `REPORT_FRESHNESS`.
+/// that stops refreshing it closes both within `REPORT_FRESHNESS`. The daemon
+/// can run under an account the executor does not trust, so a report also
+/// cannot name a longer grant than control ever gives.
 #[cfg(any(test, target_os = "linux"))]
 fn runtime_grant_at(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     subject: SubjectId,
     controller: Uuid,
     clock: &impl ContinuousClock,
 ) -> Option<Grant> {
-    fresh_report(runtime, state, clock)?.status.grant_at(
-        subject,
-        controller,
-        clock.boot_id(),
-        clock.now(),
-    )
+    let now = clock.now();
+    fresh_report(runtime, state, daemon, clock)?
+        .status
+        .grant_at(subject, controller, clock.boot_id(), now)
+        .filter(|grant| grant.deadline - now <= GRANT_DURATION)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

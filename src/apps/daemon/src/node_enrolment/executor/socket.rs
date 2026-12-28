@@ -5,7 +5,7 @@
 //! call as a request from a stranger: control still has to authorise the
 //! exact launch before anything runs.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::Path;
@@ -21,9 +21,11 @@ const FRAME_BOUND: Duration = Duration::from_secs(3);
 const EXCHANGE_BOUND: Duration = Duration::from_secs(6);
 /// The placement loop waits for this one call, so it is kept short.
 const ACKNOWLEDGE_BOUND: Duration = Duration::from_secs(1);
-/// Launches kept at once, running or waiting for their acknowledgement.
+/// Launches kept at once. One that ran and finished does not count.
 /// Eight can run, so only a daemon that misbehaves reaches this.
 const KEPT_LAUNCHES: usize = 64;
+/// Confirmed launches the daemon remembers. Forgetting one costs a repeat.
+const CONFIRMED_LAUNCHES: usize = 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "call", rename_all = "snake_case", deny_unknown_fields)]
@@ -44,11 +46,37 @@ enum Answer {
     Held,
 }
 
+/// A daemon with an account of its own.
+#[derive(Clone, Copy)]
+pub(super) struct Daemon {
+    pub(super) account: u32,
+    pub(super) group: u32,
+}
+
 /// Where the executor listens, and for whom.
 pub(super) struct Served {
     pub(super) socket: PathBuf,
-    pub(super) account: u32,
-    pub(super) group: u32,
+    pub(super) daemon: Daemon,
+}
+
+/// The directory of `path`, if only this account can change it.
+pub(super) fn own_directory(path: &Path) -> std::io::Result<&Path> {
+    use std::io::{Error, ErrorKind};
+    let parent = path
+        .parent()
+        .filter(|_| path.is_absolute())
+        .ok_or(ErrorKind::InvalidInput)?;
+    let directory = std::fs::symlink_metadata(parent)?;
+    if !directory.is_dir()
+        || directory.uid() != rustix::process::geteuid().as_raw()
+        || directory.mode() & 0o022 != 0
+    {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "the directory must be writable by the executor only",
+        ));
+    }
+    Ok(parent)
 }
 
 impl Served {
@@ -57,28 +85,19 @@ impl Served {
         let user = daemon_account(account)?;
         Ok(Self {
             socket,
-            account: user.uid.as_raw(),
-            group: user.gid.as_raw(),
+            daemon: Daemon {
+                account: user.uid.as_raw(),
+                group: user.gid.as_raw(),
+            },
         })
     }
 
     /// Bind in a directory that only this account can change, then let the
     /// daemon's group connect. The caller's account is checked per call.
     fn bind(&self) -> std::io::Result<UnixListener> {
-        use std::io::{Error, ErrorKind};
+        use std::io::ErrorKind;
         let own = rustix::process::geteuid().as_raw();
-        let parent = self
-            .socket
-            .parent()
-            .filter(|_| self.socket.is_absolute())
-            .ok_or(ErrorKind::InvalidInput)?;
-        let directory = std::fs::symlink_metadata(parent)?;
-        if !directory.is_dir() || directory.uid() != own || directory.mode() & 0o022 != 0 {
-            return Err(Error::new(
-                ErrorKind::PermissionDenied,
-                "the executor socket directory must be writable by the executor only",
-            ));
-        }
+        own_directory(&self.socket)?;
         match std::fs::symlink_metadata(&self.socket) {
             Ok(old) if old.file_type().is_socket() && old.uid() == own => {
                 std::fs::remove_file(&self.socket)?;
@@ -88,7 +107,7 @@ impl Served {
             Err(error) => return Err(error),
         }
         let listener = UnixListener::bind(&self.socket)?;
-        std::os::unix::fs::chown(&self.socket, None, Some(self.group))?;
+        std::os::unix::fs::chown(&self.socket, None, Some(self.daemon.group))?;
         std::fs::set_permissions(&self.socket, std::fs::Permissions::from_mode(0o660))?;
         Ok(listener)
     }
@@ -101,7 +120,7 @@ impl Served {
                 "executor socket could not open");
             local("host_executor_socket_unavailable")
         })?;
-        Ok(Door(io.spawn(serve(listener, self.account, queue))))
+        Ok(Door(io.spawn(serve(listener, self.daemon.account, queue))))
     }
 }
 
@@ -203,19 +222,33 @@ impl Queue {
     fn has_room(&self, permit: u64) -> bool {
         let own = format!("{permit}-intent.json");
         std::fs::read_dir(&self.root).is_ok_and(|rows| {
-            let mut kept = 0;
+            let mut kept = Vec::new();
             for row in rows.flatten() {
                 let name = row.file_name();
                 if name.to_str() == Some(own.as_str()) {
                     return true;
                 }
-                kept += usize::from(
+                kept.extend(
                     name.to_str()
-                        .is_some_and(|name| name.ends_with("-intent.json")),
+                        .and_then(|name| name.strip_suffix("-intent.json"))
+                        .map(str::to_owned),
                 );
             }
-            kept < KEPT_LAUNCHES
+            // The execution records are read only when it matters.
+            kept.len() < KEPT_LAUNCHES
+                || kept.iter().filter(|permit| !self.finished(permit)).count() < KEPT_LAUNCHES
         })
+    }
+
+    /// Whether this launch ran and nothing of it is left. One that control
+    /// replaced meanwhile can stay in the queue for good, because no report
+    /// of it is asked for. A refused launch still counts: control admitted
+    /// nothing, so the daemon could otherwise fill the disk with them.
+    fn finished(&self, permit: &str) -> bool {
+        load::<recovery::Cut<serde_json::Value>>(
+            &self.root.join(format!("{permit}-execution.json")),
+        )
+        .is_ok_and(|cut| cut.is_some_and(|cut| cut.done && cut.may_have_started))
     }
 }
 
@@ -224,10 +257,12 @@ pub(super) struct Client {
     socket: PathBuf,
     /// The account the executor runs as.
     executor: u32,
-    /// Launches the executor has not confirmed. Only a repeated start can
-    /// hand them over. The executor keeps one launch per permit and control
-    /// admits one execution per permit, so a repeat never runs twice.
-    unconfirmed: Mutex<BTreeMap<u64, RemoteDispatch>>,
+    /// Permits whose launch the executor confirmed to this process. Any
+    /// other launch may never have arrived, also one from before a restart
+    /// of the daemon, and only a repeated start can hand it over. The
+    /// executor keeps one launch per permit and control admits one execution
+    /// per permit, so a repeat never runs twice.
+    confirmed: Mutex<BTreeSet<u64>>,
     unreachable: AtomicBool,
 }
 
@@ -236,7 +271,7 @@ impl Client {
         Self {
             socket,
             executor,
-            unconfirmed: Mutex::default(),
+            confirmed: Mutex::default(),
             unreachable: AtomicBool::new(false),
         }
     }
@@ -308,26 +343,41 @@ impl Client {
         }
     }
 
-    fn unconfirmed(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, RemoteDispatch>> {
-        self.unconfirmed
+    fn confirmed(&self) -> std::sync::MutexGuard<'_, BTreeSet<u64>> {
+        self.confirmed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    async fn hand_over(&self, dispatch: RemoteDispatch) -> RemoteResult {
-        let permit = dispatch.work.permit.id;
-        // Kept first: the caller may give up on this call at any point.
-        self.unconfirmed().insert(permit, dispatch.clone());
+    /// Whether the executor may never have received this launch, because
+    /// control has heard of no start.
+    fn may_be_missing(&self, dispatch: &RemoteDispatch) -> bool {
+        dispatch.progress.is_none_or(|progress| {
+            matches!(
+                progress.result,
+                RemoteResult::Accepted | RemoteResult::Unknown
+            )
+        }) && !self.confirmed().contains(&dispatch.work.permit.id)
+    }
+
+    /// Hand a launch over, also one that control replaced before it arrived.
+    /// Control then refuses it, and that answer frees the replaced permit.
+    async fn hand_over(&self, dispatch: &RemoteDispatch) -> Option<RemoteResult> {
         let call = Call::StartV1 {
-            dispatch: Box::new(dispatch),
+            dispatch: Box::new(RemoteDispatch {
+                progress: None,
+                ..dispatch.clone()
+            }),
         };
-        match self.exchange(call).await {
-            Some(Answer::Result { result }) => {
-                self.unconfirmed().remove(&permit);
-                result
-            }
-            _ => RemoteResult::Unknown,
+        let Some(Answer::Result { result }) = self.exchange(call).await else {
+            return None;
+        };
+        let mut confirmed = self.confirmed();
+        confirmed.insert(dispatch.work.permit.id);
+        if confirmed.len() > CONFIRMED_LAUNCHES {
+            confirmed.pop_first();
         }
+        Some(result)
     }
 }
 
@@ -336,7 +386,11 @@ impl placement::Executor for Client {
         &'a self,
         dispatch: &'a RemoteDispatch,
     ) -> Pin<Box<dyn Future<Output = RemoteResult> + Send + 'a>> {
-        Box::pin(self.hand_over(dispatch.clone()))
+        Box::pin(async move {
+            self.hand_over(dispatch)
+                .await
+                .unwrap_or(RemoteResult::Unknown)
+        })
     }
 
     fn observe<'a>(
@@ -344,13 +398,13 @@ impl placement::Executor for Client {
         dispatch: &'a RemoteDispatch,
     ) -> Pin<Box<dyn Future<Output = RemoteResult> + Send + 'a>> {
         Box::pin(async move {
-            let waiting = self
-                .unconfirmed()
-                .get(&dispatch.work.permit.id)
-                .filter(|waiting| waiting.work == dispatch.work)
-                .cloned();
-            if let Some(waiting) = waiting {
-                return self.hand_over(waiting).await;
+            if self.may_be_missing(dispatch) {
+                match self.hand_over(dispatch).await {
+                    // Taken now or earlier, so the executor knows the result.
+                    Some(RemoteResult::Unknown) => {}
+                    Some(result) => return result,
+                    None => return RemoteResult::Unknown,
+                }
             }
             let call = Call::ObserveV1 {
                 dispatch: Box::new(dispatch.clone()),
@@ -363,7 +417,6 @@ impl placement::Executor for Client {
     }
 
     fn acknowledge_terminal(&self, progress: RemoteProgress) -> Result<(), Failure> {
-        self.unconfirmed().remove(&progress.work.permit.id);
         match self.exchange_blocking(&Call::AcknowledgeTerminalV1 { progress }) {
             Some(Answer::Acknowledged) => Ok(()),
             _ => Err(local("host_executor_unreachable")),
