@@ -104,6 +104,9 @@ pub struct Shell {
     /// Whether the next sign-in leads from the Connection screen to where the
     /// person works. A connection that comes back does not move them.
     leads_home: bool,
+    /// Until it is known whether the project that opened at the start may still
+    /// be opened.
+    restored: Option<Subscription>,
     /// Whether the menu is made for an operator, while someone is signed in.
     menus_for: Option<bool>,
     _appearance: Subscription,
@@ -160,6 +163,7 @@ impl Shell {
             places: AREAS.iter().map(|_| cx.focus_handle()).collect(),
             tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             leads_home: home,
+            restored: None,
             menus_for: None,
             _appearance: kit::theme::follow_system(window, cx),
             // What had the focus can go away, such as the button that opened
@@ -193,7 +197,27 @@ impl Shell {
             self.history = History::new(start.parent());
             self.history.visit(start);
             window.focus(&self.content, cx);
+            if let Route::ProjectCanvas(organisation, project) = start {
+                let canvas = self.screens.open_canvas(organisation, project, cx);
+                let restored = cx.observe_in(&canvas, window, move |shell, canvas, window, cx| {
+                    let Some(is_open) = canvas.read(cx).is_open(cx) else {
+                        return;
+                    };
+                    shell.restored = None;
+                    if !is_open && shell.route() == start {
+                        shell.leave_restored(window, cx);
+                    }
+                });
+                self.restored = Some(restored);
+            }
         }
+    }
+
+    /// Goes to all projects instead of one that is gone, or that the person may
+    /// no longer look into. Back does not lead there.
+    fn leave_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = History::new(Route::Projects);
+        self.moved(true, window, cx);
     }
 
     /// The current screen.

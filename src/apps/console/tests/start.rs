@@ -13,7 +13,7 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, field, open, press, settle, spoken, type_into, visit, Fixture, ADA, LAB, PROJECT,
+    click, field, open, press, settle, spoken, type_into, visit, Fixture, ADA, GRACE, LAB, PROJECT,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, OwnedMenuItem,
@@ -241,15 +241,21 @@ fn read(fixture: &Fixture, file: &str) -> Option<String> {
     std::fs::read_to_string(kept(fixture, file)).ok()
 }
 
+/// Where `account` was last: on a screen, and in a project of Example Lab.
+fn left_at(fixture: &Fixture, account: &str, screen: &str, project: &str) {
+    let screen = format!("{account} {screen}");
+    std::fs::write(kept(fixture, "console-place"), screen).unwrap();
+    let project = format!("{account} {LAB} {project}");
+    std::fs::write(kept(fixture, "console-project"), project).unwrap();
+}
+
 #[gpui_kit::test]
 async fn the_project_that_was_open_last_opens_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     fixture.answer_project();
     fixture.answer_empty_projects();
-    std::fs::write(kept(&fixture, "console-place"), "Project").unwrap();
-    let ids = format!("{LAB} {PROJECT}");
-    std::fs::write(kept(&fixture, "console-project"), ids).unwrap();
+    left_at(&fixture, ADA, "Project", PROJECT);
     let (window, shell) = launch(cx, fixture.connection()).await;
     let website = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
     assert_eq!(route(cx, &shell), website);
@@ -258,7 +264,10 @@ async fn the_project_that_was_open_last_opens_again(cx: &mut TestAppContext) {
     fixture.answer_empty_projects();
     click(cx, window, "back");
     assert_eq!(route(cx, &shell), Route::Projects);
-    assert_eq!(read(&fixture, "console-place").unwrap(), "Projects");
+    assert_eq!(
+        read(&fixture, "console-place").unwrap(),
+        format!("{ADA} Projects")
+    );
     let back = cx
         .update_window(window, |_, window, _| window.find("back").disabled())
         .unwrap();
@@ -270,8 +279,7 @@ async fn the_screen_and_the_project_chosen_last_open_again(cx: &mut TestAppConte
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     fixture.answer_services();
-    std::fs::write(kept(&fixture, "console-place"), "Services").unwrap();
-    std::fs::write(kept(&fixture, "console-project"), format!("{LAB} {DOCS}")).unwrap();
+    left_at(&fixture, ADA, "Services", DOCS);
     let (window, shell) = launch(cx, fixture.connection()).await;
     assert_eq!(route(cx, &shell), Route::Services);
     let tree = spoken(cx, window);
@@ -282,13 +290,55 @@ async fn the_screen_and_the_project_chosen_last_open_again(cx: &mut TestAppConte
     common::choose(cx, window, "project-choice", "Example Website");
     assert_eq!(
         read(&fixture, "console-project").unwrap(),
-        format!("{LAB} {PROJECT}")
+        format!("{ADA} {LAB} {PROJECT}")
     );
     // The account is a place to visit, not one to start at.
+    let services = Some(format!("{ADA} Services"));
     visit(cx, window, &shell, Route::Account);
-    assert_eq!(read(&fixture, "console-place"), Some("Services".into()));
+    assert_eq!(read(&fixture, "console-place"), services);
     visit(cx, window, &shell, Route::Connection);
-    assert_eq!(read(&fixture, "console-place"), Some("Services".into()));
+    assert_eq!(read(&fixture, "console-place"), services);
+}
+
+const GONE: &str = "9b000000-0000-4000-8000-000000000009";
+
+/// Someone left off in a project that was deleted since, or that they were
+/// removed from. They are still a member of its organisation.
+#[gpui_kit::test]
+async fn a_last_project_that_is_gone_is_a_start_at_all_projects(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    left_at(&fixture, ADA, "Project", GONE);
+    for operation in ["getProject", "listProjectMembers", "listRoutes"] {
+        let gone = FakeResponse::problem(404, "not_found");
+        fixture.api.reply(operation, gone);
+    }
+    fixture.answer_projects();
+    fixture.answer_empty_projects();
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    settle(cx);
+    assert_eq!(route(cx, &shell), Route::Projects);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Open project Example Website"), "{tree}");
+    let back = cx
+        .update_window(window, |_, window, _| window.find("back").disabled())
+        .unwrap();
+    assert_eq!(back, Some(true));
+    // The next start does not try it again.
+    let place = read(&fixture, "console-place").unwrap();
+    assert_eq!(place, format!("{ADA} Projects"));
+}
+
+/// Two people can use one profile, one after the other.
+#[gpui_kit::test]
+async fn where_someone_else_was_is_no_place_to_start(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_projects();
+    fixture.answer_empty_projects();
+    left_at(&fixture, GRACE, "Services", DOCS);
+    let (_, shell) = launch(cx, fixture.connection()).await;
+    assert_eq!(route(cx, &shell), Route::Projects);
 }
 
 /// A project that is gone, and a file that this version cannot read.
@@ -298,15 +348,14 @@ async fn a_last_place_that_is_gone_is_a_start_at_home(cx: &mut TestAppContext) {
     fixture.answer_me();
     fixture.answer_projects();
     fixture.answer_empty_projects();
-    std::fs::write(kept(&fixture, "console-place"), "Somewhere else").unwrap();
-    std::fs::write(kept(&fixture, "console-project"), format!("{LAB} {ADA}")).unwrap();
+    left_at(&fixture, ADA, "Somewhere else", GONE);
     let (_, shell) = launch(cx, fixture.connection()).await;
     assert_eq!(route(cx, &shell), Route::Projects);
     // The first project is chosen instead.
     settle(cx);
     assert_eq!(
         read(&fixture, "console-project").unwrap(),
-        format!("{LAB} {PROJECT}")
+        format!("{ADA} {LAB} {PROJECT}")
     );
 }
 

@@ -9,6 +9,7 @@ use canaveral_sdk::{
 use gpui_kit::{App, AppContext as _, Entity};
 
 use super::{
+    expired,
     live::Live,
     map::{all, visible},
 };
@@ -22,15 +23,24 @@ pub struct ProjectLists {
     pub routes: Vec<RouteResource>,
 }
 
-/// What is in each of `projects`, or nothing for one that this person may not
-/// look into. A project takes three requests however much is in it, and the
-/// projects are read one after the other, because this is repeated while their
-/// cards are on screen.
+/// What came of a look into one project.
+#[derive(Clone, Debug)]
+pub enum Look {
+    Into(ProjectLists),
+    /// This person may not look into it.
+    Locked,
+    /// It could not be read, which says nothing about the others.
+    Failed,
+}
+
+/// What is in each of `projects`. A project takes three requests however much
+/// is in it, and the projects are read one after the other, because this is
+/// repeated while their cards are on screen.
 pub fn project_lists(
     organisation: Id,
     projects: Vec<Id>,
     cx: &mut App,
-) -> Entity<Live<BTreeMap<Id, Option<ProjectLists>>>> {
+) -> Entity<Live<BTreeMap<Id, Look>>> {
     cx.new(|cx| {
         Live::new(
             Arc::new(move |client: &CanaveralClient| {
@@ -39,7 +49,13 @@ pub fn project_lists(
                     let mut read = BTreeMap::new();
                     for project in projects {
                         let lists = lists(&client, organisation, project).await;
-                        read.insert(project, visible(lists)?);
+                        let look = match visible(lists) {
+                            Ok(Some(lists)) => Look::Into(lists),
+                            Ok(None) => Look::Locked,
+                            Err(error) if is_of_all(&error) => return Err(error),
+                            Err(_) => Look::Failed,
+                        };
+                        read.insert(project, look);
                     }
                     Ok(read)
                 })
@@ -48,6 +64,14 @@ pub fn project_lists(
             cx,
         )
     })
+}
+
+/// Whether the next project would fail in the same way: the session has ended,
+/// nothing answers, or the API asks to wait.
+fn is_of_all(error: &Error) -> bool {
+    expired(error)
+        || error.retry_after().is_some()
+        || matches!(error, Error::Transport(_) | Error::Closed { .. })
 }
 
 /// First the routes, then the services, then the volumes, so whatever one of

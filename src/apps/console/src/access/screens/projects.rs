@@ -7,12 +7,12 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use canaveral_sdk::types::{Id, OrganisationRole, Project};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
-    api::{self, live, Live, ProjectLists, Session},
+    api::{self, live, Live, Look, Session},
     kit::{self, MainAction, Picture, Symbol},
     model::{live::LiveState, look::Tone, route::Route, text, text::projects as words},
     project_canvas::outline::Outline,
@@ -31,8 +31,45 @@ const MOST_READ: usize = 12;
 /// What is in these projects, while it is read again and again.
 struct Reading {
     projects: Vec<Id>,
-    _lists: Entity<Live<BTreeMap<Id, Option<ProjectLists>>>>,
+    _lists: Entity<Live<BTreeMap<Id, Look>>>,
     _observing: Subscription,
+}
+
+/// What the card of a project knows of it.
+enum Seen {
+    Of(Outline),
+    /// What was in it before. The last read failed, so it may be different now.
+    Old(Outline),
+    /// This person may not look into it.
+    Locked,
+    NotRead,
+}
+
+impl Seen {
+    /// What is left of `before` once a read failed.
+    fn failed(before: Option<Seen>) -> Self {
+        match before {
+            Some(Self::Of(outline) | Self::Old(outline)) => Self::Old(outline),
+            _ => Self::NotRead,
+        }
+    }
+
+    fn outline(&self) -> Option<&Outline> {
+        match self {
+            Self::Of(outline) | Self::Old(outline) => Some(outline),
+            Self::Locked | Self::NotRead => None,
+        }
+    }
+
+    /// How the project does, as far as that is known now.
+    fn standing(&self) -> (Tone, String) {
+        match self {
+            Self::Of(outline) => outline.standing(),
+            Self::Old(_) => (Tone::Idle, words::OLD.into()),
+            Self::Locked => (Tone::Idle, words::NOT_ADMIN.into()),
+            Self::NotRead => (Tone::Idle, words::NOT_READ.into()),
+        }
+    }
 }
 
 pub struct ProjectsScreen {
@@ -41,10 +78,7 @@ pub struct ProjectsScreen {
     /// workloads shares it.
     choice: Entity<ProjectChoice>,
     reading: Option<Reading>,
-    /// What was read of each last, or that this person may not look into it.
-    outlines: BTreeMap<Id, Option<Outline>>,
-    /// Whether the last read failed.
-    failed: bool,
+    seen: BTreeMap<Id, Seen>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: [Subscription; 2],
@@ -60,7 +94,7 @@ impl ProjectsScreen {
                     // Someone else may see less.
                     if session.read(cx).state().me().is_none() {
                         this.reading = None;
-                        this.outlines.clear();
+                        this.seen.clear();
                     }
                     cx.notify();
                 }),
@@ -69,8 +103,7 @@ impl ProjectsScreen {
             session,
             choice,
             reading: None,
-            outlines: BTreeMap::new(),
-            failed: false,
+            seen: BTreeMap::new(),
             navigate,
             dialog: None,
         }
@@ -160,14 +193,24 @@ impl ProjectsScreen {
         let observing = cx.observe(&lists, |this, lists, cx| {
             match lists.read(cx).state() {
                 LiveState::Loaded(read) => {
-                    this.failed = false;
-                    this.outlines = read
-                        .iter()
-                        .map(|(id, lists)| (*id, lists.as_ref().map(Outline::new)))
-                        .collect();
+                    let mut before = std::mem::take(&mut this.seen);
+                    let seen = read.iter().map(|(id, look)| {
+                        let seen = match look {
+                            Look::Into(lists) => Seen::Of(Outline::new(lists)),
+                            Look::Locked => Seen::Locked,
+                            Look::Failed => Seen::failed(before.remove(id)),
+                        };
+                        (*id, seen)
+                    });
+                    this.seen = seen.collect();
                 }
-                // What was read before is still the best there is.
-                LiveState::Failed(_) => this.failed = true,
+                LiveState::Failed(_) => {
+                    let projects = this.reading.iter().flat_map(|reading| &reading.projects);
+                    for id in projects {
+                        let before = this.seen.remove(id);
+                        this.seen.insert(*id, Seen::failed(before));
+                    }
+                }
                 _ => {}
             }
             cx.notify();
@@ -187,16 +230,14 @@ impl ProjectsScreen {
 
     /// The card of a project. One that is not `looked_into` has only its name.
     fn card(&self, organisation: Id, project: &Project, looked_into: bool, cx: &App) -> AnyElement {
-        let read = self.outlines.get(&project.id);
-        let outline = read.and_then(Option::as_ref);
-        let standing = match read {
-            Some(Some(outline)) => Some(outline.standing()),
-            Some(None) => Some((Tone::Idle, words::NOT_ADMIN.to_owned())),
-            None if self.failed && looked_into => Some((Tone::Idle, words::NOT_READ.to_owned())),
-            None => None,
+        let seen = self.seen.get(&project.id).filter(|_| looked_into);
+        let standing = seen.map(Seen::standing);
+        let counts = seen.and_then(Seen::outline);
+        let counts = counts.map(Outline::counts).unwrap_or_default();
+        let health = match seen {
+            Some(Seen::Of(outline)) => outline.health(),
+            _ => None,
         };
-        let counts = outline.map(Outline::counts).unwrap_or_default();
-        let health = outline.and_then(Outline::health);
         let mut name = vec![words::open(project)];
         name.extend(standing.iter().map(|(_, word)| word.clone()));
         name.extend(health.clone());
@@ -224,12 +265,19 @@ impl ProjectsScreen {
             .children(health.map(|health| kit::quiet(health, cx)));
         let mut inside = Vec::new();
         if looked_into {
-            let picture = match read {
-                Some(Some(outline)) => Picture::Of(outline.miniature.clone()),
-                Some(None) => Picture::Locked,
-                None => Picture::Unknown,
+            let picture = match seen {
+                Some(Seen::Of(outline) | Seen::Old(outline)) => {
+                    Picture::Of(outline.miniature.clone())
+                }
+                Some(Seen::Locked) => Picture::Locked,
+                Some(Seen::NotRead) | None => Picture::Unknown,
             };
-            inside.push(kit::miniature(picture, cx).into_any_element());
+            // As the canvas does while what it shows may be old.
+            let is_old = matches!(seen, Some(Seen::Old(_)));
+            let picture = div()
+                .when(is_old, |picture| picture.opacity(0.5))
+                .child(kit::miniature(picture, cx));
+            inside.push(picture.into_any_element());
         }
         inside.push(
             div()

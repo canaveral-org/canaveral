@@ -15,6 +15,8 @@ pub const EMPTY_THEN: &str = "Make the first one with New project.";
 /// On the card of a project that this person may not look into.
 pub const NOT_ADMIN: &str = "Only its admins see what is in it";
 pub const NOT_READ: &str = "Could not read what is in it";
+/// The same when its card still shows what was there before.
+pub const OLD: &str = "Could not read it again";
 pub const NEW: &str = "New project";
 pub const NEW_INTRO: &str = "You become the first admin of the new project.";
 pub const CREATE: &str = "Create";

@@ -21,7 +21,7 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    change_dialog::{self, Change, ChangeDialog, FieldSpec, Form},
     Navigate,
 };
 
@@ -110,9 +110,14 @@ impl NodeScreen {
         self.dialog.as_ref()?.upgrade()
     }
 
-    fn open(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
-        self.dialog =
-            Some(change_dialog::open_versioned(change, Default::default(), window, cx).downgrade());
+    /// `about` says which machine it is, because the panel may be scrolled
+    /// past its name.
+    fn open(&mut self, change: Change, about: String, window: &mut Window, cx: &mut Context<Self>) {
+        let form = Form {
+            note: vec![about],
+            ..Form::default()
+        };
+        self.dialog = Some(change_dialog::open_versioned(change, form, window, cx).downgrade());
     }
 
     /// Opens the dialog that edits the node's name, roles and budgets. It
@@ -124,6 +129,7 @@ impl NodeScreen {
         let Some(node) = live.read(cx).state().loaded().cloned() else {
             return;
         };
+        let about = words::about(&node);
         let entry = |pick: fn(&Node) -> String| pick(&node);
         let change = Change {
             title: words::EDIT_TITLE,
@@ -163,7 +169,7 @@ impl NodeScreen {
             describe: change_dialog::describe,
             clear_on_refusal: false,
         };
-        self.open(change, window, cx);
+        self.open(change, about, window, cx);
     }
 
     /// Opens the dialog that replaces the node's public identity. It starts
@@ -175,7 +181,7 @@ impl NodeScreen {
         let Some(node) = live.read(cx).state().loaded() else {
             return;
         };
-        let (id, version) = (node.id, node.version);
+        let (id, version, about) = (node.id, node.version, words::about(node));
         let identity = &node.cluster.identity;
         let change = Change {
             title: words::ROTATE_TITLE,
@@ -195,7 +201,7 @@ impl NodeScreen {
             describe: change_dialog::describe,
             clear_on_refusal: false,
         };
-        self.open(change, window, cx);
+        self.open(change, about, window, cx);
     }
 
     /// Opens the dialog that removes the node, with its reservations where
@@ -207,7 +213,7 @@ impl NodeScreen {
         let Some(node) = live.read(cx).state().loaded() else {
             return;
         };
-        let (id, version) = (node.id, node.version);
+        let (id, version, about) = (node.id, node.version, words::about(node));
         let (title, intro, submit) = if force {
             (
                 words::FORCE_REMOVE_TITLE,
@@ -226,7 +232,7 @@ impl NodeScreen {
             describe: change_dialog::describe,
             clear_on_refusal: false,
         };
-        self.open(change, window, cx);
+        self.open(change, about, window, cx);
     }
 }
 
@@ -555,6 +561,10 @@ impl Render for NodeScreen {
             .flex_col()
             .gap_6()
             .text_sm()
+            // Without the map nothing else says that its state is missing.
+            .when(overview.is_none(), |this| {
+                this.child(quiet(map::STATE_UNKNOWN, cx))
+            })
             .children(overview)
             .child(facts)
             .child(kit::technical("technical", technical, window, cx))
