@@ -74,7 +74,7 @@ fn features() -> Vec<&'static str> {
     let mut features = [&SERVICE_FEATURES[..], &[VOLUME_SNAPSHOT_FEATURE]].concat();
     let follows = traces_disks(std::path::Path::new("/sys/block"));
     #[cfg(target_os = "linux")]
-    let follows = follows && !canaveral_volume::linux::locked_down();
+    let follows = follows && canaveral_volume::linux::can_follow();
     if follows {
         features.push(VOLUME_SNAPSHOT_FOLLOW_FEATURE);
     }
