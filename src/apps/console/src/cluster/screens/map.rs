@@ -42,9 +42,10 @@ use crate::{
 
 use super::Navigate;
 
-/// The most tiles that a card shows. The rest is a number.
-const TILES: usize = 6;
-const SQUARES: usize = 12;
+/// The least width of the line that sums up the map, and the width of the key
+/// after it.
+const LEAST: f32 = 280.;
+const KEY: f32 = 210.;
 
 /// The groups of what is on no machine.
 const WAITING: &str = "waiting";
@@ -122,15 +123,6 @@ fn placed<'a>(on: &str, tiles: Vec<&'a Tile>) -> Vec<(SharedString, &'a Tile)> {
         (place.into(), *item)
     };
     tiles.iter().enumerate().map(place).collect()
-}
-
-/// The most tiles that a card of `layout` shows.
-fn most(layout: Layout) -> usize {
-    if layout.dense {
-        SQUARES
-    } else {
-        TILES
-    }
 }
 
 pub struct MapView {
@@ -245,7 +237,7 @@ impl MapView {
                 }
                 At::Tile(_) => {
                     let on_machine = map.machines.iter().any(|machine| {
-                        let (shown, _) = map::shown(&machine.tiles, most(layout), lit);
+                        let (shown, _) = map::shown(&machine.tiles, layout.dense, lit);
                         has(&machine.id.to_string(), shown)
                     });
                     let waiting = map.waiting.iter().map(|item| &item.tile);
@@ -385,7 +377,7 @@ impl MapView {
                     .aria_label(SharedString::from(text.clone()))
                     .flex_1()
                     // Beside an open panel there may be less than that.
-                    .min_w(px(280.).min(width))
+                    .min_w(px(LEAST).min(width))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -393,7 +385,12 @@ impl MapView {
                     .child(div().min_w_0().text_sm().child(text)),
             )
             .child(
+                // As wide for each text, so that the map does not move away
+                // from the pointer when an app is lit up.
                 div()
+                    .w(px(KEY).min(width))
+                    .truncate()
+                    .when(width >= px(LEAST + 16. + KEY), |this| this.text_right())
                     .text_size(px(12.))
                     .text_color(kit::colors(cx).quiet)
                     .id("ring-key")
@@ -610,7 +607,11 @@ impl MapView {
         let tiles = &machine.tiles;
         let gone = machine.condition.is_gone();
         let quiet = kit::colors(cx).quiet;
-        let (shown, more) = map::shown(tiles, TILES, self.light.on());
+        let lit = self.light.on();
+        let (shown, more) = map::shown(tiles, false, lit);
+        // The app that is lit up is behind the number.
+        let behind = map::hides(tiles, &shown, lit);
+        let ink = kit::colors(cx).ink;
         let on = machine.id.to_string();
         div()
             .flex()
@@ -628,7 +629,7 @@ impl MapView {
                 this.child(
                     div()
                         .text_size(px(11.))
-                        .text_color(quiet)
+                        .text_color(if behind { ink } else { quiet })
                         .child(words::more(more)),
                 )
             })
@@ -657,7 +658,7 @@ impl MapView {
                 .child(div().text_size(px(11.)).child(text))
         };
         let tiles = &machine.tiles;
-        let (shown, more) = map::shown(tiles, SQUARES, self.light.on());
+        let (shown, more) = map::shown(tiles, true, self.light.on());
         let on = machine.id.to_string();
         div()
             .flex()

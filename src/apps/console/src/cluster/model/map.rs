@@ -236,16 +236,24 @@ impl ClusterMap {
     }
 }
 
-/// Which `tiles` a card with room for `most` shows, and how many more there
-/// are. The app that is `lit` up is one of them if it is there at all.
-pub fn shown(tiles: &[Tile], most: usize, lit: Option<Id>) -> (Vec<&Tile>, usize) {
+/// The most tiles that a card shows. The rest is a number.
+const TILES: usize = 6;
+/// The same for the small squares of a `dense` map.
+const SQUARES: usize = 12;
+
+/// Which `tiles` a card shows, and how many more there are. On a `dense` map
+/// the app that is `lit` up is one of them if it is there at all.
+pub fn shown(tiles: &[Tile], dense: bool, lit: Option<Id>) -> (Vec<&Tile>, usize) {
+    let most = if dense { SQUARES } else { TILES };
     // One more in place of a number that would say "+1".
     if tiles.len() <= most + 1 {
         return (tiles.iter().collect(), 0);
     }
     let (first, rest) = tiles.split_at(most);
     let mut shown: Vec<_> = first.iter().collect();
-    if !first.iter().any(|tile| Some(tile.app) == lit) {
+    // A tile with a name can take another line, which moves the cards below
+    // it away from the pointer. Squares are all in one line.
+    if dense && hides(tiles, &shown, lit) {
         // In the last place, so that the others stay where they are.
         let hidden = rest.iter().find(|tile| Some(tile.app) == lit);
         if let (Some(hidden), Some(last)) = (hidden, shown.last_mut()) {
@@ -253,6 +261,12 @@ pub fn shown(tiles: &[Tile], most: usize, lit: Option<Id>) -> (Vec<&Tile>, usize
         }
     }
     (shown, rest.len())
+}
+
+/// Whether `lit` is one of the `tiles`, and none of those that are `shown`.
+pub fn hides(tiles: &[Tile], shown: &[&Tile], lit: Option<Id>) -> bool {
+    let is = |tile: &Tile| Some(tile.app) == lit;
+    tiles.iter().any(is) && !shown.iter().any(|tile| is(tile))
 }
 
 /// How many colours the apps share.
@@ -783,7 +797,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_card_with_too_little_room_still_shows_the_app_that_is_lit_up() {
+    fn a_card_with_too_little_room_still_says_that_the_lit_app_is_there() {
         let tile = |index: usize| Tile {
             app: format!("2c000000-0000-4000-8000-{index:012}")
                 .parse()
@@ -798,20 +812,32 @@ mod tests {
             project: None,
             opens: None,
         };
-        let tiles: Vec<_> = (0..9).map(tile).collect();
-        let names = |most, lit: Option<usize>| {
-            let (shown, more) = shown(&tiles, most, lit.map(|index| tiles[index].app));
+        let tiles: Vec<_> = (0..16).map(tile).collect();
+        let shows = |count: usize, dense, lit: Option<usize>| {
+            let tiles = &tiles[..count];
+            let lit = lit.map(|index| tiles[index].app);
+            let (shown, more) = shown(tiles, dense, lit);
+            let hides = hides(tiles, &shown, lit);
             let place = |shown: &Tile| tiles.iter().position(|tile| tile == shown).unwrap();
-            (shown.into_iter().map(place).collect::<Vec<_>>(), more)
+            let places: Vec<_> = shown.into_iter().map(place).collect();
+            (places, more, hides)
         };
-        assert_eq!(names(4, None), (vec![0, 1, 2, 3], 5));
+        let first = |count| (0..count).collect::<Vec<_>>();
+        assert_eq!(shows(16, true, None), (first(12), 4, false));
         // It is in sight already.
-        assert_eq!(names(4, Some(1)), (vec![0, 1, 2, 3], 5));
-        // The others stay where they are.
-        assert_eq!(names(4, Some(7)), (vec![0, 1, 2, 7], 5));
+        assert_eq!(shows(16, true, Some(1)), (first(12), 4, false));
+        // The other squares stay where they are.
+        let mut with = first(11);
+        with.push(14);
+        assert_eq!(shows(16, true, Some(14)), (with, 4, false));
+        // Tiles with names all stay, whatever is lit up, and the number says
+        // that it is there.
+        assert_eq!(shows(9, false, None), (first(6), 3, false));
+        assert_eq!(shows(9, false, Some(1)), (first(6), 3, false));
+        assert_eq!(shows(9, false, Some(8)), (first(6), 3, true));
         // Never "+1", which takes as much room as the tile.
-        assert_eq!(names(8, Some(8)), ((0..9).collect(), 0));
-        assert_eq!(names(12, None), ((0..9).collect(), 0));
+        assert_eq!(shows(13, true, Some(12)), (first(13), 0, false));
+        assert_eq!(shows(7, false, Some(6)), (first(7), 0, false));
     }
 
     const ONE: &str = "4d000000-0000-4000-8000-000000000001";
