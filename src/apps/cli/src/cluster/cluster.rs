@@ -92,7 +92,8 @@ pub(super) enum Node {
     },
     /// Change the network settings of a machine with Canaveral OS. They stay
     /// only when they work and the machine can still be reached after that.
-    /// Otherwise it goes back to the old ones by itself within two minutes.
+    /// Otherwise it goes back to the old ones by itself, two minutes after it
+    /// started to use the new ones.
     NetworkSettings {
         #[command(flatten)]
         machine: Machine,
@@ -328,7 +329,7 @@ async fn keep_network(
         // The machine is away for a moment, and its control node may be too.
         // An address that it no longer has may stay silent for long.
         let reply = look(api, api.client.get_node_network(node));
-        let Ok(Ok(reply)) = tokio::time::timeout(NETWORK_ANSWER, reply).await else {
+        let Ok(Ok(mut reply)) = tokio::time::timeout(NETWORK_ANSWER, reply).await else {
             continue;
         };
         let present = &reply["network"]["change"];
@@ -341,8 +342,12 @@ async fn keep_network(
         match present["state"].as_str() {
             Some("waiting") => {
                 let body = Body::raw(json!({ "changeId": change }));
-                // The next look shows what became of it.
-                let _ = api.send(api.client.keep_node_network(node, body)).await;
+                let kept = api.send(api.client.keep_node_network(node, body)).await;
+                // After a lost answer, the next look shows what became of it.
+                if kept.is_ok_and(|receipt| receipt["outcome"] == "accepted") {
+                    reply["network"]["change"]["state"] = json!("kept");
+                    return Ok(reply);
+                }
             }
             Some("kept") => return Ok(reply),
             Some("undone") => {
@@ -811,6 +816,11 @@ impl Node {
                 let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
                 let call = client.set_node_network(node, Body::raw(body));
                 once_as(api, id, call, Start::Machine(boot_id)).await?;
+                eprintln!(
+                    "The machine tries the new settings. This command keeps them when it still reaches the machine.\n\
+                     If the machine then has another address and this computer has its keys, keep them within two minutes:\n  \
+                     canaveral node --direct ADDRESS network-keep {node} --change-id {id}"
+                );
                 return keep_network(api, moved, node, id).await;
             }
             Self::NetworkKeep { node_id, change_id } => {
@@ -1342,31 +1352,31 @@ mod tests {
         let chosen =
             "--port end0 --address 192.0.2.5/24 --router 192.0.2.1 --name-server 192.0.2.1";
         let gone = || FakeResponse::problem(503, "unavailable");
-        for (looks, exit, keeps) in [
+        for (looks, exit, lost_keeps) in [
             (
-                vec![
-                    gone(),
-                    change(id, "trying"),
-                    change(id, "waiting"),
-                    change(id, "kept"),
-                ],
+                vec![gone(), change(id, "trying"), change(id, "waiting")],
                 None,
-                1,
+                vec![false],
             ),
-            (vec![change(id, "trying"), change(id, "undone")], Some(5), 0),
+            (
+                vec![change(id, "trying"), change(id, "undone")],
+                Some(5),
+                vec![],
+            ),
             // It restarted, or somebody else was faster.
-            (vec![change(BOOT, "kept")], Some(5), 0),
+            (vec![change(BOOT, "kept")], Some(5), vec![]),
             // A lost answer does not matter, because it looks again.
             (
-                vec![
-                    change(id, "waiting"),
-                    change(id, "waiting"),
-                    change(id, "kept"),
-                ],
+                vec![change(id, "waiting"), change(id, "waiting")],
                 None,
-                2,
+                vec![true, false],
             ),
-            (vec![gone(); 110], Some(7), 0),
+            (
+                vec![change(id, "waiting"), change(id, "kept")],
+                None,
+                vec![true],
+            ),
+            (vec![gone(); 110], Some(7), vec![]),
         ] {
             let fake = FakeApi::new();
             let directory = tempfile::tempdir().unwrap();
@@ -1384,14 +1394,16 @@ mod tests {
             for look in looks {
                 fake.reply("getNodeNetwork", look);
             }
-            for keep in 0..keeps {
-                let lost = keep + 1 < keeps;
+            for &lost in &lost_keeps {
                 fake.reply(
                     "keepNodeNetwork",
                     if lost { gone() } else { receipt("accepted") },
                 );
             }
             let result = network_settings(chosen).unwrap().run(&api).await;
+            if let Ok(reply) = &result {
+                assert_eq!(reply["network"]["change"]["state"], "kept");
+            }
             assert_eq!(result.err().map(|failure| failure.exit_code()), exit);
             let bodies: Vec<_> = fake.requests().into_iter().map(|sent| sent.body).collect();
             assert!(bodies.contains(&json!({"bootId": BOOT, "settings": {
@@ -1401,7 +1413,7 @@ mod tests {
             let kept = bodies
                 .iter()
                 .filter(|body| **body == json!({"changeId": id}));
-            assert_eq!(kept.count(), keeps);
+            assert_eq!(kept.count(), lost_keeps.len());
         }
     }
 
@@ -1414,10 +1426,8 @@ mod tests {
         api.operation_id = Some(id);
         let moved = fake_api(&new, directory.path());
         old.reply("setNodeNetwork", receipt("accepted"));
-        for _ in 0..2 {
-            old.disconnect("getNodeNetwork");
-        }
-        for look in ["trying", "waiting", "kept"] {
+        old.disconnect("getNodeNetwork");
+        for look in ["trying", "waiting"] {
             new.reply("getNodeNetwork", change(id, look));
         }
         new.reply("keepNodeNetwork", receipt("accepted"));
@@ -1426,8 +1436,8 @@ mod tests {
         let settings = network_settings(chosen).unwrap();
         let reply = settings.run_over(&api, Some(&moved)).await;
         assert_eq!(reply.ok().unwrap()["network"]["change"]["state"], "kept");
-        assert_eq!(new.requests().len(), 4);
-        assert_eq!(old.requests().len(), 3);
+        assert_eq!(new.requests().len(), 3);
+        assert_eq!(old.requests().len(), 2);
     }
 
     #[tokio::test]
