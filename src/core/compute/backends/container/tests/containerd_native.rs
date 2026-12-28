@@ -126,6 +126,53 @@ mod linux {
         }
     }
 
+    fn check_privileges(task: &Path) {
+        let status = std::fs::read_to_string(task.join("status")).unwrap();
+        for pair in [
+            ("Uid:", "65534	65534	65534	65534"),
+            ("CapEff:", "0000000000000000"),
+            ("CapPrm:", "0000000000000000"),
+            ("CapBnd:", "0000000000000000"),
+            ("NoNewPrivs:", "1"),
+            ("Seccomp:", "2"),
+        ] {
+            assert!(
+                status.lines().any(|line| line
+                    .strip_prefix(pair.0)
+                    .is_some_and(|value| value.trim() == pair.1)),
+                "runc did not enforce {}",
+                pair.0
+            );
+        }
+        let mounts = std::fs::read_to_string(task.join("mountinfo")).unwrap();
+        assert!(
+            mounts.lines().any(|record| {
+                let record: Vec<_> = record.split_whitespace().collect();
+                record[4] == "/" && record[5].split(',').any(|value| value == "nosuid")
+            }),
+            "the root honours file capabilities and set-user-ID files"
+        );
+    }
+
+    /// The image's program is set-user-ID root and carries a file capability,
+    /// and still runs without either.
+    fn check_marked_program(root: &Path) {
+        use std::os::unix::fs::MetadataExt;
+
+        let listing = ctr(root, &["tasks", "list"]);
+        let row = listing.lines().nth(1).unwrap();
+        let pid = row.split_whitespace().nth(1).unwrap();
+        let task = PathBuf::from(format!("/proc/{pid}"));
+        let program = task.join("root/hello");
+        let file = std::fs::metadata(&program).unwrap();
+        assert_eq!((file.uid(), file.mode() & 0o7777), (0, 0o4755));
+        let mut value = [0; 64];
+        let size = rustix::fs::getxattr(&program, "security.capability", &mut value[..]).unwrap();
+        assert_eq!(value[..size][..6], [1, 0, 0, 2, 0, 4]);
+        check_privileges(&task);
+        println!("file capability and set-user-ID bit of an image program have no effect");
+    }
+
     fn check_isolation(root: &Path, parent: &Path) {
         let listing = ctr(root, &["tasks", "list"]);
         let mut count = 0;
@@ -140,23 +187,7 @@ mod linux {
             };
             let pid = pid.parse::<u32>().unwrap();
             let task = PathBuf::from(format!("/proc/{pid}"));
-            let status = std::fs::read_to_string(task.join("status")).unwrap();
-            for pair in [
-                ("Uid:", "65534	65534	65534	65534"),
-                ("CapEff:", "0000000000000000"),
-                ("CapPrm:", "0000000000000000"),
-                ("CapBnd:", "0000000000000000"),
-                ("NoNewPrivs:", "1"),
-                ("Seccomp:", "2"),
-            ] {
-                assert!(
-                    status.lines().any(|line| line
-                        .strip_prefix(pair.0)
-                        .is_some_and(|value| value.trim() == pair.1)),
-                    "runc did not enforce {}",
-                    pair.0
-                );
-            }
+            check_privileges(&task);
             assert_eq!(
                 std::fs::read_to_string(task.join("oom_score_adj"))
                     .unwrap()
@@ -448,6 +479,7 @@ mod linux {
                 panic!("registry replica observation refused");
             };
             assert_eq!(probe.replica, Lifecycle::Running);
+            check_marked_program(&root);
             assert_eq!(
                 runtime.stop(request(1103), &floors).unwrap(),
                 Outcome::Applied(Effect::Stop)

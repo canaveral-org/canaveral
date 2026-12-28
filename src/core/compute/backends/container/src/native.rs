@@ -1730,13 +1730,18 @@ impl Native {
             return Err(Error::EngineUnavailable);
         }
         self.remove_exit_watch(id)?;
-        let rootfs = required(
+        let mut rootfs = required(
             self.rpc::<w::Mounts>(org, w::SNAPSHOTS, "Mounts", snapshot_key(id))
                 .await?,
         )?
         .mounts;
         if rootfs.is_empty() {
             return Err(Error::EngineUnavailable);
+        }
+        // Capabilities and set-user-ID bits on an image's files must not take
+        // effect. With `nosuid` the kernel ignores both when a program starts.
+        for mount in &mut rootfs {
+            mount.options.push("nosuid".into());
         }
         self.directory_mounts(target, member)?;
         let [stdout, stderr] = output::task_streams(

@@ -15063,11 +15063,13 @@ coverage:
       - feature:registry-https-trust-and-native-containerd-start
       - registry-operation:RegistryClient.native_fixture
       - feature:registry-native-tar-ambiguity-refusal
+      - feature:image-file-privileges-have-no-effect
     checks:
       - job: core/container-native
         tests: [containerd_native::https_registry_pull_and_replica_start]
   - capabilities:
       - feature:registry-unambiguous-pax-and-gnu-tar
+      - feature:registry-file-capability-is-the-only-extended-attribute
     checks:
       - job: core/container
         tests:
@@ -15081,6 +15083,8 @@ coverage:
           - canaveral_container::unpack::tests::refuses_entry_after_tar_end_marker
           - canaveral_container::unpack::tests::accepts_local_pax_mtime_for_regular_file
           - canaveral_container::unpack::tests::pax_and_gnu_metadata_are_bounded_and_apply_to_one_entry
+          - canaveral_container::unpack::tests::a_program_may_carry_one_file_capability_and_no_other_attribute
+          - canaveral_container::unpack::tests::a_file_capability_belongs_to_one_entry
           - canaveral_container::unpack::tests::refuses_ambiguous_format_encoding_and_checksum
   - capabilities:
       - feature:committed-clock-issuer-margin

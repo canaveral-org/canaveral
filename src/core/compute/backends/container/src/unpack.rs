@@ -6,6 +6,8 @@ use std::io::{self, Write};
 
 const TAR_BLOCK: usize = 512;
 const MAX_METADATA: u64 = 16 * 1024;
+/// The one extended attribute an image may set: a program's file capabilities.
+const CAPABILITY: &str = "SCHILY.xattr.security.capability";
 
 pub(crate) struct LayerBudget<'a> {
     layer: &'a Layer,
@@ -197,6 +199,9 @@ impl TarBudget {
         }
         if !link && metadata.link.is_some() {
             return Err(invalid_tar("link-override-on-non-link"));
+        }
+        if !regular && metadata.capability {
+            return Err(invalid_tar("file-capability-on-non-file"));
         }
         let raw_link = field(&self.header[157..257])?;
         let target = metadata.link.as_deref().unwrap_or(raw_link);
@@ -425,6 +430,7 @@ struct Metadata {
     path: Option<String>,
     link: Option<String>,
     size: Option<u64>,
+    capability: bool,
 }
 
 impl Metadata {
@@ -441,30 +447,35 @@ impl Metadata {
             }
             return Ok(());
         }
-        let mut rest =
-            std::str::from_utf8(&extension.bytes).map_err(|_| invalid_tar("pax-invalid-record"))?;
+        let invalid = || invalid_tar("pax-invalid-record");
+        let mut rest = extension.bytes.as_slice();
         let mut keys = std::collections::BTreeSet::new();
         while !rest.is_empty() {
-            let (len, _) = rest
-                .split_once(' ')
-                .ok_or_else(|| invalid_tar("pax-invalid-record"))?;
-            let len = decimal::<usize>(len)
-                .filter(|&n| n <= rest.len())
-                .ok_or_else(|| invalid_tar("pax-invalid-record"))?;
-            let (record, next) = rest
-                .split_at_checked(len)
-                .ok_or_else(|| invalid_tar("pax-invalid-record"))?;
-            let record = record
-                .strip_suffix('\n')
-                .ok_or_else(|| invalid_tar("pax-invalid-record"))?;
-            let (_, pair) = record
-                .split_once(' ')
-                .ok_or_else(|| invalid_tar("pax-invalid-record"))?;
-            let (key, value) = pair
-                .split_once('=')
-                .ok_or_else(|| invalid_tar("pax-invalid-record"))?;
-            if value.is_empty() || value.contains('\0') || !keys.insert(key) {
-                return Err(invalid_tar("pax-invalid-record"));
+            let (len, _) = split_once(rest, b' ').ok_or_else(invalid)?;
+            let len = std::str::from_utf8(len)
+                .ok()
+                .and_then(decimal::<usize>)
+                .ok_or_else(invalid)?;
+            let (record, next) = rest.split_at_checked(len).ok_or_else(invalid)?;
+            let record = record.strip_suffix(b"\n").ok_or_else(invalid)?;
+            let (_, pair) = split_once(record, b' ').ok_or_else(invalid)?;
+            let (key, value) = split_once(pair, b'=').ok_or_else(invalid)?;
+            let key = std::str::from_utf8(key).map_err(|_| invalid())?;
+            if !keys.insert(key) {
+                return Err(invalid());
+            }
+            rest = next;
+            // The only binary value; every other one is text.
+            if key == CAPABILITY {
+                if !file_capability(value) {
+                    return Err(invalid_tar("pax-unsupported-key-or-value"));
+                }
+                self.capability = true;
+                continue;
+            }
+            let value = std::str::from_utf8(value).map_err(|_| invalid())?;
+            if value.is_empty() || value.contains('\0') {
+                return Err(invalid());
             }
             match key {
                 "path" => self.path = Some(value.into()),
@@ -477,13 +488,25 @@ impl Metadata {
                 }
                 "uid" | "gid" if decimal::<u32>(value).is_some() => {}
                 "mtime" if pax_time(value) => {}
-                // Unknown keys include sparse maps and every xattr.
+                // Unknown keys include sparse maps and every other xattr.
                 _ => return Err(invalid_tar("pax-unsupported-key-or-value")),
             }
-            rest = next;
         }
         Ok(())
     }
+}
+
+fn split_once(bytes: &[u8], separator: u8) -> Option<(&[u8], &[u8])> {
+    let at = bytes.iter().position(|&byte| byte == separator)?;
+    Some((&bytes[..at], &bytes[at + 1..]))
+}
+
+/// Revision 2 of the kernel's `vfs_cap_data`, with or without the effective
+/// flag. Revision 3 also names a user namespace's root and is refused. The
+/// capabilities themselves never take effect: `prepare_task` mounts the
+/// container's root `nosuid`.
+fn file_capability(value: &[u8]) -> bool {
+    value.len() == 20 && matches!(value[..4], [0 | 1, 0, 0, 2])
 }
 
 fn decimal<T: std::str::FromStr>(value: &str) -> Option<T> {
@@ -682,6 +705,91 @@ mod tests {
             .append_pax_extensions([("path", b"orphaned".as_slice())])
             .unwrap();
         assert!(scan(&writer.into_inner().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_program_may_carry_one_file_capability_and_no_other_attribute() {
+        // cap_net_bind_service as setcap stores it, without the effective flag.
+        let mut plain = [0; 20];
+        plain[3] = 2;
+        plain[5] = 4;
+        let mut effective = plain;
+        effective[0] = 1;
+        let mut namespaced = [0; 24];
+        namespaced[..20].copy_from_slice(&plain);
+        let mut later = namespaced;
+        later[3] = 3;
+        let mut other_flag = plain;
+        other_flag[0] = 2;
+        let scan_entry = |kind, records: &[(&str, &[u8])]| {
+            let mut writer = tar::Builder::new(Vec::new());
+            writer.append_pax_extensions(records.to_vec()).unwrap();
+            let header = test_header("caddy", kind, 0);
+            writer
+                .append(tar::Header::from_byte_slice(&header), &b""[..])
+                .unwrap();
+            match scan(&writer.into_inner().unwrap()) {
+                Ok(_) => "accepted",
+                Err(PullError::UnpackBudget(reason)) => reason.rule,
+                Err(error) => panic!("{error}"),
+            }
+        };
+        for value in [plain, effective] {
+            assert_eq!(scan_entry(b'0', &[(CAPABILITY, &value)]), "accepted");
+        }
+        for kind in *b"125" {
+            assert_eq!(
+                scan_entry(kind, &[(CAPABILITY, &plain)]),
+                "file-capability-on-non-file"
+            );
+        }
+        for value in [
+            &plain[..19],
+            &namespaced,
+            &later,
+            &later[..20],
+            &other_flag,
+            &[],
+        ] {
+            assert_eq!(
+                scan_entry(b'0', &[(CAPABILITY, value)]),
+                "pax-unsupported-key-or-value"
+            );
+        }
+        assert_eq!(
+            scan_entry(b'0', &[(CAPABILITY, &plain), (CAPABILITY, &plain)]),
+            "pax-invalid-record"
+        );
+        assert_eq!(scan_entry(b'0', &[("path", &plain)]), "pax-invalid-record");
+        for key in [
+            "LIBARCHIVE.xattr.security.capability",
+            "SCHILY.xattr.security.selinux",
+            "SCHILY.xattr.trusted.overlay.opaque",
+            "SCHILY.xattr.user.note",
+        ] {
+            assert_eq!(
+                scan_entry(b'0', &[(key, b"value")]),
+                "pax-unsupported-key-or-value",
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_capability_belongs_to_one_entry() {
+        let mut value = [0; 20];
+        value[3] = 2;
+        let mut writer = tar::Builder::new(Vec::new());
+        writer
+            .append_pax_extensions([(CAPABILITY, value.as_slice())])
+            .unwrap();
+        for (name, kind) in [("caddy", b'0'), ("dir/", b'5')] {
+            let header = test_header(name, kind, 0);
+            writer
+                .append(tar::Header::from_byte_slice(&header), &b""[..])
+                .unwrap();
+        }
+        scan(&writer.into_inner().unwrap()).unwrap();
     }
 
     #[test]
