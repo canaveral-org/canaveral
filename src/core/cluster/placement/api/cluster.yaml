@@ -581,7 +581,7 @@ paths:
       operationId: setNodeUpdateSettings
       x-domain-binding: "NodeLocal::NodeSystem"
       summary: Choose which versions one machine installs and when
-      description: Replaces the track, the install rule and the night hours of a machine that runs Canaveral OS. The machine keeps them, also without its cluster. It then looks for a new version, and may restart when the rule allows that.
+      description: Replaces the track, the install rule and the night hours of a machine that runs Canaveral OS. The machine keeps them, also without its cluster. It then looks for a new version, and may restart when the rule allows that. An update that is being installed at that moment starts only when the new settings allow it too. A version that was installed before still starts at the next restart.
       x-authorization:
         - action: manage_cluster
           actors: [operator]
@@ -1390,7 +1390,7 @@ components:
           description: The bootId that getNodeSystem returned.
           $ref: '#/components/schemas/Id'
         track:
-          description: Where new versions come from. none stops all updates.
+          description: Where new versions come from. With none, the machine looks for no new version.
           enum: [none, dev, nightly, stable]
         install:
           description: When a new version is installed. approval waits for updateNodeSystem. Without this, the track decides. Not allowed with the track none.
@@ -1399,7 +1399,7 @@ components:
           description: Only with the install rule night. Without this, the machine uses its own hours.
           $ref: '#/components/schemas/NodeNightHours'
         takeOlder:
-          description: Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. Not allowed with the track none.
+          description: Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. It counts for nothing when the track is not behind. Not allowed with the track none.
           type: boolean
     NodeNightHours:
       type: object
