@@ -59,7 +59,8 @@ impl Connect {
                 "{}",
                 json!({ "address": address, "url": format!("http://{address}") })
             ),
-            Output::Text => println!(
+            // For a person, whatever other formats lists have.
+            _ => println!(
                 "{address} now reaches port {} of {name}. Press Ctrl+C to stop.\n\
                  For a website, open http://{address}",
                 target.address.port_name
@@ -68,20 +69,18 @@ impl Connect {
         while let Some(event) = local.event().await {
             match (event, output) {
                 (LocalPortEvent::Ended(error), _) => return Err(error.into()),
-                (LocalPortEvent::Waiting(error), Output::Text) => eprintln!(
-                    "{}. New connections to {name} keep trying.",
-                    Failure::from(error)
-                ),
                 (LocalPortEvent::Waiting(error), Output::Json) => eprintln!(
                     "{}",
                     json!({ "event": "waiting", "problem": Failure::from(error).json() })
                 ),
-                (LocalPortEvent::Connected, Output::Text) => {
-                    eprintln!("Connected to {name} again.")
-                }
+                (LocalPortEvent::Waiting(error), _) => eprintln!(
+                    "{}. New connections to {name} keep trying.",
+                    Failure::from(error)
+                ),
                 (LocalPortEvent::Connected, Output::Json) => {
                     eprintln!("{}", json!({ "event": "connected" }))
                 }
+                (LocalPortEvent::Connected, _) => eprintln!("Connected to {name} again."),
             }
         }
         Err(Failure::Network)
