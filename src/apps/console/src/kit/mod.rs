@@ -3,6 +3,7 @@
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
 pub mod app_menu;
+mod arrows;
 mod bars;
 pub mod card;
 mod cards;
@@ -50,6 +51,7 @@ use gpui_kit::{
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
+pub use arrows::between_cards;
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
     card, card_head, card_text, card_title, cards, empty, large_cards, most_beside, person, quiet,
