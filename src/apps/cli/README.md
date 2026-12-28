@@ -210,9 +210,10 @@ other port stays closed to them.
 A file has the names of secrets and never their values. Store each value first,
 with `canaveral secret create NAME`. The container reads it from
 `/run/secrets/NAME`. After `canaveral secret replace`, run
-`canaveral service restart SERVICE` to give the service the new value. A project admin can do all this. A key needs
-`secret:use` and `secret:write` for a file that names secrets, because
-only those with `secret:write` may see which secrets there are.
+`canaveral service restart SERVICE` to give the service the new value. A project
+admin can do all this. A key needs `secret:use` and `secret:write` for a file
+that names secrets, because only those with `secret:write` may see which secrets
+there are.
 
 ## Exit codes and retries
 
