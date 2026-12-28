@@ -1048,7 +1048,7 @@ pub(super) fn prepare(
         }
         if let Some(snapshot) = *snapshot_id {
             let snapshot = volume_snapshot_object(project, snapshot);
-            snapshots::claim(&mut plan, reader, snapshot, object.id, &spec)?;
+            snapshots::claim(&mut plan, reader, snapshot, object.id, &mut spec)?;
         }
         publish_write(
             &mut plan,
