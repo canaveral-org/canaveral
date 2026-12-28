@@ -571,6 +571,22 @@ fn a_node_that_stopped_it_at_its_end_pauses_it_even_after_a_renewal() {
 }
 
 #[test]
+fn a_pause_that_only_the_node_reports_ends_the_key_too() {
+    let mut world = World::new();
+    world.ready_as(1, size(100, 100), true);
+    let scope = world.with_keys();
+    assert_eq!(world.claim(scope, verifier(60)), Applied::Empty);
+    assert!(world.opens(scope, verifier(60)));
+    state(world.stopped(1), EphemeralState::Paused);
+    assert!(!world.opens(scope, verifier(60)));
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    world.answer(1);
+    assert!(!world.opens(scope, verifier(60)));
+    assert_eq!(world.claim(scope, verifier(61)), Applied::Empty);
+}
+
+#[test]
 fn an_environment_without_room_for_its_disk_runs_on_and_is_wiped_at_its_deadline() {
     let mut world = World::new();
     world.ready(1, size(100, 300));

@@ -18548,6 +18548,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::an_environment_without_room_for_its_disk_runs_on_and_is_wiped_at_its_deadline
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::only_a_sandbox_can_ask_to_be_paused_at_its_end
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_node_that_stopped_it_at_its_end_pauses_it_even_after_a_renewal
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_pause_that_only_the_node_reports_ends_the_key_too
           - command_roundtrip::command_roundtrip
       - job: core/foundation
         tests:
