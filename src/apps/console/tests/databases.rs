@@ -651,6 +651,47 @@ async fn a_database_is_connected_to_a_chosen_service(cx: &mut TestAppContext) {
     assert!(tree.contains("Disconnect cache"), "{tree}");
 }
 
+/// Connecting a database that runs makes both sides start again, so the dialogs
+/// say so before anybody agrees.
+#[gpui_kit::test]
+async fn a_running_database_says_what_connecting_and_disconnecting_do(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut orders = common::orders();
+    orders["runtime"] = json!({
+        "engineVersion": "18.7",
+        "nodeId": "4d000000-0000-4000-8000-000000000001",
+        "serviceId": "4d000000-0000-4000-8000-000000000002",
+        "state": "running",
+    });
+    orders["login"] = json!({
+        "user": "app",
+        "database": "app",
+        "passwordSecretId": "4d000000-0000-4000-8000-000000000003",
+        "urlSecretId": "4d000000-0000-4000-8000-000000000004",
+    });
+    let (window, _) = on_databases(cx, &fixture, |fixture| {
+        fixture.answer_projects();
+        answer_reload(
+            fixture,
+            json!({ "items": [orders], "nextCursor": null, "watchCursor": null }),
+        );
+        fixture.answer_volumes();
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, common::services()));
+    })
+    .await;
+    for (action, intro) in [
+        ("connect", words::CONNECT_LOGIN),
+        ("disconnect", words::DISCONNECT_LOGIN),
+    ] {
+        click(cx, window, format!("{action}-{ORDERS}"));
+        let tree = spoken(cx, window);
+        assert!(tree.contains(intro), "{action}: {tree}");
+        click(cx, window, "cancel");
+    }
+}
+
 #[gpui_kit::test]
 async fn a_binding_conflict_requires_reopening_on_the_refreshed_version(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();

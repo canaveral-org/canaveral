@@ -247,7 +247,7 @@ impl DatabasesScreen {
         let version = database.version;
         let change = Change::new(
             words::CONNECT_TITLE,
-            words::CONNECT_INTRO,
+            words::connect_intro(&database),
             Vec::new(),
             words::CONNECT,
             Box::new(move |values, cx| {
@@ -290,7 +290,7 @@ impl DatabasesScreen {
         let version = database.version;
         let change = Change::new(
             words::DISCONNECT_TITLE,
-            words::DISCONNECT_INTRO,
+            words::disconnect_intro(&database),
             Vec::new(),
             words::DISCONNECT,
             Box::new(move |_, cx| {

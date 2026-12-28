@@ -8469,6 +8469,7 @@ coverage:
           - databases::a_failed_read_of_the_databases_is_worded_and_tried_again
           - databases::a_database_is_created_from_the_form
           - databases::a_database_is_connected_to_a_chosen_service
+          - databases::a_running_database_says_what_connecting_and_disconnecting_do
           - databases::a_binding_conflict_requires_reopening_on_the_refreshed_version
           - databases::a_database_is_disconnected_with_an_explicit_null
           - canaveral_console::model::volumes::tests::a_volume_goes_by_its_folder_and_names_who_uses_it
