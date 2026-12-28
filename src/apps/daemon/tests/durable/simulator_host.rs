@@ -282,8 +282,8 @@ impl Cluster {
         found
     }
 
-    /// Neither a simulator, a process nor a record of one is left.
-    async fn assert_nothing_left(&self) {
+    /// Neither the simulator, a process, a record nor what macOS kept is left.
+    async fn assert_nothing_left(&self, udid: &str) {
         let records = self.member.path().join("state/simulators");
         let began = Instant::now();
         while std::fs::read_dir(&records).unwrap().next().is_some() {
@@ -298,6 +298,13 @@ impl Cluster {
             .unwrap();
         let processes = String::from_utf8_lossy(&processes.stdout).into_owned();
         assert!(!processes.contains(&*self.storage.to_string_lossy()));
+        assert!(!logs(udid).exists());
+        let reports = std::fs::read_dir(library("DiagnosticReports"));
+        for report in reports.into_iter().flatten().flatten() {
+            let report = std::fs::read(report.path()).unwrap_or_default();
+            let about = format!("SimDevice.{udid}");
+            assert!(!String::from_utf8_lossy(&report).contains(&about));
+        }
     }
 
     /// A panic is kept until the simulators are gone.
@@ -320,6 +327,15 @@ impl Cluster {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
+}
+
+fn library(folder: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").unwrap();
+    Path::new(&home).join("Library/Logs").join(folder)
+}
+
+fn logs(udid: &str) -> PathBuf {
+    library("CoreSimulator").join(udid)
 }
 
 /// An agent's server, which keeps the key of its lease.
@@ -484,6 +500,7 @@ async fn controls_a_simulator(cluster: &Cluster) {
     let mut agent = cluster.agent().await;
     let request = agent.borrow(15).await;
     let ready = cluster.until(&request, "ready", START).await;
+    let udid = cluster.simulators().await.remove(0).0;
     let mut phone = Phone::new(agent, &request, &ready["lease"]["id"]).await;
 
     let (width, height) = phone.size().await;
@@ -526,7 +543,7 @@ async fn controls_a_simulator(cluster: &Cluster) {
     let list = phone.scoped(json!({"limit": 5}));
     assert_eq!(phone.agent.ask("apps_list", list).await["isError"], true);
     cluster.until(&request, "destroyed", END).await;
-    cluster.assert_nothing_left().await;
+    cluster.assert_nothing_left(&udid).await;
 }
 
 async fn lends_a_simulator(cluster: &Cluster) {
@@ -564,10 +581,11 @@ async fn lends_a_simulator(cluster: &Cluster) {
     let first = cluster.borrow("30").await;
     let ready = cluster.until(&first, "ready", START).await;
     let running = cluster.simulators().await;
-    let [(_, state, kind)] = &running[..] else {
+    let [(udid, state, kind)] = &running[..] else {
         panic!("one simulator expected: {running:?}");
     };
     assert_eq!((state.as_str(), kind), ("Booted", &device));
+    assert!(logs(udid).exists());
 
     // A killed worker finds its simulator again and starts no other.
     drop(worker);
@@ -581,12 +599,13 @@ async fn lends_a_simulator(cluster: &Cluster) {
 
     cluster.simulator(&["return", &first]).await;
     cluster.until(&first, "destroyed", END).await;
-    cluster.assert_nothing_left().await;
+    cluster.assert_nothing_left(udid).await;
 
     // An agent borrows the next one. Nobody gives it back, and the worker is
     // down when its time is up.
     let second = cluster.agent().await.borrow(2).await;
     cluster.until(&second, "ready", START).await;
+    let udid = cluster.simulators().await.remove(0).0;
     drop(worker);
     let began = Instant::now();
     while cluster
@@ -600,7 +619,7 @@ async fn lends_a_simulator(cluster: &Cluster) {
     }
     let _worker = cluster.worker();
     cluster.until(&second, "destroyed", END).await;
-    cluster.assert_nothing_left().await;
+    cluster.assert_nothing_left(&udid).await;
     assert_eq!(own().await, before, "another simulator changed");
 }
 
