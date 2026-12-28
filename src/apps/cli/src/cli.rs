@@ -34,6 +34,8 @@ mod ingress_client;
 mod installation;
 #[path = "access/link.rs"]
 mod link;
+#[path = "compute/logs.rs"]
+mod logs;
 #[path = "mcp/mod.rs"]
 mod mcp;
 #[path = "storage/model.rs"]
@@ -56,6 +58,8 @@ mod run;
 mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "compute/simulator.rs"]
+mod simulator;
 #[path = "compute/stack.rs"]
 mod stack;
 #[path = "access/upgrade_preview.rs"]
@@ -210,6 +214,13 @@ enum Operation {
         #[command(subcommand)]
         command: ephemeral::Environment,
     },
+    /// Borrow an iPhone or iPad simulator on a Mac, and give it back.
+    Simulator {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: simulator::Simulator,
+    },
     /// Choose the organisation and project that commands use when none is named.
     #[command(after_help = "Example:\n  canaveral use acme shop")]
     Use(context::Use),
@@ -332,6 +343,7 @@ impl Args {
             Operation::Node { command } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
             Operation::Environment { command, .. } => command.listing(),
+            Operation::Simulator { command, .. } => command.listing(),
             Operation::Org { command } => command.listing(),
             Operation::Member {
                 project, command, ..
@@ -471,6 +483,8 @@ pub enum Failure {
     Image(String),
     /// The command in a microVM ended with this code. It said the rest itself.
     Command(u8),
+    /// No Mac lends the simulator. Says which ones there are.
+    Simulator(String),
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
@@ -541,6 +555,7 @@ impl Failure {
             | Self::Guide(_)
             | Self::Image(_)
             | Self::SharedName { .. }
+            | Self::Simulator(_)
             | Self::StackFile { .. } => 2,
             Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
             Self::StackMissing(_) => 4,
@@ -688,7 +703,7 @@ impl fmt::Display for Failure {
                 )?;
                 ids.iter().try_for_each(|id| write!(out, " {id}"))
             }
-            Self::Image(message) => out.write_str(message),
+            Self::Image(message) | Self::Simulator(message) => out.write_str(message),
             Self::Command(code) => write!(out, "the command ended with code {code}"),
             Self::StackFile { problems } => {
                 for (index, (_, message)) in problems.iter().enumerate() {
@@ -1219,6 +1234,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             api.send(client.get_project_work_queue(scope.organisation, scope.project))
                 .await?
         }
+        Operation::Simulator { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::UpgradePreview { organisation } => {
             upgrade_preview::run(&api, organisation).await?
         }
@@ -1282,6 +1301,18 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command.run(&api, scope.organisation, scope.project).await?
         }
         Operation::Ingress { command } => command.run(&api).await?,
+        Operation::Service {
+            scope,
+            command: ingress_client::Service::Logs(options),
+        } => {
+            let scope = scope.resolve(&api).await?;
+            let mut out = std::io::stdout().lock();
+            let mut notices = std::io::stderr();
+            options
+                .run(&api, scope, args.output, &mut out, &mut notices)
+                .await?;
+            return Ok(None);
+        }
         Operation::Service { scope, command } => {
             command.run(&api, scope.resolve(&api).await?).await?
         }

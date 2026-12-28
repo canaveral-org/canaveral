@@ -84,6 +84,10 @@ impl EphemeralScreen {
     fn open(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = change_dialog::open(change, window, cx);
         self.dialog = Some(dialog.downgrade());
+        if let Some(request) = self.request.read(cx).state().loaded() {
+            let name = words::row_main(request);
+            change_dialog::about(&self.dialog, name, cx);
+        }
     }
 
     /// Opens the dialog that cancels the waiting request.
@@ -103,6 +107,7 @@ impl EphemeralScreen {
             }),
         );
         self.open(change, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Opens the dialog that renews the lease for a lifetime typed in it.
@@ -142,6 +147,7 @@ impl EphemeralScreen {
             }),
         );
         self.open(change, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// The changes the request allows as it was read: cancel while it waits,

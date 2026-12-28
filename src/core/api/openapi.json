@@ -3131,6 +3131,64 @@
         ],
         "type": "object"
       },
+      "EphemeralChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/EphemeralNetworkAccess",
+            "description": "The network access that this image always has. A request has to name exactly this."
+          },
+          "architecture": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "image": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EphemeralKind"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/ResourceAmounts",
+            "description": "The least resources that a request for this image may ask for."
+          },
+          "workloadKind": {
+            "enum": [
+              "general",
+              "macos_guest",
+              "ios_simulator"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "workloadKind",
+          "image",
+          "architecture",
+          "access",
+          "minimum"
+        ],
+        "type": "object"
+      },
+      "EphemeralChoices": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "What machines offer to this project now, such as an iPhone model with an iOS version. A machine without room still counts: a request for its images waits.",
+            "items": {
+              "$ref": "#/components/schemas/EphemeralChoice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "EphemeralGeneration": {
         "additionalProperties": false,
         "description": "Names the request generation the command acts on.",
@@ -9327,6 +9385,95 @@
           }
         ]
       },
+      "ServiceLogLine": {
+        "properties": {
+          "atMillis": {
+            "description": "When the node read the line, in Unix milliseconds on the clock of the node.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "container": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          },
+          "partial": {
+            "description": "The line continues in the next line of the same container and stream.",
+            "type": "boolean"
+          },
+          "stream": {
+            "enum": [
+              "stdout",
+              "stderr"
+            ]
+          },
+          "text": {
+            "description": "One line without its line ending. Each terminal control, invisible formatting character and backslash is written as \\u{HEX}.",
+            "maxLength": 24576,
+            "type": "string"
+          }
+        },
+        "required": [
+          "atMillis",
+          "container",
+          "stream",
+          "text",
+          "partial"
+        ],
+        "type": "object"
+      },
+      "ServiceLogRun": {
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceLogLine"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "exited"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "ServiceLogs": {
+        "properties": {
+          "cursor": {
+            "description": "Pass it back to continue after these lines.",
+            "maxLength": 1200,
+            "type": "string"
+          },
+          "more": {
+            "description": "A node already holds more lines. Read again at once.",
+            "type": "boolean"
+          },
+          "replicas": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceReplicaLogs"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": [
+          "replicas",
+          "cursor",
+          "more"
+        ],
+        "type": "object"
+      },
       "ServiceMemberOutput": {
         "additionalProperties": false,
         "properties": {
@@ -9397,6 +9544,48 @@
           "items",
           "nextCursor",
           "watchCursor"
+        ],
+        "type": "object"
+      },
+      "ServiceReplicaLogs": {
+        "description": "nodeId names the node that runs the replica and holds its lines. It is absent while the replica has no node.",
+        "properties": {
+          "dropped": {
+            "description": "Lines after the cursor are gone, or older ones when there was no cursor. The node keeps a limited number.",
+            "type": "boolean"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "replica": {
+            "maximum": 31,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "runs": {
+            "description": "Oldest first. A restart of the replica starts a new run. Empty unless state is available.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceLogRun"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "state": {
+            "description": "available: runs holds the lines after the cursor, if any.\nno_output: the replica has no node, or its node holds no run of it.\nhost_unreachable: the node did not answer, for example because it is off. Its lines are on that node.\noutput_busy: too many reads at once. Read again later.\nhost_outdated: the node must be updated before its lines can be read.\n",
+            "enum": [
+              "available",
+              "no_output",
+              "host_unreachable",
+              "output_busy",
+              "host_outdated"
+            ]
+          }
+        },
+        "required": [
+          "replica",
+          "state",
+          "dropped",
+          "runs"
         ],
         "type": "object"
       },
@@ -11532,6 +11721,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -12024,6 +12216,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -12380,6 +12575,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -12862,6 +13060,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -13704,6 +13905,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -13855,6 +14059,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -14132,6 +14339,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -15075,6 +15285,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -15155,6 +15368,9 @@
           },
           "410": {
             "$ref": "#/components/responses/Problem410"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -15296,6 +15512,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -15477,6 +15696,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -15549,6 +15771,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -16298,6 +16523,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -16442,6 +16670,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -16728,6 +16959,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -16874,6 +17108,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -17145,6 +17382,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -17687,6 +17927,104 @@
           }
         ],
         "x-domain-binding": "Mutation::CreateDatabase"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/ephemeral-choices": {
+      "get": {
+        "operationId": "listEphemeralChoices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organisationId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EphemeralChoices"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List what an ephemeral request can name",
+        "x-authorization": [
+          {
+            "action": "read_ephemeral",
+            "actors": [
+              "project_admin",
+              "member",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::EphemeralChoices"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/ephemeral-policy": {
@@ -19598,6 +19936,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -19765,6 +20106,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -19912,6 +20256,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -20089,6 +20436,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -20236,6 +20586,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -20505,6 +20858,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -20680,6 +21036,9 @@
           },
           "410": {
             "$ref": "#/components/responses/Problem410"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -21904,6 +22263,9 @@
           "408": {
             "$ref": "#/components/responses/Problem408"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -23127,6 +23489,129 @@
         "x-domain-binding": "Mutation::CreatePermanent"
       }
     },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs": {
+      "get": {
+        "description": "Returns the lines that the nodes of a service hold in memory, oldest first. A node keeps\nthe last 128 KiB or so of each container and the last exited run of each replica, and\nloses both when its Canaveral service restarts.\nOmit cursor to start at the oldest line. Pass the cursor of a response to continue after\nit: no line is repeated, and dropped says when lines are missing. Read again at once\nwhile more is true, and otherwise about every two seconds to follow new lines. A cursor\nstays usable while a node is unreachable, and for reads with another replica filter.\nTo search, filter the lines after reading them. They are few enough to hold.\n",
+        "operationId": "getServiceLogs",
+        "parameters": [
+          {
+            "description": "Read only this replica.",
+            "in": "query",
+            "name": "replica",
+            "schema": {
+              "maximum": 31,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The cursor of the previous response, omitted for the first read.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "maxLength": 1200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceLogs"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read recent output lines of a service",
+        "x-authorization": [
+          {
+            "action": "read_service_output",
+            "actors": [
+              "project_admin",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ServiceOutput"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
     "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management": {
       "parameters": [
         {
@@ -23307,6 +23792,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -25153,6 +25641,9 @@
           "410": {
             "$ref": "#/components/responses/Problem410"
           },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
           "500": {
             "$ref": "#/components/responses/Problem500"
           },
@@ -25235,6 +25726,9 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
