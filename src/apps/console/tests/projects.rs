@@ -189,6 +189,7 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     // The project itself opens all the same.
     fixture.answer_project();
     fixture.answer_empty_projects();
+    fixture.answer_secrets();
     click(cx, window, format!("open-{PROJECT}"));
     let canvas = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
     assert_eq!(route(cx, &shell), canvas);
@@ -770,6 +771,7 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     }
     let places = FakeResponse::new(200, json!({ "places": [] }));
     fixture.api.reply("getProjectCanvas", places);
+    fixture.answer_secrets();
     click(cx, window, format!("open-{DOCS}"));
     for (route, operation) in [
         (Route::VirtualMachines, "listVms"),

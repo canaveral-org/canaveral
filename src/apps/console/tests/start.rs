@@ -255,6 +255,7 @@ async fn the_project_that_was_open_last_opens_again(cx: &mut TestAppContext) {
     fixture.answer_me();
     fixture.answer_project();
     fixture.answer_empty_projects();
+    fixture.answer_secrets();
     left_at(&fixture, ADA, "Project", PROJECT);
     let (window, shell) = launch(cx, fixture.connection()).await;
     let website = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
