@@ -65,6 +65,7 @@ impl Fixture {
             node,
             revision: 1,
             clock: 10,
+            certificate_clock: None,
             grant_deadline: 45,
             limits: Default::default(),
             publications: Vec::new(),
@@ -74,8 +75,10 @@ impl Fixture {
                 listener,
                 hostname: NAME.into(),
                 addresses: addresses.to_vec(),
+                redirect: true,
             }],
             hostname_https: Vec::new(),
+            hostname_upstreams: Vec::new(),
             hostname_challenges: vec![HostnameChallengeGrant {
                 listener,
                 attempt_id: Uuid::from_u128(6),
@@ -229,6 +232,7 @@ async fn shared_http_keeps_a_name_reserved_after_commit_inert_and_serves_the_res
         listener: legacy,
         hostname: "legacy.cvl".into(),
         addresses: fixture.addresses.to_vec(),
+        redirect: true,
     });
     fixture
         .projection
@@ -278,6 +282,7 @@ async fn shared_http_keeps_a_name_reserved_after_commit_inert_and_serves_the_res
             listener: legacy,
             hostname: malformed.into(),
             addresses: bad.addresses.to_vec(),
+            redirect: true,
         });
         assert!(
             Table::new(
@@ -290,6 +295,24 @@ async fn shared_http_keeps_a_name_reserved_after_commit_inert_and_serves_the_res
             "{malformed}"
         );
     }
+}
+
+#[tokio::test]
+async fn shared_http_without_the_redirect_answers_only_the_authority() {
+    let mut fixture = Fixture::new();
+    fixture.projection.hostname_http[0].redirect = false;
+    let table = fixture.table();
+    let handle = |path: &str| {
+        table
+            .answer(
+                fixture.clock.as_ref(),
+                fixture.addresses[0],
+                &request(Method::GET, NAME, path),
+            )
+            .status()
+    };
+    assert_eq!(handle(&format!("{CHALLENGE_PATH}{TOKEN}")), StatusCode::OK);
+    assert_eq!(handle("/items"), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test(start_paused = true)]

@@ -1988,6 +1988,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::ReportModel { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::RegisterSecretsKey { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::DeleteVolume { .. }
@@ -2039,6 +2043,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::ObserveHostnameNode { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
+        | Mutation::SetCertificateClock { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -4830,6 +4835,8 @@ mod database_tests;
 mod model_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
+#[path = "secret_tests.rs"]
+mod secret_tests;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 

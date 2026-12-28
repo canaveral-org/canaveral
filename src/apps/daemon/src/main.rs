@@ -6,6 +6,8 @@
 #[cfg(unix)]
 mod config;
 #[cfg(unix)]
+mod host_keeper;
+#[cfg(unix)]
 mod host_network;
 mod host_runtime;
 #[cfg(any(feature = "installer", all(unix, test)))]
@@ -24,7 +26,6 @@ mod registry_fixture;
 #[cfg(unix)]
 mod remote_placement;
 #[cfg(unix)]
-#[allow(dead_code, reason = "Custody is not wired into the daemon yet")]
 mod service_secrets;
 
 #[cfg(unix)]

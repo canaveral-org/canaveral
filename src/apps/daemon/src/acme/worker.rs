@@ -1,6 +1,6 @@
 use super::*;
 use super::{
-    control::{command, LeaderControl, OrderControl},
+    control::{command, keep_certificate_clock, LeaderControl, OrderControl},
     plan::{self, PrepareAction, Reconcile},
 };
 use crate::{
@@ -22,6 +22,10 @@ const WORKERS: usize = 4;
 const INTERVAL: Duration = Duration::from_secs(1);
 const MIN_RETRY_SECONDS: u64 = 5;
 const MAX_RETRY_SECONDS: u64 = 300;
+/// A finished certificate that does not fit the date for this long is given up.
+const CLOCK_WAIT_SECONDS: u64 = 86_400;
+/// An authority's clock may run this far ahead without a word to the user.
+const CLOCK_DIFFERENCE_SECONDS: u64 = 60;
 
 #[derive(Default)]
 struct RouteRetries(BTreeMap<Object, RouteRetry>);
@@ -137,7 +141,7 @@ pub async fn run_hostname_orders(
                 None
             }
         };
-        let scheduler = Scheduler {
+        let mut scheduler = Scheduler {
             control: LeaderControl { store, leader },
             store,
             directory,
@@ -146,6 +150,10 @@ pub async fn run_hostname_orders(
         };
         let mut after = None;
         let mut account_error = None;
+        if let Err(error) = scheduler.keep_date(crate::now()).await {
+            tracing::debug!(%error, "could not record the time of day for certificates");
+            continue;
+        }
         let Ok(at) = scheduler.control.clock().await else {
             continue;
         };
@@ -235,6 +243,26 @@ impl<C: OrderControl> Scheduler<'_, C> {
             .map(drop)
     }
 
+    /// Hold a finished certificate until the date fits, and say so. `early` is
+    /// how long until it starts.
+    async fn wait_for_clock(
+        &self,
+        claim: &HostnameClaim,
+        order: &HostnameOrder,
+        early: Option<u64>,
+    ) -> Result<(), AuthorityError> {
+        let waited = self.control.clock().await?.saturating_sub(order.started_at);
+        let reason = Failure::ControlClockWrong;
+        if waited > CLOCK_WAIT_SECONDS {
+            return self.update(claim, order, Update::Fail { reason }).await;
+        }
+        let small = early.is_some_and(|seconds| seconds <= CLOCK_DIFFERENCE_SECONDS);
+        if !small && order.failure != Some(reason) {
+            self.update(claim, order, Update::WaitForClock).await?;
+        }
+        Err(AuthorityError::Unavailable)
+    }
+
     async fn refresh_proof(&self, claim: &HostnameClaim) -> Result<bool, AuthorityError> {
         self.control.check_leader().await?;
         let view = self
@@ -302,6 +330,15 @@ impl<C: OrderControl> Scheduler<'_, C> {
         )
         .await?;
         Ok(false)
+    }
+
+    /// Pauses orders while the time of day cannot be right: the authority would
+    /// only refuse that date. Withdrawals go on.
+    async fn keep_date(&mut self, time_of_day: Timestamp) -> Result<(), AuthorityError> {
+        if !keep_certificate_clock(&self.control, time_of_day).await? {
+            self.wrapping = None;
+        }
+        Ok(())
     }
 
     async fn prepare_due(
@@ -391,12 +428,15 @@ impl<C: OrderControl> Scheduler<'_, C> {
 
         // Reconcile the exact persisted URL before creating a CSR or deciding
         // whether any external request is needed, including after failover.
-        let observation = match authority.inspect(&locator, &claim.hostname).await {
-            Ok(observation) => observation,
-            Err(error) if rejected(error) => Observation {
-                phase: Phase::Invalid,
-                challenge: None,
-            },
+        let (observation, refusal) = match authority.inspect(&locator, &claim.hostname).await {
+            Ok(observation) => (observation, None),
+            Err(error) if rejected(error) => (
+                Observation {
+                    phase: Phase::Invalid,
+                    challenge: None,
+                },
+                Some(error),
+            ),
             Err(error) => return Err(error),
         };
         match plan::reconcile(order.state, observation.phase, order.challenge.is_some()) {
@@ -439,7 +479,10 @@ impl<C: OrderControl> Scheduler<'_, C> {
             Reconcile::ConfirmFinalised => {
                 self.update(claim, order, Update::ConfirmFinalised).await
             }
-            Reconcile::Fail(reason) => self.update(claim, order, Update::Fail { reason }).await,
+            Reconcile::Fail(reason) => {
+                let reason = refusal.map_or(reason, |error| explained(reason, error));
+                self.update(claim, order, Update::Fail { reason }).await
+            }
             Reconcile::Wait => Ok(()),
         }
     }
@@ -472,14 +515,18 @@ impl<C: OrderControl> Scheduler<'_, C> {
             }
             // The local hostname check refuses before any request, so the
             // authority holds no order for this attempt: fail it as refused.
-            Err(AuthorityError::Rejected | AuthorityError::InvalidHostname) => {
+            Err(
+                error @ (AuthorityError::Rejected
+                | AuthorityError::Refused(_)
+                | AuthorityError::InvalidHostname),
+            ) => {
                 let mut dispatched = order.clone();
                 dispatched.revision = expected_revision;
                 self.update(
                     claim,
                     &dispatched,
                     Update::Fail {
-                        reason: Failure::OrderRejected,
+                        reason: explained(Failure::OrderRejected, error),
                     },
                 )
                 .await
@@ -583,15 +630,13 @@ impl<C: OrderControl> Scheduler<'_, C> {
         };
         match authority.finalise(locator, &request, authorize).await {
             Ok(Phase::Valid) => self.update(claim, order, Update::ConfirmFinalised).await,
-            Ok(Phase::Invalid) | Err(AuthorityError::Rejected) => {
-                self.update(
-                    claim,
-                    order,
-                    Update::Fail {
-                        reason: Failure::FinalisationRejected,
-                    },
-                )
-                .await
+            Ok(Phase::Invalid) => {
+                let reason = Failure::FinalisationRejected;
+                self.update(claim, order, Update::Fail { reason }).await
+            }
+            Err(error @ (AuthorityError::Rejected | AuthorityError::Refused(_))) => {
+                let reason = explained(Failure::FinalisationRejected, error);
+                self.update(claim, order, Update::Fail { reason }).await
             }
             Ok(_) => Ok(()),
             Err(error) => Err(error),
@@ -613,17 +658,21 @@ impl<C: OrderControl> Scheduler<'_, C> {
         };
         let update = match update {
             Ok(update @ Update::StoreCertificate { lifetime, .. }) => {
-                let at = self.control.clock().await?;
-                if lifetime.expires_at <= at || lifetime.renew_at().is_none() {
-                    Update::Fail {
+                let today = self.control.today().await?;
+                match lifetime.renew_at() {
+                    None => Update::Fail {
                         reason: Failure::CertificateRejected,
+                    },
+                    Some(renew_at) if (lifetime.not_before..renew_at).contains(&today) => update,
+                    // A new certificate that has not started, or is already
+                    // due again, means that the date here is wrong. Retry the
+                    // same finished order with the usual backoff: another
+                    // order would meet the same date and use up the limits.
+                    Some(_) => {
+                        return self
+                            .wait_for_clock(claim, order, lifetime.not_before.checked_sub(today))
+                            .await
                     }
-                } else if at < lifetime.not_before {
-                    // Retry the same finalised order with the usual backoff. A
-                    // replacement order would see the same clock offset.
-                    return Err(AuthorityError::Unavailable);
-                } else {
-                    update
                 }
             }
             Ok(update) => update,

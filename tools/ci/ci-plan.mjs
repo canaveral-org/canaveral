@@ -443,8 +443,8 @@ const jsFile = /\.(?:mjs|cjs|js|ts|mts|cts)$/;
 const shellFile = /\.(?:sh|bash)$/;
 const processFunctions = new Set(['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']);
 // Programs that run the command given by their remaining operands, with the
-// number of operands they take first.
-const wrappers = { env: 0, exec: 0, command: 0, time: 0, nohup: 0, sudo: 0, nice: 0, timeout: 1, 'xvfb-run': 0 };
+// number of operands they take first. A script is named by its path.
+const wrappers = { env: 0, exec: 0, command: 0, time: 0, nohup: 0, sudo: 0, nice: 0, timeout: 1, 'xvfb-run': 0, 'tools/ci/retry.sh': 0 };
 const nodeValueFlags = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions',
   '--env-file', '--input-type', '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--test-concurrency']);
 
@@ -1172,12 +1172,13 @@ export function commandScopeIssues(commands, { scopes = config, always = [], tra
       while (start < words.length) {
         const word = words[start];
         if (/^\w+\+?=/.test(word.raw)) { start++; continue; }
-        if (word.dynamic || !Object.hasOwn(wrappers, word.value) && word.value !== 'npx') break;
+        const wrapper = word.value.includes('/') ? join(state.cwd, word.value) : word.value;
+        if (word.dynamic || !Object.hasOwn(wrappers, wrapper) && word.value !== 'npx') break;
         // `command -v` and `command -V` only look a program up.
         if (word.value === 'command' && /^-[vV]$/.test(words[start + 1]?.value ?? '')) return;
         start++;
         while (words[start]?.value.startsWith('-') && !words[start].dynamic) start++;
-        start += wrappers[word.value] ?? 0;
+        start += wrappers[wrapper] ?? 0;
       }
       if (start >= words.length) return;
       const head = words[start];

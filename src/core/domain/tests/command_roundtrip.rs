@@ -226,6 +226,10 @@ fn samples() -> Golden {
         ),
         (
             Actor::Internal,
+            Mutation::SetCertificateClock { time_of_day: 12 },
+        ),
+        (
+            Actor::Internal,
             Mutation::CheckHostnameWrappingKey {
                 check: HostnameWrappingKeyCheck::Present([9; 32]),
             },
@@ -315,6 +319,20 @@ fn samples() -> Golden {
                 node: remote_node,
                 identity_revision: 3,
                 challenge_ack: Some(1),
+                serves_https: false,
+                observations: IngressObservations(BTreeMap::from([(
+                    IngressRuntimeState::ProjectConnectionShareExhausted,
+                    vec![1],
+                )])),
+            },
+        ),
+        (
+            Actor::Node(remote_node),
+            Mutation::IssueIngressProjection {
+                node: remote_node,
+                identity_revision: 3,
+                challenge_ack: Some(1),
+                serves_https: true,
                 observations: IngressObservations(BTreeMap::from([(
                     IngressRuntimeState::ProjectConnectionShareExhausted,
                     vec![1],
@@ -1155,6 +1173,7 @@ fn samples() -> Golden {
                     ports: vec![ServicePort {
                         name: "http".into(),
                         port: 8080,
+                        clients: None,
                     }],
                     health_check: Some(HealthCheck {
                         port: "http".into(),
@@ -1200,6 +1219,7 @@ fn samples() -> Golden {
         workload: PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: "fixture.example".into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: id,
@@ -1461,7 +1481,41 @@ fn samples() -> Golden {
         node_id: id,
         incarnation: 1,
     };
+    let secret = secret_object(project, id);
+    let sealed = SealedSecret::new({
+        let padded = SECRET_PADDING_BYTES;
+        let mut bytes = vec![7; SealedSecret::HEADER_BYTES + padded + SealedSecret::TAG_BYTES];
+        bytes[0] = SealedSecret::FORMAT;
+        bytes
+    })
+    .unwrap();
     let storage_mutations = [
+        (
+            Actor::Internal,
+            Mutation::RegisterSecretsKey {
+                key_id: SecretsKeyId([7; 32]),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateSecret {
+                object: secret,
+                name: "fixture-secret".into(),
+                sealed: sealed.clone(),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReplaceSecret {
+                object: secret,
+                revision: 2,
+                sealed,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteSecret { object: secret },
+        ),
         (
             Actor::Session(verifier),
             Mutation::AddModel {
@@ -1696,6 +1750,12 @@ fn samples() -> Golden {
                 ..ModelCopy::waiting(id)
             }],
         })),
+        Resource::Secret(Box::new(Secret {
+            id,
+            project,
+            name: "fixture-secret".into(),
+            version,
+        })),
         Resource::Database(Box::new(Database {
             id,
             project,
@@ -1860,10 +1920,11 @@ fn samples() -> Golden {
             Applied::PermanentPermit(ReportPermit { id: 1, reservation_revision: Some(2), node, generation: 1, protection: PermanentProtection::Local }),
             Applied::PermanentReceipt { version: 1 },
             Applied::IngressProjection(Box::new(IngressProjection {
-                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, grant_deadline: at + 35,
+                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, certificate_clock: None, grant_deadline: at + 35,
                 hostname_challenges: Vec::new(),
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
+                hostname_upstreams: Vec::new(),
                 limits: IngressLimits::default(), publications: Vec::new(), preparations: vec![IngressPreparation { listener: IngressRetirement { route, generation: 1 }, assignment_id: id, source: "10.128.0.2".parse().unwrap(), source_slice_generation: 1 }], withdrawals: vec![IngressRetirement { route, generation: 1 }],
             })),
             Applied::IngressStatus(IngressStatus {
