@@ -547,7 +547,7 @@ mod native {
         let Some(path) = path.filter(|path| path.is_absolute()) else {
             return false;
         };
-        let approved = load::<ProjectGuard>(path).ok().flatten();
+        let approved = ProjectGuard::approved(path);
         let identity = fs::metadata("/proc/self/ns/net").ok();
         approved.zip(identity).is_some_and(|(guard, identity)| {
             guard.boot == boot && guard.device == identity.dev() && guard.inode == identity.ino()
