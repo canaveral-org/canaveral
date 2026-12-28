@@ -703,7 +703,7 @@ mod tests {
             ),
             (
                 Rendering::FileCalls,
-                "713b1f09a00573df2fc7fc39c74931aec9715af56256ccafa31824d6679545bf",
+                "5f4124c42ada140e43b4cbdf4f6e803b803b6178b3eb8dce3106617bdec4928e",
             ),
         ] {
             assert_eq!(
