@@ -150,14 +150,14 @@ async fn a_project_lists_its_requests_and_its_policies(cx: &mut TestAppContext) 
     let fixture = Fixture::signed_in();
     let (window, _) = on_queue(cx, &fixture, false).await;
     // Someone who is not an operator reads neither the installation's queue
-    // nor the ceiling, and is told so.
+    // nor the ceiling, and is not shown a place for them.
     assert_eq!(count(&fixture, "getEphemeralQueue"), 0);
     assert_eq!(count(&fixture, "getOrganisationEphemeralCeiling"), 0);
     let list = request(&fixture, "listEphemeral");
     assert!(list.path.contains(LAB) && list.path.contains(PROJECT));
     let tree = spoken(cx, window);
+    assert!(!tree.contains(words::INSTALLATION_SECTION), "{tree}");
     for expected in [
-        words::OPERATOR_ONLY,
         "Linux sandbox example/ci, Waiting",
         "Linux sandbox example/db, Ready",
         "lease until 15 December 2025, 01:03 UTC",

@@ -285,6 +285,7 @@ pub(super) async fn stage_join(resolved: ResolvedServe) -> Result<(), Failure> {
     let _state_lock = node_enrolment::lock_state(&state)?;
     let member = installed_member(&state, control, replication_bind)?;
     if control {
+        node_enrolment::simulators::refuse_control(&state)?;
         node_enrolment::BootstrapReplica::prepare_learner(
             &state,
             &local_status::store_path(&state)?,
@@ -486,6 +487,7 @@ pub(super) async fn compose(
     let monitor = Monitor::start(&state, &runtime, installed_join)?;
     let database = local_status::store_path(&state)?;
     let mut replica = if let Some(member) = learner {
+        node_enrolment::simulators::refuse_control(&state)?;
         Some(
             node_enrolment::BootstrapReplica::prepare_learner(
                 &state,
@@ -800,6 +802,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
         let microvms = Arc::clone(&enrolment.microvms);
+        let agents = Arc::clone(&microvms);
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -848,6 +851,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.output = Some(output_relay);
                 diagnostics.clients = Some(client_relay);
                 diagnostics.metrics = Arc::clone(&hub);
+                diagnostics.offers = Arc::clone(&microvms.offers);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
@@ -883,10 +887,12 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 let ports = ApiPorts {
                     store: Arc::clone(&store),
                     diagnostics: Some(diagnostics),
-                    // No production TargetConnector exists yet, so capability
-                    // calls are refused. The gap is named here, in the
-                    // composition root, until one is bound.
-                    capabilities: CapabilityPorts::Refusing,
+                    // MicroVMs on workers are the only targets that control
+                    // reaches. Calls for any other target are refused.
+                    capabilities: CapabilityPorts::Local {
+                        node: bootstrap.node.actor(),
+                        connector: agents,
+                    },
                 };
                 serve_ports(listener, ports, signals.wait())
                     .await
@@ -1000,7 +1006,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     if control && replication.is_some() && ordinary_renewal.enabled() => Err(local("protected VM dispatch activation stopped")),
                 () = node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile),
                     if control && replication.is_some() => Err(local("protected host detector stopped")),
-                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
+                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms.offers, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
                 () = drive_clock(&store, replication.is_some(), change_signal.as_ref()), if control => Err(local("clock driver stopped")),
             };
             let _ = stop_enrolment.send(());

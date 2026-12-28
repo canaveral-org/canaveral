@@ -132,9 +132,13 @@ CapFiveSpec == Init /\ [][CapFiveNext]_vars
 (* No more seconds than the fastest permitted clock has counted. *)
 NeverAhead == Grain*s.clock <= Fast*s.real
 AheadOfRealTime == Grain*s.clock <= s.real
-Slack == IF Mutation = "one-cap-margin" THEN Cap ELSE 2*Cap
+(* What a driver may still owe when a wait begins: one charge on its way,
+   one more, and the part of a second that it carries into the next. *)
+Slack ==
+    (IF Mutation = "one-cap-margin" THEN Cap*Grain ELSE 2*Cap*Grain)
+    + (IF Mutation = "whole-seconds-margin" THEN 0 ELSE Grain-1)
 PerInterval ==
-    s.issuedAt = -1 \/ Grain*(s.clock-s.issuedClock) <= Fast*(s.real-s.issuedAt)+Grain*Slack
+    s.issuedAt = -1 \/ Grain*(s.clock-s.issuedClock) <= Fast*(s.real-s.issuedAt)+Slack
 NoTightMargin ==
     ~(s.issuedAt # -1 /\ Grain*(s.clock-s.issuedClock) = Fast*(s.real-s.issuedAt)+Grain*2*Cap)
 Monotonic == [][s.clock' >= s.clock]_vars
