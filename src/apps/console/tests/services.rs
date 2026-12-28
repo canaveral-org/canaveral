@@ -800,7 +800,8 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     fixture.api.reply("getService", ok(stopping.clone()));
     answer_list(&fixture);
     click(cx, window, "submit");
-    // The button that was pressed is there still, and has the focus again.
+    // What was there stays until the change is read, so the button that was
+    // pressed is there still, and has the focus again.
     assert_eq!(focused(cx, window), words::START);
     let mut spec = running["spec"].clone();
     spec["workload"]["config"]["stopped"] = json!(true);
@@ -851,6 +852,25 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     spec["workload"]["config"]["stopped"] = json!(false);
     assert_eq!(sent_spec(2), json!({ "spec": spec }));
     expect(&spoken(cx, window), &["1 of 1 copy healthy"]);
+}
+
+#[gpui_kit::test]
+async fn a_service_that_cannot_be_read_after_a_change_is_not_shown_as_before(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    click(cx, window, "stop-or-start");
+    fixture.api.reply("editService", ok(healthy()));
+    let failed = FakeResponse::problem(403, "permission_denied");
+    fixture.api.reply("getService", failed);
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("healthy"), "{tree}");
+    let screen = screen(cx, &shell);
+    cx.update(|cx| assert!(screen.read(cx).shown(cx).is_none()));
 }
 
 #[gpui_kit::test]

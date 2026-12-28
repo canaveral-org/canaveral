@@ -12,6 +12,7 @@ use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
     model::{
         errors,
+        live::LiveState,
         route::Route,
         service_forms::{self, ContainerForm},
         services::{self, Copy, CopyState},
@@ -36,6 +37,10 @@ pub struct ServiceScreen {
     place: (Id, Id, Id),
     session: Entity<Session>,
     service: Entity<Live<WithSpec<ServiceResource>>>,
+    /// The service from before a change made here, and for which session it was
+    /// read. It is shown until the changed one is read: without it everything
+    /// would go for a moment, and the focus with the button that has it.
+    before: Option<(u64, WithSpec<ServiceResource>)>,
     /// The nodes, for their names. Only an operator may list them.
     nodes: Option<Extra<Vec<Node>>>,
     /// What the copies wrote before they stopped, once one is not well.
@@ -63,6 +68,7 @@ impl ServiceScreen {
             place: (organisation, project, id),
             session,
             service,
+            before: None,
             nodes: None,
             last_exit: None,
             navigate,
@@ -85,11 +91,27 @@ impl ServiceScreen {
         self.service.read(cx).state().loaded().cloned()
     }
 
+    /// The service as it was read last, also while it is read again after a
+    /// change made here. Only what [`Self::loaded`] gives can be changed.
+    pub fn shown<'a>(&'a self, cx: &'a App) -> Option<&'a WithSpec<ServiceResource>> {
+        match self.service.read(cx).state() {
+            LiveState::Loading => {
+                let (epoch, before) = self.before.as_ref()?;
+                (self.session.read(cx).epoch() == Some(*epoch)).then_some(before)
+            }
+            state => state.loaded(),
+        }
+    }
+
     /// Reads the service again, and the lists it is in.
-    fn reload(&self) -> Reload {
+    fn reload(&self, cx: &Context<Self>) -> Reload {
         let (organisation, project, _) = self.place;
-        let service = self.service.clone();
+        let (screen, service) = (cx.weak_entity(), self.service.clone());
         Rc::new(move |cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                let epoch = screen.session.read(cx).epoch();
+                screen.before = epoch.zip(screen.loaded(cx));
+            });
             service.update(cx, |live, cx| live.reload(cx));
             live::reload_services(organisation, project, cx);
         })
@@ -142,7 +164,7 @@ impl ServiceScreen {
             false => words::starting(&read.resource),
         };
         note.extend(words::managed(&read.resource));
-        let (place, version, reload) = (self.place, self.version(&read), self.reload());
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
         let send = Box::new(move |_: &Values, cx: &mut App| {
             let (version, reload) = (version(cx)?, reload.clone());
             api::set_stopped(place, version, &read.spec, stop, move |cx| reload(cx), cx)
@@ -161,7 +183,7 @@ impl ServiceScreen {
         let Some(read) = self.loaded(cx) else {
             return;
         };
-        let (place, version, reload) = (self.place, self.version(&read), self.reload());
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
         let WithSpec { resource, spec } = read;
         let nodes = self.nodes.as_ref().map(|nodes| nodes.live.clone());
         let size = cx.new(|cx| SizeForm::new(&resource.spec, place.0, nodes, window, cx));
@@ -212,7 +234,7 @@ impl ServiceScreen {
             several => vec![format!("{} {}", words::CONTAINER, several[index].name)],
         };
         note.extend(words::managed(&resource));
-        let (place, reload) = (self.place, self.reload());
+        let (place, reload) = (self.place, self.reload(cx));
         let intro = match services::rest(&resource) {
             None => words::CONTAINER_INTRO,
             Some(_) => words::CONTAINER_LATER_INTRO,
@@ -262,7 +284,7 @@ impl ServiceScreen {
             self.place,
             self.version(&read),
             api::spec_text(&read.spec),
-            self.reload(),
+            self.reload(cx),
         );
         let form = Form {
             note: words::managed(&read.resource),
@@ -277,7 +299,7 @@ impl ServiceScreen {
             return;
         };
         let version = self.version(&read);
-        let (change, form) = permanent::manage(Kind::Service, self.place, version, self.reload());
+        let (change, form) = permanent::manage(Kind::Service, self.place, version, self.reload(cx));
         self.open(change, form, None, window, cx);
     }
 
@@ -292,7 +314,7 @@ impl ServiceScreen {
             (words::REMOVE_TITLE, words::REMOVE_INTRO),
             self.place,
             self.version(&read),
-            self.reload(),
+            self.reload(cx),
             (self.navigate.clone(), Route::Services),
         );
         change.submit = words::REMOVE;
@@ -306,6 +328,9 @@ impl ServiceScreen {
     /// Reads the nodes for an operator, and what the copies wrote before they
     /// stopped once one of them is not well, which asks the nodes.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        if !self.service.read(cx).state().is_loading() {
+            self.before = None;
+        }
         let operator = self
             .session
             .read(cx)
@@ -365,8 +390,7 @@ impl ServiceScreen {
     /// What the nodes answered of the copies that stopped, if they did. What
     /// copies with other settings wrote says nothing of these.
     pub fn output<'a>(&self, cx: &'a App) -> &'a [ServiceReplicaOutput] {
-        let generation = self.service.read(cx).state().loaded();
-        let generation = generation.map(|read| read.resource.generation);
+        let generation = self.shown(cx).map(|read| read.resource.generation);
         self.last_exit()
             .and_then(|last_exit| last_exit.read(cx).state().loaded())
             .filter(|read| Some(read.generation) == generation)
@@ -376,7 +400,7 @@ impl ServiceScreen {
 
     /// The service as it was read last, with how each of its copies does.
     pub fn known(&self, cx: &App) -> Option<(ServiceResource, Vec<Copy>)> {
-        let service = &self.service.read(cx).state().loaded()?.resource;
+        let service = &self.shown(cx)?.resource;
         let copies = services::with_output(services::copies(service), self.output(cx));
         Some((service.clone(), copies))
     }
