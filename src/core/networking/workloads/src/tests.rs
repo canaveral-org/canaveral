@@ -95,6 +95,8 @@ impl Engine for Fake {
         }
         let mut engine = self.0.lock().unwrap();
         if engine.unavailable
+            || matches!(effect, Effect::RenewDeadline(endpoint, _)
+                if engine.vanished.contains(&endpoint.spec.attachment))
             || (!matches!(effect, Effect::Fence(..))
                 && (engine.fail_project == Some(after.network)
                     || engine.projects.get(&after.network) != before))
@@ -118,7 +120,15 @@ impl Engine for Fake {
             engine.projects.remove(&after.network);
             engine.removed.insert(after.network);
         } else {
-            engine.projects.insert(after.network, after.clone());
+            let mut installed = after.clone();
+            if matches!(effect, Effect::Fence(..)) {
+                // A fence writes rules for the ports that still exist.
+                let vanished = &engine.vanished;
+                installed
+                    .endpoints
+                    .retain(|endpoint| !vanished.contains(&endpoint.spec.attachment));
+            }
+            engine.projects.insert(after.network, installed);
             if let Effect::Detach(endpoint) = effect {
                 engine.vanished.remove(&endpoint.spec.attachment);
             }
@@ -139,7 +149,7 @@ impl Engine for Fake {
         let engine = self.0.lock().unwrap();
         let confirmed = match effect {
             Effect::Remove(..) => engine.removed.contains(&after.network),
-            Effect::Attach(endpoint, ..) => {
+            Effect::Attach(endpoint, ..) | Effect::RenewDeadline(endpoint, _) => {
                 !engine.vanished.contains(&endpoint.spec.attachment)
                     && engine.projects.get(&after.network) == Some(after)
             }
@@ -162,13 +172,14 @@ impl Engine for Fake {
             return Ok(Confirmation::Confirmed);
         }
         if matches!(effect, Effect::RenewDeadline(..)) {
-            return Ok(
-                if self.0.lock().unwrap().projects.get(&after.network) == before {
-                    Confirmation::Absent
-                } else {
-                    Confirmation::Unknown
-                },
-            );
+            let mut engine = self.0.lock().unwrap();
+            if engine.unavailable {
+                return Ok(Confirmation::Unknown);
+            }
+            engine
+                .projects
+                .insert(after.network, before.ok_or(Error::Engine)?.clone());
+            return Ok(Confirmation::Absent);
         }
         if let Effect::Attach(endpoint, ..) = effect {
             let mut engine = self.0.lock().unwrap();
@@ -595,6 +606,59 @@ fn renewal_flushes_intent_and_never_resurrects_an_attachment() {
             Outcome::Refused(Refusal::Expired)
         );
         assert!(driver.lookup(id, &name, now(9_000)).is_empty());
+    }
+}
+
+/// A container that ends during its renewal leaves the renewal unfinished, and
+/// the fence that follows leaves its port out of the rules. Its cleanup and the
+/// other containers of the project must not wait for that renewal forever.
+#[test]
+fn a_renewal_cut_short_by_the_end_of_its_container_can_be_cleaned_up() {
+    let floors = AuthorityFloors::empty();
+    for restart in [false, true] {
+        let dir = directory();
+        let engine = Fake::default();
+        let mut driver = opened(&dir, &engine, &floors);
+        let id = network(1);
+        run(&mut driver, 1, Command::Ensure(id));
+        let mut requested = spec(id, 12);
+        requested.deadline = Some(now(8_000));
+        let (handle, _) = attach(&mut driver, 2, requested.clone());
+        engine
+            .0
+            .lock()
+            .unwrap()
+            .vanished
+            .insert(handle.attachment());
+        assert_eq!(
+            driver
+                .renew_deadline(handle, now(8_000), now(10_000), &floors)
+                .unwrap(),
+            Outcome::Refused(Refusal::Held)
+        );
+        if restart {
+            // The restarted daemon cannot reach the kernel at first.
+            engine.0.lock().unwrap().unavailable = true;
+            drop(driver);
+            driver = opened(&dir, &engine, &floors);
+            engine.0.lock().unwrap().unavailable = false;
+        }
+        assert!(driver.state.pending.contains_key(&id.project));
+        assert_eq!(
+            run(&mut driver, 3, Command::Fence(id, requested.assignment)),
+            Outcome::Fenced
+        );
+        assert_eq!(
+            detach(&mut driver, 5, handle),
+            Outcome::Refused(Refusal::Held)
+        );
+        run(&mut driver, 4, Command::Recover);
+        assert!(driver.state.pending.is_empty());
+        let restored = engine.0.lock().unwrap().projects[&id].endpoints[0].clone();
+        assert_eq!(restored.spec.deadline, Some(now(8_000)));
+        assert_eq!(restored.state, EndpointState::Fenced);
+        assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
+        attach(&mut driver, 6, spec(id, 13));
     }
 }
 

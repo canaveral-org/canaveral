@@ -1318,10 +1318,23 @@ impl Engine for Linux {
                 }
             }
             // Confirm an already installed certified deadline by read-back.
-            // A restart never dispatches an unresolved deadline extension.
+            // Recovery never dispatches an unresolved deadline extension. It
+            // goes back to the old deadline instead. A container that ended
+            // during its renewal has no port any more, and a fence since then
+            // left that port out of the rules, so they can match neither side.
             Effect::RenewDeadline(..) => {
                 let before = before.ok_or(Error::Engine)?;
-                if self.verified(&names, before, PortReadBack::All)? {
+                let links = self.links()?;
+                if !self.bridge_ready(&names, &links)?
+                    || !self.ports_match(&names, before, &links, PortReadBack::AllowAbsent)?
+                {
+                    return Ok(Confirmation::Unknown);
+                }
+                if !self.rules_match(&names, before)? {
+                    self.rules(&names, before)?;
+                }
+                if self.verified(&names, before, PortReadBack::AllowAbsent)? {
+                    self.bind_resolver(before)?;
                     Ok(Confirmation::Absent)
                 } else {
                     Ok(Confirmation::Unknown)

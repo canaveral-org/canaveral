@@ -283,7 +283,10 @@ mod tests {
         let first = (operation, fence.clone());
         let recovery = (recover, Command::Recover);
         for answer in [Outcome::Fenced, Outcome::Refused(Refusal::Stale)] {
-            assert_eq!(run(&[answer.clone()]), (answer, vec![first.clone()]));
+            assert_eq!(
+                run(std::slice::from_ref(&answer)),
+                (answer.clone(), vec![first.clone()])
+            );
         }
         for last in [Outcome::Fenced, held.clone()] {
             assert_eq!(

@@ -1343,6 +1343,42 @@ mod linux {
         assert_eq!(lab.dns(&client, a_net.gateway(), "web.cvl"), "rcode 3");
         println!("native packet proof: port-53 EDNS and detach after guest namespace disappears");
 
+        let ending = Guest::new("fixture-ending");
+        let mut spec = attachment(a, 34, "ending", Egress::None);
+        let clock = lab.driver.clock().unwrap();
+        let initial = Deadline {
+            millis: n(clock.millis.get() + 60_000),
+            ..clock
+        };
+        spec.deadline = Some(initial);
+        let assignment = spec.assignment;
+        let (ending_handle, _) = lab.attach(spec, &ending);
+        let before_exit = host_veth_count();
+        drop(ending);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while host_veth_count() != before_exit - 1 {
+            assert!(
+                Instant::now() < deadline,
+                "guest exit did not remove the veth"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let extended = Deadline {
+            millis: n(initial.millis.get() + 60_000),
+            ..initial
+        };
+        assert_eq!(
+            lab.driver
+                .renew_deadline(ending_handle, initial, extended, &lab.floors)
+                .unwrap(),
+            Outcome::Refused(Refusal::Held)
+        );
+        assert_eq!(lab.run(Command::Fence(a, assignment)), Outcome::Fenced);
+        assert!(matches!(lab.run(Command::Recover), Outcome::Observed(_)));
+        lab.detach(ending_handle);
+        assert!(client.ping(PUBLIC), "the neighbour lost its network");
+        println!("native packet proof: a guest that ends during its renewal can be detached");
+
         let caller = Guest::new("fixture-caller");
         let (caller_handle, _) = lab.attach(attachment(a, 33, "caller", Egress::None), &caller);
         assert!(caller.ping(client_addr));
