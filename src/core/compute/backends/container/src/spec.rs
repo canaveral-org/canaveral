@@ -39,6 +39,15 @@ pub struct Execution {
     pub permit: Id,
 }
 
+/// The host a runtime answers for. Control numbers permits per installation,
+/// and a host that joins again gets a new identity.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct HostIdentity {
+    pub installation: Uuid,
+    pub node: Uuid,
+    pub incarnation: u64,
+}
+
 #[cfg(any(target_os = "linux", test))]
 impl Execution {
     #[cfg(target_os = "linux")]
