@@ -65,7 +65,7 @@ mod linux {
     use super::*;
     use crate::private_file::private_state_dir;
     use canaveral_container::{install_pinned_runtime, PinnedRuntime};
-    use canaverald::member_volumes::{not_held, release_mount};
+    use canaverald::member_volumes::{not_held, release_mount, ServiceWriters};
     use serde_json::{json, Value};
     use std::io;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -293,7 +293,9 @@ mod linux {
         /// could not be saved.
         fn release(&self) -> io::Result<()> {
             let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
-            nothing_held(&mounts, &self.data("mounts"))?;
+            let volumes = self.data("mounts");
+            resume_left(&mounts, &volumes, ServiceWriters::resume_left);
+            nothing_held(&mounts, &volumes)?;
             // The kernel stops every process in the containers at once.
             absent(std::fs::write(Path::new(CGROUP).join("cgroup.kill"), "1"))?;
             // What is left of the runtime, such as the shims of containers.
@@ -586,6 +588,16 @@ mod linux {
             .filter(move |point| point.starts_with(root))
     }
 
+    /// An executor that was killed during a snapshot left a volume paused. No
+    /// process that waits to write to it can be killed, so this comes first.
+    fn resume_left(mountinfo: &str, volumes: &Path, resume: impl FnOnce(&Path) -> io::Result<()>) {
+        if mount_points(mountinfo, volumes).any(|point| point != volumes) {
+            if let Err(error) = resume(volumes) {
+                tracing::warn!(%error, "could not look for paused volumes");
+            }
+        }
+    }
+
     /// The executor keeps a volume mounted when its last writes could not be
     /// saved, until an operator has copied them.
     fn nothing_held(mountinfo: &str, volumes: &Path) -> io::Result<()> {
@@ -798,6 +810,24 @@ mod linux {
                 "{error}"
             );
             assert!(hold.exists());
+        }
+
+        #[test]
+        fn paused_volumes_are_resumed_before_their_services_are_killed() {
+            let volumes = Path::new("/srv/mounts");
+            let root = "1 0 8:1 / /srv/mounts rw - ext4 /dev/sda1 rw\n";
+            let one = "2 1 7:0 / /srv/mounts/service-volume-a rw - ext4 /dev/loop0 rw\n";
+            let resumed = |mounts: &str| {
+                let mut looked = Vec::new();
+                resume_left(mounts, volumes, |root| {
+                    looked.push(root.to_owned());
+                    // It does not keep the machine from being released.
+                    Err(io::Error::other("not a mount root"))
+                });
+                looked
+            };
+            assert_eq!(resumed(&format!("{root}{one}")), [volumes]);
+            assert!(resumed(root).is_empty());
         }
 
         #[test]

@@ -17,7 +17,7 @@ images=$(mktemp -d "$HOME/cnv-volume.XXXXXX")
 devices=()
 cleanup() {
   local device
-  for mount in ext4 xfs btrfs small promised sectors stable traced; do
+  for mount in ext4 xfs btrfs small promised traced sectors stable; do
     if mountpoint -q "${fixture:?}/${mount:?}"; then
       sudo -n umount "${fixture:?}/${mount:?}"
     fi
