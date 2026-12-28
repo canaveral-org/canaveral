@@ -348,6 +348,8 @@ fn a_key_may_have_every_action_but_none_twice() {
         KeyAction::ProjectRead,
         KeyAction::EphemeralUse,
         KeyAction::PermanentWrite,
+        KeyAction::SecretUse,
+        KeyAction::SecretWrite,
         KeyAction::ClientConnect,
     ];
     let create = |actions| Mutation::CreateProjectKey {

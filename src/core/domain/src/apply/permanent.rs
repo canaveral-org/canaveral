@@ -2607,6 +2607,9 @@ pub(super) fn prepare_under(
     {
         required(reader, project_object(project))?;
         validate_spec(kind, spec, *manager)?;
+        if rules.service_secrets() {
+            secrets::authorise_references(reader, identity, project, None, spec)?;
+        }
         if matches!(command.mutation, CreateClusterVm { .. }) {
             if !spec.cluster_vm() {
                 return Err(ErrorCode::InvalidRequest.into());
@@ -2774,6 +2777,9 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::InvalidRequest.into());
             }
             validate_spec(kind, &spec, *manager)?;
+            if rules.service_secrets() {
+                secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;
+            }
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;
             if cluster_vm && !spec.cluster_vm() {
