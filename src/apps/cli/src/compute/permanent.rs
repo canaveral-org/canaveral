@@ -158,7 +158,9 @@ pub(super) enum Command {
     },
     /// Replace every copy of a service. It does not answer for a moment.
     Restart {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
+        id: Reference,
     },
     /// Read the next matching watch event or checkpoint.
     Watch {
@@ -460,7 +462,9 @@ impl Command {
             | Self::Delete { id, .. }
             | Self::Adopt { id, .. }
             | Self::Release { id, .. } => id.pin(api, org, project, kind).await?,
-            Self::Stop { id, .. } | Self::Start { id, .. } if matches!(kind, Kind::Service) => {
+            Self::Stop { id, .. } | Self::Start { id, .. } | Self::Restart { id }
+                if matches!(kind, Kind::Service) =>
+            {
                 id.pin(api, org, project, kind).await?
             }
             _ => None,
@@ -635,7 +639,9 @@ impl Command {
                 if !matches!(kind, Kind::Service) {
                     return Err(crate::local("only services can be restarted"));
                 }
-                return api.send(client.restart_service(org, project, id)).await;
+                let id = find(id).await?;
+                changed = Some(id);
+                client.restart_service(org, project, id).untyped()
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
@@ -1466,7 +1472,10 @@ mod stop_tests {
         let api = super::super::fake_api(&fake, directory.path());
         let id = Uuid::from_u128(1);
         for kind in [Kind::Vm, Kind::Route] {
-            let failure = Command::Restart { id }.run(&api, id, id, kind).await;
+            let service = Reference::Id(id);
+            let failure = Command::Restart { id: service }
+                .run(&api, id, id, kind)
+                .await;
             assert!(matches!(failure.unwrap_err(), Failure::Local(_)));
         }
         assert!(fake.requests().is_empty());
@@ -1474,10 +1483,12 @@ mod stop_tests {
             "restartService",
             FakeResponse::new(200, json!({"version": 9})),
         );
-        let shown = Command::Restart { id }
-            .run(&api, id, id, Kind::Service)
-            .await
-            .unwrap();
+        let shown = Command::Restart {
+            id: Reference::Id(id),
+        }
+        .run(&api, id, id, Kind::Service)
+        .await
+        .unwrap();
         assert_eq!(shown, json!({"version": 9}));
         assert_eq!(fake.requests().len(), 1);
     }
