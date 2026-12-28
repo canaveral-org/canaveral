@@ -35,7 +35,7 @@ const BUSY: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_secs(60);
 const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
 /// The largest models make a page of this many fit in one reply.
-const PAGE: usize = 8;
+const PAGE: u16 = 8;
 const MAX_REPORTS: usize = 64;
 
 /// What a machine's own settings say about downloads.
@@ -135,58 +135,40 @@ pub(super) async fn answer(
     }
 }
 
-async fn list(
-    store: &impl Store,
-    node: NodeActor,
-    mut after: Option<Uuid>,
-) -> Result<Reply, Failure> {
+async fn list(store: &impl Store, node: NodeActor, after: Option<Uuid>) -> Result<Reply, Failure> {
     let unavailable = || Failure::Api(ErrorCode::Unavailable);
-    let mut models = Vec::new();
-    loop {
-        let read = store
-            .read(Query {
-                actor: Actor::Internal,
-                at: now(),
-                kind: QueryKind::List {
-                    collection: Collection::Models,
-                    after,
-                    limit: MAX_PAGE_SIZE,
-                },
-            })
-            .await
-            .map_err(|_| unavailable())?
-            .map_err(Failure::Api)?;
-        let View::Page(page) = read.value else {
-            return Err(unavailable());
+    let read = store
+        .read(Query {
+            actor: Actor::Internal,
+            at: now(),
+            kind: QueryKind::NodeModels {
+                node: node.node_id,
+                after,
+                limit: PAGE,
+            },
+        })
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(Failure::Api)?;
+    let View::Page(page) = read.value else {
+        return Err(unavailable());
+    };
+    let told = page.items.into_iter().map(|item| {
+        let Resource::Model(model) = item else {
+            return None;
         };
-        for item in page.items {
-            let Resource::Model(model) = item else {
-                return Err(unavailable());
-            };
-            let id = model.id;
-            let copy = model
-                .copies
-                .iter()
-                .find(|copy| copy.node_id == node.node_id);
-            if let Some(&copy) = copy {
-                models.push(Told {
-                    id,
-                    spec: model.spec,
-                    copy,
-                });
-                if models.len() == PAGE {
-                    return Ok(Reply::Models {
-                        models,
-                        next: Some(id),
-                    });
-                }
-            }
-        }
-        after = page.next_after;
-        if after.is_none() {
-            return Ok(Reply::Models { models, next: None });
-        }
-    }
+        let mut copies = model.copies.iter();
+        let copy = *copies.find(|copy| copy.node_id == node.node_id)?;
+        Some(Told {
+            id: model.id,
+            spec: model.spec,
+            copy,
+        })
+    });
+    Ok(Reply::Models {
+        models: told.collect::<Option<_>>().ok_or_else(unavailable)?,
+        next: page.next_after,
+    })
 }
 
 /// How this machine reaches the control nodes.
@@ -264,9 +246,16 @@ pub(crate) async fn run(state_dir: &Path, downloads: &Downloads, link: Link<'_>)
         }
     };
     let mut worker = Worker::new(shelf, publisher);
+    let mut failing = false;
     loop {
-        if let Err(error) = worker.round(&link).await {
-            tracing::debug!(%error, "AI models were not compared with the control nodes");
+        match worker.round(&link).await {
+            Ok(()) => failing = false,
+            // Said once, until a round succeeds again.
+            Err(error) if !failing => {
+                failing = true;
+                tracing::warn!(%error, "AI models could not be compared with the control nodes");
+            }
+            Err(_) => {}
         }
         worker.wait().await;
     }

@@ -104,7 +104,7 @@ impl Fixture {
 
     async fn model(&self, id: Uuid) -> Option<Model> {
         let query = Query {
-            actor: Actor::Internal,
+            actor: self.operator,
             at: now(),
             kind: QueryKind::Get(Subject::Object(Object {
                 collection: Collection::Models,
@@ -203,11 +203,11 @@ async fn a_removal_stops_the_download_and_a_failure_waits_before_the_next_try() 
 #[tokio::test]
 async fn a_machine_sees_all_of_its_models_and_only_those() {
     let fixture = Fixture::new().await;
-    for id in 1..=PAGE as u128 * 2 + 1 {
+    for id in 1..=u128::from(PAGE) * 2 + 1 {
         fixture.add(Uuid::from_u128(id)).await;
     }
     let told = fixture.link().told().await.unwrap();
-    assert_eq!(told.len(), PAGE * 2 + 1);
+    assert_eq!(told.len(), usize::from(PAGE) * 2 + 1);
     let other = Link::Control {
         store: &fixture.store,
         signal: None,
@@ -240,7 +240,7 @@ fn a_page_of_the_largest_models_fits_in_one_reply() {
     };
     let reply = super::super::Reply::ModelsV1 {
         reply: Reply::Models {
-            models: vec![told; PAGE],
+            models: vec![told; PAGE.into()],
             next: Some(Uuid::max()),
         },
     };
