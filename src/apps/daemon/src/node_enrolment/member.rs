@@ -1184,7 +1184,9 @@ fn noticed<T>(
 ///
 /// The report tells it who controls the cluster now, and gives it a new
 /// certificate when the voter that issued the last one left. One early report
-/// for each interval is enough for that, also in a long outage.
+/// for each interval is enough for that, also in a long outage. The next
+/// ordinary one then waits a whole interval: control refuses two within five
+/// seconds.
 struct ReportTurns {
     interval: tokio::time::Interval,
     soon: tokio::sync::watch::Receiver<()>,
@@ -1216,8 +1218,12 @@ impl ReportTurns {
             }
         };
         tokio::select! {
+            biased;
+            () = early => {
+                interval.reset();
+                *early_from = tokio::time::Instant::now() + REPORT_INTERVAL;
+            }
             _ = interval.tick() => {}
-            () = early => *early_from = tokio::time::Instant::now() + REPORT_INTERVAL,
         }
         self.soon.mark_unchanged();
     }
@@ -3077,13 +3083,13 @@ mod tests {
         turns.next().await;
         assert_eq!(start.elapsed(), Duration::from_secs(3));
 
-        // Still cut off: the ordinary report comes first, then an early one.
-        refused(ErrorCode::InvalidCredentials);
-        turns.next().await;
-        assert_eq!(start.elapsed(), REPORT_INTERVAL);
-        refused(ErrorCode::Unavailable);
-        turns.next().await;
-        assert_eq!(start.elapsed(), REPORT_INTERVAL + Duration::from_secs(3));
+        // Still cut off: the next one waits a whole interval.
+        for reports in 1..=2 {
+            refused(ErrorCode::InvalidCredentials);
+            turns.next().await;
+            let last = Duration::from_secs(3) + REPORT_INTERVAL * reports;
+            assert_eq!(start.elapsed(), last);
+        }
     }
 
     #[tokio::test(start_paused = true)]
