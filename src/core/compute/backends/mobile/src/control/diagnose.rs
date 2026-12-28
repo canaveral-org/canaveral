@@ -78,7 +78,6 @@ impl SimulatorControl {
         let udid = self.udid.clone();
         tokio::task::spawn_blocking(move || traces::crashes(&home, &udid))
             .await
-            .map_err(|_| Error::Io)?
             .map_err(|_| Error::Io)
     }
 

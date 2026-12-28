@@ -108,24 +108,18 @@ pub(super) fn continuous() -> Duration {
 
 pub(super) struct Host {
     driver: IosDriver,
-    node: NodeActor,
     records: PathBuf,
 }
 
 type Simulator = Assignment<IosDevice>;
 
 impl Host {
-    pub(super) fn native(
-        state_dir: &Path,
-        node: NodeActor,
-        settings: &Settings,
-    ) -> Result<Self, Failure> {
+    pub(super) fn native(state_dir: &Path, settings: &Settings) -> Result<Self, Failure> {
         // This program is its own lease helper; see `main`.
         let helper = std::env::current_exe().map_err(|_| local("simulator_helper_missing"))?;
         let native = NativeHost::new(helper).map_err(failure)?;
         Self::open(
             state_dir,
-            node,
             settings,
             Arc::new(ProcessRunner),
             Arc::new(native),
@@ -134,7 +128,6 @@ impl Host {
 
     pub(super) fn open(
         state_dir: &Path,
-        node: NodeActor,
         settings: &Settings,
         commands: Arc<dyn CommandRunner>,
         native: Arc<dyn canaveral_mobile::Host>,
@@ -144,7 +137,6 @@ impl Host {
             .map_err(|_| local("simulator_records_unavailable"))?;
         Ok(Self {
             driver: IosDriver::new(settings.config(), commands, native).map_err(failure)?,
-            node,
             records,
         })
     }
@@ -174,7 +166,7 @@ impl Host {
         })
     }
 
-    fn record(&self, lease: Uuid) -> PathBuf {
+    pub(super) fn record(&self, lease: Uuid) -> PathBuf {
         self.records.join(format!("{lease}.json"))
     }
 
@@ -219,6 +211,7 @@ impl Host {
     /// Brings one lease closer to what control says about it.
     pub(super) fn step(
         &self,
+        node: NodeActor,
         request: &EphemeralRequest,
         at: Timestamp,
         sampled: Duration,
@@ -236,7 +229,7 @@ impl Host {
             let Some(simulator) = known else {
                 return Some(LeaseOutcome::Removed);
             };
-            return match remove_ended(&self.driver, self.node, request, &simulator) {
+            return match remove_ended(&self.driver, node, request, &simulator) {
                 Ok(removed) => removed.map(|_| LeaseOutcome::Removed),
                 Err(error) => unfinished(lease.id, &error),
             };
@@ -327,8 +320,6 @@ impl Host {
     /// Removes what is left of a lease that control no longer knows.
     pub(super) fn forget(&self, lease: Uuid) {
         let gone = || -> Result<(), MobileError> {
-            let unreadable =
-                |error: std::io::Error| MobileError::new(Code::Storage, format!("record: {error}"));
             if let Some(simulator) = self.read(lease).map_err(unreadable)? {
                 self.driver.remove(&simulator, lease, Ended::Expired)?;
                 self.driver.forget(&simulator)?;
@@ -339,6 +330,24 @@ impl Host {
         if let Err(error) = gone() {
             unfinished(lease, &error);
         }
+    }
+
+    /// Ends and removes every simulator, whatever control says about it. Returns the
+    /// leases of which something may be left, and why. Repeat it until there are none.
+    /// The records stay, because control still asks about them.
+    pub(super) fn withdraw(&self) -> Vec<(Uuid, MobileError)> {
+        let end = |lease| -> Result<(), MobileError> {
+            if let Some(simulator) = self.read(lease).map_err(unreadable)? {
+                // Unlike the removal, this ends the access also while a step holds the lock.
+                self.driver.stop(&simulator)?;
+                self.driver.remove(&simulator, lease, Ended::Failed)?;
+            }
+            Ok(())
+        };
+        let leases = self.leases().into_iter();
+        leases
+            .filter_map(|lease| Some((lease, end(lease).err()?)))
+            .collect()
     }
 }
 
@@ -353,6 +362,10 @@ fn unfinished(lease: Uuid, error: &MobileError) -> Option<LeaseOutcome> {
         tracing::warn!(condition = "simulator_removal_waiting", %lease, %error, "a simulator could not be removed yet");
     }
     None
+}
+
+fn unreadable(error: std::io::Error) -> MobileError {
+    MobileError::new(Code::Storage, format!("record: {error}"))
 }
 
 fn failure(error: MobileError) -> Failure {

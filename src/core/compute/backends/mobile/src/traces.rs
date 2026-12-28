@@ -10,15 +10,16 @@ use std::path::{Path, PathBuf};
 /// No report of macOS comes near this.
 const REPORT_BYTES: u64 = 64 << 20;
 
-/// Deletes them. `udid` is a simulator that no longer exists.
-pub(crate) fn remove(home: &Path, udid: &str) -> io::Result<()> {
+/// Deletes them. `udid` is a simulator that no longer exists. An app can make a file
+/// that nobody may read or delete. Such a file must not hold up the end of the lease, so
+/// it stays and is logged.
+pub(crate) fn remove(home: &Path, udid: &str) {
     // Neither call follows a link that something in the simulator could have put here.
     let logs = home.join("Library/Logs/CoreSimulator").join(udid);
-    missing_is_done(fs::remove_dir_all(logs))?;
-    for (report, _) in crash_reports(home, udid)? {
-        missing_is_done(fs::remove_file(report))?;
+    done(&logs, fs::remove_dir_all(&logs));
+    for (report, _) in crash_reports(home, udid) {
+        done(&report, fs::remove_file(&report));
     }
-    Ok(())
 }
 
 /// A process of the simulator that crashed.
@@ -28,8 +29,8 @@ pub(crate) struct Crash {
 }
 
 /// The crashes in a simulator, the newest first.
-pub(crate) fn crashes(home: &Path, udid: &str) -> io::Result<Vec<Crash>> {
-    let reports = crash_reports(home, udid)?.into_iter();
+pub(crate) fn crashes(home: &Path, udid: &str) -> Vec<Crash> {
+    let reports = crash_reports(home, udid).into_iter();
     let mut found: Vec<_> = reports
         .filter_map(|(_, body)| {
             let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -43,7 +44,7 @@ pub(crate) fn crashes(home: &Path, udid: &str) -> io::Result<Vec<Crash>> {
         })
         .collect();
     found.sort_by(|a, b| b.crash.at.cmp(&a.crash.at));
-    Ok(found)
+    found
 }
 
 impl Crash {
@@ -83,29 +84,27 @@ impl Crash {
 
 /// The reports about this simulator's processes. The others here are about the Mac and
 /// about simulators that Canaveral did not make.
-fn crash_reports(home: &Path, udid: &str) -> io::Result<Vec<(PathBuf, Value)>> {
+fn crash_reports(home: &Path, udid: &str) -> Vec<(PathBuf, Value)> {
     let reports = home.join("Library/Logs/DiagnosticReports");
-    let mut found = Vec::new();
-    for folder in [reports.join("Retired"), reports] {
-        let entries = match fs::read_dir(folder) {
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            entries => entries?,
-        };
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            let plain = entry.file_type()?.is_file() && entry.metadata()?.len() <= REPORT_BYTES;
-            if !plain || path.extension().is_none_or(|kind| kind != "ips") {
-                continue;
-            }
-            match fs::read(&path) {
-                Ok(report) => found.extend(about(&report, udid).map(|body| (path, body))),
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-                Err(_) => {}
-            }
-        }
-    }
-    Ok(found)
+    let folders = [reports.join("Retired"), reports];
+    let entries = folders
+        .iter()
+        .filter_map(|folder| done(folder, fs::read_dir(folder)));
+    entries
+        .flatten()
+        .flatten()
+        // Not through a link.
+        .filter(|entry| {
+            let about = entry.metadata();
+            about.is_ok_and(|about| about.is_file() && about.len() <= REPORT_BYTES)
+        })
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "ips"))
+        .filter_map(|path| {
+            let body = about(&done(&path, fs::read(&path))?, udid)?;
+            Some((path, body))
+        })
+        .collect()
 }
 
 /// A report is a line about itself and then an object about the process. macOS runs every
@@ -118,9 +117,18 @@ fn about(report: &[u8], udid: &str) -> Option<Value> {
     name.eq_ignore_ascii_case(udid).then_some(body)
 }
 
-fn missing_is_done(removed: io::Result<()>) -> io::Result<()> {
-    match removed {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        removed => removed,
-    }
+/// What is missing is as good as gone. Any other failure is logged.
+fn done<T>(path: &Path, outcome: io::Result<T>) -> Option<T> {
+    outcome
+        .map_err(|error| {
+            if error.kind() != ErrorKind::NotFound {
+                tracing::warn!(
+                    condition = "simulator_traces_left",
+                    path = %path.display(),
+                    %error,
+                    "what macOS kept about a removed simulator may still be here"
+                );
+            }
+        })
+        .ok()
 }

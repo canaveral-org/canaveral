@@ -1454,10 +1454,11 @@ impl IosDriver {
         let Some((udid, set)) = self.deletable(machine, binding, storage)? else {
             // An earlier try deleted it, but may not have come to its traces.
             let created: Option<Creation> = read_at(&storage.file, CREATED)?;
-            return match created.and_then(|created| created.udid) {
-                Some(udid) if is_udid(&udid) => self.remove_traces(&udid),
-                _ => Ok(()),
-            };
+            let udid = created.and_then(|created| created.udid);
+            if let Some(udid) = udid.filter(|udid| is_udid(udid)) {
+                self.remove_traces(&udid);
+            }
+            return Ok(());
         };
         set.checked_path()?;
         self.simctl_in(&set, &["delete", &udid], COMMAND)
@@ -1465,17 +1466,17 @@ impl IosDriver {
         set.checked_path()?;
         let remaining = self.inventory(&set).map_err(unconfirmed)?;
         set.checked_path()?;
-        match remaining.len() {
-            0 => self.remove_traces(&udid),
-            _ => Err(unconfirmed(())),
+        if !remaining.is_empty() {
+            return Err(unconfirmed(()));
         }
+        self.remove_traces(&udid);
+        Ok(())
     }
 
     /// CoreSimulator leaves the logs of a deleted simulator in the account's home.
-    fn remove_traces(&self, udid: &str) -> Result<()> {
-        match self.config.environment.get("HOME") {
-            Some(home) => traces::remove(Path::new(home), udid).map_err(unconfirmed),
-            None => Ok(()),
+    fn remove_traces(&self, udid: &str) {
+        if let Some(home) = self.config.environment.get("HOME") {
+            traces::remove(Path::new(home), udid);
         }
     }
 

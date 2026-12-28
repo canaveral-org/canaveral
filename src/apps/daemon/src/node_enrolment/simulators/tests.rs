@@ -6,7 +6,7 @@ mod common;
 
 use super::*;
 use canaveral_domain::{
-    EphemeralLease, EphemeralRequest, EphemeralSpec, ImageSource, SIMULATOR_RESOURCES,
+    EphemeralLease, EphemeralRequest, EphemeralSpec, ImageSource, NodeBudgets, SIMULATOR_RESOURCES,
 };
 use canaveral_mobile::TreeState;
 use common::{memory_pages, World};
@@ -22,7 +22,7 @@ struct Mac {
     world: Arc<World>,
     state: tempfile::TempDir,
     settings: Settings,
-    host: Host,
+    host: Arc<Host>,
 }
 
 impl Mac {
@@ -45,13 +45,26 @@ impl Mac {
         }
     }
 
-    fn open(world: &Arc<World>, state: &Path, settings: &Settings) -> Host {
-        Host::open(state, NODE, settings, world.clone(), world.clone()).unwrap()
+    fn open(world: &Arc<World>, state: &Path, settings: &Settings) -> Arc<Host> {
+        let host = Host::open(state, settings, world.clone(), world.clone());
+        Arc::new(host.unwrap())
     }
 
     /// The daemon starts again, perhaps with other settings.
     fn restart(&mut self) {
         self.host = Self::open(&self.world, self.state.path(), &self.settings);
+    }
+
+    /// The loop of the daemon on this Mac.
+    fn worker(&self, node: NodeActor) -> Worker<'_> {
+        let subject = SubjectId {
+            installation_id: Uuid::nil(),
+            node_id: node.node_id,
+            incarnation: node.incarnation,
+        };
+        let mut worker = Worker::new(self.state.path(), subject);
+        worker.host = Some((self.settings.clone(), Arc::clone(&self.host)));
+        worker
     }
 
     fn device_set(&self, request: &EphemeralRequest) -> PathBuf {
@@ -72,7 +85,16 @@ impl Mac {
     }
 
     fn step(&self, request: &EphemeralRequest) -> Option<LeaseOutcome> {
-        self.host.step(request, 100, host::continuous())
+        self.step_at(request, 100, host::continuous())
+    }
+
+    fn step_at(
+        &self,
+        request: &EphemeralRequest,
+        at: u64,
+        sampled: Duration,
+    ) -> Option<LeaseOutcome> {
+        self.host.step(NODE, request, at, sampled)
     }
 
     fn ready(&self, request: &EphemeralRequest) {
@@ -214,7 +236,7 @@ fn a_simulator_waits_for_memory_but_not_for_ever() {
     assert!(!mac.device_set(&lease).exists());
     let late = 100 + 5 * 60 + 1;
     let now = host::continuous();
-    assert_eq!(mac.host.step(&lease, late, now), Some(LeaseOutcome::Failed));
+    assert_eq!(mac.step_at(&lease, late, now), Some(LeaseOutcome::Failed));
 
     mac.world.state().vm_stat = memory_pages(524_288, 0, 0);
     assert!(mac.host.free_memory() >= SIMULATOR_RESOURCES.memory_bytes >> 20);
@@ -245,6 +267,267 @@ fn turning_simulators_off_ends_the_borrowed_ones() {
     assert!(!mac.device_set(&next).exists());
 }
 
+/// Control is away, and so is the daemon when only the command runs.
+#[tokio::test]
+async fn turning_simulators_off_needs_no_answer_from_control() {
+    for daemon in [false, true] {
+        let mut mac = Mac::new();
+        let (first, second) = (request(), request());
+        mac.ready(&first);
+        mac.ready(&second);
+        mac.settings.enabled = false;
+        mac.settings.write(mac.state.path()).unwrap();
+        mac.restart();
+        let mut worker = mac.worker(NODE);
+        // Nobody may read the record of the third, so nothing is known about it.
+        let third = mac.host.record(Uuid::new_v4());
+        std::fs::write(&third, "").unwrap();
+        for _ in 0..20 {
+            if daemon {
+                let away = |_| async { Err(Failure::Network) };
+                assert!(worker.turn(away).await.is_err());
+            } else {
+                assert!(!mac.host.withdraw().is_empty());
+            }
+            mac.world.advance(2.5);
+        }
+        assert!(!mac.device_set(&first).exists());
+        assert!(!mac.device_set(&second).exists());
+        assert_eq!(mac.host.withdraw().len(), 1);
+        std::fs::remove_file(&third).unwrap();
+        assert_eq!(mac.host.withdraw(), []);
+
+        // Control hears it later, whatever it thinks of the lease by then.
+        let running = becomes(first, EphemeralState::Ready);
+        assert_eq!(mac.step(&running), Some(LeaseOutcome::Failed));
+        let ended = becomes(second, EphemeralState::Expired);
+        assert_eq!(mac.step(&ended), Some(LeaseOutcome::Removed));
+    }
+}
+
+#[test]
+fn a_mac_that_lends_does_not_become_a_control_node() {
+    let mut mac = Mac::new();
+    let state = mac.state.path().to_owned();
+    refuse_control(&state).unwrap();
+    mac.settings.write(&state).unwrap();
+    assert!(refuse_control(&state).is_err());
+    mac.settings.enabled = false;
+    mac.settings.write(&state).unwrap();
+    refuse_control(&state).unwrap();
+    // One that may still run is as bad.
+    std::fs::write(mac.host.record(Uuid::new_v4()), "").unwrap();
+    assert!(refuse_control(&state).is_err());
+}
+
+#[tokio::test]
+async fn a_failed_listing_does_not_hide_what_the_mac_lends() {
+    let mac = Mac::new();
+    let mut worker = mac.worker(NODE);
+    let listed = async |worker: &mut Worker<'_>| {
+        worker.list_at = Instant::now();
+        worker.devices(&mac.host).unwrap();
+        while !worker.listing.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            worker.devices(&mac.host).unwrap();
+        }
+        worker.devices(&mac.host).unwrap()
+    };
+    assert_eq!(listed(&mut worker).await, mac.settings.devices);
+    assert_eq!(worker.unlisted, None);
+    mac.world.state().simctl_fails = true;
+    assert_eq!(listed(&mut worker).await, mac.settings.devices);
+    assert!(worker.unlisted.is_some());
+    // But not for ever.
+    worker.listed.as_mut().unwrap().0 -= LISTED;
+    assert_eq!(listed(&mut worker).await, BTreeSet::new());
+}
+
+/// Control with one project, on the node that also lends.
+struct Control {
+    store: Arc<canaveral_store::SqliteStore>,
+    operator: Actor,
+    node: NodeActor,
+    offers: Offers,
+    _directory: tempfile::TempDir,
+}
+
+impl Control {
+    async fn new() -> Self {
+        let directory = private_scratch();
+        let path = directory.path().join("store.sqlite3");
+        let (store, operator) = control::tests::fixture(directory.path(), &path).await;
+        let node = NodeActor {
+            node_id: store.identity().node_id,
+            incarnation: 1,
+        };
+        let this = Self {
+            store,
+            operator,
+            node,
+            offers: Offers::default(),
+            _directory: directory,
+        };
+        let project = request().project;
+        this.change(Mutation::CreateOrganisation {
+            organisation_id: project.organisation_id,
+            name: "Example".into(),
+            first_owner_id: Uuid::new_v4(),
+            setup: None,
+        })
+        .await;
+        this.change(Mutation::CreateProject {
+            project,
+            name: "Phones".into(),
+            first_owner_id: Uuid::new_v4(),
+        })
+        .await;
+        let View::Resource(Resource::Node(local)) = this
+            .read(
+                Actor::Internal,
+                QueryKind::LocalNode {
+                    node_id: node.node_id,
+                },
+            )
+            .await
+        else {
+            panic!("no node")
+        };
+        let configure = Mutation::ConfigureNode {
+            node,
+            name: None,
+            roles: Some(NodeRoles {
+                control: true,
+                host: [HostRole::MobileDevice].into(),
+            }),
+            budgets: Some(NodeBudgets {
+                ephemeral: SIMULATOR_RESOURCES,
+                ..NodeBudgets::default()
+            }),
+            tenancy: Some(NodeTenancy::Dedicated {
+                organisation_id: project.organisation_id,
+            }),
+        };
+        this.change_at(configure, Some(local.version)).await;
+        this
+    }
+
+    async fn read(&self, actor: Actor, kind: QueryKind) -> View {
+        let at = now();
+        let reply = self.store.read(Query { actor, at, kind }).await;
+        reply.unwrap().unwrap().value
+    }
+
+    async fn change(&self, mutation: Mutation) {
+        self.change_at(mutation, None).await;
+    }
+
+    async fn change_at(&self, mutation: Mutation, if_match: Option<u64>) {
+        let id = Uuid::new_v4();
+        let command = canaveral_domain::Command::V2(CommandV2 {
+            actor: self.operator,
+            at: now(),
+            if_match,
+            operation: Some(Operation {
+                id,
+                fingerprint: Fingerprint::of(id.as_bytes()),
+            }),
+            mutation,
+        });
+        let Outcome::V1(applied) = self.store.propose(command).await.unwrap();
+        assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+    }
+
+    async fn request(&self, id: Uuid) -> EphemeralRequest {
+        let object = Object {
+            collection: Collection::Ephemeral {
+                project: request().project,
+            },
+            id,
+        };
+        let View::Resource(Resource::Ephemeral(found)) = self
+            .read(
+                self.operator,
+                QueryKind::Get(canaveral_domain::Subject::Object(object)),
+            )
+            .await
+        else {
+            panic!("no request")
+        };
+        *found
+    }
+
+    /// One turn of the worker, with the answer that control gives to a node.
+    async fn turn(&self, worker: &mut Worker<'_>) {
+        let answer = |request| async move {
+            let Request::SimulatorsV1 { poll } = request else {
+                panic!("another request")
+            };
+            answer(&self.store, None, &self.offers, self.node, self.node, poll).await
+        };
+        worker.turn(answer).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn control_and_a_worker_take_a_simulator_from_its_request_to_its_removal() {
+    let mac = Mac::new();
+    mac.settings.write(mac.state.path()).unwrap();
+    let control = Control::new().await;
+    let mut worker = mac.worker(control.node);
+    let mut asked = request();
+    asked.spec.queue_deadline = now() + 300;
+    asked.spec.architecture = std::env::consts::ARCH.into();
+    let (project, id) = (asked.project, asked.id);
+    let lifecycle = async {
+        control
+            .change(Mutation::SubmitEphemeral {
+                project,
+                request_id: id,
+                spec: asked.spec.clone(),
+            })
+            .await;
+        let admitted = loop {
+            control.turn(&mut worker).await;
+            let request = control.request(id).await;
+            if request.state != EphemeralState::Waiting {
+                break request;
+            }
+        };
+        assert_eq!(admitted.state, EphemeralState::Admitted);
+        // Its memory is not known yet, so nothing else starts beside it.
+        control.turn(&mut worker).await;
+        assert_eq!(control.offers.current()[0].largest.memory_bytes, 0);
+        while !mac.device_set(&admitted).exists() {
+            control.turn(&mut worker).await;
+        }
+        mac.boots(&admitted);
+        while control.request(id).await.state != EphemeralState::Ready {
+            control.turn(&mut worker).await;
+        }
+        control.turn(&mut worker).await;
+        assert_ne!(control.offers.current()[0].largest.memory_bytes, 0);
+        control
+            .change(Mutation::ReleaseEphemeral {
+                project,
+                request_id: id,
+                generation: admitted.generation,
+            })
+            .await;
+        while !mac.host.leases().is_empty() {
+            control.turn(&mut worker).await;
+            mac.world.advance(2.5);
+        }
+        mac.assert_nothing_left(&admitted);
+        assert_eq!(control.request(id).await.state, EphemeralState::Destroyed);
+    };
+    tokio::select! {
+        () = lifecycle => {}
+        () = crate::microvm_scheduler::run(&control.store, control.node, false, &control.offers, None) => {}
+        () = tokio::time::sleep(Duration::from_secs(120)) => panic!("the lease never settled"),
+    }
+}
+
 #[test]
 fn a_lease_in_its_last_moments_is_left_to_control() {
     let mac = Mac::new();
@@ -252,8 +535,8 @@ fn a_lease_in_its_last_moments_is_left_to_control() {
     mac.ready(&lease);
     let lease = becomes(lease, EphemeralState::Ready);
     let now = host::continuous();
-    assert_eq!(mac.host.step(&lease, 699, now), None);
-    assert_eq!(mac.host.step(&lease, 800, now), None);
+    assert_eq!(mac.step_at(&lease, 699, now), None);
+    assert_eq!(mac.step_at(&lease, 800, now), None);
     assert!(mac.device_set(&lease).exists());
 }
 
@@ -333,7 +616,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     mac.ready(&lease);
     let lease = becomes(lease, EphemeralState::Ready);
     let id = lease.lease.unwrap().id;
-    let host = Arc::new(Mac::open(&mac.world, mac.state.path(), &mac.settings));
+    let host = Mac::open(&mac.world, mac.state.path(), &mac.settings);
     let targets = Arc::new(CarriedTargets::default());
     let connector = CarriedConnector(Arc::clone(&targets));
     let target = LeaseTarget {
