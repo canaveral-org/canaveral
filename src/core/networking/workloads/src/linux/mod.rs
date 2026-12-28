@@ -1,8 +1,10 @@
+mod guest;
 mod ingress;
 mod internet;
 mod routed;
 mod upstream;
 
+pub use guest::GuestLink;
 pub use internet::{Internet, InternetPath, InternetTools};
 
 use crate::dns_tcp::Answer;
@@ -253,18 +255,10 @@ impl Names {
 
     fn port(&self, endpoint: &Endpoint) -> Port {
         let hash = format!("{:x}", Sha256::digest(endpoint.handle.token.as_bytes()));
-        let mac = format!(
-            "02:{}:{}:{}:{}:{}",
-            &hash[..2],
-            &hash[2..4],
-            &hash[4..6],
-            &hash[6..8],
-            &hash[8..10]
-        );
         Port {
             endpoint: endpoint.clone(),
             name: format!("cv{}", &hash[..12]),
-            mac,
+            mac: port_mac(endpoint.address),
         }
     }
 
@@ -282,6 +276,15 @@ fn creation_mac(hash: &str) -> String {
         &hash[18..20],
         &hash[20..22]
     )
+}
+
+/// The address of a container's own interface. It follows the IP address, so
+/// a container that takes over an address is reachable at once: its callers
+/// keep an ARP entry, and one for a different interface costs them about
+/// eight seconds of dropped packets.
+fn port_mac(address: Ipv4Addr) -> String {
+    let [a, b, c, d] = address.octets();
+    format!("02:63:{a:02x}:{b:02x}:{c:02x}:{d:02x}")
 }
 
 fn peer_name(port: &Port) -> String {
