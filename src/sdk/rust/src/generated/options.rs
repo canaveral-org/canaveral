@@ -20,6 +20,12 @@ crate::operations::options! {
         /// The API defaults to `50`.
         limit: Option<u16> => "limit",
     }
+    /// The query parameters of [`CanaveralClient::look_up_model`](crate::CanaveralClient::look_up_model).
+    #[derive(Default)]
+    LookUpModelOptions {
+        repository: String => "repository",
+        revision: String => "revision",
+    }
     /// The query parameters of [`CanaveralClient::list_node_metrics`](crate::CanaveralClient::list_node_metrics).
     #[derive(Default)]
     ListNodeMetricsOptions {

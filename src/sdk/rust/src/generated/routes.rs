@@ -248,6 +248,16 @@ pub(crate) const EDIT_ME: Route = Route {
     body: true,
 };
 
+/// `lookUpModel`: `GET /model-lookup`
+pub(crate) const LOOK_UP_MODEL: Route = Route {
+    operation_id: "lookUpModel",
+    method: "GET",
+    path: "/model-lookup",
+    query: &["repository", "revision"],
+    versioned: false,
+    body: false,
+};
+
 /// `listNodeMetrics`: `GET /node-metrics`
 pub(crate) const LIST_NODE_METRICS: Route = Route {
     operation_id: "listNodeMetrics",
@@ -1304,6 +1314,7 @@ pub(crate) const ROUTES: &[Route] = &[
     REVOKE_JOIN_TOKEN,
     GET_ME,
     EDIT_ME,
+    LOOK_UP_MODEL,
     LIST_NODE_METRICS,
     LIST_NODES,
     GET_NODE,
