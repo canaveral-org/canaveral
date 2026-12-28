@@ -2442,13 +2442,7 @@ pub(super) fn prepare(
     identity: Identity,
     command: &CommandV2,
 ) -> Decision<Plan> {
-    prepare_under(
-        reader,
-        quota,
-        identity,
-        command,
-        CommandRules::for_mutation(command),
-    )
+    prepare_under(reader, quota, identity, command, CommandRules::CURRENT)
 }
 
 pub(super) fn prepare_under(
@@ -2666,20 +2660,18 @@ pub(super) fn prepare_under(
             }
             let mut merged = serde_json::to_value(&value.spec).map_err(|_| StoreError::Corrupt)?;
             crate::permanent::merge_patch(&mut merged, patch);
-            // Before schema 60, `stopped` was an unknown write field, and
-            // before schema 59 a destination was. Replay that rejection even
-            // if its original receipt was lost.
+            // Before schema 66, `stopped` was an unknown write field. Replay
+            // that rejection even if its original receipt was lost.
             if kind == PermanentKind::Service
-                && rules != CommandRules::ServiceStopEdit
+                && !rules.service_stop()
                 && merged.pointer("/workload/config/stopped").is_some()
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
             let spec = PermanentSpec::decode_write(merged)?;
-            if !matches!(
-                rules,
-                CommandRules::ServiceEdit | CommandRules::ServiceStopEdit
-            ) && matches!(&spec.workload, PermanentConfig::Service(service)
+            // Likewise for a volume destination before schema 59.
+            if !rules.service_volume_destinations()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.volumes)
                         .any(|volume| volume.destination.is_some()))
             {

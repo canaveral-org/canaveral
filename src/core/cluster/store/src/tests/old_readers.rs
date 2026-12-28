@@ -92,11 +92,11 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
-/// The same for the stop that schema 60 added.
+/// The same for the stop that schema 66 added.
 #[tokio::test]
 async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     edits_replay_the_rule_of_the_original_entry(
-        "service_edit",
+        "admins_build",
         before_gate::SCHEMA_VERSION,
         |service| service.stopped = true,
     )

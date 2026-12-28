@@ -386,7 +386,8 @@ pub(in crate::apply) fn project_status(
 }
 
 /// Say how many replicas of a stopped service are left, and which nodes have
-/// to come back before they can confirm that theirs are gone.
+/// to come back before they can confirm that theirs are gone. A node that was
+/// removed cannot.
 fn project_stopping(
     reader: &impl Reader,
     object: Object,
@@ -401,6 +402,7 @@ fn project_stopping(
     let clock = maintenance::clock(reader)?.at;
     let mut left = 0u16;
     let mut away = std::collections::BTreeSet::new();
+    let mut removed = std::collections::BTreeSet::new();
     for replica in 0..=last {
         let permit = permanent::report_permit(reader, object, replica)?;
         let held = value_reservation(reader, permanent_assignment(object, replica))?;
@@ -409,14 +411,17 @@ fn project_stopping(
         }
         left += 1;
         let Some(permit) = permit else { continue };
-        let contact = match mutation::cluster_view::node_at(reader, permit.node) {
-            Ok(host) => network::mesh_admitted(reader, &host, clock, Gate::Committed)?,
-            // A removed or replaced node cannot confirm anything any more.
-            Err(Failure::Rejected(_)) => true,
+        match mutation::cluster_view::node_at(reader, permit.node) {
+            Ok(host) if host.cluster.state != NodeState::Removed => {
+                if !network::mesh_admitted(reader, &host, clock, Gate::Committed)? {
+                    away.insert(permit.node.node_id);
+                }
+            }
+            // It does not come back to confirm anything.
+            Ok(_) | Err(Failure::Rejected(_)) => {
+                removed.insert(permit.node.node_id);
+            }
             Err(error) => return Err(error),
-        };
-        if !contact {
-            away.insert(permit.node.node_id);
         }
     }
     let Some(condition) = value
@@ -431,13 +436,24 @@ fn project_stopping(
         1 => "1 copy still has to stop.".to_owned(),
         left => format!("{left} copies still have to stop."),
     };
-    if !away.is_empty() {
+    let named = |nodes: std::collections::BTreeSet<Uuid>| {
+        let noun = if nodes.len() == 1 { "node" } else { "nodes" };
+        let ids: Vec<_> = nodes.iter().map(Uuid::to_string).collect();
+        format!("{noun} {}", ids.join(", "))
+    };
+    if !(away.is_empty() && removed.is_empty()) {
         condition.reason = "host_unreachable".into();
-        let nodes: Vec<_> = away.iter().map(Uuid::to_string).collect();
+    }
+    if !away.is_empty() {
         message.push_str(&format!(
-            " Waiting for contact with {} {} to confirm it.",
-            if nodes.len() == 1 { "node" } else { "nodes" },
-            nodes.join(", ")
+            " Waiting for contact with {} to confirm it.",
+            named(away)
+        ));
+    }
+    if !removed.is_empty() {
+        message.push_str(&format!(
+            " Nothing can confirm it for {}, which left the cluster.",
+            named(removed)
         ));
     }
     condition.message = Some(message);

@@ -283,6 +283,19 @@ fn a_stop_ends_every_replica_and_a_start_brings_the_same_service_back() {
         ))
     );
     assert_eq!(assigned(&tx, object, 1), Some(SECOND.node_id));
+    // Nobody is told to wait for a node that was removed.
+    let mut removed = tx.clone();
+    let mut node = fixture_node(&removed, SECOND);
+    node.cluster.state = NodeState::Removed;
+    put_node(&mut removed, node);
+    let value = shown(&removed, owner, object);
+    assert_eq!(
+        only(&value).message,
+        Some(format!(
+            "1 copy still has to stop. Nothing can confirm it for node {}, which left the cluster.",
+            SECOND.node_id
+        ))
+    );
     let gone = tick(&mut tx, 1);
     attest(&mut tx, HOST);
     attest(&mut tx, SECOND);
