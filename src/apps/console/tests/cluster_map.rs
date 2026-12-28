@@ -350,18 +350,23 @@ fn focused_card(cx: &mut TestAppContext, window: AnyWindowHandle) -> (Point<Pixe
     .unwrap()
 }
 
+/// Goes past all that is above the map with the keyboard.
+fn to_the_first_machine(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    for _ in 0..60 {
+        press(cx, window, &["tab"]);
+        if common::focused(cx, window).starts_with("Birch.") {
+            return;
+        }
+    }
+    panic!("the keyboard does not come to the first machine");
+}
+
 #[gpui_kit::test]
 async fn the_arrow_keys_go_from_machine_to_machine(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_cluster(40);
     let (window, shell) = on_map(cx, &fixture).await;
-    // To the first machine, past all that is above the map.
-    for _ in 0..60 {
-        press(cx, window, &["tab"]);
-        if common::focused(cx, window).starts_with("Birch.") {
-            break;
-        }
-    }
+    to_the_first_machine(cx, window);
     let (first, name) = focused_card(cx, window);
     assert_eq!(name, "Birch");
     press(cx, window, &["right"]);
@@ -390,6 +395,30 @@ async fn the_arrow_keys_go_from_machine_to_machine(cx: &mut TestAppContext) {
     press(cx, window, &["enter"]);
     let open = Route::Node(NODE_ONE.parse().unwrap());
     assert_eq!(cx.update(|cx| shell.read(cx).route()), open);
+}
+
+#[gpui_kit::test]
+async fn a_row_of_cards_does_not_break_early_with_larger_text(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, _) = on_map(cx, &fixture).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(110, cx));
+    to_the_first_machine(cx, window);
+    // At these widths the cards leave next to nothing of the row.
+    for width in [866., 899., 1_524., 1_579.] {
+        let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.));
+        gpui_kit::VisualTestContext::from_window(window, cx).simulate_resize(size);
+        settle(cx);
+        spoken(cx, window);
+        settle(cx);
+        press(cx, window, &["home"]);
+        let (first, name) = focused_card(cx, window);
+        assert_eq!(name, "Birch");
+        press(cx, window, &["down"]);
+        let (under, name) = focused_card(cx, window);
+        assert_ne!(name, "Birch");
+        assert_eq!(under.x, first.x, "{name} at {width}");
+    }
 }
 
 #[gpui_kit::test]

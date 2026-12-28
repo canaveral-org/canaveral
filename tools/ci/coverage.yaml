@@ -8598,6 +8598,7 @@ coverage:
           - cluster_map::an_app_lights_up_on_every_machine_that_has_it
           - cluster_map::an_app_in_the_panel_lights_up_under_the_keyboard
           - cluster_map::the_arrow_keys_go_from_machine_to_machine
+          - cluster_map::a_row_of_cards_does_not_break_early_with_larger_text
           - cluster_map::an_app_that_was_opened_is_not_lit_up_any_more
           - cluster_map::an_app_that_is_gone_does_not_stay_lit_up
           - cluster_map::a_tile_that_goes_from_under_the_pointer_is_not_lit_up
