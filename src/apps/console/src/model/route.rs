@@ -82,11 +82,10 @@ impl Area {
     }
 
     /// Where the place opens for this person: at the first screen that they
-    /// are offered.
-    pub fn entrance(&self, me: Option<&Me>) -> Route {
+    /// are offered. A place with none is not offered either.
+    pub fn entrance(&self, me: Option<&Me>) -> Option<Route> {
         let mut routes = self.routes.iter().copied();
-        let offered = routes.find(|route| route.is_offered(me));
-        offered.unwrap_or(self.main())
+        routes.find(|route| route.is_offered(me))
     }
 }
 
@@ -133,7 +132,9 @@ impl Route {
     /// read is left out for someone who is signed in and is not one.
     pub fn is_offered(self, me: Option<&Me>) -> bool {
         match self {
-            Route::Installation | Route::Nodes => me.is_none_or(|me| me.account.operator),
+            Route::Nodes | Route::Placement | Route::Installation => {
+                me.is_none_or(|me| me.account.operator)
+            }
             _ => true,
         }
     }
@@ -232,26 +233,23 @@ mod tests {
         assert_eq!(hidden(Some(&me(true, false))), []);
         assert_eq!(
             hidden(Some(&me(false, true))),
-            [Route::Nodes, Route::Installation]
+            [Route::Nodes, Route::Placement, Route::Installation]
         );
     }
 
     #[test]
-    fn a_place_opens_at_a_screen_that_the_person_is_offered() {
+    fn a_place_opens_only_at_a_screen_that_the_person_is_offered() {
         let member = me(false, true);
         let entrances = |me: Option<&Me>| -> Vec<Route> {
-            AREAS.iter().map(|area| area.entrance(me)).collect()
+            AREAS.iter().filter_map(|area| area.entrance(me)).collect()
         };
         let main: Vec<_> = AREAS.iter().map(Area::main).collect();
         assert_eq!(entrances(None), main);
         assert_eq!(entrances(Some(&me(true, true))), main);
         assert_eq!(
-            Route::Nodes.area().entrance(Some(&member)),
-            Route::Placement
+            entrances(Some(&member)),
+            [Route::Projects, Route::Databases, Route::Account]
         );
-        assert!(entrances(Some(&member))
-            .iter()
-            .all(|route| route.is_offered(Some(&member))));
     }
 
     #[test]
