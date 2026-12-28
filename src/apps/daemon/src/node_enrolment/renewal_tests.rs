@@ -324,7 +324,7 @@ pub(super) fn host_vm(subject: SubjectId, slot: u128) -> Object {
 
 /// Proposes a fixture command, resending the same operation if a busy
 /// replica loses the reply.
-async fn settle(store: &SqliteStore, command: Command) -> Applied {
+pub(super) async fn settle(store: &SqliteStore, command: Command) -> Applied {
     tokio::time::timeout(SETTLE_LIMIT, async {
         let mut retry = tokio::time::interval(Duration::from_millis(20));
         loop {

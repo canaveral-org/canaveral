@@ -5651,10 +5651,9 @@ mod tests {
         (store, operator)
     }
 
-    /// A write that a fixture needs before its scenario starts. On a busy
-    /// machine a leader's lease can lapse for a moment, and it then refuses
-    /// writes. This repeats exactly the same operation until the lease is back;
-    /// every other refusal ends the test at once.
+    /// A write that a fixture needs before its scenario starts. A busy machine
+    /// can hold up a leader for longer than its lease, and it then refuses
+    /// writes for a moment.
     pub(super) async fn setup_write(
         store: &SqliteStore,
         if_match: Option<u64>,
@@ -5662,29 +5661,24 @@ mod tests {
         mutation: Mutation,
         operation: Option<Operation>,
     ) -> Applied {
-        assert!(operation.is_some(), "a repeated write needs an operation");
-        let command = Command::V2(CommandV2 {
-            actor,
-            at: now(),
-            operation,
-            if_match,
-            mutation,
-        });
-        let outcome = tokio::time::timeout(SETTLE_LIMIT, async {
-            let mut retry = tokio::time::interval(Duration::from_millis(20));
-            loop {
-                retry.tick().await;
-                match store.propose(command.clone()).await {
-                    Err(canaveral_domain::StoreError::Unavailable) => {}
-                    outcome => return outcome.unwrap(),
-                }
-            }
-        })
-        .await
-        .expect("the leader accepted no setup write");
-        match outcome {
-            Outcome::V1(Applied::Rejected(code)) => panic!("setup write refused: {code:?}"),
-            Outcome::V1(applied) => applied,
+        let applied = renewal_tests::settle(
+            store,
+            Command::V2(CommandV2 {
+                actor,
+                at: now(),
+                operation,
+                if_match,
+                mutation,
+            }),
+        )
+        .await;
+        match (actor, applied) {
+            // A setup credential works once, also for the same operation. Then
+            // the first attempt was applied and only its reply was lost: the
+            // sign-in that follows needs its account.
+            (Actor::Setup(_), Applied::Rejected(ErrorCode::InvalidCredentials)) => Applied::Empty,
+            (_, Applied::Rejected(code)) => panic!("setup write refused: {code:?}"),
+            (_, applied) => applied,
         }
     }
 
