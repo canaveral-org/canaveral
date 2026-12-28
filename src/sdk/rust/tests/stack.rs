@@ -530,8 +530,9 @@ async fn a_volume_is_created_grown_and_adopted_and_its_data_deleted_only_by_name
     fixture.api.reply("manageVolume", answer(200, 4));
     fixture.api.reply("deleteVolume", answer(200, 5));
     let mut done = Vec::new();
-    let result = on.apply(&notes(None), &plan, |change| done.push(change.clone()));
-    result.await.unwrap();
+    on.apply(&notes(None), &plan, |change| done.push(change.clone()))
+        .await
+        .unwrap();
     assert_eq!((done[1].action, done[1].id), (Action::Remove, uploads));
     let sent = fixture.sent();
     assert_eq!(sent.len(), 3);
