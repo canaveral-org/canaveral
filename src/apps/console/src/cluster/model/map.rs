@@ -221,6 +221,38 @@ impl ClusterMap {
         let tile = here.chain(nowhere).chain(&self.elsewhere).find(of)?;
         Some((tile, machines))
     }
+
+    /// One tile for each app on the machines, by name.
+    pub fn apps(&self) -> Vec<&Tile> {
+        let tiles = self.machines.iter().flat_map(|machine| &machine.tiles);
+        let mut apps: Vec<&Tile> = Vec::new();
+        for tile in tiles.filter(|tile| tile.kind != Kind::Volume || tile.name.is_none()) {
+            if !apps.iter().any(|known| known.app == tile.app) {
+                apps.push(tile);
+            }
+        }
+        apps.sort_by_key(|tile| &tile.name);
+        apps
+    }
+}
+
+/// Which `tiles` a card with room for `most` shows, and how many more there
+/// are. The app that is `lit` up is one of them if it is there at all.
+pub fn shown(tiles: &[Tile], most: usize, lit: Option<Id>) -> (Vec<&Tile>, usize) {
+    // One more in place of a number that would say "+1".
+    if tiles.len() <= most + 1 {
+        return (tiles.iter().collect(), 0);
+    }
+    let (first, rest) = tiles.split_at(most);
+    let mut shown: Vec<_> = first.iter().collect();
+    if !first.iter().any(|tile| Some(tile.app) == lit) {
+        // In the last place, so that the others stay where they are.
+        let hidden = rest.iter().find(|tile| Some(tile.app) == lit);
+        if let (Some(hidden), Some(last)) = (hidden, shown.last_mut()) {
+            *last = hidden;
+        }
+    }
+    (shown, rest.len())
 }
 
 /// How many colours the apps share.
@@ -749,6 +781,38 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
+
+    #[test]
+    fn a_card_with_too_little_room_still_shows_the_app_that_is_lit_up() {
+        let tile = |index: usize| Tile {
+            app: format!("2c000000-0000-4000-8000-{index:012}")
+                .parse()
+                .unwrap(),
+            kind: Kind::App,
+            name: Some(format!("app {index}")),
+            colour: 0,
+            copies: 1,
+            bytes: None,
+            removing: false,
+            tone: Tone::Good,
+            project: None,
+            opens: None,
+        };
+        let tiles: Vec<_> = (0..9).map(tile).collect();
+        let names = |most, lit: Option<usize>| {
+            let (shown, more) = shown(&tiles, most, lit.map(|index| tiles[index].app));
+            let place = |shown: &Tile| tiles.iter().position(|tile| tile == shown).unwrap();
+            (shown.into_iter().map(place).collect::<Vec<_>>(), more)
+        };
+        assert_eq!(names(4, None), (vec![0, 1, 2, 3], 5));
+        // It is in sight already.
+        assert_eq!(names(4, Some(1)), (vec![0, 1, 2, 3], 5));
+        // The others stay where they are.
+        assert_eq!(names(4, Some(7)), (vec![0, 1, 2, 7], 5));
+        // Never "+1", which takes as much room as the tile.
+        assert_eq!(names(8, Some(8)), ((0..9).collect(), 0));
+        assert_eq!(names(12, None), ((0..9).collect(), 0));
+    }
 
     const ONE: &str = "4d000000-0000-4000-8000-000000000001";
     const TWO: &str = "4d000000-0000-4000-8000-000000000002";

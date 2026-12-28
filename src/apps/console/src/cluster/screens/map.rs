@@ -12,7 +12,7 @@ use gpui_kit::{
     canvas, div, ease_in_out, prelude::FluentBuilder as _, px, transparent_black, Animation,
     AnimationExt as _, AnyElement, App, Context, ElementId, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
 use crate::{
@@ -46,6 +46,10 @@ use super::Navigate;
 const TILES: usize = 6;
 const SQUARES: usize = 12;
 
+/// The groups of what is on no machine.
+const WAITING: &str = "waiting";
+const ELSEWHERE: &str = "elsewhere";
+
 /// Opens the dialog that adds a machine.
 pub type Add = Rc<dyn Fn(&mut Window, &mut gpui_kit::App)>;
 
@@ -56,11 +60,22 @@ struct Usage {
     _observing: Subscription,
 }
 
+/// What can be pointed at to light up an app.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum At {
+    /// A tile on the map, by its place.
+    Tile(SharedString),
+    /// The button of the app above the map.
+    Legend,
+    /// Its tile in the panel of the machine that is open.
+    Panel,
+}
+
 /// Which app is lit up on every machine, while the others fade.
 #[derive(Default)]
 struct Light {
-    /// Under the pointer, or under the keyboard in the panel.
-    pointed: Option<Id>,
+    /// Under the pointer, or under the keyboard on a button.
+    pointed: Option<(At, Id)>,
     /// Kept by its button.
     kept: Option<Id>,
     /// The one before, which the change starts from.
@@ -71,7 +86,7 @@ struct Light {
 
 impl Light {
     fn on(&self) -> Option<Id> {
-        self.pointed.or(self.kept)
+        self.pointed.as_ref().map(|(_, app)| *app).or(self.kept)
     }
 
     fn change(&mut self, to: impl FnOnce(&mut Self)) -> bool {
@@ -86,11 +101,35 @@ impl Light {
     }
 }
 
-/// How much of a tile of `app` is left while `lit` is lit up.
-fn strength(app: Id, lit: Option<Id>) -> f32 {
-    match lit {
-        Some(lit) if lit != app => 0.25,
+/// How much of a tile is left while `lit` is lit up. What is wrong stays easy
+/// to see.
+fn strength(item: &Tile, lit: Option<Id>) -> f32 {
+    match (lit, item.tone) {
+        (Some(lit), Tone::Warning | Tone::Danger) if lit != item.app => 0.6,
+        (Some(lit), _) if lit != item.app => 0.25,
         _ => 1.,
+    }
+}
+
+/// Each of the `tiles` on a machine or in a group, with its place, which stays
+/// the same while others come and go.
+fn placed<'a>(on: &str, tiles: Vec<&'a Tile>) -> Vec<(SharedString, &'a Tile)> {
+    let place = |(index, item): (usize, &&'a Tile)| {
+        // An app can have two volumes on one machine.
+        let same = |other: &&&Tile| (other.app, other.kind) == (item.app, item.kind);
+        let before = tiles[..index].iter().filter(same).count();
+        let place = format!("tile-{on}-{}-{:?}-{before}", item.app, item.kind);
+        (place.into(), *item)
+    };
+    tiles.iter().enumerate().map(place).collect()
+}
+
+/// The most tiles that a card of `layout` shows.
+fn most(layout: Layout) -> usize {
+    if layout.dense {
+        SQUARES
+    } else {
+        TILES
     }
 }
 
@@ -165,11 +204,12 @@ impl MapView {
     }
 
     /// Lights up `app` while the pointer or the keyboard is on it.
-    pub(super) fn point(&mut self, app: Id, on: bool, cx: &mut Context<Self>) {
+    pub(super) fn point(&mut self, at: At, app: Id, on: bool, cx: &mut Context<Self>) {
+        let this = Some((at, app));
         let changed = self.light.change(|light| {
             if on {
-                light.pointed = Some(app);
-            } else if light.pointed == Some(app) {
+                light.pointed = this;
+            } else if light.pointed == this {
                 light.pointed = None;
             }
         });
@@ -178,11 +218,54 @@ impl MapView {
         }
     }
 
-    /// Nothing is under the pointer any more, as when the panel closes.
+    /// Nothing is under the pointer any more. What is gone does not say so
+    /// itself, as when the panel or the whole screen makes room for another.
     pub(super) fn unpoint(&mut self, cx: &mut Context<Self>) {
         if self.light.change(|light| light.pointed = None) {
             cx.notify();
         }
+    }
+
+    /// Forgets an app that was lit up by something that is not drawn any more,
+    /// because nothing would be left to stop it with.
+    fn settle(&mut self, map: &ClusterMap, layout: Layout, cx: &Context<Self>) {
+        let lit = self.light.on();
+        let legend = |app| layout.dense && map.apps().iter().any(|tile| tile.app == app);
+        let pointed = self.light.pointed.as_ref().is_none_or(|(at, app)| {
+            let has = |on: &str, tiles: Vec<&Tile>| {
+                let mut places = placed(on, tiles).into_iter();
+                places.any(|(place, _)| *at == At::Tile(place))
+            };
+            match at {
+                At::Legend => legend(*app),
+                At::Panel => {
+                    let mut open = map.machines.iter();
+                    open.find(|machine| self.selected == Some(machine.id))
+                        .is_some_and(|open| open.tiles.iter().any(|tile| tile.app == *app))
+                }
+                At::Tile(_) => {
+                    let on_machine = map.machines.iter().any(|machine| {
+                        let (shown, _) = map::shown(&machine.tiles, most(layout), lit);
+                        has(&machine.id.to_string(), shown)
+                    });
+                    let waiting = map.waiting.iter().map(|item| &item.tile);
+                    on_machine
+                        || has(WAITING, waiting.collect())
+                        || has(ELSEWHERE, map.elsewhere.iter().collect())
+                }
+            }
+        });
+        // Until the work is read there is nothing to miss the app in.
+        let known = self.work.read(cx).state().loaded().is_some();
+        let kept = layout.dense && self.light.kept.is_none_or(|app| !known || legend(app));
+        self.light.change(|light| {
+            if !pointed {
+                light.pointed = None;
+            }
+            if !kept {
+                light.kept = None;
+            }
+        });
     }
 
     fn keep(&mut self, app: Id, cx: &mut Context<Self>) {
@@ -194,17 +277,26 @@ impl MapView {
         cx.notify();
     }
 
-    /// `tile` of `app`, faded while another app is lit up. `place` is of
-    /// this tile alone.
-    fn lit(&self, place: String, app: Id, tile: AnyElement, cx: &Context<Self>) -> AnyElement {
-        let id = SharedString::from(place);
+    /// `tile`, which draws `item` at the place `id`, faded while another app is
+    /// lit up.
+    fn lit(
+        &self,
+        id: SharedString,
+        item: &Tile,
+        tile: AnyElement,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (at, app) = (At::Tile(id.clone()), item.app);
         let tile = div()
             .id(ElementId::Name(id.clone()))
+            .test_support()
             .max_w_full()
-            .on_hover(cx.listener(move |this, over, _, cx| this.point(app, *over, cx)))
+            .on_hover(cx.listener(move |this, over, _, cx| {
+                this.point(at.clone(), app, *over, cx);
+            }))
             .child(tile);
-        let from = strength(app, self.light.before);
-        let to = strength(app, self.light.on());
+        let from = strength(item, self.light.before);
+        let to = strength(item, self.light.on());
         if self.light.changes == 0 || from == to || cx.reduce_motion() {
             return tile.opacity(to).into_any_element();
         }
@@ -278,11 +370,8 @@ impl MapView {
         let (tone, text) = words::summary(map, known);
         // An app that is lit up says where it is, in the place of the key.
         let lit = self.light.on().and_then(|app| map.spread(app));
-        let key = lit.map_or_else(
-            || words::RINGS.into(),
-            |(tile, machines)| words::spread(tile, machines),
-        );
-        let key = SharedString::from(key);
+        let lit = lit.map(|(tile, machines)| SharedString::from(words::spread(tile, machines)));
+        let key = lit.clone().unwrap_or_else(|| words::RINGS.into());
         div()
             .flex()
             .flex_wrap()
@@ -308,10 +397,12 @@ impl MapView {
                     .text_size(px(12.))
                     .text_color(kit::colors(cx).quiet)
                     .id("ring-key")
-                    .role(Role::Status)
+                    .role(Role::Label)
                     .aria_label(key.clone())
                     .child(key),
             )
+            // Only the app is read out, and not the key each time it is back.
+            .child(kit::announcement("lit-app", lit.unwrap_or_default()))
     }
 
     fn card(
@@ -519,13 +610,8 @@ impl MapView {
         let tiles = &machine.tiles;
         let gone = machine.condition.is_gone();
         let quiet = kit::colors(cx).quiet;
-        // One more in place of a number that would say "+1".
-        let shown = if tiles.len() == TILES + 1 {
-            TILES + 1
-        } else {
-            TILES
-        };
-        let more = tiles.len().saturating_sub(shown);
+        let (shown, more) = map::shown(tiles, TILES, self.light.on());
+        let on = machine.id.to_string();
         div()
             .flex()
             .flex_wrap()
@@ -533,10 +619,11 @@ impl MapView {
             .min_h(px(24.))
             .items_center()
             .when(gone, |this| this.opacity(0.75))
-            .children(tiles.iter().take(shown).enumerate().map(|(index, item)| {
-                let place = format!("tile-{}-{index}", machine.id);
-                self.lit(place, item.app, tile_of(item, cx), cx)
-            }))
+            .children(
+                placed(&on, shown)
+                    .into_iter()
+                    .map(|(place, item)| self.lit(place, item, tile_of(item, cx), cx)),
+            )
             .when(more > 0, |this| {
                 this.child(
                     div()
@@ -570,12 +657,8 @@ impl MapView {
                 .child(div().text_size(px(11.)).child(text))
         };
         let tiles = &machine.tiles;
-        let shown = if tiles.len() == SQUARES + 1 {
-            SQUARES + 1
-        } else {
-            SQUARES
-        };
-        let more = tiles.len().saturating_sub(shown);
+        let (shown, more) = map::shown(tiles, SQUARES, self.light.on());
+        let on = machine.id.to_string();
         div()
             .flex()
             .flex_col()
@@ -608,10 +691,9 @@ impl MapView {
                     .gap(px(4.))
                     .h(px(12.))
                     .when(gone, |this| this.opacity(0.75))
-                    .children(tiles.iter().take(shown).enumerate().map(|(index, item)| {
-                        let place = format!("tile-{}-{index}", machine.id);
+                    .children(placed(&on, shown).into_iter().map(|(place, item)| {
                         let square = square(hue::hue(item.colour, cx), item.tone);
-                        self.lit(place, item.app, square.into_any_element(), cx)
+                        self.lit(place, item, square.into_any_element(), cx)
                     }))
                     .when(more > 0, |this| {
                         this.child(
@@ -647,14 +729,6 @@ impl MapView {
 
     /// Which colour is which app, where the cards have no room for names.
     fn legend(&self, map: &ClusterMap, cx: &Context<Self>) -> AnyElement {
-        let machines = map.machines.iter().flat_map(|machine| &machine.tiles);
-        let mut apps: Vec<&Tile> = Vec::new();
-        for tile in machines.filter(|tile| tile.kind != Kind::Volume || tile.name.is_none()) {
-            if !apps.iter().any(|known| known.app == tile.app) {
-                apps.push(tile);
-            }
-        }
-        apps.sort_by_key(|tile| &tile.name);
         div()
             .id("apps")
             .role(Role::List)
@@ -665,7 +739,7 @@ impl MapView {
             .ml(px(-7.))
             .gap_x(px(2.))
             .gap_y(px(2.))
-            .children(apps.into_iter().enumerate().map(|(index, item)| {
+            .children(map.apps().into_iter().enumerate().map(|(index, item)| {
                 let name = words::tile(item);
                 let app = item.app;
                 let kept = self.light.kept == Some(app);
@@ -695,7 +769,7 @@ impl MapView {
                     },
                 )
                 .on_point(move |on, _, cx| {
-                    let _ = point.update(cx, |this, cx| this.point(app, on, cx));
+                    let _ = point.update(cx, |this, cx| this.point(At::Legend, app, on, cx));
                 });
                 div().id(index).role(Role::ListItem).child(button)
             }))
@@ -704,7 +778,10 @@ impl MapView {
 
     fn waiting(&self, waiting: &[Waiting], cx: &Context<Self>) -> impl IntoElement {
         let quiet = kit::colors(cx).quiet;
-        let rows = waiting.iter().enumerate().map(|(index, item)| {
+        let tiles = waiting.iter().map(|item| &item.tile).collect();
+        let places = placed(WAITING, tiles).into_iter();
+        let rows = waiting.iter().zip(places).enumerate();
+        let rows = rows.map(|(index, (item, (place, tile)))| {
             div()
                 .id(index)
                 .role(Role::ListItem)
@@ -713,12 +790,7 @@ impl MapView {
                 .flex_col()
                 .items_start()
                 .gap(px(4.))
-                .child(self.lit(
-                    format!("waiting-{index}"),
-                    item.tile.app,
-                    tile_of(&item.tile, cx),
-                    cx,
-                ))
+                .child(self.lit(place, tile, tile_of(tile, cx), cx))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -726,26 +798,23 @@ impl MapView {
                         .child(words::reason(&item.reason)),
                 )
         });
-        self.aside("waiting", words::WAITING, cx)
+        self.aside(WAITING, words::WAITING, cx)
             .child(div().flex().flex_col().gap(px(12.)).children(rows))
     }
 
     fn elsewhere(&self, tiles: &[Tile], cx: &Context<Self>) -> impl IntoElement {
         let quiet = kit::colors(cx).quiet;
-        let tiles = tiles.iter().enumerate().map(|(index, item)| {
+        let tiles = placed(ELSEWHERE, tiles.iter().collect());
+        let tiles = tiles.into_iter().enumerate();
+        let tiles = tiles.map(|(index, (place, item))| {
             div()
                 .id(index)
                 .role(Role::ListItem)
                 .aria_label(SharedString::from(words::tile_name(item)))
                 .max_w_full()
-                .child(self.lit(
-                    format!("elsewhere-{index}"),
-                    item.app,
-                    tile_of(item, cx),
-                    cx,
-                ))
+                .child(self.lit(place, item, tile_of(item, cx), cx))
         });
-        self.aside("elsewhere", words::ELSEWHERE, cx)
+        self.aside(ELSEWHERE, words::ELSEWHERE, cx)
             .child(
                 div()
                     .text_size(px(12.))
@@ -904,6 +973,7 @@ impl Render for MapView {
             .width
             .unwrap_or_else(|| window.viewport_size().width - px(260.));
         let layout = map::layout(width.into(), map.machines.len(), on_none);
+        self.settle(&map, layout, cx);
         let removed = |machine: &&Machine| machine.condition == Condition::Removed;
         let (gone, there): (Vec<_>, Vec<_>) = map.machines.iter().partition(removed);
         let cards: Vec<_> = there
