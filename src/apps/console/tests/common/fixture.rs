@@ -73,12 +73,10 @@ impl Fixture {
     pub fn save_profile(&self, name: &str, origin: &str) -> ApiOrigin {
         let origin = ApiOrigin::new(origin.parse().unwrap()).unwrap();
         self.profiles
-            .save(&Profile {
-                name: ProfileName::new(name).unwrap(),
-                origin: origin.clone(),
-                account: None,
-                ca_certificate: None,
-            })
+            .save(&Profile::new(
+                ProfileName::new(name).unwrap(),
+                origin.clone(),
+            ))
             .unwrap();
         origin
     }
@@ -871,6 +869,32 @@ impl Fixture {
 /// The ID of example-queue, a service of Example Website that no node can
 /// take.
 pub const QUEUE_SERVICE: &str = "2c000000-0000-4000-8000-000000000003";
+
+/// nginx:1.29 with these versions, as `lookupImage` answers.
+pub fn found_image(platforms: Value) -> Value {
+    json!({
+        "image": { "registry": "docker.io", "repository": "library/nginx", "tag": "1.29",
+                   "digest": format!("sha256:{}", "0123456789abcdef".repeat(4)) },
+        "platforms": platforms,
+    })
+}
+
+/// nginx:1.29 for two kinds of machine, which has what usually goes wrong.
+pub fn nginx() -> Value {
+    let version = |architecture: &str, bytes: u64| {
+        json!({ "architecture": architecture, "available": true, "downloadBytes": bytes,
+                "command": ["/docker-entrypoint.sh"], "args": ["nginx", "-g", "daemon off;"],
+                "ports": [80],
+                "problems": [
+                    { "code": "runs_as_root", "blocking": false, "detail": "This image expects to run as root. Canaveral runs it as an ordinary user, so it may stop right after it starts." },
+                    { "code": "privileged_port", "blocking": false, "detail": "This image listens on port 80. Canaveral only lets it listen on ports from 1024." },
+                ] })
+    };
+    found_image(json!([
+        version("x86_64", 72_351_632),
+        version("aarch64", 69_206_016)
+    ]))
+}
 
 /// What a node reports of one copy of a service of generation 3.
 pub fn copy_report(replica: u64, state: &str, exits: u64, restarts: u64) -> Value {

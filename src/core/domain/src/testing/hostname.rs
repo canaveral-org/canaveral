@@ -810,6 +810,7 @@ pub async fn hostname_project_fixture(
                     args: None,
                     environment: None,
                 }],
+                stopped: false,
             }),
         ),
         (

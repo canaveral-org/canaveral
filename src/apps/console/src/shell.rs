@@ -400,10 +400,10 @@ impl Shell {
         )
     }
 
-    fn screen(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route();
         // The screen is made first: the bar above it shows its name.
-        let content = self.content(route, cx);
+        let content = self.content(route, window, cx);
         div()
             .id("main")
             .test_support()
@@ -444,8 +444,8 @@ impl Shell {
 
 impl Shell {
     /// What the current screen shows below its title.
-    fn content(&mut self, route: Route, cx: &mut Context<Self>) -> AnyElement {
-        self.screens.content(route, cx)
+    fn content(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.screens.content(route, window, cx)
     }
 }
 
