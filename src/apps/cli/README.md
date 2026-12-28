@@ -73,6 +73,20 @@ commands can leave out `--organisation` and `--project`. Both take a name or an
 ID, and always win over what is remembered. `use` alone prints the choice and
 `use --clear` forgets it. With `--session-file` nothing is remembered.
 
+## Shell completion
+
+Tab completes commands, options and the names of your organisations, projects,
+services, VMs and routes. Add the line for your shell to its settings file:
+
+| Shell | File | Line |
+| --- | --- | --- |
+| bash | `~/.bashrc` | `eval "$(canaveral completion bash)"` |
+| zsh | `~/.zshrc`, after `compinit` | `eval "$(canaveral completion zsh)"` |
+| fish | `~/.config/fish/config.fish` | `canaveral completion fish \| source` |
+
+A name that a shell could read as more than one plain word is suggested by its
+ID. Without an answer from the cluster within 1.5 seconds there are no names.
+
 ## Commands
 
 | Command | For |
@@ -84,13 +98,14 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | `backup unlock` | Unlock a backup of the cluster state, offline |
 | `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
+| `completion` | Tab completion for bash, zsh and fish |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `simulator` | Borrow an iPhone or iPad simulator, and give it back |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
-| `connect` | Reach a private service from this computer (preview) |
+| `connect` | Reach a private service from this computer (preview), as in `canaveral connect web` |
 | `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
 | `secret` | Passwords and keys (preview) |
@@ -138,6 +153,54 @@ run the preview. An incomplete report goes to standard error.
 
 The comparison only holds from v0.10.0-rc.1. On a later build, members and
 viewers may already have lost the rights it lists.
+
+## Deploy an app from one file
+
+A stack file describes a whole app. This one has a web page, a worker and a
+volume for saved data. It is a preview.
+
+```yaml
+stack: notes
+services:
+  web:
+    architecture: aarch64
+    containers:
+      web:
+        image: ghcr.io/example/notes-web:1.4@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        memory: 256MiB
+        environment: { LOG_LEVEL: info }
+        ports: { http: 8080 }
+        volumes: { notes: /data }
+  worker:
+    architecture: aarch64
+    containers:
+      worker:
+        image: ghcr.io/example/notes-worker:1.4@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        memory: 128MiB
+volumes:
+  notes: { size: 10GiB }
+routes:
+  site: { tcp: 8443, to: web/http, audience: public }
+```
+
+```sh
+canaveral stack --organisation ID --project ID plan app.yaml
+canaveral stack --organisation ID --project ID apply app.yaml
+```
+
+`plan` shows what would change. `apply` creates and changes what is in the file,
+and removes services and routes that left it. Apply the same file again after an
+error: it continues where it stopped. A volume can grow, and never becomes
+smaller. One that left the file stays, with its data, until you add
+`--delete-volume NAME`. A volume is found by its name: with another name in the
+file, the service gets a new and empty one. `apply` asks first when a service loses a
+volume that it has now. A new route is reachable once you publish it, and
+`apply` prints the command for that.
+
+`stack export NAME` writes the file for an app that already runs. Apply it with
+`--adopt KIND/NAME` for everything that no stack manages yet.
+
+A file cannot name secrets for a container yet.
 
 ## Exit codes and retries
 

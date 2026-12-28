@@ -946,7 +946,19 @@ impl CommandRules {
 
     /// Whether a drain accepts a host that runs more than VMs.
     fn drains_services(self) -> bool {
-        self == Self::HostDrain
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
+            Self::HostDrain => true,
+        }
     }
 
     fn route_redirects(self) -> bool {
