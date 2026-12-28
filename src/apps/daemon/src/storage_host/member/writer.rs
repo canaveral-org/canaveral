@@ -62,6 +62,7 @@ impl WriterReceipt {
     fn answers(&self, step: &RemoteVolumeWork) -> bool {
         let (RemoteVolumeWork::Grant { work }
         | RemoteVolumeWork::Prepare { work, .. }
+        | RemoteVolumeWork::Grow { work, .. }
         | RemoteVolumeWork::Release { work, .. }) = step;
         work.permit.id == self.permit
     }
