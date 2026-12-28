@@ -130,6 +130,7 @@ async fn project_work(
     client: CanaveralClient,
     organisation: Id,
     project: Id,
+    name: String,
 ) -> Result<Option<Work>, Error> {
     let lists = client.clone();
     let services = all(
@@ -167,6 +168,7 @@ async fn project_work(
         services,
         vms,
         volumes,
+        projects: HashMap::from([(project, name)]),
         hidden: 0,
     }))
 }
@@ -190,13 +192,13 @@ async fn work(client: CanaveralClient) -> Result<Work, Error> {
             let projects = visible(projects.await)?.unwrap_or_default();
             Ok(projects
                 .into_iter()
-                .map(|project| (organisation, project.id))
+                .map(|project| (organisation, project.id, project.name))
                 .collect::<Vec<_>>())
         }
     });
     let projects: Vec<_> = projects.await?.into_iter().flatten().collect();
-    let read = each(projects, |(organisation, project)| {
-        project_work(client.clone(), organisation, project)
+    let read = each(projects, |(organisation, project, name)| {
+        project_work(client.clone(), organisation, project, name)
     });
     let mut found = Work::default();
     let mut seen = 0;
@@ -205,6 +207,7 @@ async fn work(client: CanaveralClient) -> Result<Work, Error> {
         found.services.extend(project.services);
         found.vms.extend(project.vms);
         found.volumes.extend(project.volumes);
+        found.projects.extend(project.projects);
     }
     found.hidden = counted.saturating_sub(seen);
     Ok(found)
