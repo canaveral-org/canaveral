@@ -16,7 +16,11 @@ mod pieces;
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
-    model::{palette::Appearance, route::Route, text::new_service as words},
+    model::{
+        palette::{Appearance, Contrast},
+        route::Route,
+        text::new_service as words,
+    },
     screens::Navigate,
     service_panel::{self, ServicePanel},
     shell::Shell,
@@ -113,6 +117,7 @@ impl FakeService {
 pub struct Snapshot {
     pub route: Route,
     pub appearance: Appearance,
+    pub contrast: Contrast,
     pub session: FakeSession,
     pub service: FakeService,
     /// Draw only the panel of the service, as it is beside a canvas.
@@ -506,7 +511,10 @@ fn open<V: Render>(
     settle(&mut cx);
 
     cx.simulate_window_scale_factor_change(window, snapshot.scale);
-    cx.update(|cx| kit::theme::apply(snapshot.appearance, cx));
+    cx.update(|cx| {
+        kit::system::set_contrast(snapshot.contrast, cx);
+        kit::theme::apply(snapshot.appearance, cx);
+    });
     Ok((cx, window, view))
 }
 

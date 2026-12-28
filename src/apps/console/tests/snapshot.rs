@@ -23,7 +23,7 @@ fn main() {
 
     use canaveral_console::model::{
         look::{Kind, Tone},
-        palette::{Appearance, Palette, Rgb},
+        palette::{Appearance, Contrast, Palette, Rgb},
         route::Route,
     };
     use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
@@ -36,6 +36,7 @@ fn main() {
         let image = render(&Snapshot {
             route: Route::Account,
             appearance,
+            contrast: Contrast::Usual,
             session,
             service: FakeService::Mixed,
             panel: false,
@@ -52,7 +53,7 @@ fn main() {
         assert_eq!(image.dimensions(), (800 * pixels, 600 * pixels));
 
         // An empty corner shows the canvas of the palette that was asked for.
-        let Rgb(canvas) = Palette::of(appearance).canvas;
+        let Rgb(canvas) = Palette::of(appearance, Contrast::Usual).canvas;
         let [_, red, green, blue] = canvas.to_be_bytes();
         let corner = image.get_pixel(image.width() - 1, image.height() - 1);
         assert_eq!(corner.0, [red, green, blue, 255], "{appearance:?}");
@@ -68,6 +69,7 @@ fn main() {
         let image = render_pieces(&Snapshot {
             route: Route::Projects,
             appearance,
+            contrast: Contrast::Usual,
             session: FakeSession::SignedOut,
             service: FakeService::Mixed,
             panel: false,
@@ -81,7 +83,7 @@ fn main() {
         })
         .unwrap();
         let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
-        let palette = Palette::of(appearance);
+        let palette = Palette::of(appearance, Contrast::Usual);
         let kinds = Kind::ALL.map(|kind| (kind.word(), kind.color(palette)));
         let tones = Tone::ALL.map(|tone| ("a state", tone.mark(palette)));
         for (name, Rgb(color)) in kinds.into_iter().chain(tones) {
@@ -99,6 +101,7 @@ fn main() {
         let image = render(&Snapshot {
             route: render::detail("canvas").unwrap(),
             appearance,
+            contrast: Contrast::Usual,
             session: FakeSession::SignedIn,
             service: FakeService::Mixed,
             panel: false,
@@ -122,7 +125,7 @@ fn main() {
 /// Two kinds of block and their lines, drawn by the canvas itself.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn canvas_pictures() {
-    use canaveral_console::model::palette::{Appearance, Palette, Rgb};
+    use canaveral_console::model::palette::{Appearance, Contrast, Palette, Rgb};
     use canvas::Moment;
 
     let colour = |Rgb(value): Rgb| {
@@ -132,7 +135,7 @@ fn canvas_pictures() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("canvas.png");
     for (appearance, scale) in [(Appearance::Light, 1.), (Appearance::Dark, 2.)] {
-        let palette = Palette::of(appearance);
+        let palette = Palette::of(appearance, Contrast::Usual);
         let card = colour(palette.raised);
         let readout = match appearance {
             Appearance::Light => Rgb(0x99500f),

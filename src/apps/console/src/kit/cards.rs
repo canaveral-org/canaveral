@@ -366,6 +366,9 @@ fn panel(
         .w(super::points(360.))
         .h_full()
         .bg(hsla(palette(cx).grouped))
+        .when(super::system::is_lined(cx), |panel| {
+            panel.border_l_1().border_color(hsla(palette(cx).edge))
+        })
 }
 
 /// What only someone who looks for it needs, such as identifiers. It is
