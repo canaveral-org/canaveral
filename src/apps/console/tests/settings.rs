@@ -197,25 +197,51 @@ async fn a_machine_changes_only_itself(cx: &mut TestAppContext) {
     fixture.answer_settings("listNodeSettings", None);
     common::click(cx, window, "submit");
     assert_eq!(
-        sent(&fixture, "changeNodeSetting").0,
-        json!({ "key": "example.days", "reset": true })
+        sent(&fixture, "changeNodeSetting"),
+        (json!({ "key": "example.days", "reset": true }), Some(7))
     );
 }
 
 #[gpui_kit::test]
+async fn a_project_changes_only_itself(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_projects();
+    fixture.answer_project();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    visit(cx, window, &shell, Route::Project(lab, project));
+    click_far(cx, window, "reset-example.days");
+    fixture.api.reply(
+        "changeProjectSetting",
+        FakeResponse::new(200, common::settings()),
+    );
+    fixture.answer_settings("listProjectSettings", Some("listProjectSettingChanges"));
+    common::click(cx, window, "submit");
+    assert_eq!(
+        sent(&fixture, "changeProjectSetting"),
+        (json!({ "key": "example.days", "reset": true }), Some(7))
+    );
+    assert!(!dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
 async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut TestAppContext) {
-    for admin in [true, false] {
+    for refusal in [None, Some((403, "forbidden")), Some((503, "unavailable"))] {
+        // A history that fails for a moment takes no buttons away.
+        let admin = refusal != Some((403, "forbidden"));
         let fixture = Fixture::signed_in();
         fixture.answer_me();
         fixture.answer_projects();
-        if !admin {
+        if let Some((status, code)) = refusal {
             fixture.api.reply(
                 "listProjectSettings",
                 FakeResponse::new(200, common::settings()),
             );
             fixture.api.reply(
                 "listProjectSettingChanges",
-                FakeResponse::problem(403, "forbidden"),
+                FakeResponse::problem(status, code),
             );
         }
         fixture.answer_project();

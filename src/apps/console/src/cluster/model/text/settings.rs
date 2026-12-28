@@ -129,11 +129,16 @@ pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, Str
         SettingSource::Project | SettingSource::Machine => "Chosen here",
         other => other.as_str(),
     };
+    // The cluster's limits can change a value that nobody chose here.
+    let source = match (setting.limited, &setting.chosen) {
+        (true, None) => format!("{source}, adjusted to the cluster's limits"),
+        _ => source.into(),
+    };
     let mut fields = vec![
         ("In use", value(&setting.value, &setting.unit)),
-        ("Comes from", source.into()),
+        ("Comes from", source),
     ];
-    if setting.source != SettingSource::Default {
+    if setting.source != SettingSource::Default || setting.limited {
         fields.push(("Our default", value(&setting.default, &setting.unit)));
     }
     if let (true, Some(chosen)) = (setting.limited, &setting.chosen) {
@@ -245,6 +250,29 @@ mod tests {
         )));
         let shown = fields(&setting(), SettingsPlace::Cluster);
         assert!(shown.contains(&("For projects", "At most 30 days".into())));
+    }
+
+    #[test]
+    fn a_default_that_the_limits_change_is_not_called_our_default() {
+        let limited = Setting {
+            value: serde_json::from_value(json!(7)).unwrap(),
+            source: SettingSource::Default,
+            chosen: None,
+            ..setting()
+        };
+        for place in [
+            SettingsPlace::Cluster,
+            SettingsPlace::Machine(uuid()),
+            SettingsPlace::Project(uuid(), uuid()),
+        ] {
+            let shown = fields(&limited, place);
+            assert!(shown.contains(&("In use", "7 days".into())));
+            assert!(shown.contains(&(
+                "Comes from",
+                "Our default, adjusted to the cluster's limits".into()
+            )));
+            assert!(shown.contains(&("Our default", "14 days".into())));
+        }
     }
 
     #[test]

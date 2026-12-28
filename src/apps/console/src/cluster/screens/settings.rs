@@ -93,10 +93,14 @@ impl SettingsScreen {
     }
 
     /// Whether this person may change a setting here. Who may read the
-    /// history of a project may change its settings too.
+    /// history of a project may change its settings too. A history that failed
+    /// in another way says nothing about that.
     fn can_change(&self, reads: &Reads, cx: &App) -> bool {
         match (self.place, &reads.changes) {
-            (SettingsPlace::Project(..), Some(changes)) => changes.read(cx).state().has_answered(),
+            (SettingsPlace::Project(..), Some(changes)) => {
+                let changes = changes.read(cx);
+                !changes.refused() && !changes.state().is_loading()
+            }
             _ => true,
         }
     }
