@@ -72,7 +72,7 @@ pub use permanent::{
     Kind, Place,
 };
 pub use project_canvas::place_blocks;
-pub use secrets::{create_secret, replace_secret};
+pub use secrets::{create_secret, delete_secret, replace_secret};
 
 use crate::{
     bridge,

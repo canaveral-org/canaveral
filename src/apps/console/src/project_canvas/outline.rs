@@ -42,7 +42,7 @@ impl Outline {
         let mut order = BTreeMap::new();
         for (thing, block) in &map.blocks {
             let tone = block.state.as_ref().map_or(Tone::Idle, |state| state.tone);
-            match thing {
+            let kind = match thing {
                 Thing::Service(_) => {
                     outline.services += 1;
                     if tone == Tone::Active {
@@ -50,13 +50,20 @@ impl Outline {
                     } else if let (None, Some(state)) = (&outline.other, &block.state) {
                         outline.other = Some(state.text.clone());
                     }
+                    Kind::Service
                 }
-                Thing::Volume(_) => outline.volumes += 1,
-                Thing::Route(_) => outline.addresses += 1,
+                Thing::Volume(_) => {
+                    outline.volumes += 1;
+                    Kind::Volume
+                }
+                Thing::Route(_) => {
+                    outline.addresses += 1;
+                    Kind::Address
+                }
                 // The lists have no secrets, and only the canvas itself has a
                 // new service, while its form is open.
                 Thing::Secret(_) | Thing::New => continue,
-            }
+            };
             if let Some(state) = &block.state {
                 if matches!(tone, Tone::Warning | Tone::Danger) {
                     let item = (block.label.clone(), state.text.clone(), tone);
@@ -67,7 +74,7 @@ impl Outline {
             order.insert(*thing, outline.miniature.blocks.len());
             outline.miniature.blocks.push(MiniatureBlock {
                 name: short(*thing, block),
-                kind: kind(*thing),
+                kind,
                 tone,
                 x: place.x,
                 y: place.y,
@@ -158,12 +165,4 @@ fn short(thing: Thing, block: &BlockVisual) -> String {
     };
     let named = named.filter(|name| !name.is_empty());
     named.unwrap_or(label).into()
-}
-
-fn kind(thing: Thing) -> Kind {
-    match thing {
-        Thing::Route(_) => Kind::Address,
-        Thing::Service(_) | Thing::New => Kind::Service,
-        Thing::Volume(_) => Kind::Volume,
-    }
 }
