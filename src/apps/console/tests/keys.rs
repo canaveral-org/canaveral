@@ -21,8 +21,8 @@ async fn on_website(
     settle(cx);
     fixture.answer_projects();
     visit(cx, window, &shell, Route::Projects);
-    click(cx, window, format!("open-{PROJECT}"));
-    settle(cx);
+    let website = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    visit(cx, window, &shell, website);
     (window, shell)
 }
 

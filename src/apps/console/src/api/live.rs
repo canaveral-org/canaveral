@@ -34,6 +34,11 @@ use crate::{
     },
 };
 
+#[path = "../project_canvas/api/read.rs"]
+mod project_canvas;
+
+pub use project_canvas::{project_things, ProjectThings};
+
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
 
@@ -110,6 +115,8 @@ pub struct Live<T> {
     /// The words for a failed read.
     describe: fn(&Error) -> Wording,
     state: LiveState<T>,
+    /// See [`Live::refused`].
+    refused: bool,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
     epoch: Option<u64>,
     /// The pending read or the wait before the next one.
@@ -131,6 +138,7 @@ impl<T: Send + 'static> Live<T> {
             is_empty,
             describe: errors::describe,
             state: LiveState::SignedOut,
+            refused: false,
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
@@ -188,6 +196,13 @@ impl<T: Send + 'static> Live<T> {
         &self.state
     }
 
+    /// Whether the last answer was that this person may not read it, or that it
+    /// does not exist. What was read before is then no longer theirs to see. A
+    /// read that failed in another way says nothing about that.
+    pub fn refused(&self) -> bool {
+        self.refused
+    }
+
     /// Reads again, for Try again or after a change. Nothing happens while
     /// nobody is signed in.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -202,6 +217,7 @@ impl<T: Send + 'static> Live<T> {
             return;
         }
         self.epoch = epoch;
+        self.refused = false;
         self.refresh = Refresh::default();
         if epoch.is_some() {
             self.read(true, cx);
@@ -242,6 +258,8 @@ impl<T: Send + 'static> Live<T> {
                 if let Some(sight) = &mut this.sight {
                     sight.seen = false;
                 }
+                let status = answer.as_ref().err().and_then(Error::status);
+                this.refused = matches!(status, Some(403 | 404));
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
@@ -543,6 +561,7 @@ decode!(
     EphemeralPlacement,
     EphemeralPolicy,
     EphemeralQueue,
+    HostnameStatus,
     IngressStatus,
     DatabaseResource,
     VolumeResource
