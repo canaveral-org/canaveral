@@ -3,8 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_service_inputs, before_service_stop as before_gate, before_volume_destinations, ALPN,
-    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_operator_accounts as before_gate, before_service_inputs, before_service_stop,
+    before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
+    VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -128,7 +129,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
 async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     edits_replay_the_rule_of_the_original_entry(
         "service_inputs",
-        before_gate::SCHEMA_VERSION,
+        before_service_stop::SCHEMA_VERSION,
         |service| service.stopped = true,
     )
     .await;

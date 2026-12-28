@@ -540,6 +540,21 @@ pub fn edit_copies(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// Stops a service, or starts it again. An edit keeps what it leaves out, so
+/// a start says that the service is not stopped.
+pub fn set_stopped(
+    place: Place,
+    version: u64,
+    read: &Value,
+    stopped: bool,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    spec["workload"]["config"]["stopped"] = json!(stopped);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
 /// Changes container `index` of a service from its form.
 pub fn edit_container(
     place: Place,

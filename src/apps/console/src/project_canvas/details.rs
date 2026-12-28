@@ -72,7 +72,7 @@ pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement 
 }
 
 /// An address on a card, to copy.
-pub fn address(address: Address, cx: &App) -> AnyElement {
+pub fn address(address: Address) -> AnyElement {
     let name = words::copy_address(&address.shown);
     let row = div()
         .flex()
@@ -86,7 +86,7 @@ pub fn address(address: Address, cx: &App) -> AnyElement {
         )
         .child(kit::copy_button("copy-address", address.copied, name));
     let row = vec![row.into_any_element()];
-    kit::card("address", address.shown, None, row, cx).into_any_element()
+    kit::card("address", address.shown, None, row).into_any_element()
 }
 
 /// Each fact on a card of its own.
@@ -102,7 +102,7 @@ pub fn facts(facts: Vec<(String, String)>, cx: &App) -> Option<AnyElement> {
             .gap_1()
             .child(quiet("name", name, cx))
             .child(said("value", value));
-        let card = kit::card("fact", both, None, vec![fact.into_any_element()], cx);
+        let card = kit::card("fact", both, None, vec![fact.into_any_element()]);
         div()
             .id(index)
             .role(Role::ListItem)
@@ -164,7 +164,6 @@ pub fn joined(joined: Vec<Joined>, cx: &App) -> Option<AnyElement> {
             words::JOINED,
             None,
             vec![rows.into_any_element()],
-            cx,
         ));
     Some(part.into_any_element())
 }

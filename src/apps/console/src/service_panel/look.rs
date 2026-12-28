@@ -4,7 +4,7 @@
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, App, Div, ElementId, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    StatefulInteractiveElement as _, Styled as _,
 };
 
 use super::model::facts::Tone;
@@ -275,30 +275,23 @@ pub fn technical(
     } else {
         "icons/chevron-right.svg"
     };
+    let surface = div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .py(px(4.))
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .rounded(px(8.))
+        .text_size(px(12.))
+        .text_color(colors.quiet)
+        .hover(|this| this.text_color(colors.ink))
+        .child(svg().path(chevron).size(px(14.)).text_color(colors.quiet))
+        .child(title);
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(
-            div()
-                .id("technical")
-                .test_support()
-                .role(Role::Button)
-                .aria_label(title)
-                .aria_expanded(open)
-                .tab_index(0)
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .py(px(4.))
-                .rounded(px(8.))
-                .text_size(px(12.))
-                .text_color(colors.quiet)
-                .hover(|this| this.text_color(colors.ink))
-                .focus_visible(|this| this.text_color(colors.ink).bg(colors.tile))
-                .on_click(toggle)
-                .child(svg().path(chevron).size(px(14.)).text_color(colors.quiet))
-                .child(title),
-        )
+        .child(kit::pressable("technical", title, surface, toggle).expanded(open))
         .when(open, |this| this.child(content()))
 }
