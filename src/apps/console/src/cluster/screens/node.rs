@@ -26,10 +26,10 @@ use crate::{
         fills::{self, Fills, Takes, Uses},
         forms::{self, BudgetForm},
         live::LiveState,
+        look::Tone,
         map::{Condition, Gauge, Kind, Machine, Share, Tile},
         route::Route,
         text::{map, nodes as words},
-        tone::Tone,
         usage::{MachineHour, Measure},
     },
 };
@@ -275,6 +275,7 @@ impl NodeScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, about, window, cx);
     }
@@ -307,6 +308,7 @@ impl NodeScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, about, window, cx);
     }
@@ -338,6 +340,7 @@ impl NodeScreen {
             send: Box::new(move |_, cx| api::remove_node(&live, id, version, force, cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, about, window, cx);
     }
@@ -477,7 +480,7 @@ impl NodeScreen {
                             .child(map::DISK)
                             .child(div().text_color(colors.quiet).child(text)),
                     )
-                    .child(meter(share.fraction(), colors.strong, cx))
+                    .child(meter(Some(share.fraction()), colors.strong, cx))
             }));
         // One that is away says so already.
         let why = machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
