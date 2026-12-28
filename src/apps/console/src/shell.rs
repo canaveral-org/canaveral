@@ -224,7 +224,9 @@ impl Shell {
         }
         // The workload screens open on the project someone came from, each
         // time they come from it.
-        if let Route::Project(organisation, project) = self.route() {
+        if let Route::ProjectCanvas(organisation, project) | Route::Project(organisation, project) =
+            self.route()
+        {
             ProjectChoice::shared(cx).update(cx, |choice, cx| {
                 choice.choose_organisation(organisation, cx);
                 choice.choose_project(project, cx);
@@ -393,14 +395,15 @@ impl Shell {
             vec![back.into_any_element(), forward.into_any_element()],
             self.title(cx),
             self.notice(cx),
+            self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
         )
     }
 
-    fn screen(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route();
         // The screen is made first: the bar above it shows its name.
-        let content = self.content(route, cx);
+        let content = self.content(route, window, cx);
         div()
             .id("main")
             .test_support()
@@ -426,8 +429,11 @@ impl Shell {
                     .track_focus(&self.content)
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p_6()
+                    .map(|area| match route {
+                        // A canvas reaches the edges and moves by itself.
+                        Route::ProjectCanvas(..) => area,
+                        _ => area.overflow_y_scroll().p_6(),
+                    })
                     .child(content),
             )
             .child(kit::announcement("screen", route.title()))
@@ -436,8 +442,8 @@ impl Shell {
 
 impl Shell {
     /// What the current screen shows below its title.
-    fn content(&mut self, route: Route, cx: &mut Context<Self>) -> AnyElement {
-        self.screens.content(route, cx)
+    fn content(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.screens.content(route, window, cx)
     }
 }
 

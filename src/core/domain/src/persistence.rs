@@ -170,6 +170,27 @@ pub fn check_snapshot_row(
         | (_, Record::Resource(Resource::ProjectRoleChange(_))) => {
             return Err("invalid project role change row in snapshot");
         }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Operators,
+                id,
+            })),
+            Record::Resource(Resource::Operator(operator)),
+        ) if *id == operator.id && operator.version > 0 && operator_row_is_whole(operator) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Operators,
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::Operator(_))) => {
+            return Err("invalid operator row in snapshot");
+        }
+        (RecordKey::SessionCutoff(_), Record::SessionCutoff(cutoff)) if cutoff.generation > 0 => {}
+        (RecordKey::SessionCutoff(_), _) | (_, Record::SessionCutoff(_)) => {
+            return Err("invalid session cutoff row in snapshot");
+        }
         (RecordKey::RecoveryKey, Record::RecoveryKey(key)) if valid_recovery_key(key) => {}
         (RecordKey::RecoveryKey, _) | (_, Record::RecoveryKey(_)) => {
             return Err("invalid recovery key row in snapshot");
@@ -224,6 +245,15 @@ pub fn check_snapshot_row(
     Ok(())
 }
 
+/// An active operator has an account; an open invitation has none yet.
+fn operator_row_is_whole(operator: &crate::Operator) -> bool {
+    match operator.state {
+        crate::OperatorState::Invited => operator.account_id.is_none(),
+        crate::OperatorState::Active => operator.account_id.is_some(),
+        crate::OperatorState::Removed => operator.removed_at.is_some(),
+    }
+}
+
 /// Cluster owns the ledger rules ([`CapacityLedger::check_stored`]); this only
 /// names the refusal for a snapshot.
 fn check_snapshot_ledger(ledger: &CapacityLedger) -> Result<(), &'static str> {
@@ -268,6 +298,7 @@ mod tests {
             created_at: 1,
             version: 1,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,

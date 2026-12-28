@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     database::{raft_state, save_raft_state, sql_error},
-    raft::{Entry, Membership, Payload, Vote, MEMBERSHIP, VOTE},
+    raft::{Entry, LogId, Membership, Payload, Vote, MEMBERSHIP, VOTE},
     Database,
 };
 use canaveral_domain::{StorageResult, StoreError};
@@ -190,11 +190,27 @@ pub(crate) fn admits(
     Ok(Admission::Allowed)
 }
 
-pub(super) fn required_applied(entry: &Entry) -> Option<Revision> {
-    match &entry.payload {
-        Payload::Control(_, effect) if effect.lease_seal.is_some() => Some(effect.previous),
-        _ => None,
-    }
+/// How many leading entries of an append the applied state can judge.
+///
+/// A sealed final step waits for its joint step to apply. A later step to one
+/// voter list waits for that final step: judged against the joint state, it
+/// looks like a way around the seal, and a new node that replays a finished
+/// change would refuse the same append for ever.
+pub(super) fn judged(entries: &[Entry], applied: Option<LogId>) -> usize {
+    let mut finishes = false;
+    entries
+        .iter()
+        .position(|entry| {
+            let Payload::Control(proposed, effect) = &entry.payload else {
+                return false;
+            };
+            if effect.lease_seal.is_some() {
+                finishes = true;
+                return applied.is_none_or(|through| through.index < effect.previous.index);
+            }
+            finishes && proposed.get_joint_config().len() == 1
+        })
+        .unwrap_or(entries.len())
 }
 
 impl Replication {

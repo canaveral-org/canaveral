@@ -44,6 +44,7 @@ fn pin(tx: &mut MemoryTransaction, object: Object) {
             object,
             generation: 1,
             images: Some(images()),
+            failure: None,
         },
     ));
 }
@@ -214,7 +215,7 @@ fn work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_ru
         let created = create(vm, spec, PermanentManager::Direct);
         resource_reply(run(
             &mut tx,
-            command(owner, 61 + number as u128, None, created),
+            command(owner, 61 + number as u64, None, created),
         ));
     }
 
