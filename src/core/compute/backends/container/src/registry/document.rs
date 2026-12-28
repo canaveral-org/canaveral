@@ -310,7 +310,7 @@ impl ImageConfiguration {
 /// This projection controls only the process defaults and environment. The caller still
 /// supplies the sandbox policy, including user, mounts and readiness probes.
 pub(super) fn image_process(bytes: &[u8]) -> Result<ImageProcess, ImageProcessRefusal> {
-    image_process_with_mounts(bytes, &[], None)
+    image_process_with_mounts(bytes, &[])
 }
 
 /// An image declaration can require an existing writable guest destination.
@@ -318,7 +318,6 @@ pub(super) fn image_process(bytes: &[u8]) -> Result<ImageProcess, ImageProcessRe
 pub(super) fn image_process_with_mounts(
     bytes: &[u8],
     mounts: &[crate::VolumeMount],
-    replaced_check: Option<&[&str]>,
 ) -> Result<ImageProcess, ImageProcessRefusal> {
     use ImageProcessRefusal as Refusal;
 
@@ -340,14 +339,6 @@ pub(super) fn image_process_with_mounts(
         #[serde(rename = "ArgsEscaped")]
         _args_escaped: Option<bool>,
         volumes: Option<std::collections::BTreeMap<String, Value>>,
-        #[serde(rename = "Healthcheck")]
-        healthcheck: Option<DockerHealthcheck>,
-    }
-
-    #[derive(Deserialize)]
-    struct DockerHealthcheck {
-        #[serde(rename = "Test")]
-        test: Option<Vec<String>>,
     }
 
     let view: Value = serde_json::from_slice(bytes).map_err(|_| Refusal::Config)?;
@@ -361,21 +352,21 @@ pub(super) fn image_process_with_mounts(
             "WorkingDir",
             "ArgsEscaped",
             "Volumes",
-            "Healthcheck",
         ],
     )
     .map_err(|_| Refusal::Config)?;
-    if let Some(healthcheck) = view["config"]
-        .get("Healthcheck")
-        .filter(|field| !field.is_null())
-    {
-        check_keys(healthcheck, &["Test"]).map_err(|_| Refusal::Healthcheck)?;
-    }
     let Config { os, config } = serde_json::from_slice(bytes).map_err(|_| Refusal::Config)?;
     if os != "linux" {
         return Err(Refusal::Platform);
     }
-    if !matches!(config.working_dir.as_deref(), None | Some("" | "/")) {
+    let working_directory = config
+        .working_dir
+        .map(|directory| directory.trim_end_matches('/').to_owned())
+        .filter(|directory| !directory.is_empty());
+    if working_directory
+        .as_deref()
+        .is_some_and(|directory| !crate::spec::working_directory_valid(directory))
+    {
         return Err(Refusal::WorkingDirectory);
     }
     if let Some(volumes) = config.volumes {
@@ -390,15 +381,6 @@ pub(super) fn image_process_with_mounts(
                 return Err(Refusal::Volumes);
             }
         }
-    }
-    let check = config
-        .healthcheck
-        .and_then(|check| check.test)
-        .filter(|test| !test.is_empty() && test != &["NONE"]);
-    match (check, replaced_check) {
-        (None, None) => {}
-        (Some(test), Some(expected)) if test == expected => {}
-        _ => return Err(Refusal::Healthcheck),
     }
     let entrypoint = config.entrypoint.unwrap_or_default();
     let cmd = config.cmd.unwrap_or_default();
@@ -423,6 +405,7 @@ pub(super) fn image_process_with_mounts(
         entrypoint,
         cmd,
         environment,
+        working_directory,
     })
     .ok_or(Refusal::Environment)
 }

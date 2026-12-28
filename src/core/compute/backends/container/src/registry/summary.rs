@@ -98,7 +98,10 @@ impl ImageProblem {
 
     /// Whether the container is refused as it is. The others may still work.
     pub fn blocking(&self) -> bool {
-        !matches!(self, Self::RunsAsRoot | Self::PrivilegedPort(_))
+        !matches!(
+            self,
+            Self::RunsAsRoot | Self::PrivilegedPort(_) | Self::HealthCheck
+        )
     }
 
     /// The problem, and what helps, in words for the person who chose it.
@@ -106,7 +109,7 @@ impl ImageProblem {
         match self {
             Self::RunsAsRoot => "This image expects to run as root. Canaveral runs it as an ordinary user, so it may stop right after it starts.".into(),
             Self::PrivilegedPort(port) => format!("This image listens on port {port}. Canaveral only lets it listen on ports from {FIRST_UNPRIVILEGED_PORT}."),
-            Self::WorkingDirectory => "This image starts in a directory of its own. Canaveral can't do that yet.".into(),
+            Self::WorkingDirectory => "This image starts in a folder that Canaveral can't use.".into(),
             Self::ImageVolumes(volumes) if volumes.unusable => {
                 "This image keeps its data in a directory where Canaveral can't add a volume yet.".into()
             }
@@ -115,8 +118,8 @@ impl ImageProblem {
                 volumes.paths.join(" and "),
                 if volumes.more { " and more directories" } else { "" }
             ),
-            Self::HealthCheck => "This image has a health check of its own. Canaveral can't run images with one yet.".into(),
-            Self::StartCommand => "This image doesn't say which program to start with its full path. Set the command, for example to /usr/bin/app.".into(),
+            Self::HealthCheck => "This image has a health check of its own. Canaveral doesn't use it. Add a health check to the service, so it only gets traffic when it works.".into(),
+            Self::StartCommand => "This image doesn't say which program to start. Set the command, for example to /usr/bin/app.".into(),
             Self::Environment => "This image sets variables that Canaveral can't pass on.".into(),
             Self::TooLarge { layer_bytes, total_bytes } => format!(
                 "This image is too large. Canaveral downloads at most {} MiB for an image and {} MiB for one layer of it.",
@@ -154,11 +157,11 @@ impl ImageConfig {
                 })
             })
             .collect();
-        match image_process_with_mounts(&self.0, &mounts, None) {
+        match image_process_with_mounts(&self.0, &mounts) {
             Err(refusal) => self.problem(refusal, &mounts),
             Ok(process) => {
                 let command = member.launch_arguments(&process.entrypoint, &process.cmd);
-                (!canaveral_domain::process_arguments_valid(&command))
+                (!canaveral_domain::start_arguments_valid(&command))
                     .then_some(ImageProblem::StartCommand)
             }
         }
@@ -175,7 +178,6 @@ impl ImageConfig {
             ImageProcessRefusal::Command => ImageProblem::StartCommand,
             ImageProcessRefusal::Environment => ImageProblem::Environment,
             ImageProcessRefusal::WorkingDirectory => ImageProblem::WorkingDirectory,
-            ImageProcessRefusal::Healthcheck => ImageProblem::HealthCheck,
             ImageProcessRefusal::Volumes => ImageProblem::ImageVolumes(ImageVolumes::new(
                 self.hints()
                     .volumes
@@ -203,9 +205,9 @@ impl ImageConfig {
         let mut document: Value =
             serde_json::from_slice(&self.0).map_err(|_| PullError::InvalidDocument)?;
         // One pass for each field that can be taken out, and one to finish.
-        for _ in 0..6 {
+        for _ in 0..5 {
             let bytes = serde_json::to_vec(&document).map_err(|_| PullError::InvalidDocument)?;
-            let refusal = match image_process_with_mounts(&bytes, &[], None) {
+            let refusal = match image_process_with_mounts(&bytes, &[]) {
                 Ok(process) => {
                     if process.command().is_none()
                         && !problems.contains(&ImageProblem::StartCommand)
@@ -248,6 +250,8 @@ struct Hints {
     exposed_ports: BTreeMap<String, Value>,
     #[serde(deserialize_with = "or_default")]
     volumes: BTreeMap<String, Value>,
+    #[serde(deserialize_with = "or_default")]
+    healthcheck: BTreeMap<String, Value>,
 }
 
 fn or_default<'de, D: serde::Deserializer<'de>, T: Default + serde::de::DeserializeOwned>(
@@ -260,6 +264,14 @@ impl Hints {
     fn root(&self) -> bool {
         let user = self.user.split(':').next().unwrap_or_default();
         user.is_empty() || user == "root" || user.parse() == Ok(0)
+    }
+
+    /// Docker's own way to switch an inherited check off is `NONE`.
+    fn health_check(&self) -> bool {
+        self.healthcheck
+            .get("Test")
+            .and_then(|test| test.get(0))
+            .is_some_and(|first| first != "NONE")
     }
 
     fn ports(&self) -> Vec<u16> {
@@ -362,6 +374,7 @@ impl RegistryClient {
         let problems = too_large
             .into_iter()
             .chain(blocking)
+            .chain(hints.health_check().then_some(ImageProblem::HealthCheck))
             .chain(hints.root().then_some(ImageProblem::RunsAsRoot))
             .chain(
                 ports

@@ -9,7 +9,7 @@ use std::{
 
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, px, AnyElement, Context, ElementId, Entity,
+    canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
@@ -28,6 +28,7 @@ use crate::{
         Icon,
     },
     model::{
+        errors::Wording,
         live::LiveState,
         map::{
             self, ClusterMap, Condition, Kind, Layout, Machine, Tile, Waiting, Work, BESIDE, GAP,
@@ -594,46 +595,77 @@ impl MapView {
     }
 
     /// What could not be read or is not drawn, below the map.
-    fn notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let quiet = kit::colors(cx).quiet;
-        let line = |text: String| {
-            div()
-                .id("map-note")
-                .role(Role::Status)
-                .aria_label(SharedString::from(text.clone()))
-                .text_size(px(12.))
-                .text_color(quiet)
-                .child(text)
-        };
-        match self.work.read(cx).state() {
-            LiveState::Loaded(work) => {
-                words::hidden(work.hidden).map(|text| line(text).into_any_element())
-            }
-            LiveState::Loading => Some(line(words::WORK_LOADING.into()).into_any_element()),
+    fn notes(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let usage = self.usage.as_ref().map(|usage| &usage.live);
+        let usage = usage.and_then(|live| match live.read(cx).state() {
             LiveState::Failed(why) => {
-                let text = format!("{} {} {}", words::WORK_FAILED, why.what, why.then);
-                let work = self.work.clone();
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(line(text))
-                        .child(kit::button(
-                            "retry-work",
-                            crate::model::text::TRY_AGAIN,
-                            move |_, _, cx| work.update(cx, |live, cx| live.reload(cx)),
-                        ))
-                        .into_any_element(),
-                )
+                Some(failed("retry-usage", words::USAGE_FAILED, why, live, cx))
             }
             _ => None,
-        }
+        });
+        let work = match self.work.read(cx).state() {
+            LiveState::Loaded(work) => {
+                words::hidden(work.hidden).map(|text| note("map-note", text, cx).into_any_element())
+            }
+            LiveState::Loading => {
+                Some(note("map-note", words::WORK_LOADING.into(), cx).into_any_element())
+            }
+            LiveState::Failed(why) => Some(failed(
+                "retry-work",
+                words::WORK_FAILED,
+                why,
+                &self.work,
+                cx,
+            )),
+            _ => None,
+        };
+        usage.into_iter().chain(work).collect()
     }
+}
+
+fn note(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Status)
+        .aria_label(SharedString::from(text.clone()))
+        .text_size(px(12.))
+        .text_color(kit::colors(cx).quiet)
+        .child(text)
+}
+
+/// That something could not be read, why, and the button `retry`.
+fn failed<T: Send + 'static>(
+    retry: &'static str,
+    what: &str,
+    why: &Wording,
+    live: &Entity<Live<T>>,
+    cx: &App,
+) -> AnyElement {
+    let live = live.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(note(
+            (retry, 0_usize),
+            format!("{what} {} {}", why.what, why.then),
+            cx,
+        ))
+        .child(kit::button(
+            retry,
+            crate::model::text::TRY_AGAIN,
+            move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
+        ))
+        .into_any_element()
 }
 
 impl Render for MapView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Both take many requests, so they rest while another screen is open.
+        self.work.update(cx, |live, cx| live.seen(cx));
+        if let Some(usage) = &self.usage {
+            usage.live.update(cx, |live, cx| live.seen(cx));
+        }
         let measure = self.measure(cx);
         let Some(map) = self.map(cx) else {
             let nodes = self.nodes.clone();
