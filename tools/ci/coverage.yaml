@@ -8135,6 +8135,9 @@ coverage:
           - cluster_map::a_machine_that_only_runs_the_cluster_says_so
           - cluster_map::projects_without_access_are_said_and_not_guessed_at
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
+          - cluster_map::a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated
+          - cluster_map::the_map_rests_while_another_screen_is_open
+          - cluster_map::coming_back_to_the_map_does_not_hurry_a_read_that_failed
           - cluster_map::the_empty_place_adds_a_machine
           - canaveral_console::model::map::tests::a_machine_is_away_once_the_others_report_without_it
           - canaveral_console::model::map::tests::the_only_machine_that_runs_the_cluster_is_never_away
@@ -17210,6 +17213,15 @@ coverage:
       - job: core/console
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
+          - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
+          - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
+          - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden
+          - canaveral_console::canvas::tests::groups::a_failed_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::an_unknown_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_starting_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_stopped_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_line_that_fails_within_a_collapsed_group_says_why
+          - canaveral_console::canvas::tests::groups::a_group_that_is_gone_leaves_its_blocks
           - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
           - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits
           - canaveral_console::canvas::tests::geometry::a_value_that_was_not_measured_leaves_a_gap
