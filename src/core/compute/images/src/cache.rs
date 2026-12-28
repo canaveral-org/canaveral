@@ -426,6 +426,31 @@ impl Cache {
         Ok(())
     }
 
+    /// A number later than `last` and than every one this project used.
+    pub(crate) fn next_operation(&self, project: Uuid, last: u64) -> Result<OperationId, Error> {
+        let state = self.lock()?;
+        let journal = &state.journal;
+        let retired = journal.retired.get(&project).copied().unwrap_or(0);
+        let recorded = journal
+            .receipts
+            .get(&project)
+            .and_then(|receipts| receipts.last_key_value())
+            .map_or(0, |(operation, _)| operation.get());
+        OperationId::MIN
+            .checked_add(last.max(retired).max(recorded))
+            .ok_or(Error::Quota)
+    }
+
+    /// A position later than that of every earlier collection.
+    pub(crate) fn next_floor(&self) -> Result<OperationId, Error> {
+        let position = self
+            .lock()?
+            .journal
+            .floors
+            .map_or(0, |(position, _)| position);
+        OperationId::MIN.checked_add(position).ok_or(Error::Quota)
+    }
+
     /// Reconcile old operation IDs after the caller has recorded their outcomes.
     pub fn retire(&self, project: Uuid, through: OperationId) -> Result<(), Error> {
         if project.is_nil() {
