@@ -1923,6 +1923,7 @@ fn samples() -> Golden {
             volume: VolumeSnapshotSource {
                 id,
                 name: "fixture-volume".into(),
+                database: false,
             },
             node_id: id,
             size_bytes: 4096,

@@ -8790,7 +8790,8 @@ async fn volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner() {
     let made = server.send(Method::GET, &path, owner, None, None).await;
     let made = made.json();
     assert_eq!(made["state"], "creating");
-    assert_eq!(made["volume"], json!({"id": volume, "name": "orders-6060"}));
+    let source = json!({"id": volume, "name": "orders-6060", "database": false});
+    assert_eq!(made["volume"], source);
     assert_eq!(made["result"], Value::Null);
     let second = format!("{project}/volume-snapshots/{}", id(6062));
     server

@@ -8697,6 +8697,8 @@ impl Fits for VolumeSnapshotScheduleInput {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeSnapshotSource {
+    #[serde(rename = "database")]
+    pub database: bool,
     #[serde(rename = "id")]
     pub id: Id,
     #[serde(rename = "name")]
@@ -8706,6 +8708,7 @@ pub struct VolumeSnapshotSource {
 impl Fits for VolumeSnapshotSource {
     fn fits(&self) -> bool {
         true
+            && self.database.fits()
             && self.id.fits()
             && self.name.fits()
     }

@@ -140,7 +140,7 @@ fn run(
         schedule.problem = Some(VolumeSnapshotProblem { at, reason });
     } else {
         let snapshot = volume_snapshot_object(project, snapshot_id);
-        match create(reader, snapshot, object.id, at, true) {
+        match create(reader, None, snapshot, object.id, at) {
             Ok(made) => plan = made,
             Err(Failure::Rejected(code))
                 if !matches!(code, ErrorCode::AlreadyExists | ErrorCode::InvalidRequest) =>

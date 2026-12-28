@@ -181,6 +181,8 @@ pub(in crate::apply) fn preview(
     let project = super::scope(object)?;
     let action = route(OperationId::CreateVolumeSnapshot).action();
     check(reader, identity, action, Target::Project(project))?;
+    let database = super::database::of_data(reader, project, object.id)?.is_some();
+    may_copy(reader, identity, project, database)?;
     let value = super::row(reader, object)?;
     let current = copy(reader, object)?;
     let size = value.spec.size_bytes;
@@ -261,7 +263,7 @@ pub(in crate::apply) fn prepare(
 ) -> Decision<Plan> {
     match command.mutation {
         Mutation::CreateVolumeSnapshot { object, volume_id } => {
-            let mut plan = create(reader, object, volume_id, command.at, false)?;
+            let mut plan = create(reader, Some(identity), object, volume_id, command.at)?;
             // A key that only writes cannot read the volume's name or node.
             if let (true, Applied::Resource(made)) = (identity.write_only(), &plan.outcome) {
                 plan.outcome = Applied::PermanentReceipt {
@@ -281,12 +283,29 @@ pub(in crate::apply) fn prepare(
     }
 }
 
+/// The data of a database is not for everyone who may write volumes, such as
+/// a deploy key. Neither is a copy of it.
+fn may_copy(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    database: bool,
+) -> Decision<()> {
+    if database {
+        let action = route(OperationId::CreateDatabase).action();
+        check(reader, identity, action, Target::Project(project))?;
+    }
+    Ok(())
+}
+
+/// `asker` is None when the schedule of the volume makes it. Only a project
+/// admin sets one, and an admin may use every database.
 pub(super) fn create(
     reader: &impl Reader,
+    asker: Option<Identity>,
     object: Object,
     volume_id: Uuid,
     at: Timestamp,
-    scheduled: bool,
 ) -> Decision<Plan> {
     let project = scope(object)?;
     required(reader, project_object(project))?;
@@ -301,6 +320,10 @@ pub(super) fn create(
     }
     let volume = volume_object(project, volume_id);
     let value = super::row(reader, volume)?;
+    let database = super::database::of_data(reader, project, volume_id)?.is_some();
+    if let Some(identity) = asker {
+        may_copy(reader, identity, project, database)?;
+    }
     let (copy, node) = obstacle(reader, volume, &value, copy(reader, volume)?)?.map_err(refusal)?;
     let mut plan = Plan::new(Applied::Empty);
     let engine_id = volume_snapshot_engine_id(object);
@@ -327,6 +350,7 @@ pub(super) fn create(
         volume: VolumeSnapshotSource {
             id: volume_id,
             name: value.spec.name,
+            database,
         },
         node_id: node.id,
         size_bytes: bytes,
@@ -334,7 +358,7 @@ pub(super) fn create(
         created_at: maintenance::clock(reader)?.at,
         result: None,
         failure: None,
-        scheduled,
+        scheduled: asker.is_none(),
     };
     publish(&mut plan, object, snapshot)?;
     Ok(plan)
@@ -582,11 +606,13 @@ pub(super) fn is_lost(reader: &impl Reader, object: Object) -> Decision<bool> {
 pub(super) fn claim(
     plan: &mut Plan,
     reader: &impl Reader,
+    identity: Identity,
     snapshot: Object,
     volume: Uuid,
     spec: &mut VolumeSpec,
 ) -> Decision<()> {
     let value = row(reader, snapshot)?;
+    may_copy(reader, identity, value.project, value.volume.database)?;
     let kept = data(reader, snapshot)?;
     let (VolumeSnapshotState::Ready, Some(mut kept)) = (value.state, kept) else {
         return Err(ErrorCode::VolumeSnapshotNotReady.into());

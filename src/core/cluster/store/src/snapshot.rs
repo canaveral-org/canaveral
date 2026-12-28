@@ -3161,6 +3161,7 @@ async fn a_member_catches_up_while_a_volume_snapshot_exists() {
         volume: VolumeSnapshotSource {
             id: Uuid::from_u128(721),
             name: "orders".into(),
+            database: false,
         },
         node_id: node.node_id,
         size_bytes: 4096,
