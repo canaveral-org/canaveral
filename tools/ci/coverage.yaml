@@ -8165,6 +8165,7 @@ coverage:
           - console-app::a bundle is complete, signed with the hardened runtime and runs
           - console-app::a bundle that would not run on a supported Mac is refused
           - console-app::a changed bundle is refused
+          - console-app::a bundle can be checked without running anything of it
       - job: core/tools
         tests:
           - release::the Console version is a plain version of its own

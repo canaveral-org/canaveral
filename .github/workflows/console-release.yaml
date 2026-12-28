@@ -145,6 +145,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # A job with a key never runs the app: a dependency of the app could wait for
+  # the key. The check job runs it, on a machine that has none.
   sign:
     needs: [keys, build]
     runs-on: macos-26
@@ -178,11 +180,10 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: tools/release/sign-macos.sh "$RUNNER_TEMP/app/Canaveral Console.app"
-      - name: Check the app as a Mac that downloads it does
+      - name: Check and pack the app, without running it
         run: |
           app="$RUNNER_TEMP/app/Canaveral Console.app"
-          node tools/release/console-app.mjs check --app "$app" --signature developer-id
-          spctl --assess --type execute --verbose=2 "$app"
+          node tools/release/console-app.mjs check --app "$app" --signature developer-id --without-running
           node tools/release/console-app.mjs zip --app "$app" --output "$RUNNER_TEMP/zip"
       - name: Describe and sign the dev build
         env:
@@ -202,9 +203,9 @@ jobs:
   promote:
     needs: guard
     if: needs.guard.outputs.source != ''
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     environment: ${{ inputs.track == 'stable' && 'release-signing' || 'console-signing' }}
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -221,17 +222,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24.11.0'
-      - name: Download the build and check it as a Mac does
+      - name: Download the build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$SOURCE" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/source"
-          ditto -x -k "$RUNNER_TEMP"/source/canaveral-console-*.zip "$RUNNER_TEMP/app"
-          app="$RUNNER_TEMP/app/Canaveral Console.app"
-          node tools/release/console-app.mjs check --app "$app" --signature developer-id
-          xcrun stapler validate "$app"
-          spctl --assess --type execute --verbose=2 "$app"
-      - name: Sign it for the track
+        run: gh release download "$SOURCE" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/source"
+      - name: Verify its signature and sign it for the track
         env:
           CONSOLE_UPDATE_KEY: ${{ inputs.track == 'stable' && secrets.CONSOLE_STABLE_UPDATE_KEY || secrets.CONSOLE_PREVIEW_UPDATE_KEY }}
         run: node tools/release/console-update.mjs promote --from "$RUNNER_TEMP/source" --track "$TRACK" --output "$RUNNER_TEMP/update"
@@ -242,11 +237,41 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # What a Mac that downloads the app does, with no key within reach.
+  check:
+    needs: [sign, promote]
+    if: ${{ !cancelled() && (needs.sign.result == 'success' || needs.promote.result == 'success') }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.11.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: console-update-*
+          path: updates
+      - name: Check, assess and run each app
+        run: |
+          for update in updates/*; do
+            unpacked="$RUNNER_TEMP/$(basename "$update")"
+            ditto -x -k "$update"/canaveral-console-*.zip "$unpacked"
+            app="$unpacked/Canaveral Console.app"
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+            node tools/release/console-app.mjs check --app "$app" --signature developer-id
+          done
+
   # The only job that may write. It has no key and refuses a build whose
   # signature does not match.
   publish:
-    needs: [keys, sign, promote]
-    if: ${{ !cancelled() && (needs.sign.result == 'success' || needs.promote.result == 'success') }}
+    needs: [keys, sign, promote, check]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

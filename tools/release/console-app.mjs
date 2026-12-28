@@ -41,7 +41,7 @@ const SIGNATURE_FILES = ['Contents/_CodeSignature/CodeResources', 'Contents/Code
 
 const USAGE = `Usage: node tools/release/console-app.mjs <command>
   build --output <new directory> [--branch <ref that must hold the commit>]
-  check --app <path> [--signature adhoc|developer-id]
+  check --app <path> [--signature adhoc|developer-id] [--without-running]
   zip --app <path> --output <directory>`;
 
 /** The version in the Console's own manifest, which is apart from the release version of the workspace. */
@@ -160,8 +160,12 @@ function filesOf(directory, prefix = '') {
 /**
  * Refuses a bundle that is not a complete, runnable and correctly signed
  * Console for Apple silicon. Returns its version, build and commit.
+ *
+ * With `run: false` nothing of the app is executed. Every job that holds a key
+ * needs that: what the app starts can outlive the check and read the key of a
+ * later step.
  */
-export function checkApp(app, { signature = 'adhoc', privatePaths = [homedir(), ROOT], exec = runCommand } = {}) {
+export function checkApp(app, { signature = 'adhoc', run = true, privatePaths = [homedir(), ROOT], exec = runCommand } = {}) {
   if (!lstatSync(app).isDirectory()) throw new Error(`${app} is not an app bundle.`);
   const found = filesOf(app).filter(path => !SIGNATURE_FILES.includes(path));
   const missing = FILES.filter(path => !found.includes(path)), extra = found.filter(path => !FILES.includes(path));
@@ -201,6 +205,7 @@ export function checkApp(app, { signature = 'adhoc', privatePaths = [homedir(), 
   const granted = [...exec('codesign', ['-d', '--entitlements', '-', '--xml', app]).matchAll(entitlements)].map(match => match[1]);
   if (granted.length) throw new Error(`The app has entitlements it does not need: ${granted.join(', ')}.`);
 
+  if (!run) return build;
   const printed = execFileSync(executable, ['--version'], { encoding: 'utf8', env: {}, timeout: 30_000 });
   if (printed !== versionLine(build)) throw new Error(`The app reports ${JSON.stringify(printed)}, not ${JSON.stringify(versionLine(build))}.`);
   return build;
@@ -257,10 +262,10 @@ const commands = {
     return `Built ${app}, version ${build.version}, build ${build.build}.\n${zipApp(app, directory, build)}`;
   },
   check(args) {
-    const { app, signature } = options(args, ['app', 'signature']);
+    const run = !args.includes('--without-running'), { app, signature } = options(args.filter(arg => arg !== '--without-running'), ['app', 'signature']);
     if (!app) throw new Error(USAGE);
-    const { version, build } = checkApp(resolve(app), { signature });
-    return `${app} is complete and runs: version ${version}, build ${build}.`;
+    const { version, build } = checkApp(resolve(app), { signature, run });
+    return `${app} is complete${run ? ' and runs' : ''}: version ${version}, build ${build}.`;
   },
   zip(args) {
     const { app, output } = options(args, ['app', 'output']);
