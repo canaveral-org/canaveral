@@ -285,11 +285,12 @@ impl ProjectCanvas {
     /// Follows the edits that are on their way.
     pub(super) fn settle_changes(&mut self, cx: &mut Context<Self>) {
         let mutations = Mutations::global(cx);
+        let mut unknown = false;
         for (service, id) in self.waiting.sent.clone() {
             let outcome = match mutations.read(cx).state(id) {
                 Some(MutationState::Sending) => continue,
-                // The project is read again, which takes away what was made.
                 Some(MutationState::Failed(Error::UncertainMutation(_))) => {
+                    unknown = true;
                     Err(words::maybe_applied(&self.service_name(service)))
                 }
                 Some(MutationState::Failed(error)) => {
@@ -309,6 +310,12 @@ impl ProjectCanvas {
                 Err(why) => self.failed(service, &why, cx),
             }
             cx.notify();
+        }
+        if unknown {
+            // What was made after all shows then, and does not wait any more.
+            self.things()
+                .clone()
+                .update(cx, |things, cx| things.reload(cx));
         }
     }
 
