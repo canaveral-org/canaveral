@@ -2,16 +2,20 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{route::Route, text::map as words},
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, dialog_open, machine_id, node_usage, nodes, open, operations, settle, spoken, visit,
-    Fixture,
+    click, dialog_open, machine_id, node_usage, nodes, open, operations, press, settle, spoken,
+    visit, Fixture, NODE_ONE,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+};
 use serde_json::json;
 
 async fn on_map(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
@@ -55,6 +59,91 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
     click(cx, window, format!("open-{}", machine_id(0)));
     let id = machine_id(0).parse().unwrap();
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Node(id));
+}
+
+#[gpui_kit::test]
+async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let route = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).route());
+    let node = Route::Node(machine_id(1).parse().unwrap());
+    let panel = r#""role": "Complementary""#;
+    assert!(!spoken(cx, window).contains(panel));
+
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    spoken(cx, window);
+    settle(cx);
+    assert_eq!(route(cx), node);
+    let tree = spoken(cx, window);
+    // A screen reader is at the panel now, by the name of the machine.
+    let at: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let focus = at["gpui_focus"].as_str().unwrap();
+    assert_eq!(at["nodes"][focus]["aria"]["label"], "Cedar", "{tree}");
+    // The other machines are still there.
+    assert_spoken(&tree, &[panel, words::RUNS_HERE, "Birch. Runs the cluster"]);
+    assert!(!tree.contains(words::REMOVE_AWAY), "{tree}");
+    assert_spoken(&tree, &["Processor: ", " of 4 CPUs", "Debian 12"]);
+
+    // The keyboard is in the panel, and goes back to the card.
+    press(cx, window, &["escape"]);
+    assert_eq!(route(cx), Route::Nodes);
+    assert!(!spoken(cx, window).contains(panel));
+    press(cx, window, &["enter"]);
+    assert_eq!(route(cx), node);
+    click(cx, window, "close-panel");
+    assert_eq!(route(cx), Route::Nodes);
+
+    // One that is away says so, and that its numbers are old.
+    fixture.answer_machine(5, &machine_id(3));
+    click(cx, window, format!("open-{}", machine_id(3)));
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Away for 2 hours. 4 CPUs",
+            words::LAST_KNOWN,
+            words::REMOVE_AWAY,
+        ],
+    );
+
+    // What runs there opens, and Back returns to the machine.
+    assert_spoken(&tree, &["Open mailer of Example Website"]);
+    fixture.answer_every_read(1);
+    click(cx, window, "open-tile-0");
+    let opened = route(cx);
+    assert!(matches!(opened, Route::Service(..)), "{opened:?}");
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_back(window, cx));
+    })
+    .unwrap();
+    assert_eq!(route(cx), Route::Node(machine_id(3).parse().unwrap()));
+    // The keyboard is in the panel again.
+    spoken(cx, window);
+    press(cx, window, &["escape"]);
+    assert_eq!(route(cx), Route::Nodes);
+}
+
+#[gpui_kit::test]
+async fn a_machine_that_the_map_lacks_has_no_state(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::problem(500, "internal"));
+    fixture.answer_one_project();
+    fixture
+        .api
+        .reply("listServices", FakeResponse::problem(403, "forbidden"));
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_node();
+    visit(cx, window, &shell, Route::Node(NODE_ONE.parse().unwrap()));
+    let tree = spoken(cx, window);
+    // It can still be changed, by its own read.
+    assert_spoken(&tree, &[words::STATE_UNKNOWN, "Debian 12"]);
+    assert!(!tree.contains(words::HEALTHY), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -130,6 +219,98 @@ async fn a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated(
     let tree = spoken(cx, window);
     assert!(!tree.contains(words::WORK_FAILED), "{tree}");
     assert_spoken(&tree, &[words::NOTHING_HERE, "Everything is healthy"]);
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getNodeUsage", FakeResponse::problem(500, "internal"));
+    fixture.answer_cluster(1);
+    let (window, _) = on_map(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Birch. Runs the cluster", words::USAGE_FAILED]);
+    assert!(!tree.contains("% reserved"), "{tree}");
+
+    click(cx, window, "retry-usage");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["% reserved"]);
+    assert!(!tree.contains(words::USAGE_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(1);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let reads = || {
+        let of = |name: &str| {
+            let all = operations(&fixture);
+            all.iter().filter(|operation| *operation == name).count()
+        };
+        (of("getNodeUsage"), of("listServices"))
+    };
+    let wait = |cx: &mut TestAppContext| {
+        fixture.answer_cluster(1);
+        cx.executor().advance_clock(Duration::from_secs(15));
+        settle(cx);
+    };
+    assert_eq!(reads(), (1, 1));
+    wait(cx);
+    assert_eq!(reads(), (2, 2));
+    assert_spoken(&spoken(cx, window), &["Everything is healthy"]);
+
+    // The last answer was still on screen, so one more read follows it.
+    visit(cx, window, &shell, Route::Connection);
+    for _ in 0..4 {
+        wait(cx);
+        assert_eq!(reads(), (3, 3));
+    }
+    // It catches up at once. What it said before may be hours old, so that is
+    // gone before the new answer is there. One step, so that no answer can land
+    // before the first frame.
+    let tree = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.go_to(Route::Nodes, window, cx));
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+        .unwrap();
+    assert_spoken(&tree, &["Every machine is healthy", words::WORK_LOADING]);
+    for old in ["Everything is healthy", "% reserved", "orders"] {
+        assert!(!tree.contains(old), "{old}: {tree}");
+    }
+    settle(cx);
+    assert_spoken(
+        &spoken(cx, window),
+        &["Everything is healthy", "% reserved", "orders"],
+    );
+    assert_eq!(reads(), (4, 4));
+    wait(cx);
+    assert_eq!(reads(), (5, 5));
+}
+
+#[gpui_kit::test]
+async fn coming_back_to_the_map_does_not_hurry_a_read_that_failed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getNodeUsage", FakeResponse::problem(503, "unavailable"));
+    fixture.answer_cluster(1);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let reads = || {
+        let all = operations(&fixture);
+        all.iter().filter(|name| *name == "getNodeUsage").count()
+    };
+    visit(cx, window, &shell, Route::Connection);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    visit(cx, window, &shell, Route::Nodes);
+    assert_eq!(reads(), 1);
+    fixture.answer_cluster(1);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    assert_eq!(reads(), 2);
 }
 
 #[gpui_kit::test]

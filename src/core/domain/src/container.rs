@@ -4,8 +4,8 @@ use crate::permanent::{PermanentConfig, PermanentSpec};
 use canaveral_domain_container::service_launch_digest;
 pub use canaveral_domain_container::{
     absolute_guest_path, environment_name_valid, environment_value_valid, process_arguments_valid,
-    process_items_valid, service_volume_destination_valid, ClientPrincipal, ClientTarget,
-    EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, RegistryBlob,
+    process_items_valid, service_volume_destination_valid, start_arguments_valid, ClientPrincipal,
+    ClientTarget, EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, RegistryBlob,
     RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
     ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage,
     ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,

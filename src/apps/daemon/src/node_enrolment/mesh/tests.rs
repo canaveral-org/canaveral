@@ -1254,11 +1254,13 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
         )
         .unwrap();
     };
-    let read = || installed_project_prefixes_at(runtime.path(), state.path(), Some(clock));
+    let own = rustix::process::geteuid().as_raw();
+    let read = || installed_project_prefixes_at(runtime.path(), state.path(), own, Some(clock));
     let grant = |node: u128| {
         runtime_grant_at(
             runtime.path(),
             state.path(),
+            own,
             subject(),
             Uuid::from_u128(node),
             &clock,
@@ -1294,7 +1296,29 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
         None,
         "the controller needs a verified direct path"
     );
-    assert!(installed_project_prefixes_at(runtime.path(), state.path(), None::<Clock>).is_empty());
+    assert!(
+        installed_project_prefixes_at(runtime.path(), state.path(), own, None::<Clock>).is_empty()
+    );
+    // A report that another account wrote is nobody's.
+    let other = own + 1;
+    assert!(
+        installed_project_prefixes_at(runtime.path(), state.path(), other, Some(clock)).is_empty()
+    );
+    assert_eq!(
+        runtime_grant_at(
+            runtime.path(),
+            state.path(),
+            other,
+            subject(),
+            subject().node_id,
+            &clock
+        ),
+        None
+    );
+    // Control never grants this long, so the daemon made it up.
+    time.set(Duration::from_secs(99));
+    assert_eq!(grant(2), None, "a grant longer than control gives");
+    time.set(Duration::from_secs(100));
     // A refresh that stops leaves the report stale before the grant ends.
     time.set(Duration::from_secs(100) + REPORT_FRESHNESS);
     assert!(read().is_empty());

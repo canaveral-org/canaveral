@@ -236,13 +236,30 @@ pub fn process_items_valid(items: &[String]) -> bool {
         && items.iter().map(String::len).sum::<usize>() <= PROCESS_MAX_BYTES
 }
 
-/// The launch rule for a complete argument vector, whether it comes from a
-/// verified image config, a declared override or both: an absolute
-/// executable followed by bounded arguments.
+/// The rule for a complete argument vector that a service declares: an
+/// absolute executable followed by bounded arguments.
 pub fn process_arguments_valid(argv: &[String]) -> bool {
     argv.first()
         .is_some_and(|executable| absolute_guest_path(executable))
         && process_items_valid(argv)
+}
+
+/// The launch rule for the vector a container starts with, once the image's
+/// own process and the declared one are merged. An image may also name its
+/// program without a full path. It is then found in the container: a bare
+/// name along `PATH`, and one with a slash from the working directory.
+pub fn start_arguments_valid(argv: &[String]) -> bool {
+    argv.first().is_some_and(|program| {
+        if program.starts_with('/') {
+            return absolute_guest_path(program);
+        }
+        program.len() <= GUEST_PATH_MAX_BYTES
+            && program
+                .split('/')
+                .all(|part| !part.is_empty() && part != "..")
+            && !program.ends_with("/.")
+            && program != "."
+    }) && process_items_valid(argv)
 }
 
 impl ServiceContainer {
@@ -497,6 +514,12 @@ impl ServiceSpec {
 
 /// Whether an enrolled dedicated Linux node can host a remote service.
 pub fn eligible(node: &Node, project: ProjectScope) -> bool {
+    serves(node, project) && !node.cluster.placement.draining
+}
+
+/// Whether the node may finish what it already holds. A draining node takes
+/// nothing new, but it still has to let go of the old.
+pub fn serves(node: &Node, project: ProjectScope) -> bool {
     node.inventory.platform == HostPlatform::Linux
         && node.cluster.tenancy
             == NodeTenancy::Dedicated {
@@ -505,7 +528,6 @@ pub fn eligible(node: &Node, project: ProjectScope) -> bool {
         && node.cluster.roles.host.contains(&HostRole::Container)
         && node.cluster.state == NodeState::Active
         && node.cluster.identity.enrolment_public_key.is_some()
-        && !node.cluster.placement.draining
         && !node.cluster.placement.fenced
 }
 
