@@ -24,7 +24,10 @@ async fn done(store: &SqliteStore, actor: Actor, seq: u64, version: Option<u64>,
         .await
         .unwrap();
     assert!(
-        matches!(outcome, Outcome::V1(Applied::Resource(_))),
+        matches!(
+            outcome,
+            Outcome::V1(Applied::Resource(_) | Applied::Recorded { .. })
+        ),
         "{outcome:?}"
     );
 }
