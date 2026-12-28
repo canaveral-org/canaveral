@@ -6,6 +6,7 @@
 //! copies it to a second folder when one is set. [`restore`] turns such a
 //! file into the state of a new machine.
 
+pub(crate) mod copies;
 mod restore;
 mod sealed;
 
@@ -35,6 +36,11 @@ const STORE: &str = "store/state.sqlite3";
 /// Work in progress in a folder of backups.
 const IMAGE: &str = ".image-";
 const PARTIAL: &str = ".partial-";
+/// Room that a backup leaves to the store and everything else on the disk.
+const LEFT_FREE: u64 = 256 << 20;
+/// The same for a copy on another machine. A control node with a host role
+/// looks for that too, while it may be making a backup.
+const FETCHED: &str = ".fetched-";
 pub(crate) const DEFAULT_MINUTES: u64 = 15;
 /// How often to look whether a backup is due.
 const CHECK: Duration = Duration::from_secs(20);
@@ -87,6 +93,10 @@ pub(crate) struct Settings {
 pub(crate) struct Status {
     /// When the newest backup was made, in seconds since 1970.
     pub(crate) last_backup_at: Option<u64>,
+    /// When the newest backup that another machine of the cluster also has
+    /// was made.
+    #[serde(default)]
+    pub(crate) last_copy_at: Option<u64>,
     /// Why the last attempt made none, or left it out of the folder.
     pub(crate) problem: Option<String>,
 }
@@ -156,11 +166,48 @@ fn describe(error: BackupError) -> String {
     }
 }
 
+/// Refuse to write `size` bytes of a backup when they could fill the disk. The
+/// store stops when it can't write, and no backup is worth that.
+fn refuse_without_room(size: u64, free: u64) -> Result<(), String> {
+    let needed = size.saturating_add(LEFT_FREE);
+    if free >= needed {
+        return Ok(());
+    }
+    Err(format!(
+        "a backup needs {} MB of free disk space and there are {} MB; free some space",
+        needed.div_ceil(1_000_000),
+        free / 1_000_000
+    ))
+}
+
+fn free(directory: &Path) -> io::Result<u64> {
+    let disk = rustix::fs::statvfs(directory)?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
+/// The size of the store on disk.
+fn store_size(state: &Path) -> io::Result<u64> {
+    let store = state.join(STORE);
+    let mut size = fs::metadata(&store)?.len();
+    let mut log = store.into_os_string();
+    log.push("-wal");
+    match fs::metadata(log) {
+        Ok(log) => size += log.len(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(size)
+}
+
 /// Make one backup and return when it was made.
 async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<PathBuf, String> {
     let failed = |error: io::Error| format!("could not write the backup: {error}");
     let directory = settings.state.join(DIRECTORY);
     private_file::private_state_dir(&directory).map_err(failed)?;
+    // For a moment there are two more copies of the state: the image, and the
+    // encrypted file made from it.
+    let size = store_size(&settings.state).map_err(failed)?;
+    refuse_without_room(size.saturating_mul(2), free(&directory).map_err(failed)?)?;
     if mesh::IdentityFile::pending(&settings.state).map_err(|error| error.to_string())? {
         return Err("a new mesh key is not published yet; trying again soon".into());
     }
@@ -182,7 +229,7 @@ async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<Pat
     }
     tokio::task::spawn_blocking(move || {
         let path = directory.join(name(at));
-        let mut out = partial(&directory)?;
+        let mut out = partial(&directory, PARTIAL)?;
         seal(&mut out, &state, files, &image, at)?;
         drop(scratch);
         publish(out, &path)?;
@@ -244,26 +291,37 @@ fn seal(
     Ok(())
 }
 
-fn partial(directory: &Path) -> io::Result<tempfile::NamedTempFile> {
+fn partial(directory: &Path, prefix: &str) -> io::Result<tempfile::NamedTempFile> {
     tempfile::Builder::new()
-        .prefix(PARTIAL)
+        .prefix(prefix)
         .tempfile_in(directory)
 }
 
 /// Remove what a crash left behind. An image is a copy of the state that is
 /// not encrypted yet.
-fn remove_unfinished(directory: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let unfinished = |prefix: &str| name.to_str().is_some_and(|name| name.starts_with(prefix));
-        if unfinished(IMAGE) {
-            fs::remove_dir_all(entry.path())?;
-        } else if unfinished(PARTIAL) {
-            fs::remove_file(entry.path())?;
+fn remove_unfinished(directory: &Path, prefixes: &[&str]) {
+    let remove = || {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let unfinished = |prefix: &&str| name.to_str().is_some_and(|n| n.starts_with(prefix));
+            if !prefixes.iter().any(unfinished) {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            } else {
+                fs::remove_file(entry.path())?;
+            }
         }
+        Ok(())
+    };
+    match remove() {
+        Err::<(), io::Error>(error) if error.kind() != io::ErrorKind::NotFound => {
+            tracing::warn!(condition = "state_backup_leftovers", %error, "could not remove an unfinished backup");
+        }
+        _ => {}
     }
-    Ok(())
 }
 
 /// Give a complete, synced file its name.
@@ -338,7 +396,7 @@ fn prune(directory: &Path, installation: uuid::Uuid, now: u64) -> io::Result<()>
 fn copy(file: &Path, folder: &Path) -> io::Result<()> {
     // Only into a folder that is there: a missing one may be a disk that is
     // not mounted, and the copy would land on the disk below it.
-    let mut out = partial(folder)?;
+    let mut out = partial(folder, PARTIAL)?;
     io::copy(&mut File::open(file)?, &mut out)?;
     publish(out, &folder.join(file.file_name().unwrap_or_default()))
 }
@@ -377,14 +435,14 @@ struct Basis {
 }
 
 /// Keep backups current until the daemon stops.
-pub(crate) async fn run(store: &SqliteStore, settings: Settings, status: watch::Sender<Status>) {
+pub(crate) async fn run(
+    store: &SqliteStore,
+    settings: Settings,
+    copies: &copies::Copies,
+    status: watch::Sender<Status>,
+) {
     let installation = store.marker().installation_id;
-    match remove_unfinished(&settings.state.join(DIRECTORY)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            tracing::warn!(condition = "state_backup_leftovers", %error, "could not remove an unfinished backup");
-        }
-        _ => {}
-    }
+    remove_unfinished(&settings.state.join(DIRECTORY), &[IMAGE, PARTIAL]);
     status.send_modify(|status| {
         status.last_backup_at = list(&settings.state.join(DIRECTORY), installation)
             .ok()
@@ -396,6 +454,10 @@ pub(crate) async fn run(store: &SqliteStore, settings: Settings, status: watch::
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         timer.tick().await;
+        status.send_if_modified(|status| {
+            let newest = copies.newest();
+            std::mem::replace(&mut status.last_copy_at, newest) != newest
+        });
         let attempt = async {
             let state = store.backup_preview().await.map_err(describe)?;
             let basis = Basis {
@@ -416,7 +478,10 @@ pub(crate) async fn run(store: &SqliteStore, settings: Settings, status: watch::
             last = Some((tokio::time::Instant::now(), basis));
             status.send_modify(|status| status.last_backup_at = Some(at));
             let uncopied = store_copies(&settings, file, installation, at).await.err();
-            incomplete = without_key.or(uncopied);
+            incomplete = [without_key, uncopied]
+                .into_iter()
+                .flatten()
+                .reduce(|first, second| format!("{first}; {second}"));
             Ok(())
         }
         .await;
@@ -439,3 +504,5 @@ pub(crate) async fn run(store: &SqliteStore, settings: Settings, status: watch::
 #[cfg(test)]
 #[path = "state_backup/tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::fixture;
