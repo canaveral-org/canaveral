@@ -34,6 +34,7 @@ pub(super) struct ResolvedServe {
     acme_directory: canaverald::acme::Directory,
     acme_enabled: bool,
     acme_wrapping_key_file: PathBuf,
+    service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
     protected_host_failover: Option<bool>,
@@ -50,6 +51,7 @@ pub(super) struct ResolvedServe {
     replication_bind: Option<SocketAddr>,
     renewal: u64,
     registry_imports: Option<PathBuf>,
+    model_downloads: node_enrolment::models::Downloads,
     listen: ListenConfig,
     /// The control-role listener checks. They only apply once the daemon
     /// knows it is not a separate host member, so startup reports them at
@@ -137,6 +139,12 @@ impl ResolvedServe {
             return Err(local("invalid node certificate renewal interval"));
         }
         let registry_imports = flags.registry_imports.or(file.registry_imports);
+        let model_downloads = node_enrolment::models::Downloads::new(
+            flags.model_download_hosts.or(file.model_download_hosts),
+            flags
+                .model_download_bytes_per_second
+                .or(file.model_download_bytes_per_second),
+        )?;
         let defaults = Limits::default();
         let listen = ListenConfig {
             bind: flags
@@ -187,6 +195,10 @@ impl ResolvedServe {
             .acme_wrapping_key_file
             .or(file.acme_wrapping_key_file)
             .unwrap_or_else(|| state.join("hostname-wrapping-key"));
+        let service_secrets_key_file = flags
+            .service_secrets_key_file
+            .or(file.service_secrets_key_file)
+            .unwrap_or_else(|| state.join("service-secrets-wrapping-key"));
         let installation_name = flags
             .installation_name
             .or(file.installation_name)
@@ -232,6 +244,7 @@ impl ResolvedServe {
             acme_directory,
             acme_enabled,
             acme_wrapping_key_file,
+            service_secrets_key_file,
             control,
             ordinary_renewal,
             protected_host_failover,
@@ -247,6 +260,7 @@ impl ResolvedServe {
             replication_bind,
             renewal,
             registry_imports,
+            model_downloads,
             listen,
             enrolment,
             installation_name,
@@ -344,6 +358,7 @@ pub(super) struct Member {
     runtime: PathBuf,
     renewal: u64,
     mesh: node_enrolment::mesh::Config,
+    model_downloads: node_enrolment::models::Downloads,
     monitor: Monitor,
     signals: Signals,
 }
@@ -354,6 +369,7 @@ pub(super) struct Control {
     acme_directory: canaverald::acme::Directory,
     acme_enabled: bool,
     acme_wrapping_key_file: PathBuf,
+    service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
     protected_host_failover: Option<bool>,
@@ -369,6 +385,7 @@ pub(super) struct Control {
     node_name: String,
     certificate_seconds: u64,
     images: crate::remote_placement::ImageResolver,
+    model_downloads: node_enrolment::models::Downloads,
     listener: Option<BoundListener>,
     change_signal: Option<canaverald::ChangeSignal>,
     monitor: Monitor,
@@ -390,6 +407,7 @@ pub(super) async fn compose(
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -405,6 +423,7 @@ pub(super) async fn compose(
         replication_bind,
         renewal,
         registry_imports,
+        model_downloads,
         listen,
         enrolment,
         installation_name,
@@ -432,6 +451,7 @@ pub(super) async fn compose(
                 runtime,
                 renewal,
                 mesh,
+                model_downloads,
                 monitor,
                 signals,
             })));
@@ -576,6 +596,7 @@ pub(super) async fn compose(
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -591,6 +612,7 @@ pub(super) async fn compose(
         node_name,
         certificate_seconds,
         images,
+        model_downloads,
         listener,
         change_signal,
         monitor,
@@ -626,6 +648,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         runtime,
         renewal,
         mesh,
+        model_downloads,
         monitor,
         signals,
     } = role;
@@ -634,6 +657,8 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         result = node_enrolment::run_member(member, &state, &runtime, renewal, mesh.member(), Default::default(), signals.wait()) => result,
         () = node_enrolment::metrics::measure_machine(&state, &metrics, None) => Err(local("machine metrics stopped")),
         () = node_enrolment::metrics::send_machine(&state, &metrics) => Err(local("machine metrics stopped")),
+        // Boxed, like the control role: its future is too deep to lay out inline.
+        () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Member(&state))) => Err(local("AI model downloads stopped")),
         _ = monitor.run_member() => Err(local("local status monitor stopped")),
     }
 }
@@ -645,6 +670,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -660,6 +686,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         node_name,
         certificate_seconds,
         images,
+        model_downloads,
         listener,
         change_signal,
         monitor,
@@ -772,6 +799,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let hub = Arc::clone(&enrolment.metrics);
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
+        let microvms = Arc::clone(&enrolment.microvms);
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -820,6 +848,10 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.metrics = Arc::clone(&hub);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
+                diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
+                    Arc::clone(&store),
+                    service_secrets_key_file,
+                )));
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
                         tracing::warn!("models cannot be looked up: no usable TLS client");
@@ -949,6 +981,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
                 () = node_enrolment::metrics::send_machine(&state, &metrics), if replication.is_some() => Err(local("machine metrics stopped")),
+                () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Control {
+                    store: &store, signal: change_signal.as_ref(), node: bootstrap.node.actor(),
+                })) => Err(local("AI model downloads stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
                 _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
@@ -960,6 +995,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     if control && replication.is_some() && ordinary_renewal.enabled() => Err(local("protected VM dispatch activation stopped")),
                 () = node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile),
                     if control && replication.is_some() => Err(local("protected host detector stopped")),
+                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
                 () = drive_clock(&store, replication.is_some(), change_signal.as_ref()), if control => Err(local("clock driver stopped")),
             };
             let _ = stop_enrolment.send(());
@@ -1065,6 +1101,10 @@ mod tests {
         assert_eq!(
             resolved.acme_wrapping_key_file,
             PathBuf::from("/nonexistent/state/hostname-wrapping-key")
+        );
+        assert_eq!(
+            resolved.service_secrets_key_file,
+            PathBuf::from("/nonexistent/state/service-secrets-wrapping-key")
         );
         assert!(!resolved.ordinary_renewal.enabled());
         assert_eq!(resolved.protected_host_failover, None);

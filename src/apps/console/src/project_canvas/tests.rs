@@ -434,7 +434,8 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
     web.conditions = serde_json::from_value(stopped).unwrap();
     let map = project.map();
     assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
-    assert!(map.blocks[&thing].copies.is_empty());
+    // It keeps its number of copies for when it starts again, none of them on.
+    assert_eq!(map.blocks[&thing].copies, [Tone::Idle]);
 }
 
 #[test]
@@ -629,6 +630,20 @@ fn the_canvas_follows_the_project() {
     blocks.show(project.map(), &saved, &mut canvas).unwrap();
     before.extend(saved);
     assert_eq!(places(&blocks, &canvas), before);
+
+    // When it lies on a block that nobody saved, that block makes room.
+    let api = Thing::Service(id(2, 2));
+    let saved = BTreeMap::from([(web, before[&api])]);
+    let map = project.map();
+    blocks.show(map.clone(), &saved, &mut canvas).unwrap();
+    let after = places(&blocks, &canvas);
+    assert_eq!(after[&web], before[&api]);
+    assert_eq!(overlaps(&map, &after), []);
+    for (thing, place) in &before {
+        if ![web, api].contains(thing) {
+            assert_eq!(after[thing], *place);
+        }
+    }
 }
 
 #[test]
