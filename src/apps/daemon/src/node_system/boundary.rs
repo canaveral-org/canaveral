@@ -39,6 +39,8 @@ const HEALTH: &str = "run/canaveral-os/health.json";
 /// The choices for updates, as lines of NAME=VALUE. The updater reads them. It
 /// has lines of its own there, which stay.
 const SETTINGS: &str = "var/lib/canaveral-os/update.conf";
+/// Whoever changes the choices holds this lock. The updater removes one of them.
+const SETTINGS_LOCK: &str = "run/canaveral-os/update-settings.lock";
 /// Holds the operation that asked for a restart. It goes away with the
 /// restart, because it is in memory.
 const RESTARTS: &str = "run/canaveral-os/restart";
@@ -274,6 +276,8 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
         if !new.valid() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let lock = fs::File::create(self.path(SETTINGS_LOCK))?;
+        lock.lock()?;
         let old = match self.text(SETTINGS) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             read => read?,
