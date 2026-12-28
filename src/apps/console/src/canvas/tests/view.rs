@@ -615,6 +615,33 @@ fn keys_select_any_of_the_blocks_and_move_them_together(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn only_a_block_that_moved_is_said_to_have_moved(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let spoken = |cx: &App| stage.view.read(cx).spoken.to_string();
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(COUNTER), cx));
+        keys(&["alt-down"], window, cx);
+        assert_eq!(spoken(cx), "Moved to 0 across, 10 down.");
+        keys(&["alt-up"], window, cx);
+
+        // The keys are at the readout, which is not selected any more.
+        keys(&["shift-right", "space", "alt-down"], window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER]);
+        assert_eq!(stage.position(COUNTER, cx), (0., 10.));
+        assert_eq!(spoken(cx), "Moved to 0 across, 10 down.");
+
+        // Nothing is selected, so nothing moves.
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(COUNTER), cx));
+        keys(&["space", "alt-right"], window, cx);
+        assert_eq!(stage.position(COUNTER, cx), (0., 10.));
+        assert_eq!(spoken(cx), "0 blocks selected.");
+    });
+}
+
+#[gpui_kit::test]
 fn keys_reach_ports_out_of_view_and_a_nudge_keeps_the_choice(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         stage.view.update(cx, |view, cx| {

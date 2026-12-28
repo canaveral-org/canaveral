@@ -922,7 +922,17 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 }
                 std::future::pending::<()>().await;
             };
+            let store_stopped = async {
+                store.stopped().await;
+                tracing::error!(
+                    condition = "control_store_stopped",
+                    cause = ?store.unavailable_cause(),
+                    "control can't go on with its store and ends"
+                );
+                end_within(STORE_STOPPED_DEADLINE);
+            };
             let result = tokio::select! {
+                () = store_stopped => Err(local(STORE_STOPPED)),
                 _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled()) => Err(local("local status monitor stopped")),
                 result = control_plane => result,
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
@@ -949,12 +959,31 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     }
     .await;
 
-    let close = Arc::try_unwrap(store)
-        .map_err(|_| local("control role still holds the store"))?
-        .shutdown()
-        .await
-        .map_err(|_| local("could not close the durable store"));
+    let close = match Arc::try_unwrap(store) {
+        Ok(store) => store
+            .shutdown()
+            .await
+            .map_err(|_| local("could not close the durable store")),
+        Err(_) => Err(local("control role still holds the store")),
+    };
     result.and(close)
+}
+
+const STORE_STOPPED: &str = "control ended because its store could not read or save its data, \
+     or refused a change. It has to start again. The log lines before this one name the cause, \
+     often a disk that is full or broken";
+
+/// How long control may take to stop after its store did.
+const STORE_STOPPED_DEADLINE: Duration = Duration::from_secs(20);
+
+/// Ends the process, also when a task keeps it from stopping. Nobody sends a
+/// signal here, so no service manager would end it.
+fn end_within(limit: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(limit);
+        tracing::error!(condition = "control_store_stopped", "{STORE_STOPPED}");
+        std::process::exit(2);
+    });
 }
 
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]

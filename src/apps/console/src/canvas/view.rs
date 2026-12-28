@@ -619,8 +619,9 @@ impl CanvasView {
         drag.guides = guides;
     }
 
-    /// Gives the selected blocks a new place, as one step to undo.
-    pub(super) fn move_selection(&mut self, by: Place, cx: &mut Context<Self>) {
+    /// Gives the selected blocks a new place, as one step to undo. Returns
+    /// whether they moved.
+    pub(super) fn move_selection(&mut self, by: Place, cx: &mut Context<Self>) -> bool {
         let moves: Vec<_> = self
             .selected_blocks()
             .filter_map(|id| {
@@ -633,20 +634,30 @@ impl CanvasView {
             })
             .collect();
         if by == Place::default() || moves.is_empty() {
-            return;
+            return false;
         }
         match self.update(cx, |canvas| canvas.move_blocks(&moves)) {
-            Ok(()) => cx.emit(CanvasEvent::Moved(
-                moves.into_iter().map(|(id, _)| id).collect(),
-            )),
-            Err(refusal) => self.refuse(refusal),
+            Ok(()) => {
+                let blocks = moves.into_iter().map(|(id, _)| id).collect();
+                cx.emit(CanvasEvent::Moved(blocks));
+                true
+            }
+            Err(refusal) => {
+                self.refuse(refusal);
+                false
+            }
         }
     }
 
-    /// Where the keys moved a block to, unless it may not move.
+    /// Where the keys moved the selection to. The keys can have led to a
+    /// block that is not in it, and that one did not move.
     pub(super) fn say_where(&mut self) {
-        let node = self.current.and_then(|id| self.scene.node(id));
-        let Some(area) = node.map(|node| node.area).filter(|_| self.notice.is_none()) else {
+        let moved = self.current.filter(|id| self.selection.contains(id));
+        let moved = moved.or_else(|| self.selection.first().copied());
+        let Some(area) = moved
+            .and_then(|id| self.scene.node(id))
+            .map(|node| node.area)
+        else {
             return;
         };
         self.say(format!("Moved to {} across, {} down.", area.x, area.y));

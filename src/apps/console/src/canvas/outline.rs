@@ -245,8 +245,10 @@ impl CanvasView {
                 let view = cx.weak_entity();
                 item.aria_expanded(false).on_a11y_action(
                     AccessibleAction::Expand,
-                    move |_, _, cx| {
-                        act(&view, cx, |view, cx| view.fold(group, false, cx));
+                    move |_, window, cx| {
+                        act(&view, window, cx, |view, _, cx| {
+                            view.fold(group, false, cx);
+                        });
                     },
                 )
             }
@@ -281,10 +283,31 @@ impl CanvasView {
         let (group, view) = (frame.id, cx.weak_entity());
         self.item(("group", group.0), &name, area, within, place + 1)
             .aria_expanded(true)
-            .on_a11y_action(AccessibleAction::Collapse, move |_, _, cx| {
-                act(&view, cx, |view, cx| view.fold(group, true, cx));
+            .on_a11y_action(AccessibleAction::Collapse, move |_, window, cx| {
+                act(&view, window, cx, |view, _, cx| view.fold(group, true, cx));
             })
             .children(nodes)
+    }
+
+    /// Does what a screen reader asks for, the way a press does it: an open
+    /// menu only closes. While a line is drawn or something is dragged,
+    /// nothing happens.
+    pub(super) fn answer_reader(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        what: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) {
+        if self.menu.is_some() {
+            self.close_menu(window, cx);
+            window.focus(&self.focus, cx);
+        } else if matches!(self.gesture, Gesture::Idle) {
+            window.focus(&self.focus, cx);
+            self.search = None;
+            self.notice = None;
+            cx.notify();
+            what(self, window, cx);
+        }
     }
 
     /// Selects a line and shows it.
@@ -330,17 +353,13 @@ fn tree(id: &'static str, name: &'static str) -> Stateful<Div> {
         .size_full()
 }
 
-/// While a line is drawn or something is dragged, the screen reader waits.
 fn act(
     view: &WeakEntity<CanvasView>,
+    window: &mut Window,
     cx: &mut App,
-    what: impl FnOnce(&mut CanvasView, &mut Context<CanvasView>),
+    what: impl FnOnce(&mut CanvasView, &mut Window, &mut Context<CanvasView>),
 ) {
-    let _ = view.update(cx, |view, cx| {
-        if matches!(view.gesture, Gesture::Idle) {
-            what(view, cx);
-        }
-    });
+    let _ = view.update(cx, |view, cx| view.answer_reader(window, cx, what));
 }
 
 /// Selecting it, and opening its menu.
@@ -351,11 +370,10 @@ fn with_actions<E: StatefulInteractiveElement>(
 ) -> E {
     let (for_menu, select_first) = (view.clone(), select.clone());
     item.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-        let _ = view.update(cx, |view, cx| window.focus(&view.focus, cx));
-        act(&view, cx, &select);
+        act(&view, window, cx, |view, _, cx| select(view, cx));
     })
     .on_a11y_action(AccessibleAction::ShowContextMenu, move |_, window, cx| {
-        act(&for_menu, cx, |view, cx| {
+        act(&for_menu, window, cx, |view, window, cx| {
             select_first(view, cx);
             view.open_menu_with_keys(window, cx);
         });
