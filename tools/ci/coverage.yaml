@@ -16843,6 +16843,7 @@ coverage:
       - feature:service-secret-value-custody
       - feature:service-secret-leak-test
       - command:RegisterSecretsKey
+      - query:SecretsKey
       - error:secrets_key_unavailable
       - error:secrets_single_control
     checks:
@@ -16855,6 +16856,7 @@ coverage:
           - canaverald-bin::service_secrets::tests::a_fingerprint_names_the_request_and_confirms_no_guess
           - canaverald-bin::service_secrets::tests::the_first_secret_makes_one_key_and_a_lost_one_fails_closed
           - canaverald-bin::service_secrets::tests::no_value_reaches_the_store_its_logs_or_its_snapshots
+          - canaverald::control_renewal::tests::the_secrets_key_needs_a_sole_voter_and_its_leader
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
           - durable::three_daemons_grow_and_fence_lost_quorum
       - job: core/foundation-store
@@ -16886,7 +16888,7 @@ coverage:
           - contract_lint::contract_lint
           - command_roundtrip::command_roundtrip
           - canaveral_domain_identity::permissions::policy::tests::only_the_secret_actions_reach_secrets
-          - canaveral_domain::apply::cluster_tests::secret_tests::only_owners_and_secret_keys_manage_or_see_secrets
+          - canaveral_domain::apply::cluster_tests::secret_tests::only_admins_and_secret_keys_manage_or_see_secrets
           - canaveral_domain::apply::cluster_tests::secret_tests::a_replace_stores_only_a_value_sealed_for_the_next_revision
           - canaveral_domain::apply::cluster_tests::secret_tests::names_are_unique_and_a_deleted_secret_leaves_no_value
           - canaveral_domain::apply::cluster_tests::secret_tests::a_project_keeps_a_bounded_number_of_secrets

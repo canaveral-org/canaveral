@@ -114,7 +114,7 @@ fn version(reply: &Applied) -> Version {
 }
 
 #[test]
-fn only_owners_and_secret_keys_manage_or_see_secrets() {
+fn only_admins_and_secret_keys_manage_or_see_secrets() {
     let mut f = with_key();
     let builder = project_key(
         &mut f,
