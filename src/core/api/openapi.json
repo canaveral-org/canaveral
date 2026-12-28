@@ -20367,7 +20367,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/priority/work": {
       "put": {
-        "description": "The level decides who gets room first. It takes effect at once and does not restart anything. A level above the project's maximum returns priority_level_not_allowed.",
+        "description": "The level decides who gets room first. It takes effect at once and does not restart anything. A service that runs a database takes the level of the database, so set it there. A level above the project's maximum returns priority_level_not_allowed.",
         "operationId": "setWorkPriority",
         "parameters": [
           {

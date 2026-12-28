@@ -58,6 +58,15 @@ fn drain(tx: &mut MemoryTransaction, owner: Actor, count: u64) -> Vec<Uuid> {
     order
 }
 
+fn set_clock(tx: &mut MemoryTransaction, at: Timestamp) {
+    let clock = Maintenance {
+        at,
+        ..maintenance::clock(tx).unwrap()
+    };
+    tx.put(RecordKey::Maintenance, Record::Maintenance(clock))
+        .unwrap();
+}
+
 fn ids<const N: usize>(numbers: [u128; N]) -> Vec<Uuid> {
     numbers.map(id).into()
 }
@@ -132,18 +141,78 @@ fn work_on_a_level_does_not_wait_for_ever_behind_smaller_work_on_it() {
     // From now on the machine is kept free for the one that waited longest,
     // though the small one still fits.
     let late = START + 1 + KEEP_ROOM_AFTER_SECONDS;
-    tx.put(
-        RecordKey::Maintenance,
-        Record::Maintenance(Maintenance {
-            at: late,
-            ..maintenance::clock(&tx).unwrap()
-        }),
-    )
-    .unwrap();
+    set_clock(&mut tx, late);
     assert_eq!(choose(&tx, late), None);
     // Work on a higher level may still use the machine.
     wait(&mut tx, owner, 5, late, at_level(NORMAL, 100));
     assert_eq!(choose(&tx, late).unwrap().request_id, id(5));
+}
+
+#[test]
+fn no_machine_is_kept_free_for_work_that_apps_leave_no_room_for() {
+    let (mut tx, _, owner, _) = world();
+    let mut host = fixture_node(&tx, HOST);
+    host.inventory.logical_cpus = 1;
+    put_node(&mut tx, host);
+    // Next to what runs for good, 700 is the most that can ever be free.
+    let app = Mutation::Assign {
+        node: HOST,
+        expected_revision: ledger_revision(&tx),
+        workload_id: id(700),
+        request: PlacementRequest {
+            resources: cpu(200),
+            ..placement_request()
+        },
+    };
+    assert!(matches!(
+        send(&mut tx, CONTROL_ACTOR, 1, START, app),
+        Applied::Resource(Resource::Node(_))
+    ));
+    wait(&mut tx, owner, 2, START, at_level(LOW, 800));
+    wait(&mut tx, owner, 3, START, at_level(LOW, 100));
+    let late = START + KEEP_ROOM_AFTER_SECONDS;
+    set_clock(&mut tx, late);
+    // The machine never empties enough, so the small one need not wait.
+    assert_eq!(choose(&tx, late).unwrap().request_id, id(3));
+}
+
+#[test]
+fn a_backlog_that_may_not_run_does_not_hide_work_that_waited_too_long() {
+    let (mut tx, _, owner, account) = world();
+    let crowd = project(98, 1);
+    put_tenant(
+        &mut tx,
+        crowd,
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
+    );
+    for number in 100..180 {
+        let submitted = submit(crowd, id(number.into()), at_level(LOW, 100));
+        state(
+            send(&mut tx, owner, number, START, submitted),
+            EphemeralState::Waiting,
+        );
+    }
+    // Nothing of the crowd fits its organisation's limit any more.
+    let mut policy = EphemeralPolicy::default();
+    policy.held.resources = cpu(50);
+    let scope = EphemeralScope::for_project(crowd)[0];
+    let limit = Mutation::SetEphemeralPolicy { scope, policy };
+    assert_eq!(
+        send(&mut tx, owner, 1, START, limit),
+        Applied::EphemeralPolicyChanged {
+            waiting: 80,
+            held: 0
+        }
+    );
+    wait(&mut tx, owner, 2, START, at_level(LOW, 100));
+    admit_one(&mut tx, 3, START);
+    wait(&mut tx, owner, 4, START, at_level(LOW, 800));
+    wait(&mut tx, owner, 5, START, at_level(LOW, 100));
+    assert_eq!(choose(&tx, START).unwrap().request_id, id(5));
+    let late = START + KEEP_ROOM_AFTER_SECONDS;
+    set_clock(&mut tx, late);
+    // The machine is kept free for the large one, whatever is ahead of it.
+    assert_eq!(choose(&tx, late), None);
 }
 
 #[test]
@@ -232,6 +301,14 @@ fn a_project_chooses_levels_up_to_its_maximum() {
     };
     assert_eq!(
         send(&mut tx, owner, 5, START, maximum(Some(CRITICAL))),
+        Applied::Rejected(ErrorCode::NotFound)
+    );
+    let unknown = Mutation::SetProjectPriorityMaximum {
+        project: project(98, 1),
+        maximum: Some(NORMAL),
+    };
+    assert_eq!(
+        send(&mut tx, operator, 10, START, unknown),
         Applied::Rejected(ErrorCode::NotFound)
     );
     // A lower maximum also holds for what waits already.

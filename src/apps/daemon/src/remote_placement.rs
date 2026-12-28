@@ -688,7 +688,21 @@ impl PlacementReconciler {
                 slots,
             },
         });
-        match propose_command(store, replicated, command).await? {
+        // The leader alone schedules. Its own proposal needs no proof of
+        // leadership: a list that is out of date is replaced after the next
+        // scan.
+        let outcome = if !replicated {
+            store
+                .propose(command)
+                .await
+                .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
+        } else if store.leader_command_authority().await.is_ok() {
+            let written = store.propose_local_with_index(command).await;
+            written.map_err(|_| Failure::Api(ErrorCode::Unavailable))?.1
+        } else {
+            return Ok(());
+        };
+        match outcome {
             Outcome::V1(Applied::Rejected(code)) => Err(Failure::Api(code)),
             Outcome::V1(_) => Ok(()),
         }
