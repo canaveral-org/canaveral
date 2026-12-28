@@ -4155,7 +4155,7 @@ async fn a_joined_machine_reports_and_removes_its_models() {
         client
             .request(method, &model)
             .bearer_auth(token)
-            .header("Idempotency-Key", Uuid::new_v4().to_string())
+            .header("Operation-Id", Uuid::new_v4().to_string())
     };
     let added = call(Method::PUT)
         .json(&json!({

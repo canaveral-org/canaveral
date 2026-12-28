@@ -12412,6 +12412,7 @@ coverage:
       - command:SetModelNodes
       - command:RemoveModel
       - command:ReportModel
+      - query:NodeModels
     checks:
       - job: core/foundation-store
         tests:
