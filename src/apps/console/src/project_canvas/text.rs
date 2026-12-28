@@ -30,10 +30,12 @@ pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
-/// Why a change is off that the canvas cannot make yet.
-pub const NOT_HERE: &str = "This cannot be changed on the canvas yet. Open it to change it.";
-/// The same for what does not open.
-pub const NOT_YET: &str = "This cannot be changed on the canvas yet.";
+/// Why a line stays that leads from an address.
+pub const LINE_OF_ADDRESS: &str =
+    "An address always leads somewhere. Open the address to send it somewhere else.";
+/// Why a line stays that leads from a service to a volume.
+pub const LINE_OF_SERVICE: &str =
+    "The volume is part of the service, which cannot be changed on the canvas yet.";
 
 pub fn port_gone(service: &str, port: &str) -> String {
     format!("{service} has no port {port}")
@@ -291,7 +293,8 @@ pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
 }
 
 /// Why a volume does not open.
-pub const VOLUME_NOT_OPENED: &str = "A volume has no screen of its own. Select it to see more.";
+pub const VOLUME_NOT_OPENED: &str =
+    "A volume has no screen of its own. What is known of it is beside the canvas.";
 
 pub fn open(label: &str) -> String {
     format!("Open {label}")

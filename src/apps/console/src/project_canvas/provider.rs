@@ -14,8 +14,9 @@ use super::{
     text,
 };
 use crate::canvas::{
-    Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, ConnectionId,
-    Direction, Endpoint, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, Command,
+    ConnectionId, Direction, Endpoint, Port, PortType, Provider, Refusal, Registry, Rgb, Side,
+    Zoom,
 };
 
 /// A connection to a port of a service.
@@ -32,6 +33,9 @@ const fn port(name: &'static str, side: Side, kind: PortType, direction: Directi
         capacity: None,
     }
 }
+
+/// The entry in the menu of an address that copies it.
+pub const COPY: &str = "copy";
 
 const SENDS: &str = "sends to";
 const RECEIVES: &str = "receives";
@@ -95,17 +99,32 @@ impl Provider for Things {
                 Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
                 Thing::Route(_) | Thing::Service(_) => Ok(()),
             },
+            // Not possible on the canvas yet, so the menu leaves it out.
+            Action::Change | Action::ConnectFrom | Action::ConnectTo | Action::Remove => {
+                return None
+            }
             _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
             Action::Move => Ok(()),
-            Action::Change
-            | Action::ConnectFrom
-            | Action::ConnectTo
-            | Action::Disconnect
-            | Action::Remove => Err(Refusal::new(match thing {
-                Thing::Volume(_) => text::NOT_YET,
-                Thing::Route(_) | Thing::Service(_) => text::NOT_HERE,
+            // The API takes a line away only with a change of what it starts at.
+            Action::Disconnect => Err(Refusal::new(match thing {
+                Thing::Route(_) => text::LINE_OF_ADDRESS,
+                Thing::Service(_) | Thing::Volume(_) => text::LINE_OF_SERVICE,
             })),
         })
+    }
+
+    fn commands(&self, block: BlockId) -> Vec<Command> {
+        let things = self.0.things.borrow();
+        let map = self.0.map.borrow();
+        let address = things
+            .get(&block)
+            .and_then(|thing| map.addresses.get(thing));
+        let copy = address.map(|address| Command {
+            name: COPY,
+            label: text::copy_address(&address.shown),
+            answer: Ok(()),
+        });
+        copy.into_iter().collect()
     }
 }
 

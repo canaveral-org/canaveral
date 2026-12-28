@@ -212,6 +212,39 @@ async fn a_selected_address_is_there_to_copy_and_opens(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+async fn the_menu_of_a_block_has_only_what_works(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let address = Thing::Route(parsed(&id(0x6d, 1)));
+    let menu = |cx: &mut TestAppContext, thing| {
+        choose(cx, window, &screen, thing);
+        cx.update_window(window, |_, window, cx| {
+            let view = screen.read(cx).view().unwrap().clone();
+            window.focus(&view.focus_handle(cx), cx);
+        })
+        .unwrap();
+        press(cx, window, &["m"]);
+        spoken(cx, window)
+    };
+    let tree = menu(cx, address);
+    for text in ["Change…", "Draw a line", "Remove…"] {
+        assert!(!tree.contains(text), "still has {text}: {tree}");
+    }
+    // The entry after the one that opens it.
+    press(cx, window, &["down", "down", "enter"]);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("https://shop.example.com"));
+
+    shop.answer_panel(&fixture, 0);
+    menu(cx, web());
+    shop.answer_panel(&fixture, 0);
+    press(cx, window, &["down", "enter"]);
+    let route = Route::Service(parsed(LAB), parsed(PROJECT), parsed(&id(0x2c, 1)));
+    cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
+}
+
+#[gpui_kit::test]
 async fn a_block_chosen_without_a_click_stays_clear_of_its_details(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;

@@ -602,12 +602,16 @@ fn only_what_works_may_be_done_with_a_block() {
         Action::Change,
         Action::ConnectFrom,
         Action::ConnectTo,
-        Action::Disconnect,
         Action::Remove,
     ] {
-        assert_eq!(answer(&canvas, service, action), refused(text::NOT_HERE));
-        assert_eq!(answer(&canvas, volume, action), refused(text::NOT_YET));
+        assert!(answer(&canvas, service, action).is_err());
+        assert!(answer(&canvas, volume, action).is_err());
     }
+    // A line stays, and what it starts at says why.
+    let route = Thing::Route(id(1, 1));
+    let disconnect = |thing| answer(&canvas, thing, Action::Disconnect);
+    assert_eq!(disconnect(route), refused(text::LINE_OF_ADDRESS));
+    assert_eq!(disconnect(service), refused(text::LINE_OF_SERVICE));
 
     // While Canaveral does not answer, a block can still be looked at.
     assert!(blocks.set_stale(true));

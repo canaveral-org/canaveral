@@ -47,6 +47,29 @@ pub struct Answers<'a> {
     pub nodes: &'a [Node],
 }
 
+/// An address as it is read, and as it is used elsewhere.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Address {
+    pub shown: String,
+    pub copied: String,
+}
+
+impl Address {
+    fn of(route: &RouteResource) -> Self {
+        match &route.spec.workload.config.listener {
+            PermanentRouteConfigListener::Https(https) => {
+                let shown = format!("https://{}", https.hostname);
+                let copied = shown.clone();
+                Self { shown, copied }
+            }
+            PermanentRouteConfigListener::Tcp(tcp) => Self {
+                shown: text::tcp_port(tcp.port),
+                copied: tcp.port.to_string(),
+            },
+        }
+    }
+}
+
 /// Something known of a thing: its name and its value.
 pub type Fact = (&'static str, String);
 
@@ -58,6 +81,8 @@ pub struct Map {
     /// room for it. A service has a panel that reads it by itself.
     pub facts: BTreeMap<Thing, Vec<Fact>>,
     pub lines: BTreeSet<Line>,
+    /// What there is to copy of each public address.
+    pub addresses: BTreeMap<Thing, Address>,
 }
 
 impl Map {
@@ -70,6 +95,8 @@ impl Map {
             map.volume(volume, &answers);
         }
         for route in answers.routes {
+            let address = Address::of(route);
+            map.addresses.insert(Thing::Route(route.id), address);
             map.route(route, &answers);
         }
         map

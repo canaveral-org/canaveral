@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use canaveral_sdk::types::{Id, Node, PermanentRouteConfigListener, Project, ProjectMember};
+use canaveral_sdk::types::{Id, Node, Project, ProjectMember};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
     Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -17,9 +17,9 @@ use gpui_kit::{
 };
 
 use super::{
-    details::{self, Address, Joined},
+    details::{self, Joined},
     map::{Answers, Map, Thing},
-    provider::ProjectBlocks,
+    provider::{ProjectBlocks, COPY},
     text as words,
 };
 use crate::{
@@ -325,6 +325,13 @@ impl ProjectCanvas {
                     .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
                     .collect();
             }
+            CanvasEvent::BlockCommand { name, block } if *name == COPY => {
+                let thing = drawn.blocks.thing(*block);
+                let map = self.map();
+                if let Some(address) = thing.and_then(|thing| map.addresses.get(&thing)) {
+                    kit::copy(&address.copied, cx);
+                }
+            }
             // Nothing on this canvas may be changed yet: its blocks refuse it.
             CanvasEvent::Selected
             | CanvasEvent::Drafted(_)
@@ -509,27 +516,6 @@ impl ProjectCanvas {
         drawn.blocks.thing(block)
     }
 
-    /// The address of a route, to copy.
-    fn address(&self, thing: Thing, cx: &App) -> Option<AnyElement> {
-        let Thing::Route(id) = thing else {
-            return None;
-        };
-        let (things, _) = self.known.as_ref()?;
-        let route = things.routes.iter().find(|route| route.id == id)?;
-        let address = match &route.spec.workload.config.listener {
-            PermanentRouteConfigListener::Https(https) => {
-                let shown = format!("https://{}", https.hostname);
-                let copied = shown.clone();
-                Address { shown, copied }
-            }
-            PermanentRouteConfigListener::Tcp(tcp) => Address {
-                shown: words::tcp_port(tcp.port),
-                copied: tcp.port.to_string(),
-            },
-        };
-        Some(details::address(address, cx))
-    }
-
     /// The panel of a service. It stays as long as the service is selected,
     /// with what was opened in it.
     fn service(&mut self, id: Id, cx: &mut Context<Self>) -> AnyElement {
@@ -599,9 +585,10 @@ impl ProjectCanvas {
             .collect();
         let about = words::about(thing, shown.detail.as_deref());
         let open = self.open(thing, &shown.label);
+        let address = map.addresses.get(&thing);
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
-            self.address(thing, cx),
+            address.map(|address| details::address(address, cx)),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),

@@ -5,7 +5,10 @@ use gpui_kit::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
 };
 
-use super::{map::Thing, text as words};
+use super::{
+    map::{Address, Thing},
+    text as words,
+};
 use crate::{
     canvas::{BlockState, Tone},
     kit::{self, colors, Symbol},
@@ -20,12 +23,6 @@ pub struct Joined {
     pub thing: Thing,
     pub label: String,
     pub show: AnyElement,
-}
-
-/// An address as it is read, and as it is used elsewhere.
-pub struct Address {
-    pub shown: String,
-    pub copied: String,
 }
 
 fn symbol(thing: Thing) -> Symbol {
@@ -72,7 +69,7 @@ pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement 
 }
 
 /// An address on a card, to copy.
-pub fn address(address: Address, cx: &App) -> AnyElement {
+pub fn address(address: &Address, cx: &App) -> AnyElement {
     let name = words::copy_address(&address.shown);
     let row = div()
         .flex()
@@ -84,9 +81,13 @@ pub fn address(address: Address, cx: &App) -> AnyElement {
                 .min_w_0()
                 .truncate(),
         )
-        .child(kit::copy_button("copy-address", address.copied, name));
+        .child(kit::copy_button(
+            "copy-address",
+            address.copied.clone(),
+            name,
+        ));
     let row = vec![row.into_any_element()];
-    kit::card("address", address.shown, None, row, cx).into_any_element()
+    kit::card("address", address.shown.clone(), None, row, cx).into_any_element()
 }
 
 /// Each fact on a card of its own.
