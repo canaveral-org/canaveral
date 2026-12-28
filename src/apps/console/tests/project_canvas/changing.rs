@@ -282,12 +282,23 @@ async fn a_lost_answer_is_not_called_a_refusal(cx: &mut TestAppContext) {
     assert!(!tree.contains("did not change"), "{tree}");
     assert!(tree.contains(WAITS), "{tree}");
     assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+}
 
-    // It was made after all, which the next reading shows.
+#[gpui_kit::test]
+async fn a_change_with_a_lost_answer_shows_when_it_was_made(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let window = drawing.window;
+    drawing.draw(cx);
+    press(cx, window, &["enter"]);
+    click(cx, window, "review");
+    // The cluster made it. Only a new reading of the project can tell.
     let volumes = json!([{ "id": drawing.volume, "destination": "/data" }]);
     drawing.shop.attach(0, volumes);
     drawing.shop.answer(&drawing.fixture);
-    reload(cx, &drawing.screen);
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+    drawing.fixture.api.disconnect("editService");
+    drawing.fixture.api.disconnect("editService");
+    click(cx, window, "apply");
     let tree = drawing.says(cx);
     assert!(!tree.contains("may have changed"), "{tree}");
     assert!(!tree.contains(WAITS), "{tree}");
