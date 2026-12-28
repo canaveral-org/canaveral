@@ -60,7 +60,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
+    pub(super) fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
         let copy = self.copy();
         let pending = copy.dispatch.unwrap();
         self.on_host(
@@ -344,6 +344,27 @@ fn running_volume_explains_lost_contact_without_withdrawing_the_writer() {
     report_volume_progress(&mut f, work, 2, RemoteResult::Started);
     check_volume_contact(&mut f);
     assert_eq!(f.copy().attachment.unwrap().work, work);
+}
+
+#[test]
+fn a_host_that_became_a_control_node_explains_lost_contact() {
+    let mut f = service_with_volume();
+    f.attach();
+    let mut host = fixture_node(&f.tx, SECOND);
+    host.cluster.roles.control = true;
+    put_node(&mut f.tx, host.clone());
+    let later = maintenance::clock(&f.tx).unwrap().at + 5;
+    maintenance::advance(&mut f.tx, later).unwrap();
+    // A control node that serves its own volumes explains them itself.
+    assert_volume_wait(&f, None);
+    host.inventory
+        .features
+        .insert(EXECUTOR_VOLUMES_FEATURE.into());
+    put_node(&mut f.tx, host);
+    assert_volume_wait(
+        &f,
+        Some("Replica 0 is waiting for contact with the node that holds its volume."),
+    );
 }
 
 #[test]

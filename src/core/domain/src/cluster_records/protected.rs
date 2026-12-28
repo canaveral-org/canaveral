@@ -415,14 +415,17 @@ pub(crate) fn container_fence_floor(
                 let slot = crate::apply::slot_resource(reader, work.object, &value, work.replica)?;
                 slot.state == PermanentState::Deleting
                     || slot.generation != work.generation()
-                    || work.replica >= slot.spec.replica_count()
+                    || !crate::apply::keeps_copy(reader, work.object, &value, work.replica)?
+                    // A drain ends everything at once but a service, whose
+                    // copies leave one by one.
+                    || (value.spec.kind() != PermanentKind::Service
+                        && drain_floor >= work.permit.id)
             }
             Some(Record::Pruned) | None => true,
             _ => return Err(StoreError::Corrupt),
         };
         if ledger.retired()
             || replaced
-            || drain_floor >= work.permit.id
             || node_floor >= work.permit.id
             || reader
                 .get(&RecordKey::PermanentExecutionFence(work.permit.id))?

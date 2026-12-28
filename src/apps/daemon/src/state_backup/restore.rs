@@ -79,6 +79,9 @@ impl Restore {
              - volumes on the lost machine itself. Volumes on other machines keep their data;\n\
              - machines that joined later. Join them again. A machine removed later is back.\n\
              Every service stops on all machines before it starts again. Allow a few minutes.\n\n\
+             Once you start this machine, it takes over for good: if the original control node\n\
+             still runs and they reach each other, the original stops and cannot start again.\n\
+             To try a restore, use a machine without a network to the cluster.\n\n\
              To unlock this backup, run this on the machine that has the recovery key\n\
              {}:\n\n  canaveral backup unlock --key-file FILE {}\n\n\
              Then paste the unlock code here:",

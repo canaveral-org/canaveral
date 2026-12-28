@@ -12,8 +12,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, retype, settle, shop::Shop, spoken, visit, Fixture, ADA,
-    GRACE_IN_PROJECT, LAB, LIN, PROJECT,
+    click, click_far, dialog_open, open, operations, press, retype, settle, shop::Shop, spoken,
+    visit, Fixture, ADA, GRACE_IN_PROJECT, LAB, LIN, PROJECT,
 };
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -383,9 +383,12 @@ async fn a_project_opens_and_back_and_forward_work(cx: &mut TestAppContext) {
     fixture.answer_me();
     let (window, shell) = on_website(cx, &fixture).await;
     assert_eq!(route(cx, &shell), website());
+    click_far(cx, window, "toggle");
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Project settings""#,
+        "People: 2",
+        "Keys: 1",
         "Example Website",
         PROJECT,
         "Ada Example, Admin",
@@ -445,6 +448,32 @@ async fn a_project_renamed_meanwhile_is_read_again(cx: &mut TestAppContext) {
         Stage::Editing(Some(errors::CHANGED_MEANWHILE))
     );
     assert_eq!(count(&fixture, "getProject"), 2);
+}
+
+#[gpui_kit::test]
+async fn enter_twice_on_delete_deletes_nothing(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = on_website(cx, &fixture).await;
+    click(cx, window, "delete-project");
+    assert!(dialog_open(cx, window));
+    // The first Enter opened the dialog. The second one is on Cancel.
+    press(cx, window, &["enter"]);
+    assert!(!dialog_open(cx, window));
+    assert_eq!(count(&fixture, "deleteProject"), 0);
+
+    // With the keyboard it is one step from Cancel to the deletion.
+    click(cx, window, "delete-project");
+    fixture.api.reply(
+        "deleteProject",
+        FakeResponse::problem(409, "parent_not_empty"),
+    );
+    press(cx, window, &["shift-tab", "enter"]);
+    assert_eq!(count(&fixture, "deleteProject"), 1);
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(errors::PROJECT_NOT_EMPTY))
+    );
 }
 
 #[gpui_kit::test]

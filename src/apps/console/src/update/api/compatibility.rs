@@ -49,7 +49,8 @@ fn operations(contract: &Value) -> BTreeSet<String> {
 fn reads(route: Route) -> Option<&'static str> {
     let operation = match route.parent() {
         Route::Installation => CanaveralClient::GET_INSTALLATION,
-        Route::Organisations => CanaveralClient::LIST_ORGANISATIONS,
+        // Home looks into the projects of every organisation.
+        Route::Home | Route::Organisations => CanaveralClient::LIST_ORGANISATIONS,
         Route::Nodes => CanaveralClient::LIST_NODES,
         Route::Placement => CanaveralClient::EXPLAIN_PLACEMENT,
         Route::Projects => CanaveralClient::LIST_PROJECTS,
