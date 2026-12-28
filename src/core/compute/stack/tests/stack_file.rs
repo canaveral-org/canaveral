@@ -359,6 +359,7 @@ fn a_value_that_can_be_secret_is_never_repeated() {
         ("LOG_LEVEL: info", format!("LOG_LEVEL: [\"{secret}\"]")),
         ("LOG_LEVEL: info", format!("LOG_LEVEL: \"{secret}\\0\"")),
         ("[mail-password]", format!("[\"{secret}\"]")),
+        ("[admin]", format!("[\"{secret}\"]")),
         // A line of a .env file is read as one long name.
         ("LOG_LEVEL: info", "DB_PASS=hunter2:".into()),
         ("LOG_LEVEL: info", "DB=postgres://u:hunter2@h/x: 1".into()),
@@ -366,8 +367,8 @@ fn a_value_that_can_be_secret_is_never_repeated() {
         // The same line one level too high, or below the wrong setting.
         ("cpu: 0.5", "DB_PASS=hunter2:".into()),
         (
-            "{ http: 8080 }",
-            "{ http: 8080, DB_PASS=hunter2: 1 }".into(),
+            "{ http: 8080, admin: 9090 }",
+            "{ http: 8080, admin: 9090, DB_PASS=hunter2: 1 }".into(),
         ),
         (image.as_str(), "user:hunter2@ghcr.io/example/web".into()),
         (image.as_str(), "https://user:hunter2@ghcr.io".into()),
