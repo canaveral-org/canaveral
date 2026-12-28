@@ -1,18 +1,18 @@
 use super::*;
 
-struct Fixture {
-    tx: MemoryTransaction,
-    owner: Actor,
-    member: Actor,
-    viewer: Actor,
-    other: Actor,
-    project: ProjectScope,
-    foreign_project: ProjectScope,
+pub(super) struct Fixture {
+    pub tx: MemoryTransaction,
+    pub owner: Actor,
+    pub member: Actor,
+    pub viewer: Actor,
+    pub other: Actor,
+    pub project: ProjectScope,
+    pub foreign_project: ProjectScope,
     sequence: u64,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let (mut tx, _) = fixture();
         let (owner, owner_id) = put_person(&mut tx, 20, false);
         let (member, member_id) = put_person(&mut tx, 21, false);
@@ -52,7 +52,7 @@ impl Fixture {
         }
     }
 
-    fn send(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
+    pub fn send(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
         self.sequence += 1;
         run(
             &mut self.tx,

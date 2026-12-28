@@ -4,10 +4,14 @@
 
 mod common;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use canaveral_console::{
     api::Session,
+    canvas::{
+        Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, CanvasView,
+        GroupId, Provider, Refusal, Registry, Rgb, Zoom,
+    },
     model::{route::Route, text},
     shell::Shell,
     window_options,
@@ -127,8 +131,16 @@ fn is_there(cx: &mut TestAppContext, window: AnyWindowHandle, button: &Node) -> 
 
 /// Brings back a button of the screen that another choice took away, such as
 /// a list that is shown now in place of a canvas. A choice changes the names
-/// of its buttons, so this presses those until the button is there.
+/// of its buttons, so this presses those until the button is there. A page in
+/// place of the screen's own has a button that goes back.
 fn back_to(cx: &mut TestAppContext, window: AnyWindowHandle, at_first: &[Node], button: &Node) {
+    let now = walk::buttons(&Tree::read(cx, window));
+    if !now.iter().any(|it| it.element == button.element) {
+        if let Some(back) = now.iter().find(|it| it.name == text::start::BACK) {
+            walk::go_to(cx, window, back);
+            press(cx, window, &["enter"]);
+        }
+    }
     for choice in at_first {
         let now = walk::buttons(&Tree::read(cx, window));
         if now.iter().any(|it| it.element == button.element) {
@@ -313,7 +325,7 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
     let shop = Shop::new(3);
     for _ in 0..40 {
         shop.answer(&fixture);
-        shop.answer_lists(&fixture);
+        shop.answer_panel(&fixture, 0);
         fixture.answer_projects();
         fixture.answer_project();
     }
@@ -412,4 +424,108 @@ fn said(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
 
 fn on_canvas(cx: &mut TestAppContext, window: AnyWindowHandle, canvas: &Node) -> bool {
     Tree::read(cx, window).focus.as_ref() == Some(&canvas.id)
+}
+
+struct Lamp;
+
+impl Provider for Lamp {
+    fn visual(&self, block: BlockId, _: Zoom) -> BlockVisual {
+        BlockVisual {
+            label: format!("Lamp {}", block.0),
+            ..Default::default()
+        }
+    }
+
+    fn action(&self, _: BlockId, _: Action) -> Option<Result<(), Refusal>> {
+        Some(Ok(()))
+    }
+}
+
+/// Lamps 1 and 2 are in a collapsed group, and lamp 3 is beside it.
+fn canvas_with_a_collapsed_group() -> Canvas {
+    let mut registry = Registry::default();
+    let kind = BlockKind {
+        name: "lamp",
+        icon: "icons/sun.svg",
+        color: BlockColor {
+            light: Rgb(0x6b4fa0),
+            dark: Rgb(0xb9a2e8),
+        },
+        ports: &[],
+    };
+    registry.register(kind, Lamp).unwrap();
+    let mut canvas = Canvas::new(registry);
+    for (id, x, y) in [(1, 0., 0.), (2, 0., 200.), (3, 400., 0.)] {
+        canvas
+            .observe_block_at(BlockId(id), "lamp", BlockPosition { x, y })
+            .unwrap();
+    }
+    canvas.create_group(GroupId(1), "Shelf").unwrap();
+    for id in [1, 2] {
+        canvas
+            .set_block_group(BlockId(id), Some(GroupId(1)))
+            .unwrap();
+    }
+    canvas.set_group_collapsed(GroupId(1), true).unwrap();
+    canvas
+}
+
+/// Everything that the arrow keys lead to on a canvas.
+fn blocks_by_arrow(cx: &mut TestAppContext, window: AnyWindowHandle) -> BTreeSet<String> {
+    let ways = ["right", "down", "left", "up"].repeat(3);
+    ways.into_iter()
+        .map(|way| {
+            press(cx, window, &[way]);
+            said(cx, window)
+        })
+        .collect()
+}
+
+/// To the keyboard and a screen reader a collapsed group is one block, and
+/// the blocks in it are not there until it is expanded.
+#[gpui_kit::test]
+async fn a_collapsed_group_is_one_block_for_the_keyboard(cx: &mut TestAppContext) {
+    // Only what draws, and the runtime that a key press waits for, with nothing
+    // to do. The whole program would open the stored profile on a thread of
+    // that runtime, which wakes this test at any time.
+    let opened = cx.update(|cx| {
+        canaveral_console::kit::init(cx);
+        canaveral_console::bridge::init(cx);
+        cx.set_reduce_motion(true);
+        gpui_kit::open_window(window_options(), cx, |window, cx| {
+            cx.new(|cx| CanvasView::new(canvas_with_a_collapsed_group(), window, cx))
+        })
+    });
+    let (window, _view) = opened.await.unwrap();
+    let tree = Tree::read(cx, window);
+    let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
+    let canvas = canvas.expect("a canvas is on screen").clone();
+    assert!(walk::go_to(cx, window, &canvas), "Tab does not reach it");
+    let mut problems = walk::problems(cx, window);
+
+    let names = |names: &[&str]| -> BTreeSet<String> {
+        let words = names.iter().map(|name| format!("{name}, not connected"));
+        words.collect()
+    };
+    let collapsed = names(&["Lamp 3", "Shelf, 2 blocks"]);
+    assert_eq!(blocks_by_arrow(cx, window), collapsed);
+
+    // The menu of the group is reached and left like that of a block.
+    press(cx, window, &["left"]);
+    assert!(said(cx, window).starts_with("Shelf"));
+    press(cx, window, &["m"]);
+    let found = walk::menu_problems(cx, window, &canvas, "m");
+    problems.extend(found.iter().map(|it| format!("the menu of a group: {it}")));
+
+    press(cx, window, &["g"]);
+    assert_eq!(said(cx, window), "Shelf expanded, 2 blocks.");
+    let expanded = names(&["Lamp 1", "Lamp 2", "Lamp 3"]);
+    assert_eq!(blocks_by_arrow(cx, window), expanded);
+    problems.extend(walk::problems(cx, window));
+
+    press(cx, window, &["left", "g"]);
+    assert_eq!(said(cx, window), "Shelf collapsed, 2 blocks.");
+    assert!(on_canvas(cx, window, &canvas), "the focus is elsewhere");
+    assert_eq!(blocks_by_arrow(cx, window), collapsed);
+    report(problems);
 }

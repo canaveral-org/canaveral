@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -64,13 +65,17 @@ func writePAX() error {
 	if err := writer.WriteHeader(&tar.Header{Name: "etc/resolv.conf", Typeflag: tar.TypeReg, Mode: 0644, Format: tar.FormatUSTAR}); err != nil {
 		return err
 	}
+	// Set-user-ID root, and cap_net_bind_service with the effective flag, as
+	// setcap stores it. The container must run the program without either.
+	capability := "\x01\x00\x00\x02\x00\x04\x00\x00" + strings.Repeat("\x00", 12)
 	err = writer.WriteHeader(&tar.Header{
-		Name:     "hello",
-		Typeflag: tar.TypeReg,
-		Mode:     0755,
-		Size:     input.Size(),
-		ModTime:  time.Unix(1700000000, 125000000),
-		Format:   tar.FormatPAX,
+		Name:       "hello",
+		Typeflag:   tar.TypeReg,
+		Mode:       04755,
+		PAXRecords: map[string]string{"SCHILY.xattr.security.capability": capability},
+		Size:       input.Size(),
+		ModTime:    time.Unix(1700000000, 125000000),
+		Format:     tar.FormatPAX,
 	})
 	if err != nil {
 		return err

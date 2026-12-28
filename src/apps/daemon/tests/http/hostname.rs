@@ -255,6 +255,7 @@ async fn http_refuses_new_cvl_names_before_proposal_and_keeps_committed_ones() {
         workload: PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: hostname.into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: id(991),
