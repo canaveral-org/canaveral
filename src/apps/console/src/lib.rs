@@ -7,7 +7,9 @@ pub mod bridge;
 pub mod canvas;
 pub mod kit;
 pub mod model;
+pub mod project_canvas;
 pub mod screens;
+pub mod service_panel;
 pub mod shell;
 pub mod update;
 
