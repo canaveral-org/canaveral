@@ -1,4 +1,8 @@
-use super::{resources::Page, Api, Failure};
+use super::{
+    render::{self, Cell, Listing, Tone},
+    resources::Page,
+    Api, Failure,
+};
 use canaveral_sdk::{
     types::{DatabaseBinding, DatabaseEngine, DatabaseRunning, DatabaseServer, DatabaseSpec},
     Call, CanaveralClient,
@@ -89,7 +93,33 @@ fn running(
         .untyped()
 }
 
+static DATABASES: Listing = Listing {
+    columns: &[
+        ("NAME", |database| Cell::of(&database["spec"]["name"])),
+        ("ENGINE", |database| Cell::of(&database["spec"]["engine"])),
+        ("STATUS", |database| {
+            let phase = &database["status"]["phase"];
+            let tone = match phase.as_str() {
+                Some("running") => Tone::Good,
+                Some("starting" | "stopping" | "deleting") => Tone::Waiting,
+                Some("not_ready") => Tone::Bad,
+                _ => Tone::Plain,
+            };
+            Cell::toned(render::words(phase), tone)
+        }),
+        ("CONNECTED SERVICE ID", |database| {
+            Cell::of(&database["serviceId"])
+        }),
+        ("ID", |database| Cell::of(&database["id"])),
+    ],
+    empty: "No databases in this project.",
+};
+
 impl Command {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(&DATABASES)
+    }
+
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
