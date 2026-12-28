@@ -1799,7 +1799,8 @@ pub(super) async fn exchange(
             | Reply::MeshV1 { .. }
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
-            | Reply::OutputOfferV1 { .. } => Err(crypto_error()),
+            | Reply::OutputOfferV1 { .. }
+            | Reply::ClientOfferV1 { .. } => Err(crypto_error()),
         }
     })
     .await

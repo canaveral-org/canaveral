@@ -1,5 +1,5 @@
 use super::*;
-use canaverald::client_stream::{Answer, Job, OpenFailure, Relay, DIAL_WAIT};
+use canaverald::client_stream::{Answer, OpenFailure, Relay, DIAL_WAIT};
 
 pub(super) const ANSWER_BYTES: usize = 64;
 

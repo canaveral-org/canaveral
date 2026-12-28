@@ -7,6 +7,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// connection that ends up carrying a client's bytes.
 #[tokio::test]
 async fn a_client_connection_reaches_only_the_dedicated_host_it_is_for() {
+    tokio::time::timeout(Duration::from_secs(60), client_connection())
+        .await
+        .expect("the client connection hung");
+}
+
+async fn client_connection() {
     let RenewalFixture {
         directory,
         store,
@@ -135,7 +141,7 @@ async fn a_client_connection_reaches_only_the_dedicated_host_it_is_for() {
     }
 
     // The same offer now arrives, and the connection carries its bytes.
-    let (tunnel, ()) = tokio::join!(relay.open(own), async {
+    let (tunnel, mut host) = tokio::join!(relay.open(own), async {
         let (received, mut stream) = poll_client(&state, subject, &key).await.unwrap().unwrap();
         assert_eq!(received, own);
         write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
@@ -144,15 +150,16 @@ async fn a_client_connection_reaches_only_the_dedicated_host_it_is_for() {
         // The service may speak first, right behind the answer.
         stream.write_all(b"welcome").await.unwrap();
         stream.flush().await.unwrap();
-        let mut request = Vec::new();
-        stream.read_to_end(&mut request).await.unwrap();
-        assert_eq!(request, b"hello");
-        stream.write_all(b" back").await.unwrap();
-        stream.shutdown().await.unwrap();
+        stream
     });
     let mut tunnel = tunnel.unwrap();
     tunnel.write_all(b"hello").await.unwrap();
     tunnel.shutdown().await.unwrap();
+    let mut request = Vec::new();
+    host.read_to_end(&mut request).await.unwrap();
+    assert_eq!(request, b"hello");
+    host.write_all(b" back").await.unwrap();
+    host.shutdown().await.unwrap();
     let mut answer = Vec::new();
     tunnel.read_to_end(&mut answer).await.unwrap();
     assert_eq!(answer, b"welcome back");

@@ -1554,6 +1554,7 @@ mod tests {
             (
                 container::BINDINGS,
                 &[
+                    "connectService",
                     "createService",
                     "deleteService",
                     "editService",

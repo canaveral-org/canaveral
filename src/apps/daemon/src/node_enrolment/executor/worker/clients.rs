@@ -9,7 +9,7 @@ use std::{
     net::{SocketAddr, TcpStream as StdStream},
     os::fd::AsFd,
 };
-use tokio::{sync::Semaphore, task::JoinSet, time::interval};
+use tokio::{net::TcpStream, sync::Semaphore, task::JoinSet, time::interval};
 
 /// The most connections this host carries at once.
 const CONNECTIONS: usize = 256;
