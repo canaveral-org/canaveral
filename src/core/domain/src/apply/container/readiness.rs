@@ -1,3 +1,4 @@
+use crate::apply::network::Gate;
 use crate::apply::permanent::*;
 use crate::apply::*;
 use canaveral_domain_container::{healthy, last_seen, observed, probe_check, valid_until};
