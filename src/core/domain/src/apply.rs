@@ -87,6 +87,7 @@ pub enum RecordKey {
     HostnameCertificateMaterial(Object, Version),
     HostnameAcmeAccount(AcmeEnvironment),
     HostnameWrappingKey,
+    CertificateClock,
     HostnameOwner(String),
     HostnameEpoch(String),
     HostnameEpochMaintenance,
@@ -371,6 +372,7 @@ pub enum Record {
     HostnameCertificateMaterial(Box<HostnameCertificateMaterial>),
     HostnameAcmeAccount(Box<HostnameAcmeAccount>),
     HostnameWrappingKey(HostnameWrappingKeyStatus),
+    CertificateClock(i64),
     HostnameOrderTimes(Vec<Timestamp>),
     IngressLimits(IngressLimits),
     IngressBudget(network::IngressBudget),
@@ -846,22 +848,28 @@ pub enum CommandRules {
     ServiceInputs,
     /// Also recognizes a stopped service in an edit.
     ServiceStop,
+    /// Also recognizes a route's HTTP redirect choice in an edit.
+    RouteRedirects,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceStop;
+    pub const CURRENT: Self = Self::RouteRedirects;
 
     fn service_volume_destinations(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild => false,
-            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => true,
+            Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => true,
         }
     }
 
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceStop => true,
+            Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects => true,
         }
     }
 
@@ -872,7 +880,19 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop => true,
+            Self::ServiceStop | Self::RouteRedirects => true,
+        }
+    }
+
+    fn route_redirects(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop => false,
+            Self::RouteRedirects => true,
         }
     }
 
@@ -880,7 +900,7 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => {
+            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects => {
                 ProjectRules::AdminsBuild
             }
         }
