@@ -6,8 +6,30 @@ use canaverald::control_renewal::{roster_from_verified_checkpoint, AuthorityEpoc
 use std::path::PathBuf;
 
 pub(super) const ACTIVE_EXECUTIONS: usize = 8;
+
+const QUEUE: &str = "CANAVERAL_HOST_EXECUTOR_QUEUE";
+const SOCKET: &str = "CANAVERAL_HOST_EXECUTOR_SOCKET";
+
+/// Whether this daemon hands containers to a host executor.
+pub(crate) fn is_configured() -> bool {
+    [QUEUE, SOCKET]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) use socket::configured;
+
+/// The daemon's side of the socket, for a fixture with one account.
+#[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
+pub(super) fn socket_fixture(socket: PathBuf) -> Box<dyn placement::Executor> {
+    Box::new(socket::Client::new(
+        socket,
+        rustix::process::geteuid().as_raw(),
+    ))
+}
 #[cfg(any(target_os = "linux", test))]
-use std::{future::Future, pin::Pin};
+use std::{collections::BTreeSet, future::Future, pin::Pin};
 
 #[cfg(any(target_os = "linux", test))]
 /// Durable handoff between the enrolment daemon and the separate supervisor.
@@ -26,6 +48,20 @@ pub(super) struct Intent {
     installation: Uuid,
     pub(super) generation: Uuid,
     dispatch: RemoteDispatch,
+    /// The spec features this work needs. An executor from before this field
+    /// refuses the whole intent, where it would drop a setting it cannot read.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    requires: BTreeSet<String>,
+}
+
+/// Tells the daemon beside this executor which spec features it carries out.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
+    save(
+        &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
+        &SERVICE_FEATURES,
+        true,
+    )
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -166,7 +202,15 @@ impl Queue {
         if self.intent(dispatch)?.is_some() {
             return Ok(());
         }
+        let PermanentConfig::Service(service) = &dispatch.spec.workload else {
+            return Err(local("host_executor_wrong_work"));
+        };
         let intent = Intent {
+            requires: service
+                .required_features()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             installation: self.subject.installation_id,
             generation: Uuid::new_v4(),
             dispatch: RemoteDispatch {
@@ -248,6 +292,10 @@ impl Queue {
             match load::<Intent>(&path) {
                 Ok(Some(intent))
                     if self.path(intent.dispatch.work, "intent") == path
+                        && intent
+                            .requires
+                            .iter()
+                            .all(|feature| SERVICE_FEATURES.contains(&feature.as_str()))
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>
@@ -726,11 +774,59 @@ pub(crate) struct Worker {
     queue: PathBuf,
     #[arg(long)]
     config: PathBuf,
+    /// Take work on this socket from a daemon with an account of its own,
+    /// instead of sharing the queue directory with it.
+    #[arg(long, requires = "daemon_account")]
+    socket: Option<PathBuf>,
+    /// The account of the daemon that may use the socket.
+    #[arg(long, requires = "socket")]
+    daemon_account: Option<String>,
 }
 
 #[cfg(not(target_os = "linux"))]
 impl Worker {
     pub(crate) async fn run(self) -> Result<(), Failure> {
+        let _ = (self.socket, self.daemon_account);
+        Err(local("host_executor_requires_linux"))
+    }
+}
+
+/// Accepts the control nodes this host is enrolled with, for an executor
+/// that serves its daemon on a socket. Run it once after the node joins,
+/// with the executor stopped. Later control changes are followed only when
+/// the accepted control nodes signed them.
+#[derive(clap::Args)]
+pub(crate) struct TrustControl {
+    #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
+    state_dir: PathBuf,
+    #[arg(long, env = "CANAVERAL_HOST_EXECUTOR_QUEUE")]
+    queue: PathBuf,
+    /// The account of the daemon that owns the state directory.
+    #[arg(long)]
+    daemon_account: String,
+    /// Accept a new enrolment of this host in place of the earlier one.
+    #[arg(long)]
+    replace: bool,
+}
+
+impl TrustControl {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
+        let account = socket::daemon_account(&self.daemon_account)?.uid.as_raw();
+        let _stopped = own_queue(&self.queue)?;
+        member::host_trust::Pin::accept(&self.state_dir, account)?
+            .store(&self.queue, &self.state_dir, account, self.replace)?
+            .summary()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
+        let _ = (
+            self.state_dir,
+            self.queue,
+            self.daemon_account,
+            self.replace,
+        );
         Err(local("host_executor_requires_linux"))
     }
 }
@@ -917,6 +1013,9 @@ mod project_endpoints;
 pub(super) use project_endpoints::ReadingHost;
 #[cfg(any(target_os = "linux", test))]
 mod recovery;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod socket;
 #[cfg(any(target_os = "linux", test))]
 mod threads;
 
@@ -1563,6 +1662,77 @@ pub(super) mod tests {
         assert_eq!(reopened.observe(&retiring).await, RemoteResult::Unknown);
     }
 
+    /// A daemon and an executor of two versions share this queue. An earlier
+    /// executor refuses an intent that says it needs more, where it would
+    /// launch the service without its variables.
+    #[test]
+    fn an_intent_names_the_features_an_earlier_executor_lacks() {
+        // The intent as executors read it before the features existed.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct EarlierIntent {
+            installation: Uuid,
+            generation: Uuid,
+            dispatch: serde_json::Value,
+        }
+        let (subject, mut dispatch) = fixture();
+        let directory = private_scratch();
+        let queue =
+            Queue::open_with_clock(directory.path().join("private"), subject, None).unwrap();
+        let read =
+            |dispatch: &RemoteDispatch| std::fs::read(queue.path(dispatch.work, "intent")).unwrap();
+        queue.enqueue(&dispatch).unwrap();
+        serde_json::from_slice::<EarlierIntent>(&read(&dispatch)).unwrap();
+
+        dispatch.work.permit.id += 1;
+        let PermanentConfig::Service(service) = &mut dispatch.spec.workload else {
+            unreachable!()
+        };
+        service.containers.push(ServiceContainer {
+            name: "web".into(),
+            image: ImageRef {
+                id: Uuid::from_u128(9),
+            }
+            .into(),
+            resources: Resources::default(),
+            ports: vec![],
+            health_check: None,
+            restart_policy: RestartPolicy::Never,
+            volumes: vec![],
+            secrets: vec![],
+            command: None,
+            args: None,
+            environment: Some(vec![EnvironmentVariable {
+                name: "GREETING".into(),
+                value: "hello".into(),
+            }]),
+        });
+        queue.enqueue(&dispatch).unwrap();
+        assert!(serde_json::from_slice::<EarlierIntent>(&read(&dispatch)).is_err());
+        assert_eq!(queue.queued_intents().unwrap().len(), 2);
+
+        // This version in turn leaves work alone that needs a later one.
+        let mut later: serde_json::Value = serde_json::from_slice(&read(&dispatch)).unwrap();
+        assert_eq!(
+            later["requires"],
+            serde_json::json!([SERVICE_ENVIRONMENT_FEATURE])
+        );
+        later["requires"] = serde_json::json!(["later"]);
+        save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
+        assert_eq!(queue.queued_intents().unwrap().len(), 1);
+
+        publish_features(&queue.root).unwrap();
+        let published: BTreeSet<String> = serde_json::from_slice(
+            &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(&dispatch.spec.workload,
+            PermanentConfig::Service(service) if service.supported_by(&published)));
+        // The features file is no work.
+        assert_eq!(queue.queued_intents().unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn executor_observes_exact_durable_work_without_launching() {
         let (subject, mut dispatch) = fixture();
@@ -1671,7 +1841,8 @@ pub(super) mod tests {
             name: "client".into(),
             image: ImageRef {
                 id: Uuid::from_u128(5),
-            },
+            }
+            .into(),
             resources: Resources::default(),
             ports: Vec::new(),
             health_check: None,
@@ -1680,6 +1851,7 @@ pub(super) mod tests {
             secrets: Vec::new(),
             command: Some(vec!["/bin/sh".into()]),
             args: None,
+            environment: None,
         });
         assert!(queue.intent(&substituted).is_err());
     }

@@ -3488,6 +3488,7 @@ fn report(actor: canaveral_domain::Actor, node: canaveral_domain::NodeActor, at:
             node_id: node.node_id,
             incarnation: node.incarnation,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,
@@ -3891,7 +3892,7 @@ async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
 
 #[tokio::test(start_paused = true)]
 async fn learner_refuses_what_needs_a_voter_before_forwarding() {
-    use canaveral_domain::{Actor, Applied, ErrorCode, NodeActor};
+    use canaveral_domain::{Actor, Applied, Command, ErrorCode, NodeActor, Query, QueryKind};
     let seed = 36;
     let group = Group::start_members(seed, 3, 2, GateMode::Test).await;
     group.converge(0).await;
@@ -3901,6 +3902,17 @@ async fn learner_refuses_what_needs_a_voter_before_forwarding() {
     // Every replica holds the verifiers, so a learner never forwards a
     // client credential or control authority; it names the remedy.
     for (label, command) in [("session", edit(1)), ("sign-in", sign_in_command(44))] {
+        // The API looks a command up before it proposes it.
+        let Command::V2(lookup) = command.clone();
+        let query = Query {
+            actor: lookup.actor,
+            at: lookup.at,
+            kind: QueryKind::Replay(Box::new(lookup)),
+        };
+        assert!(
+            matches!(learner.read(query).await, Ok(Err(ErrorCode::VoterRequired))),
+            "seed {seed}: {label} looked up on a learner"
+        );
         assert_eq!(
             learner.propose(command).await,
             Ok(Applied::Rejected(ErrorCode::VoterRequired).into()),
@@ -4362,6 +4374,31 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::OwnersBuild,
         ),
+        (
+            serde_json::json!({"service_edit": {"command": bare}}),
+            None,
+            CommandRules::ServiceEdit,
+        ),
+        (
+            serde_json::json!({"admins_build": {"command": bare}}),
+            None,
+            CommandRules::AdminsBuild,
+        ),
+        (
+            serde_json::json!({"admins_build": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::AdminsBuild,
+        ),
+        (
+            serde_json::json!({"service_inputs": {"command": bare}}),
+            None,
+            CommandRules::ServiceInputs,
+        ),
+        (
+            serde_json::json!({"service_inputs": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceInputs,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4384,13 +4421,15 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::OwnersBuild, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceInputs, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
     for unknown in [
         serde_json::json!({"later_rule": {"command": bare}}),
         serde_json::json!({"owners_build": {"command": bare, "later": true}}),
+        serde_json::json!({"admins_build": {"command": bare, "later": true}}),
+        serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -4585,6 +4624,7 @@ async fn write_inventory(
                 node_id,
                 incarnation: node.incarnation,
                 inventory: NodeInventory {
+                    features: Default::default(),
                     platform: HostPlatform::Linux,
                     architecture: "aarch64".into(),
                     logical_cpus: 1,

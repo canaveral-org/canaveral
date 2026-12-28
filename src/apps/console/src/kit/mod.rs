@@ -2,11 +2,16 @@
 //! one that names GPUI Kit's component library, so the library can be changed
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
+mod bars;
 pub mod card;
+mod cards;
+mod charts;
 mod colors;
 pub mod hue;
+mod look;
 pub mod machine;
 pub mod mark;
+pub mod menu;
 pub mod meter;
 mod paint;
 pub mod ring;
@@ -19,24 +24,29 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
+        clipboard::Clipboard,
         input::{Input, InputEvent, InputState},
         label::Label,
         live_region::LiveRegion,
         menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
-        sidebar::{Sidebar, SidebarFooter, SidebarGroup, SidebarMenu, SidebarMenuItem},
-        ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Selectable as _, StyledExt as _, TitleBar,
+        WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
+pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
+pub use cards::{card, card_head, cards, empty, side_panel, technical};
+pub use charts::{chip, copies, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
+pub use look::{kind_color, palette, status, symbol_tile, Symbol};
 
 pub use colors::colors;
 
@@ -46,69 +56,14 @@ pub fn init(cx: &mut App) {
     theme::init(cx);
 }
 
+/// The top of the window, with its title and buttons, where the desktop leaves
+/// that to the application, as GNOME does on Wayland. It also moves the window.
+pub fn title_bar(title: &'static str, window: &Window) -> Option<impl IntoElement> {
+    matches!(window.window_decorations(), Decorations::Client { .. })
+        .then(|| TitleBar::new().child(Label::new(title).id("title").text_sm()))
+}
+
 pub type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// A row of the navigation.
-pub struct NavigationItem {
-    pub title: &'static str,
-    pub icon: Icon,
-    pub current: bool,
-    pub on_select: OnSelect,
-}
-
-/// The navigation beside the content: titled groups of rows and a line of
-/// status below them. It is one Tab stop. The arrow keys, Home and End move
-/// between its rows, and Enter or Space goes to one.
-pub fn navigation(
-    name: &'static str,
-    groups: Vec<(&'static str, Vec<NavigationItem>)>,
-    status: impl Into<SharedString>,
-    cx: &App,
-) -> impl IntoElement {
-    let quiet = cx.theme().muted_foreground;
-    let groups = groups.into_iter().map(|(title, items)| {
-        // The rows of a group sit closer together than the groups do.
-        let menu = SidebarMenu::new().gap_0p5().pb_3();
-        SidebarGroup::new(title).child(menu.children(items.into_iter().map(
-            |NavigationItem {
-                 title,
-                 icon,
-                 current,
-                 on_select,
-             }| {
-                let item = SidebarMenuItem::new(title)
-                    .id(title)
-                    .icon(icon)
-                    .active(current)
-                    .on_click(move |_, window, cx| on_select(window, cx));
-                if current {
-                    // Tone alone is too quiet to say which row is selected.
-                    item.suffix(|_, cx| {
-                        div()
-                            .size_1p5()
-                            .rounded_full()
-                            .bg(cx.theme().sidebar_accent_foreground)
-                    })
-                } else {
-                    item
-                }
-            },
-        )))
-    });
-    div()
-        .id("navigation")
-        .role(Role::Navigation)
-        .aria_label(name)
-        .flex_none()
-        .h_full()
-        .child(
-            Sidebar::new("sidebar")
-                .collapsible(false)
-                .border_0()
-                .children(groups)
-                .footer(SidebarFooter::new().child(Label::new(status).text_sm().text_color(quiet))),
-        )
-}
 
 /// A button that shows only an icon. Its name is shown on hover, and the
 /// library also reads a tooltip out as the name of a button without a label.
@@ -133,7 +88,8 @@ pub fn icon_button(
 pub fn title(text: impl Into<SharedString>) -> impl IntoElement {
     let text = text.into();
     div()
-        .id("title")
+        .id("screen-title")
+        .test_support()
         .role(Role::Heading)
         .aria_level(1)
         .aria_label(text.clone())
@@ -305,6 +261,36 @@ pub fn choice(
         .child(group)
 }
 
+/// Ways to look at the same thing, side by side, of which one is in use.
+pub fn views<const N: usize>(
+    id: &'static str,
+    name: &'static str,
+    labels: [&'static str; N],
+    chosen: usize,
+    on_change: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let on_change = Rc::new(on_change);
+    let buttons = labels.into_iter().enumerate().map(|(index, label)| {
+        let on_change = on_change.clone();
+        let button = Button::new(label).label(label);
+        let button = if index == chosen {
+            button
+                .selected(true)
+                .accessibility_label(format!("{label}, shown now"))
+        } else {
+            button.ghost()
+        };
+        button.on_click(move |_, window, cx| on_change(&index, window, cx))
+    });
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(name)
+        .flex()
+        .gap_1()
+        .children(buttons)
+}
+
 /// One of any number of choices, such as a project, as a button that shows the
 /// one chosen and opens a menu of them all. `name` is visible above it, and
 /// part of its name for a screen reader.
@@ -403,6 +389,18 @@ pub fn section(
                 .text_color(cx.theme().muted_foreground),
         )
         .child(content)
+}
+
+/// The work, with its details at the right of it when there are any.
+pub fn beside(work: impl IntoElement, details: Option<AnyElement>, cx: &App) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(div().flex_1().min_w_0().h_full().child(work))
+        .children(details)
 }
 
 /// Names and their values, one pair to a row.
@@ -653,6 +651,15 @@ pub fn has_dialog(window: &mut Window, cx: &mut App) -> bool {
 /// Puts text on the system clipboard.
 pub fn copy(text: &str, cx: &mut App) {
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_owned()));
+}
+
+/// A small button that copies `value`, and shows for a moment that it did.
+pub fn copy_button(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+) -> impl IntoElement {
+    Clipboard::new(id).value(value).accessibility_label(name)
 }
 
 /// Paragraphs of text set apart, such as a warning in a dialog.
