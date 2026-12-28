@@ -620,6 +620,27 @@ pub fn describe_service_use(error: &Error) -> Wording {
     }
 }
 
+/// A cluster from before a service could be restarted in one step.
+pub const NO_RESTART: Wording = w(
+    "This cluster can't restart a service in one step yet.",
+    "Update it, or stop the service and start it again.",
+);
+
+/// A restart ends in a running service or says why it does not.
+pub const RESTART_NOT_RUNNING: Wording = w(
+    "The service is stopped or being removed.",
+    "Close this to see how it is now.",
+);
+
+/// The text for a failed restart of a service.
+pub fn describe_restart(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound) => NO_RESTART,
+        Some(ErrorCode::PermanentBusy) => RESTART_NOT_RUNNING,
+        _ => describe_change(error),
+    }
+}
+
 /// The text for a failed read of what the containers of a service wrote.
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {

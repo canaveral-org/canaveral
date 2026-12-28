@@ -8299,6 +8299,8 @@ coverage:
           - services::copies_that_wait_for_different_reasons_are_told_apart
           - services::the_number_of_copies_is_changed_on_the_version_read
           - services::a_service_is_stopped_and_started_again
+          - services::a_service_is_restarted_in_one_step
+          - services::a_service_without_running_copies_has_no_restart
           - services::a_change_is_sent_on_the_newest_version_with_the_same_settings
           - services::a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack
           - services::what_copies_with_other_settings_wrote_is_not_shown

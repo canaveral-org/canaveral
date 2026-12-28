@@ -717,6 +717,45 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_service_is_restarted_in_one_step(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    click(cx, window, "restart");
+    let kept = "Kept: its settings, and its volumes with their data.";
+    expect(&spoken(cx, window), &[words::RESTART_INTRO, kept]);
+    assert!(sent(&fixture, "restartService").is_empty(), "it asks first");
+    // A failure says what helps, and leaves the dialog open.
+    for (status, code, said) in [
+        (404, "not_found", errors::NO_RESTART),
+        (409, "permanent_busy", errors::RESTART_NOT_RUNNING),
+    ] {
+        let refused = FakeResponse::problem(status, code);
+        fixture.api.reply("restartService", refused);
+        click(cx, window, "submit");
+        let open = dialog(cx, &shell);
+        assert_eq!(stage(cx, &open), Stage::Editing(Some(said)));
+    }
+    let answer = json!({ "version": 9 });
+    fixture.api.reply("restartService", ok(answer));
+    fixture.api.reply("getService", ok(healthy()));
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    let restarts = sent(&fixture, "restartService");
+    assert_eq!((restarts.len(), restarts[2].expected_version), (3, None));
+    assert!(sent(&fixture, "editService").is_empty());
+}
+
+#[gpui_kit::test]
+async fn a_service_without_running_copies_has_no_restart(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_service(cx, &fixture, vec![ok(common::stopped_service())]).await;
+    let tree = spoken(cx, window);
+    expect(&tree, &[words::START]);
+    assert!(!tree.contains(words::RESTART), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn a_change_is_sent_on_the_newest_version_with_the_same_settings(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;

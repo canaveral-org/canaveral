@@ -555,6 +555,18 @@ pub fn set_stopped(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// Replaces every copy of a service. Its settings stay, so this asks for no
+/// version.
+pub fn restart(
+    (organisation, project, id): Place,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let client: CanaveralClient = client(cx)?;
+    let call = client.restart_service(organisation, project, id).untyped();
+    Ok(send(call, true, reload, cx))
+}
+
 /// Changes container `index` of a service from its form.
 pub fn edit_container(
     place: Place,

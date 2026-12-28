@@ -663,15 +663,27 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.stop_or_start(window, cx))
         };
-        let (id, label) = match services::rest(service) {
-            None => ("stop", list_words::STOP),
-            Some(_) => ("start", list_words::START),
+        let restart: Act = |this, window, cx| {
+            this.service
+                .update(cx, |service, cx| service.restart(window, cx))
         };
-        let actions = vec![
-            self.act(id, label, enabled, stop_or_start, cx),
-            self.act("change", words::CHANGE, enabled, toggle, cx),
-            self.act("remove", list_words::REMOVE, enabled, remove, cx),
-        ];
+        let change = self.act("change", words::CHANGE, enabled, toggle, cx);
+        let remove = self.act("remove", list_words::REMOVE, enabled, remove, cx);
+        let act = |id, label, act| self.act(id, label, enabled, act, cx);
+        let actions = match services::rest(service) {
+            None => vec![
+                change,
+                act("restart", list_words::RESTART, restart),
+                act("stop", list_words::STOP, stop_or_start),
+                remove,
+            ],
+            // Nothing runs that a restart could replace.
+            Some(_) => vec![
+                act("start", list_words::START, stop_or_start),
+                change,
+                remove,
+            ],
+        };
         kit::row("actions", actions).into_any_element()
     }
 

@@ -152,6 +152,23 @@ impl ServiceScreen {
         self.open(change, form, None, window, cx);
     }
 
+    /// Opens the dialog that replaces every copy.
+    pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (place, reload) = (self.place, self.reload());
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let reload = reload.clone();
+            api::restart(place, move |cx| reload(cx), cx)
+        });
+        let (title, intro) = (words::RESTART_TITLE, words::RESTART_INTRO);
+        let mut change = Change::new(title, intro, Vec::new(), words::RESTART, send);
+        change.describe = errors::describe_restart;
+        let form = Form {
+            note: words::restarting(),
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
     /// Opens the dialog that changes how many copies there are.
     pub fn change_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self.loaded(cx) else {
