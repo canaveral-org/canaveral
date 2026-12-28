@@ -35,6 +35,9 @@ mod client_stream;
 mod member;
 pub(crate) mod mesh;
 pub(crate) mod metrics;
+pub(crate) mod microvm;
+#[cfg(target_os = "linux")]
+mod microvm_host;
 pub(crate) mod models;
 mod output;
 pub(crate) mod placement;
@@ -292,6 +295,9 @@ enum Request {
     SystemV1 {
         system: Box<canaverald::node_system::System>,
     },
+    MicroVmV1 {
+        poll: microvm::Poll,
+    },
     ModelsV1 {
         request: models::Request,
     },
@@ -310,6 +316,7 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
+            | Self::MicroVmV1 { .. }
             | Self::ClientPollV1
             | Self::MetricsV1 { .. }
             | Self::SystemV1 { .. }
@@ -395,6 +402,9 @@ enum Reply {
     },
     SystemOfferV1 {
         request: Option<canaverald::node_system::Request>,
+    },
+    MicroVmV1 {
+        leases: microvm::Leases,
     },
     ModelsV1 {
         reply: models::Reply,

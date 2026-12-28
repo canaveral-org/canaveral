@@ -19,7 +19,7 @@ use crate::{
     api::{self, Live},
     kit::{
         self,
-        card::{card, outline},
+        card::{outline, surface},
         gauge::gauge,
         hue,
         machine::machine,
@@ -31,12 +31,12 @@ use crate::{
     model::{
         errors::Wording,
         live::LiveState,
+        look::Tone,
         map::{
             self, ClusterMap, Condition, Kind, Layout, Machine, Tile, Waiting, Work, BESIDE, GAP,
         },
         route::Route,
         text::map as words,
-        tone::Tone,
     },
 };
 
@@ -360,6 +360,7 @@ impl MapView {
         let work = self.work.read(cx).state();
         let known = work.loaded().is_some_and(|work| work.hidden == 0);
         let (tone, text) = words::summary(map, known);
+        let hidden = work.loaded().and_then(|work| words::hidden(work.hidden));
         // An app that is lit up says where it is, in the place of the key.
         let lit = self.light.on().and_then(|app| map.spread(app));
         let lit = lit.map(|(tile, machines)| SharedString::from(words::spread(tile, machines)));
@@ -384,6 +385,7 @@ impl MapView {
                     .child(mark(tone, 9.))
                     .child(div().min_w_0().text_sm().child(text)),
             )
+            .children(hidden.map(|text| note("map-hidden", text, cx)))
             .child(
                 // As wide for each text, so that the map does not move away
                 // from the pointer when an app is lit up.
@@ -417,7 +419,7 @@ impl MapView {
             .entry(machine.id)
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let surface = if gone { outline(cx) } else { card(cx) };
+        let surface = if gone { outline(cx) } else { surface(cx) };
         let id = ElementId::Name(format!("open-{}", machine.id).into());
         let name = words::machine_name(machine);
         let surface = surface
@@ -536,7 +538,7 @@ impl MapView {
                             .text_size(px(12.))
                             .child(words::disk(share)),
                     )
-                    .child(meter(share.fraction(), colors.strong, cx)),
+                    .child(meter(Some(share.fraction()), colors.strong, cx)),
                 None => this.child(
                     div()
                         .text_size(px(12.))
@@ -758,7 +760,7 @@ impl MapView {
                         transparent_black()
                     })
                     .text_size(px(12.))
-                    .child(square(hue::hue(item.colour, cx), Tone::Good))
+                    .child(square(hue::hue(item.colour, cx), Tone::Active))
                     .child(name);
                 let (keep, point) = (cx.weak_entity(), cx.weak_entity());
                 let button = kit::pressable(
@@ -853,7 +855,7 @@ impl MapView {
             )
     }
 
-    /// What could not be read or is not drawn, below the map.
+    /// What could not be read, below the map.
     fn notes(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let usage = self.usage.as_ref().map(|usage| &usage.live);
         let usage = usage.and_then(|live| match live.read(cx).state() {
@@ -863,9 +865,6 @@ impl MapView {
             _ => None,
         });
         let work = match self.work.read(cx).state() {
-            LiveState::Loaded(work) => {
-                words::hidden(work.hidden).map(|text| note("map-note", text, cx).into_any_element())
-            }
             LiveState::Loading => {
                 Some(note("map-note", words::WORK_LOADING.into(), cx).into_any_element())
             }
@@ -943,15 +942,21 @@ pub(super) fn failed<T: Send + 'static>(
         .into_any_element()
 }
 
-impl Render for MapView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Two of them take many requests, so they rest while another screen is
-        // open.
+impl MapView {
+    /// Says that what the map knows is on screen now. Two of its reads take
+    /// many requests, so they rest while another screen is open.
+    pub(super) fn seen(&mut self, cx: &mut Context<Self>) {
         self.metrics.update(cx, |live, cx| live.seen(cx));
         self.work.update(cx, |live, cx| live.seen(cx));
         if let Some(usage) = &self.usage {
             usage.live.update(cx, |live, cx| live.seen(cx));
         }
+    }
+}
+
+impl Render for MapView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.seen(cx);
         let measure = self.measure(cx);
         let Some(map) = self.map(cx) else {
             let nodes = self.nodes.clone();

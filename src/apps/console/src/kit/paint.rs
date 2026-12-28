@@ -1,8 +1,14 @@
 //! Shapes that the drawings of the kit are made of.
 
 use gpui_kit::{
-    fill, px, quad, size, transparent_black, BorderStyle, Bounds, Hsla, Pixels, Point, Window,
+    component::ActiveTheme as _, fill, px, quad, size, transparent_black, App, BorderStyle, Bounds,
+    Hsla, Pixels, Point, Window,
 };
+
+/// The part of a ring or a meter that is not filled.
+pub fn track(cx: &App) -> Hsla {
+    cx.theme().foreground.opacity(0.09)
+}
 
 fn around(center: Point<Pixels>, radius: f32) -> Bounds<Pixels> {
     Bounds::centered_at(center, size(px(radius * 2.), px(radius * 2.)))

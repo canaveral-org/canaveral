@@ -551,6 +551,7 @@ pub(crate) struct Listener {
     pub(crate) clients: Arc<canaverald::client_stream::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
     pub(crate) systems: Arc<canaverald::node_system::Hub>,
+    pub(crate) microvms: Arc<canaverald::ephemeral_scheduler::Offers>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -583,6 +584,7 @@ impl Listener {
             clients: Arc::default(),
             metrics: Arc::default(),
             systems: Arc::default(),
+            microvms: Arc::default(),
             #[cfg(test)]
             fail_once: false,
             #[cfg(test)]
@@ -901,6 +903,7 @@ pub(crate) async fn listen(
                 let clients = Arc::clone(&listener.clients);
                 let metrics = Arc::clone(&listener.metrics);
                 let systems = Arc::clone(&listener.systems);
+                let microvms = Arc::clone(&listener.microvms);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
@@ -911,7 +914,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1021,6 +1024,7 @@ struct Admission {
     clients: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
     systems: std::sync::Mutex<MemberWindow>,
+    microvms: std::sync::Mutex<MemberWindow>,
     models: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
@@ -1157,6 +1161,8 @@ impl Default for Admission {
             clients: MemberWindow::new(128).into(),
             metrics: MemberWindow::new(8).into(),
             systems: MemberWindow::new(8).into(),
+            // One poll each second, and up to four while a lease changes.
+            microvms: MemberWindow::new(32).into(),
             models: MemberWindow::new(32).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
@@ -1386,6 +1392,7 @@ struct Services<'a> {
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
     systems: &'a canaverald::node_system::Hub,
+    microvms: &'a canaverald::ephemeral_scheduler::Offers,
     wrapping_key_file: &'a Path,
 }
 
@@ -1673,6 +1680,21 @@ async fn connection(
         )
         .await;
     }
+    if let Request::MicroVmV1 { poll } = request {
+        let reply = match peer {
+            Some(chain) => match microvm_reply(services, captured, &chain, poll).await {
+                Ok(leases) => Reply::MicroVmV1 { leases },
+                Err(Failure::Api(code)) => Reply::Rejected { code },
+                Err(_) => Reply::Rejected {
+                    code: ErrorCode::Unavailable,
+                },
+            },
+            None => Reply::Rejected {
+                code: ErrorCode::InvalidCredentials,
+            },
+        };
+        return write_frame(&mut stream, &reply, super::microvm::REPLY_BYTES).await;
+    }
     if matches!(request, Request::ClientPollV1) {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
@@ -1868,6 +1890,36 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
     Ok(())
+}
+
+/// Authenticate a node against current trust and answer its microVM poll.
+async fn microvm_reply(
+    services: Services<'_>,
+    captured: &Cluster,
+    chain: &[CertificateDer<'_>],
+    poll: super::microvm::Poll,
+) -> Result<super::microvm::Leases, Failure> {
+    let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+    let (accepted, _) = captured.authenticate(leaf)?;
+    Admission::node_request(&services.limits.microvms, accepted.node_id)?;
+    let current = cluster_for(services.store, services.replicated).await?;
+    let (subject, _) = current.authenticate(leaf)?;
+    current
+        .client_verifier()?
+        .verify_client_cert(leaf, intermediates, UnixTime::now())
+        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
+        return Err(Failure::Api(ErrorCode::Unavailable));
+    }
+    super::microvm::answer(
+        services.store,
+        services.signal,
+        services.microvms,
+        services.ca.node,
+        subject.actor(),
+        poll,
+    )
+    .await
 }
 
 async fn placement_reply(
@@ -2461,6 +2513,22 @@ async fn placement_reply(
                 controller,
                 recipient: subject,
                 fenced,
+            }
+        }
+        placement::Request::PinnedImages { nonce, images } => {
+            if !services.replicated || nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let node = subject.actor();
+            let query = QueryKind::PinnedImages { node, images };
+            let View::PinnedImages(pinned) = leader_view(store, controller, query).await? else {
+                return Err(crypto_error());
+            };
+            placement::Reply::PinnedImages {
+                nonce,
+                controller,
+                recipient: subject,
+                pinned,
             }
         }
         placement::Request::SettledPermits { nonce } => {

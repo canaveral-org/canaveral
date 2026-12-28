@@ -1,12 +1,14 @@
 //! Starts from the image a machine already has, against a registry that
 //! counts what it is asked and an engine that keeps its layers in a folder.
 use super::*;
-use crate::registry::local::{find, import, top_layer, Checks, Importer, Layer, Registered, Store};
+use crate::registry::local::{find, import, Checks, Importer, Layer, Registered, Store};
 use crate::Error;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+
+mod unused;
 
 const NAME: &str = "io.containerd.image.name";
 
@@ -93,7 +95,7 @@ impl Store for Engine {
         Ok(self.kept(|kept| {
             let registered = |(name, image): (&String, &Named)| Registered {
                 name: name.clone(),
-                top: top_layer(&image.labels),
+                labels: image.labels.clone(),
                 used: kept.running.iter().any(|(image, _)| image == name),
             };
             kept.images.iter().map(registered).collect()
@@ -194,8 +196,12 @@ impl Store for Engine {
 
     async fn label_image(&self, image: &str, key: &str, value: &str) -> Result<(), Error> {
         self.kept(|kept| {
-            let image = kept.images.get_mut(image).unwrap();
-            image.labels.insert(key.into(), value.into());
+            let labels = &mut kept.images.get_mut(image).unwrap().labels;
+            if value.is_empty() {
+                labels.remove(key);
+            } else {
+                labels.insert(key.into(), value.into());
+            }
         });
         Ok(())
     }
