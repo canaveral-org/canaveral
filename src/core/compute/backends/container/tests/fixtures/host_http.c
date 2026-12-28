@@ -369,6 +369,22 @@ static int grow(void) {
     for (;;) (void)pause();
 }
 
+/* Number a line every 100 ms and let the health check connect, for ever. */
+static int count(void) {
+    int server = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in local = { .sin_family = AF_INET, .sin_port = htons(port) };
+    if (server < 0 || bind(server, (struct sockaddr *)&local, sizeof local)
+        || listen(server, 8) || fcntl(server, F_SETFL, O_NONBLOCK)) return 3;
+    const struct timespec step = { .tv_nsec = 100000000 };
+    for (unsigned long number = 0;; ++number) {
+        char line[32];
+        int size = snprintf(line, sizeof line, "count %lu\n", number);
+        if (!write_stdio(STDOUT_FILENO, line, (size_t)size)) return 5;
+        for (int client; (client = accept(server, NULL, NULL)) >= 0;) close(client);
+        (void)nanosleep(&step, NULL);
+    }
+}
+
 /* Fill the volume, and go on once somebody made room in it. */
 static int full(void) {
     static char block[1 << 20];
@@ -394,6 +410,7 @@ static int full(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "count")) return count();
     if (argc == 2 && !strcmp(argv[1], "persist-full")) return full();
     if (argc == 2 && !strcmp(argv[1], "persist-grow")) return grow();
     if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0, 0);

@@ -203,6 +203,12 @@ fn a_lease_gets_its_own_device_set_and_leaves_nothing() {
         (&json!("shared-host"), &json!("none"))
     );
     let target = lab.driver.target(&mine).unwrap();
+    let tools = lab.driver.tools(&mine, &target).unwrap();
+    let own = ["/usr/bin/xcrun", "simctl", "--set", set.to_str().unwrap()];
+    assert_eq!(tools.simctl.argv, own);
+    assert!(!tools.home_button);
+    lab.world.state().home_button = "1";
+    assert!(lab.driver.tools(&mine, &target).unwrap().home_button);
     assert_eq!(
         (json!(target.udid), target.device_set, target.companion),
         (udid, set, socket)
