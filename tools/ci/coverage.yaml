@@ -13584,6 +13584,7 @@ coverage:
           - canaveral_image_cache::download::tests::damaged_earlier_bytes_cost_one_fresh_start
           - canaveral_image_cache::download::tests::a_server_without_ranges_starts_over
           - canaveral_image_cache::download::tests::cancelling_keeps_the_bytes_and_discard_removes_them
+          - canaveral_image_cache::download::tests::an_unreliable_server_gets_as_many_tries_after_a_fresh_start
   - capabilities:
       - feature:download-checksum
     checks:
@@ -13591,6 +13592,7 @@ coverage:
         tests:
           - canaveral_image_cache::download::tests::a_changed_file_is_refused_and_not_kept
           - canaveral_image_cache::download::tests::checksums_read_back_as_they_print
+          - canaveral_image_cache::download::tests::a_file_that_moved_while_waiting_is_not_taken_for_the_download
   - capabilities:
       - feature:download-limits
     checks:
@@ -13598,6 +13600,8 @@ coverage:
         tests:
           - canaveral_image_cache::download::tests::sizes_and_room_are_checked_before_the_disk_fills
           - canaveral_image_cache::download::tests::a_server_that_keeps_failing_is_given_up
+          - canaveral_image_cache::download::tests::a_server_cannot_keep_a_download_going_for_ever
+          - canaveral_image_cache::download::tests::a_trickle_is_given_up
           - canaveral_image_cache::download::tests::a_wrong_range_is_never_appended
           - canaveral_image_cache::download::tests::a_token_never_leaves_over_plain_http
 

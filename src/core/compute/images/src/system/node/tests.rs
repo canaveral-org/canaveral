@@ -165,8 +165,13 @@ async fn an_image_in_use_stays_across_a_restart_and_goes_when_unused() {
 
     images.release(PROJECT, image, VM).unwrap();
     images.release(PROJECT, image, VM).unwrap();
+    let abandoned = format!("sha256-{}.part", "a1".repeat(32));
+    let abandoned = images.0.partial.join(abandoned);
+    fs::write(&abandoned, b"half").unwrap();
     assert_eq!(images.remove_unused(Duration::from_secs(3600)), Ok(0));
+    assert!(abandoned.exists());
     assert_eq!(images.remove_unused(Duration::ZERO), Ok(1));
+    assert!(!abandoned.exists());
     assert_eq!(images.stored(), Ok(vec![]));
     assert_eq!(settle(&images, PROJECT, image).await, ImageState::Ready);
     assert_eq!(fixture.requests(), 2);
@@ -188,6 +193,9 @@ async fn an_own_image_is_invisible_to_other_projects() {
             .unwrap_err(),
         ImageProblem::Unknown
     );
+    drop(hold(&images, image, VM).unwrap());
+    assert_eq!(images.release(OTHER, image, VM), Err(ImageProblem::Unknown));
+    assert_eq!(images.stored().unwrap()[0].users.len(), 1);
 }
 
 #[tokio::test]

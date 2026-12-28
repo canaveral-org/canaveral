@@ -232,12 +232,7 @@ impl ImageFiles for NodeImages {
     }
 
     fn release(&self, project: Uuid, image: Uuid, user: Uuid) -> Result<(), ImageProblem> {
-        let source = self
-            .0
-            .sources
-            .find(project, image)
-            .ok_or(ImageProblem::Unknown)?;
-        let key = source.key();
+        let key = self.known(project, image)?.key();
         let Some(fact) = self.fact(key)? else {
             return Ok(());
         };
@@ -257,13 +252,16 @@ impl Source {
 }
 
 impl NodeImages {
-    fn source(&self, project: Uuid, image: Uuid, media: MediaKind) -> Result<Source, ImageProblem> {
-        let source = self
-            .0
+    fn known(&self, project: Uuid, image: Uuid) -> Result<Source, ImageProblem> {
+        self.0
             .sources
             .find(project, image)
             .filter(|source| source.project.is_none_or(|owner| owner == project))
-            .ok_or(ImageProblem::Unknown)?;
+            .ok_or(ImageProblem::Unknown)
+    }
+
+    fn source(&self, project: Uuid, image: Uuid, media: MediaKind) -> Result<Source, ImageProblem> {
+        let source = self.known(project, image)?;
         if source.media != media {
             return Err(ImageProblem::WrongKind);
         }
@@ -372,6 +370,10 @@ impl NodeImages {
         .await
         .map_err(|_| Error::Io)??;
         let id = ImageId::new(scope, revision.digest)?;
+        // A note without its image is harmless. An image without its note would
+        // take room that nobody can see or free, so the note comes first.
+        let fact = Fact { revision };
+        self.remember((scope, checksum), fact)?;
         let origin = Arc::new(Unpacked {
             file,
             packing,
@@ -397,9 +399,12 @@ impl NodeImages {
                 Err(error) => return Err(error.into()),
             }
         }
-        self.remember((scope, checksum), Fact { revision })?;
+        // Again, because a removal during the fetch takes the first note away.
+        self.remember((scope, checksum), fact)?;
         drop(origin);
-        download::discard(&self.0.partial, checksum).map_err(ImageProblem::Download)
+        // The image is ready either way. `remove_unused` tries again later.
+        let _ = download::discard(&self.0.partial, checksum);
+        Ok(())
     }
 
     fn remember(&self, key: Key, fact: Fact) -> Result<(), ImageProblem> {
@@ -409,6 +414,7 @@ impl NodeImages {
         fs::write(&next, bytes)?;
         File::open(&next)?.sync_all()?;
         fs::rename(next, path)?;
+        File::open(&self.0.facts)?.sync_all()?;
         Ok(())
     }
 
@@ -472,8 +478,23 @@ impl NodeImages {
         }
     }
 
-    /// Removes what nobody held for `idle`, and returns how many images.
+    /// Removes what nobody held for `idle`, and returns how many images. Also
+    /// removes downloads that nobody continued for that long.
     pub fn remove_unused(&self, idle: Duration) -> Result<usize, ImageProblem> {
+        for entry in fs::read_dir(&self.0.partial)? {
+            let entry = entry?;
+            let name = entry.file_name().into_string().unwrap_or_default();
+            let Some(checksum) = name.strip_suffix(".part").and_then(parse_checksum) else {
+                continue;
+            };
+            let age = entry.metadata()?.modified()?.elapsed().unwrap_or_default();
+            if age >= idle {
+                match download::discard(&self.0.partial, checksum) {
+                    Ok(()) | Err(DownloadError::Busy) => {}
+                    Err(error) => return Err(ImageProblem::Download(error)),
+                }
+            }
+        }
         let mut removed = 0;
         for (used, _, row) in self.entries()? {
             let age = used.elapsed().unwrap_or_default();
@@ -512,10 +533,12 @@ impl NodeImages {
 fn parse_fact_name(name: &str) -> Option<Key> {
     let name = name.strip_suffix(".json")?;
     let (scope, checksum) = (name.get(..36)?, name.get(37..)?);
-    Some((
-        scope.parse().ok()?,
-        checksum.replacen('-', ":", 1).parse().ok()?,
-    ))
+    Some((scope.parse().ok()?, parse_checksum(checksum)?))
+}
+
+/// Reads a checksum in a file name, where a dash takes the place of the colon.
+fn parse_checksum(name: &str) -> Option<Checksum> {
+    name.replacen('-', ":", 1).parse().ok()
 }
 
 /// The plain bytes of a checked publisher file.
