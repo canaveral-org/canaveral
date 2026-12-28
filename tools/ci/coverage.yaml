@@ -12865,6 +12865,7 @@ coverage:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes]
   - capabilities:
+      - volume-refusal:NoRoom
       - feature:volume-space-is-reserved
     checks:
       - job: core/storage-local
