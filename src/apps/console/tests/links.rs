@@ -385,6 +385,10 @@ async fn an_open_console_stays_with_its_cluster(cx: &mut TestAppContext) {
 async fn a_set_address_does_not_get_the_name_of_a_saved_cluster(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
     fixture.save_profile("lab", "https://canaveral.example");
+    // Another profile that cannot be read does not take the question away.
+    fixture.save_profile("broken", "https://192.0.2.8:8443");
+    let broken = fixture.profiles.root().join("broken/profile.json");
+    std::fs::write(broken, "{").unwrap();
     let api = fixture.api.clone();
     let connection = Connection::from_settings(Settings {
         api: Some("https://192.0.2.7:8443".into()),
@@ -407,7 +411,7 @@ async fn a_set_address_does_not_get_the_name_of_a_saved_cluster(cx: &mut TestApp
     let tree = spoken(cx, window);
     let title = text::sign_in_to("https://192.0.2.7:8443");
     assert!(tree.contains(&title), "{tree}");
-    let saved = fixture.profiles.list().unwrap();
+    let saved = fixture.profiles.readable();
     assert_eq!(saved[0].origin.to_string(), "https://canaveral.example");
 }
 

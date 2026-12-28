@@ -247,31 +247,42 @@ impl ProfileStore {
         self.read_all()
     }
 
+    /// Every profile that can be read, by name. One that is damaged does not
+    /// hide the others, as it does in [`Self::list`]. This is for showing
+    /// them, not for finding out that something is not saved.
+    pub fn readable(&self) -> Vec<Profile> {
+        let Ok(_lock) = self.lock(false) else {
+            return Vec::new();
+        };
+        let names = self.names().unwrap_or_default();
+        let read = |name| self.read(name).ok().flatten();
+        names.iter().filter_map(read).collect()
+    }
+
     fn read_all(&self) -> Result<Vec<Profile>, StoreError> {
+        let names = self.names()?;
+        let read = |name| self.read(name).transpose();
+        names.iter().filter_map(read).collect()
+    }
+
+    /// The names of the directories that can hold a profile, in order.
+    fn names(&self) -> Result<Vec<ProfileName>, StoreError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(_) => return Err(StoreError::UnreadableProfile),
         };
-        let mut profiles = Vec::new();
+        let mut names = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|_| StoreError::UnreadableProfile)?;
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
-            let Some(name) = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| ProfileName::new(name).ok())
-            else {
-                continue;
-            };
-            if let Some(profile) = self.read(&name)? {
-                profiles.push(profile);
-            }
+            let name = entry.file_name();
+            names.extend(name.to_str().and_then(|name| ProfileName::new(name).ok()));
         }
-        profiles.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(profiles)
+        names.sort();
+        Ok(names)
     }
 
     pub fn get(&self, name: &ProfileName) -> Result<Option<Profile>, StoreError> {
@@ -883,6 +894,23 @@ mod tests {
         // wrote it. Each first save also wrote its record.
         assert_eq!(store.generation(), Ok(40));
         assert_eq!(store.list().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn a_damaged_profile_does_not_hide_the_others() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(directory.path().join("profiles"));
+        let [broken, work] = ["broken", "work"].map(|name| ProfileName::new(name).unwrap());
+        for name in [&broken, &work] {
+            store
+                .save(&Profile::new(name.clone(), origin("http://127.0.0.1:9")))
+                .unwrap();
+        }
+        fs::write(directory.path().join("profiles/broken/profile.json"), "{").unwrap();
+        let names: Vec<_> = store.readable().into_iter().map(|it| it.name).collect();
+        assert_eq!(names, [work]);
+        assert!(store.list().is_err());
+        assert!(store.get(&broken).is_err());
     }
 
     #[test]

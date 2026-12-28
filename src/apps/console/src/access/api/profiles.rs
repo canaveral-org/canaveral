@@ -28,8 +28,7 @@ pub(super) fn rows(
     current: Option<(&ProfileName, Option<&ApiOrigin>)>,
 ) -> Vec<ProfileRow> {
     let mut rows: Vec<_> = profiles
-        .list()
-        .unwrap_or_default()
+        .readable()
         .into_iter()
         .map(|profile| ProfileRow {
             signed_in: profiles
