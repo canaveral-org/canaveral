@@ -338,6 +338,7 @@ impl Args {
             Operation::Project { command, .. } => command.listing(),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => command.listing(),
+            Operation::Secret { command, .. } => command.listing(),
             Operation::Permanent { kind, command, .. } => command.listing(*kind),
             Operation::Key { command, .. } => command.listing(),
             _ => None,

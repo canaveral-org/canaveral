@@ -3361,6 +3361,7 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
             project,
             name: "token".into(),
             version,
+            left_on: Vec::new(),
         }))
     };
     let replaced = Outcome::from(Applied::Resource(secret(2)));

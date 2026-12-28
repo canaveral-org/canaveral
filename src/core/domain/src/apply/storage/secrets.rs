@@ -113,6 +113,7 @@ fn create(
             project,
             name: name.to_owned(),
             version: 1,
+            left_on: Vec::new(),
         })),
     );
     plan.put(name_key, Record::SecretName(object.id));
@@ -261,6 +262,21 @@ fn deliveries(reader: &impl Reader, object: Object) -> StorageResult<BTreeMap<Uu
         .get(&DeliveriesKey(object))?
         .flatten()
         .unwrap_or_default())
+}
+
+/// Fill in which machines took the current value with them. A new value leaves
+/// none, so what remains is what somebody still has to replace.
+pub(in crate::apply) fn project_left_on(
+    reader: &impl Reader,
+    secret: &mut Secret,
+) -> StorageResult<()> {
+    let object = secret_object(secret.project, secret.id);
+    for (node, version) in deliveries(reader, object)? {
+        if version == secret.version && mutation::cluster_view::out_of_reach(reader, node)? {
+            secret.left_on.push(node);
+        }
+    }
+    Ok(())
 }
 
 fn current(reader: &impl Reader, project: ProjectScope, id: Uuid) -> Decision<Box<Secret>> {

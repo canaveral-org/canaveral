@@ -383,7 +383,7 @@ paths:
       operationId: listSecrets
       x-domain-binding: "QueryKind::List(Secrets)"
       summary: List secrets
-      description: Returns names and versions. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.
+      description: Returns names and versions, and which removed or lost machines still have the current value. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.
       x-authorization:
         - action: read_secret
           actors: [project_admin, secret_key]
@@ -1144,6 +1144,17 @@ components:
         project: {$ref: '#/components/schemas/ProjectScope'}
         name: {$ref: '#/components/schemas/SecretName'}
         version: {$ref: '#/components/schemas/Version'}
+        leftOn:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Id'}
+          description: >-
+            The machines that received the current value and have since been
+            removed or fenced as lost. Whoever has such a machine may know the
+            value: withdraw it where it is used and store a new one. A new value
+            clears this. It is absent when there is no such machine and in
+            events.
     SecretPage:
       type: object
       additionalProperties: false

@@ -1772,6 +1772,7 @@ fn samples() -> Golden {
             project,
             name: "fixture-secret".into(),
             version,
+            left_on: Vec::new(),
         })),
         Resource::Database(Box::new(Database {
             id,

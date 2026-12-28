@@ -202,6 +202,18 @@ impl NodeFact {
     }
 }
 
+/// Whether nobody can count on `node_id` any more: it was removed, fenced as
+/// lost, or left no record.
+pub(in crate::apply) fn out_of_reach(reader: &impl Reader, node_id: Uuid) -> StorageResult<bool> {
+    match object_resource(reader, node_object(node_id))? {
+        Some(Resource::Node(node)) => {
+            Ok(node.cluster.state == NodeState::Removed || node.cluster.placement.fenced)
+        }
+        None => Ok(true),
+        Some(_) => Err(StoreError::Corrupt),
+    }
+}
+
 impl NodeFacts for ClusterFacts<'_> {
     fn current(&self, node: NodeActor) -> Decision<NodeFact> {
         Ok(NodeFact::of(&node_at(&self.reader, node)?))

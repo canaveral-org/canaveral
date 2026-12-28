@@ -1471,6 +1471,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 _ => required(reader, object)?,
             };
             project_member_name(reader, &mut value).map_err(projection_failure)?;
+            if let Resource::Secret(secret) = &mut value {
+                storage::secrets::project_left_on(reader, secret)?;
+            }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::project_cluster_vm_wait(reader, object, permanent, query.at)
                     .map_err(projection_failure)?;
@@ -2212,6 +2215,9 @@ fn list(
             }
             last = Some(object.id);
             project_member_name(reader, &mut value).map_err(projection_failure)?;
+            if let Resource::Secret(secret) = &mut value {
+                storage::secrets::project_left_on(reader, secret)?;
+            }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
                 // The rows can come from the index of live services.

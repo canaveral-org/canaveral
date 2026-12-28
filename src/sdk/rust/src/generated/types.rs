@@ -7129,6 +7129,8 @@ impl Fits for SecretRef {
 pub struct SecretResource {
     #[serde(rename = "id")]
     pub id: Id,
+    #[serde(rename = "leftOn", default, skip_serializing_if = "Option::is_none")]
+    pub left_on: Option<Vec<Id>>,
     #[serde(rename = "name")]
     pub name: SecretName,
     #[serde(rename = "project")]
@@ -7141,6 +7143,7 @@ impl Fits for SecretResource {
     fn fits(&self) -> bool {
         true
             && self.id.fits()
+            && self.left_on.fits()
             && self.name.fits()
             && self.project.fits()
             && self.version.fits()

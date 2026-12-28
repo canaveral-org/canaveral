@@ -49,6 +49,8 @@ pub(super) enum Node {
         #[arg(long)]
         tenancy_file: Option<PathBuf>,
     },
+    /// Remove a node for good. Services on it may have received secrets: the
+    /// admins of each project see in `secret list` which ones to replace.
     Remove {
         node_id: Uuid,
         #[arg(long)]
@@ -157,6 +159,9 @@ fn tenancy(path: &Path) -> Result<NodeTenancy, Failure> {
     Ok(tenancy)
 }
 
+const SECRETS_LEFT: &str = "Services on this node may have received secrets. \
+     The admins of each project see in `canaveral secret list` which ones to replace.";
+
 static NODES: Listing = Listing {
     columns: &[
         ("NAME", |node| Cell::of(&node["name"])),
@@ -235,6 +240,7 @@ impl Node {
 
     pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
         let client = &api.client;
+        let removes = matches!(self, Self::Remove { .. });
         let call = match self {
             Self::ControlSet => client
                 .get_control_set()
@@ -315,7 +321,11 @@ impl Node {
                 .set_node_placement(node_id, version, Body::raw(json!({"draining": false})))
                 .untyped(),
         };
-        api.send(call).await
+        let reply = api.send(call).await?;
+        if removes {
+            eprintln!("{SECRETS_LEFT}");
+        }
+        Ok(reply)
     }
 }
 
