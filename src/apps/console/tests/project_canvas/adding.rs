@@ -231,9 +231,51 @@ async fn the_coming_block_can_be_moved_before_its_service_is_made(cx: &mut TestA
     retype(cx, window, &name, "blog");
     spoken(cx, window);
     assert_eq!(positions(cx, &screen), moved);
+    stop_moving(cx);
+    assert_eq!(saves(&fixture), Vec::<Value>::new(), "it is not made yet");
 
     create(cx, window, &fixture, &mut shop);
     assert_eq!(positions(cx, &screen), moved);
+}
+
+/// Whoever opens the project next sees the service where it was made, and
+/// everything else where it was then.
+#[gpui_kit::test]
+async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    stop_moving(cx);
+    assert_eq!(saves(&fixture), Vec::<Value>::new(), "it is not made yet");
+    let shown = positions(cx, &screen);
+
+    create(cx, window, &fixture, &mut shop);
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    // The places are read again after a save, here from just before it.
+    let before = FakeResponse::new(200, json!({ "places": [] }));
+    api.reply("getProjectCanvas", before);
+    stop_moving(cx);
+    let [saved] = &saves(&fixture)[..] else {
+        panic!("one service is one save: {:?}", saves(&fixture));
+    };
+    let saved = saved["places"].as_array().unwrap();
+    let place = |place: &Value| [place["x"].as_i64().unwrap(), place["y"].as_i64().unwrap()];
+    let mut all: Vec<_> = saved.iter().map(place).collect();
+    let whole = |at: &BlockPosition| [at.x.round() as i64, at.y.round() as i64];
+    let mut expected: Vec<_> = shown.iter().map(whole).collect();
+    all.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(all, expected);
+    let made = &shop.services.last().unwrap()["id"];
+    let made = saved.iter().find(|place| place["id"] == *made);
+    let made = made.expect("the service has its place");
+    assert_eq!(made["kind"], "service");
+    assert_eq!(place(made), whole(&shown[3]));
+    assert_eq!(positions(cx, &screen), shown, "nothing jumps");
 }
 
 #[gpui_kit::test]

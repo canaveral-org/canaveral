@@ -23,6 +23,8 @@ mod nodes;
 mod permanent;
 #[path = "../access/api/profiles.rs"]
 mod profiles;
+#[path = "../project_canvas/api/write.rs"]
+mod project_canvas;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
 
@@ -58,6 +60,7 @@ pub use permanent::{
     create_from_json, create_route, create_service, create_vm, delete, edit_container, edit_copies,
     edit_from_json, edit_route, edit_vm, manage, set_stopped, spec_text, Kind, Place,
 };
+pub use project_canvas::place_blocks;
 
 use crate::{
     bridge,

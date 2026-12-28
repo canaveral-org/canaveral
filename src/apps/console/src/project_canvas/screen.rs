@@ -6,14 +6,15 @@
 use std::{
     collections::BTreeMap,
     rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use canaveral_sdk::types::{Id, Node, Project, ProjectMember};
+use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
     Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity,
+    Window,
 };
 
 use super::{
@@ -21,19 +22,26 @@ use super::{
     details::{self, Joined},
     layout::covers,
     map::{Answers, Map, Thing},
+    places::Places,
     provider::{ProjectBlocks, COPY},
     text as words,
 };
 use crate::{
     api::{
+        self,
         live::{self, ProjectThings},
-        Live, Session,
+        Live, MutationId, MutationState, Mutations, Session,
     },
     canvas::{BlockPosition, BlockRow, CanvasEvent, CanvasView, Command, Refusal},
     kit::{self, ListRow},
     model::{
-        live::LiveState, look::Kind, palette::Appearance, route::Route,
-        session::Session as SessionState, text,
+        errors::{self, Wording},
+        live::LiveState,
+        look::Kind,
+        palette::Appearance,
+        route::Route,
+        session::Session as SessionState,
+        text,
     },
     screens::{self, new_service::NewServiceScreen, Navigate},
     service_panel::{self, ServicePanel},
@@ -73,6 +81,10 @@ pub struct ProjectCanvas {
     /// The list was chosen over the canvas.
     list: bool,
     drawn: Option<Drawn>,
+    /// Where the project keeps its blocks, and whether that has been asked.
+    /// A canvas drawn before would jump.
+    saved: Entity<Live<Option<Vec<CanvasPlace>>>>,
+    asked: bool,
     /// The panel of the service selected, which reads that service by itself.
     panel: Option<(Id, Entity<ServicePanel>)>,
     adding: Adding,
@@ -80,10 +92,19 @@ pub struct ProjectCanvas {
     empty: FocusHandle,
     /// Where blocks were put. Before the first move there are none, and the
     /// layout decides.
-    places: BTreeMap<Thing, BlockPosition>,
+    places: Places,
+    saving: Option<MutationId>,
+    /// Runs until the moves stop for a moment. Nothing is saved before.
+    pause: Option<Task<()>>,
+    /// Why the last save failed, and whether it may work by itself later.
+    unsaved: Option<(Wording, bool)>,
     navigate: Navigate,
-    _observing: [Subscription; 4],
+    _observing: [Subscription; 7],
 }
+
+/// Moves that follow each other this closely are saved together, such as
+/// those of a key held down.
+const PAUSE: Duration = Duration::from_millis(500);
 
 fn now() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -96,12 +117,16 @@ impl ProjectCanvas {
         let project = live::project(organisation, id, cx);
         let members = live::project_members(organisation, id, cx);
         let things = live::project_things(organisation, id, cx);
+        let saved = live::project_places(organisation, id, cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| this.follow(cx)),
                 cx.observe(&project, |this, _, cx| this.read_name(cx)),
                 cx.observe(&members, |this, _, cx| this.follow(cx)),
                 cx.observe(&things, |this, _, cx| this.read(cx)),
+                cx.observe(&saved, |this, _, cx| this.read_places(cx)),
+                cx.observe(&Mutations::global(cx), |this, _, cx| this.settle(cx)),
+                cx.on_release(Self::leave),
             ],
             place: (organisation, id),
             session,
@@ -120,13 +145,19 @@ impl ProjectCanvas {
             panel: None,
             adding: Adding::default(),
             empty: cx.focus_handle(),
-            places: BTreeMap::new(),
+            saved,
+            asked: false,
+            places: Places::default(),
+            saving: None,
+            pause: None,
+            unsaved: None,
             navigate,
         };
         this.follow(cx);
         // Another screen may have read them already.
         this.read_name(cx);
         this.read(cx);
+        this.read_places(cx);
         this
     }
 
@@ -250,7 +281,11 @@ impl ProjectCanvas {
         self.known = None;
         self.lost = false;
         self.adding.settle();
-        self.places.clear();
+        self.asked = false;
+        self.places = Places::default();
+        self.saving = None;
+        self.pause = None;
+        self.unsaved = None;
         self.close_canvas();
     }
 
@@ -340,6 +375,100 @@ impl ProjectCanvas {
             .collect()
     }
 
+    fn read_places(&mut self, cx: &mut Context<Self>) {
+        match self.saved.read(cx).state() {
+            LiveState::Loaded(places) => {
+                let places = places.clone();
+                self.asked = true;
+                let shown = self.shown(cx);
+                self.places.read(places.as_deref(), &shown);
+                // The API answers, so a save that failed may work now.
+                if self.unsaved.as_ref().is_none_or(|(_, later)| *later) {
+                    self.save(cx);
+                }
+                self.draw(cx);
+            }
+            LiveState::Failed(_) => {
+                self.asked = true;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Saves once the moves have stopped for a moment.
+    fn save_soon(&mut self, cx: &mut Context<Self>) {
+        self.pause = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.pause = None;
+                this.save(cx);
+            });
+        }));
+    }
+
+    /// Saves what still waits when this screen goes away.
+    fn leave(&mut self, cx: &mut App) {
+        if self.unsaved.is_some() {
+            return;
+        }
+        let (organisation, project) = self.place;
+        self.places.leave();
+        while let Some(places) = self.places.send() {
+            if api::place_blocks(organisation, project, places, |_| {}, cx).is_err() {
+                return;
+            }
+            self.places.leave();
+        }
+    }
+
+    /// Saves what was moved, unless a save is on its way or more moves may
+    /// follow. The next one then takes along what moved meanwhile.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.pause.is_some() {
+            return;
+        }
+        let Some(places) = self.places.send() else {
+            return;
+        };
+        let (organisation, project) = self.place;
+        let saved = self.saved.downgrade();
+        let reload = move |cx: &mut App| {
+            let _ = saved.update(cx, |saved, cx| saved.reload(cx));
+        };
+        match api::place_blocks(organisation, project, places, reload, cx) {
+            Ok(id) => self.saving = Some(id),
+            Err(wording) => {
+                self.places.sent(false);
+                self.unsaved = Some((wording, false));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Follows the save that is on its way.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let mutations = Mutations::global(cx);
+        let Some(id) = self.saving else {
+            return;
+        };
+        let failed = match mutations.read(cx).state(id) {
+            Some(MutationState::Sending) => return,
+            Some(MutationState::Failed(error)) => {
+                Some((errors::describe(error), error.is_transient()))
+            }
+            Some(MutationState::Done(_)) | None => None,
+        };
+        self.saving = None;
+        self.places.sent(failed.is_none());
+        self.unsaved = failed;
+        mutations.update(cx, |mutations, _| mutations.forget(id));
+        if self.unsaved.is_none() {
+            self.save(cx);
+        }
+        cx.notify();
+    }
+
     /// What the canvas shows: all that is in the project, and the service that
     /// is being made.
     fn map(&self) -> Map {
@@ -370,8 +499,12 @@ impl ProjectCanvas {
         if let (Some(made), Some(drawn)) = (made, &self.drawn) {
             let block = drawn.blocks.block(Thing::New);
             let canvas = drawn.view.read(cx).canvas();
-            let at = block.and_then(|block| canvas.block_position(block));
-            self.places.extend(at.map(|at| (made, at)));
+            if let Some(at) = block.and_then(|block| canvas.block_position(block)) {
+                let mut shown = self.shown(cx);
+                shown.insert(made, at);
+                self.places.moved([made], &shown);
+                self.save_soon(cx);
+            }
         }
         if let Some(drawn) = &mut self.drawn {
             drawn.blocks.set_stale(self.lost);
@@ -383,7 +516,7 @@ impl ProjectCanvas {
             };
             let view = &drawn.view;
             view.update(cx, |view, _| view.set_commands(vec![add]));
-            let (blocks, mut places) = (&mut drawn.blocks, self.places.clone());
+            let (blocks, mut places) = (&mut drawn.blocks, self.places.all());
             let chosen = self.adding.at.take();
             places.extend(chosen.map(|at| (Thing::New, at)));
             let shown = drawn.view.update(cx, |view, cx| {
@@ -448,12 +581,16 @@ impl ProjectCanvas {
                     (self.navigate)(to, window, cx);
                 }
             }
-            // The first move also fixes every other block where it stands, so
-            // that nothing jumps when the project grows.
-            CanvasEvent::Moved(moved) => {
-                let coming = drawn.blocks.block(Thing::New);
-                if moved.iter().any(|block| Some(*block) != coming) {
-                    self.places = self.shown(cx);
+            CanvasEvent::Moved(blocks) => {
+                let moved = blocks.iter().filter_map(|block| drawn.blocks.thing(*block));
+                // The block of a service that is being made has no place in the
+                // project yet.
+                let moved: Vec<_> = moved.filter(|thing| *thing != Thing::New).collect();
+                if !moved.is_empty() {
+                    let shown = self.shown(cx);
+                    self.places.moved(moved, &shown);
+                    self.save_soon(cx);
+                    cx.notify();
                 }
             }
             CanvasEvent::BlockCommand { name, block } if *name == COPY => {
@@ -560,6 +697,43 @@ impl ProjectCanvas {
         self.admin == Some(true) && !self.list && filled
     }
 
+    /// Said while a move is not saved, or not kept on this cluster.
+    fn unsaved(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A save waits until it is known where others put the blocks.
+        let unread = match self.saved.read(cx).state() {
+            LiveState::Failed(wording) if self.places.waiting() => Some(wording),
+            _ => None,
+        };
+        let failed = self.unsaved.as_ref().map(|(wording, _)| wording).or(unread);
+        let texts = match failed {
+            Some(wording) => vec![words::NOT_SAVED.into(), wording.what.to_string()],
+            None if self.places.only_here() => vec![words::NOT_KEPT.into()],
+            None => return None,
+        };
+        let again = failed.is_some().then(|| {
+            let again = cx.listener(|this, _, _, cx| {
+                this.unsaved = None;
+                this.pause = None;
+                this.save(cx);
+                if this.places.waiting() {
+                    this.saved.update(cx, |saved, cx| saved.reload(cx));
+                }
+                cx.notify();
+            });
+            kit::button("save-again", text::TRY_AGAIN, again)
+        });
+        let note = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_4()
+            .px_6()
+            .pb_4()
+            .child(kit::note("unsaved", texts, cx))
+            .children(again);
+        Some(note.into_any_element())
+    }
+
     /// Said above what is known while the API does not answer.
     fn old(&self, since: u64, cx: &mut Context<Self>) -> impl IntoElement {
         let what = match (self.session.read(cx).state(), self.things.read(cx).state()) {
@@ -592,12 +766,31 @@ impl ProjectCanvas {
             return;
         }
         self.things.update(cx, |things, cx| things.reload(cx));
-        // Someone who was refused may have been let in since.
+        if self.known.is_none() {
+            // Drawn before the places are known, the blocks would jump.
+            self.asked = false;
+            self.saved.update(cx, |saved, cx| saved.reload(cx));
+        }
+        self.ask_again(cx);
+    }
+
+    /// Asks again for what this person was refused: they may have been let in
+    /// since. A refused read is not repeated by itself.
+    fn ask_again(&mut self, cx: &mut Context<Self>) {
         if self.members.read(cx).refused() {
             self.members.update(cx, |members, cx| members.reload(cx));
         }
         if self.project.read(cx).refused() {
             self.project.update(cx, |project, cx| project.reload(cx));
+        }
+    }
+
+    /// Someone comes back to this project from another screen.
+    pub fn reopened(&mut self, cx: &mut Context<Self>) {
+        if self.things.read(cx).refused() {
+            self.read_again(cx);
+        } else {
+            self.ask_again(cx);
         }
     }
 
@@ -778,7 +971,7 @@ impl Render for ProjectCanvas {
             return frame.child(padded(content));
         }
         let (known, since) = match &self.known {
-            Some((things, since)) if self.admin.is_some() => (things, *since),
+            Some((things, since)) if self.admin.is_some() && self.asked => (things, *since),
             _ => {
                 let state = match self.things.read(cx).state() {
                     LiveState::Failed(wording) => LiveState::<()>::Failed(wording.clone()),
@@ -820,6 +1013,7 @@ impl Render for ProjectCanvas {
         if !canvas {
             return frame.child(padded(self.rows(cx)));
         }
+        let frame = frame.children(self.unsaved(cx));
         let view = self.canvas(window, cx);
         let focus = view.focus_handle(cx);
         let view = kit::focus_frame(view, &focus, window, cx);

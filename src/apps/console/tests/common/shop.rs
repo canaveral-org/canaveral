@@ -101,6 +101,8 @@ pub struct Shop {
     pub services: Vec<Value>,
     pub volumes: Vec<Value>,
     pub routes: Vec<Value>,
+    /// Where the project keeps its blocks.
+    pub places: Vec<Value>,
 }
 
 impl Shop {
@@ -226,6 +228,10 @@ impl Shop {
                 .reply("getService", FakeResponse::new(200, service.clone()));
         }
         fixture.api.reply("listVolumes", page(&self.volumes));
+        let places = json!({ "places": self.places });
+        fixture
+            .api
+            .reply("getProjectCanvas", FakeResponse::new(200, places));
     }
 
     /// Takes in the service that the Console asked for, healthy at once.

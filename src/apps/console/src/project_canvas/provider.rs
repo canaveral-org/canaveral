@@ -9,7 +9,7 @@ use std::{
 };
 
 use super::{
-    layout::arrange,
+    layout::{arrange, covers},
     map::{Line, Map, Thing},
     text,
 };
@@ -201,7 +201,8 @@ impl ProjectBlocks {
 
     /// Makes the canvas show `map`: what is gone disappears with its lines,
     /// and every block goes to its saved place. One without stays where it is
-    /// on this canvas, and a new one gets the place that [`arrange`] gives it.
+    /// on this canvas, unless a saved place needs the spot. That one and a new
+    /// one get the place that [`arrange`] gives them.
     pub fn show(
         &mut self,
         map: Map,
@@ -233,6 +234,12 @@ impl ProjectBlocks {
             .all()
             .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
             .collect();
+        // A saved place that comes in may lie under a block that has none, which
+        // then looks for a free one again. The one that is being made stays where
+        // the person who makes it sees it.
+        kept.retain(|thing, at| {
+            *thing == Thing::New || saved.contains_key(thing) || !covers(&map, saved, *thing, *at)
+        });
         kept.extend(saved);
         let places = arrange(&map, &kept);
         let lines = map.lines.clone();
