@@ -14537,6 +14537,41 @@ coverage:
           - canaveral_domain_container::tests::only_the_new_inputs_need_a_newer_host
           - canaveral_store::tests::old_readers::service_image_and_environment_edits_replay_the_rule_of_the_original_entry
   - capabilities:
+      - api:lookupImage
+      - query:ServiceArchitectures
+      - error:image_name_invalid
+      - error:image_not_found
+      - error:image_access_denied
+      - error:image_unsupported
+      - error:image_registry_unavailable
+      - feature:image-lookup-without-download
+      - feature:image-lookup-bounded-per-project
+      - feature:service-create-from-image-name
+      - feature:image-problems-named-before-placement
+    checks:
+      - job: core/foundation
+        tests:
+          - http::image_lookup_names_the_digest_only_to_who_may_create_a_service
+          - http::service_cli_creates_a_service_from_an_image_name
+          - canaverald::api::container::image::tests::a_known_answer_is_reused_while_it_is_fresh
+          - canaverald::api::container::image::tests::lookups_are_limited_for_a_project_and_for_the_installation
+          - canaverald::api::container::image::tests::a_silent_registry_times_out_and_frees_its_slot
+          - canaverald::api::container::image::tests::an_organisation_cannot_use_up_what_others_need
+          - canaverald::api::container::image::tests::a_registry_that_limits_is_left_alone_for_a_while
+          - canaveral-bin::cli::service_image::tests::image_options_need_an_image_and_exclude_a_spec
+          - canaveral-bin::cli::service_image::tests::the_architecture_is_chosen_only_when_one_works
+          - canaveral-bin::cli::service_image::tests::arguments_name_the_program_only_for_an_image_without_a_command
+          - canaveral-bin::cli::service_image::tests::the_written_spec_pins_the_digest_and_keeps_every_option
+          - canaverald-bin::remote_placement::tests::a_registry_image_resolves_without_an_import_file
+      - job: core/container
+        tests:
+          - canaveral_container::registry::tests::inspection_describes_each_platform_without_a_layer
+          - canaveral_container::registry::tests::every_problem_is_listed_and_the_launch_rule_agrees
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::image_architectures_are_those_of_the_projects_own_hosts
+          - canaveral_domain_container::tests::image_names_read_as_people_type_them
+  - capabilities:
       - feature:daemon-mesh-prompt-revocation-read-back
     checks:
       - job: core/foundation

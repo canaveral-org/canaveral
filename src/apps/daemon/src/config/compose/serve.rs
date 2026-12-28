@@ -754,6 +754,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let volumes = std::future::ready(());
         let output_relay = Arc::clone(&enrolment.output);
         let client_relay = Arc::clone(&enrolment.clients);
+        let image_registry = Arc::new(images.clone());
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -799,6 +800,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
                 diagnostics.clients = Some(client_relay);
+                diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {

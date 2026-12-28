@@ -468,6 +468,7 @@ mod tests {
                 membership: None,
                 output: Some(relay.clone()),
                 clients: None,
+                images: None,
                 models: None,
             }),
         )

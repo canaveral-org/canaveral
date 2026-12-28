@@ -83,7 +83,10 @@ pub use access::{
     SshProvider, SshSecretResolver, SshSocket, SshTransports, SshUnresolved, TargetAdvertisement,
     TargetConnector,
 };
-pub use api::{build, ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver, TxtLookup};
+pub use api::{
+    build, ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver, ImageInspection,
+    ImageRegistry, TxtLookup,
+};
 
 pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};
 pub use host::{

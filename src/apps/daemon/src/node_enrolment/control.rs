@@ -4921,7 +4921,7 @@ mod tests {
             Some(async move {
                 match wait {
                     Some((wait, completed)) => {
-                        let result = wait.await.map_err(|_| None);
+                        let result = wait.await.map_err(|_| Default::default());
                         completed.send(()).unwrap();
                         result
                     }

@@ -186,6 +186,11 @@ pub enum QueryKind {
         limit: u16,
     },
     Get(Subject),
+    /// The architectures of the hosts that take this project's services, for
+    /// a caller who may create one.
+    ServiceArchitectures {
+        project: ProjectScope,
+    },
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
     List {
@@ -376,6 +381,7 @@ pub enum View {
         observed_at: Timestamp,
     },
     SharedWebListeners(crate::SharedWebListeners),
+    ServiceArchitectures(std::collections::BTreeSet<String>),
     ServicePlacement {
         images_pinned: bool,
         registry_allowed: bool,

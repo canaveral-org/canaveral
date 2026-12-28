@@ -2375,6 +2375,24 @@ impl Validate for LookUpModelParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookupImageParams {
+    pub image: String,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for LookupImageParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.image, "image", &[Check::MinLength(1), Check::MaxLength(512)])?;
+        self.image.validate().map_err(|e| e.within("image"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManageControlMembershipParams {
 }
 
@@ -4580,6 +4598,29 @@ pub enum RenewEphemeralResponse {
 }
 
 impl RenewEphemeralResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `lookupImage`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LookupImageResponse {
+    /// 200
+    Ok(ImageLookup),
+}
+
+impl LookupImageResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
