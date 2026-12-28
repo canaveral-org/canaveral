@@ -90,7 +90,9 @@ impl SimulatorControl {
             .into_iter()
             .find(|report| report.crash.crash == args.crash)
             .ok_or(Error::NotFound)?;
-        let report = found.report().into_bytes();
+        let home = self.tools.home.as_deref();
+        let home = home.ok_or(Error::CapabilityUnsupported)?;
+        let report = found.report(&home.to_string_lossy()).into_bytes();
         let start = usize::try_from(args.offset).map_err(|_| Error::InvalidRequest)?;
         let rest = report.get(start..).ok_or(Error::InvalidRequest)?;
         let count = rest.len().min(args.limit as usize).min(CHUNK_BYTES);
@@ -130,7 +132,7 @@ fn crashes(reports: Vec<Value>) -> Vec<Crash> {
 impl Crash {
     /// The report without what it says about the Mac: its model, its system, its owner's
     /// name in paths and the numbers that would recognize it elsewhere.
-    fn report(&self) -> String {
+    fn report(&self, home: &str) -> String {
         const KEPT: [&str; 12] = [
             "procName",
             "bundleInfo",
@@ -158,7 +160,45 @@ impl Crash {
                 "base": image["base"], "size": image["size"]})
         });
         report["usedImages"] = images.collect();
-        format!("{report:#}")
+        format!("{:#}", without_folders(report, home))
+    }
+}
+
+/// The texts of a report quote paths, also those where a library was looked for.
+fn without_folders(value: Value, home: &str) -> Value {
+    let short = |text: String| {
+        if !text.contains('/') {
+            return text;
+        }
+        let text = text.replace(home, "~");
+        text.split('\n')
+            .map(shortened)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    match value {
+        Value::String(text) => Value::String(short(text)),
+        Value::Array(parts) => {
+            let parts = parts.into_iter().map(|part| without_folders(part, home));
+            parts.collect()
+        }
+        Value::Object(fields) => {
+            let fields = fields.into_iter();
+            let fields = fields.map(|(name, value)| (short(name), without_folders(value, home)));
+            Value::Object(fields.collect())
+        }
+        other => other,
+    }
+}
+
+/// A folder's name can hold any character, so it does not show where a path ends. Everything
+/// between the first and the last slash of a line goes.
+fn shortened(line: &str) -> String {
+    match (line.find('/'), line.rfind('/')) {
+        (Some(first), Some(last)) if first < last => {
+            format!("{}/…{}", &line[..first], &line[last..])
+        }
+        _ => line.to_owned(),
     }
 }
 

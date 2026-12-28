@@ -28,6 +28,8 @@ mod device;
 mod diagnose;
 mod record;
 
+pub use record::recordings_ended;
+
 /// The largest app a borrower can bring, as one file.
 const APP_BYTES: u64 = 2 << 30;
 const UPLOADS: usize = 2;
@@ -83,6 +85,16 @@ pub struct Picture {
 struct Held {
     touch: Option<w::Point>,
     keys: BTreeSet<u64>,
+    buttons: BTreeSet<i32>,
+}
+
+impl Held {
+    fn let_go(&self) -> Vec<w::Event> {
+        let touch = self.touch.map(|point| touch(point, UP));
+        let keys = self.keys.iter().map(|&usage| key(usage, UP));
+        let buttons = self.buttons.iter().map(|&number| button(number, UP));
+        touch.into_iter().chain(keys).chain(buttons).collect()
+    }
 }
 
 /// A longer name of an element or line of a log is cut, so that an answer stays small.
@@ -194,7 +206,7 @@ impl SimulatorControl {
             AppsCrashes => reply(self.crashes(request).await),
             AppsCrash => reply(self.crash(request).await),
             DeviceControls => reply(Ok(self.controls())),
-            DevicePress => reply(self.press(request).await),
+            DevicePress => reply(self.press(channel, request).await),
             DeviceSet => reply(self.set(request).await),
             DisplayRecord => reply(self.record(request).await),
             _ => Reply::Error(Error::CapabilityUnsupported),
@@ -233,9 +245,7 @@ impl SimulatorControl {
         let Some(held) = lock(&self.held).remove(&channel) else {
             return;
         };
-        let touch = held.touch.map(|point| touch(point, UP));
-        let events = held.keys.into_iter().map(|usage| key(usage, UP));
-        let events: Vec<_> = touch.into_iter().chain(events).collect();
+        let events = held.let_go();
         if !events.is_empty() {
             let _ = self.send(events).await;
         }
@@ -260,6 +270,32 @@ impl SimulatorControl {
             })
             .await?;
         Ok(())
+    }
+
+    /// Sends events that press these keys and buttons and let go of them. What breaks off in
+    /// between counts as held, so that the end of the channel lets go of it.
+    async fn press_briefly(
+        &self,
+        channel: Uuid,
+        pressed: Held,
+        events: Vec<w::Event>,
+    ) -> Result<()> {
+        {
+            let mut held = lock(&self.held);
+            let held = held.entry(channel).or_default();
+            held.keys.extend(&pressed.keys);
+            held.buttons.extend(&pressed.buttons);
+        }
+        let sent = self.send(events).await;
+        if sent.is_err() {
+            let _ = self.send(pressed.let_go()).await;
+        }
+        if let Some(held) = lock(&self.held).get_mut(&channel) {
+            held.keys.retain(|usage| !pressed.keys.contains(usage));
+            held.buttons
+                .retain(|number| !pressed.buttons.contains(number));
+        }
+        sent
     }
 
     /// A place in the view, in the points that touches count.
@@ -330,14 +366,17 @@ impl SimulatorControl {
             return Err(Error::Conflict);
         }
         let mut events = Vec::with_capacity(args.text.len() * 2);
+        let mut pressed = Held::default();
         for letter in args.text.chars() {
             let (usage, shifted) = typed(letter).ok_or(Error::InvalidRequest)?;
+            pressed.keys.insert(usage);
+            pressed.keys.extend(shifted.then_some(SHIFT));
             let shift = |direction| shifted.then(|| key(SHIFT, direction));
             events.extend(shift(DOWN));
             events.extend([key(usage, DOWN), key(usage, UP)]);
             events.extend(shift(UP));
         }
-        self.send(events).await?;
+        self.press_briefly(channel, pressed, events).await?;
         Ok(Empty {})
     }
 
@@ -584,6 +623,10 @@ fn touch(point: w::Point, direction: i32) -> w::Event {
 
 fn key(usage: u64, direction: i32) -> w::Event {
     press(w::action::Kind::Key(w::Key { usage }), direction)
+}
+
+fn button(button: i32, direction: i32) -> w::Event {
+    press(w::action::Kind::Button(w::Button { button }), direction)
 }
 
 fn delay(seconds: f64) -> w::Event {

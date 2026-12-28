@@ -197,6 +197,7 @@ enum Endpoint {
     ServiceConnection,
     ServiceMetrics,
     ImageLookup,
+    SystemImages,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -226,6 +227,11 @@ enum Endpoint {
     UpdateNodeSystem,
     NodeUpdateSettings,
     GoBackNodeSystem,
+    ShutDownNode,
+    NodeServices,
+    RestartNodeService,
+    NodeLog,
+    NodeHardware,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -818,6 +824,8 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::UpdateNodeSystem
             | Endpoint::NodeUpdateSettings
             | Endpoint::GoBackNodeSystem
+            | Endpoint::ShutDownNode
+            | Endpoint::RestartNodeService
     );
     if machine {
         crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
@@ -1115,7 +1123,7 @@ async fn get<S: Store>(
         Read::Query(kind)
     } else if let Some(read) = storage::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = compute::query(endpoint, ids)? {
+    } else if let Some(read) = compute::query(state, endpoint, ids, actor).await? {
         read
     } else if let Some(read) = container::query(state, endpoint, ids, actor, query).await? {
         read
@@ -1566,7 +1574,9 @@ mod tests {
                 "storage" => storage::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "compute" => compute::query(endpoint, &ids).map(|read| read.is_some()),
+                "compute" => compute::query(state, endpoint, &ids, actor)
+                    .await
+                    .map(|read| read.is_some()),
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
@@ -1682,7 +1692,13 @@ mod tests {
             (
                 compute::BINDINGS,
                 &[
-                    "createVm", "deleteVm", "editVm", "getVm", "listVms", "manageVm",
+                    "createVm",
+                    "deleteVm",
+                    "editVm",
+                    "getVm",
+                    "listSystemImages",
+                    "listVms",
+                    "manageVm",
                 ],
             ),
             (

@@ -167,7 +167,7 @@ pub(super) fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> Perm
 }
 
 /// Whether the node that holds `work` may run it.
-fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
+pub(super) fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     let View::PermanentExecution(view) = read_as(
         tx,
         Actor::Node(work.node()),
@@ -231,7 +231,7 @@ pub(super) fn only(value: &PermanentResource) -> &PermanentCondition {
     condition
 }
 
-fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
+pub(super) fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
     let later = maintenance::clock(tx).unwrap().at + seconds;
     maintenance::advance(tx, later).unwrap();
     later

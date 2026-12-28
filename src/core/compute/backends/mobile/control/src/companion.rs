@@ -125,9 +125,13 @@ impl Companion {
                 _ = &mut connection => answer.await,
             }
         };
-        // A companion that refuses early stops reading; its answer says why.
-        let (_, answers) = tokio::join!(send(Sender(sender)), receive);
-        answers
+        let sending = send(Sender(sender));
+        tokio::pin!(sending, receive);
+        tokio::select! {
+            // A companion that refuses early stops reading; its answer says why.
+            answers = &mut receive => answers,
+            _ = &mut sending => receive.await,
+        }
     }
 }
 

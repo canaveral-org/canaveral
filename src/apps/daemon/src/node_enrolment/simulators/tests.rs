@@ -721,6 +721,13 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         ask(Operation::AppsList, None, list.clone()).await,
         Err(ErrorCode::CapabilityDeadlineExceeded)
     );
+    // An app may take longer than that.
+    let began = tokio::time::Instant::now();
+    assert_eq!(
+        ask(Operation::AppsInstall, Some(4), json!({"path": "app.ipa"})).await,
+        Err(ErrorCode::CapabilityDeadlineExceeded)
+    );
+    assert!(began.elapsed() > Duration::from_secs(120));
     tokio::time::resume();
     drop(silent);
 
@@ -731,7 +738,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
             .filter(|path| path.extension() == Some("part".as_ref()))
             .count()
     };
-    ask(Operation::FilesUpload, Some(4), begin("other.ipa"))
+    ask(Operation::FilesUpload, Some(5), begin("other.ipa"))
         .await
         .unwrap()
         .unwrap();
@@ -740,7 +747,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     older.0.await.unwrap();
     assert!(older.1.await.unwrap().is_err());
     assert_eq!(parts(), 0);
-    let status = json!({"step": "status", "transfer": 4});
+    let status = json!({"step": "status", "transfer": 5});
     assert_eq!(
         ask(Operation::FilesUpload, None, status).await,
         Ok(Err(Error::NotFound))
