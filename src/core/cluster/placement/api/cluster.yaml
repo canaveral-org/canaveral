@@ -1493,7 +1493,7 @@ components:
         spaceBytes: {type: integer, minimum: 0, maximum: 9007199254740991, description: "The room for everything that the machine keeps, used and free."}
         freeBytes: {type: integer, minimum: 0, maximum: 9007199254740991}
         disks: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeDisk'}}
-        networks: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeNetworkPort'}}
+        networks: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeNetworkPort'}, description: "Empty when the network service of the machine does not answer."}
     NodeDisk:
       type: object
       additionalProperties: false
