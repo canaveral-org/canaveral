@@ -12,8 +12,8 @@ use std::{
 use canaveral_sdk::types::{Id, Node, Project, ProjectMember};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use super::{
@@ -76,6 +76,8 @@ pub struct ProjectCanvas {
     /// The panel of the service selected, which reads that service by itself.
     panel: Option<(Id, Entity<ServicePanel>)>,
     adding: Adding,
+    /// Where the keyboard is when the form of an empty project closes.
+    empty: FocusHandle,
     /// Where blocks were put. Before the first move there are none, and the
     /// layout decides.
     places: BTreeMap<Thing, BlockPosition>,
@@ -117,6 +119,7 @@ impl ProjectCanvas {
             drawn: None,
             panel: None,
             adding: Adding::default(),
+            empty: cx.focus_handle(),
             places: BTreeMap::new(),
             navigate,
         };
@@ -213,13 +216,15 @@ impl ProjectCanvas {
         cx.notify();
     }
 
-    /// Closes the form. The keyboard goes on at the canvas.
+    /// Closes the form. The keyboard goes on at what the form was beside.
     fn close_form(canvas: &WeakEntity<Self>, window: &mut Window, cx: &mut App) {
         let _ = canvas.update(cx, |canvas, cx| {
             canvas.adding.close(cx);
-            if let Some(drawn) = &canvas.drawn {
-                window.focus(&drawn.view.focus_handle(cx), cx);
-            }
+            let beside = match &canvas.drawn {
+                Some(drawn) => drawn.view.focus_handle(cx),
+                None => canvas.empty.clone(),
+            };
+            window.focus(&beside, cx);
             cx.notify();
         });
     }
@@ -379,6 +384,10 @@ impl ProjectCanvas {
             let (blocks, canvas) = ProjectBlocks::canvas();
             let view = cx.new(|cx| CanvasView::new(canvas, window, cx));
             let events = cx.subscribe_in(&view, window, Self::on_canvas);
+            // The first service was made, and the keyboard was beside its form.
+            if self.empty.is_focused(window) {
+                window.focus(&view.focus_handle(cx), cx);
+            }
             self.drawn = Some(Drawn {
                 blocks,
                 view,
@@ -765,9 +774,17 @@ impl Render for ProjectCanvas {
             let service = kit::Symbol::Kind(Kind::Service);
             let add = self.may_add().then(|| self.add_button(cx));
             let content = kit::empty("empty", service, words::EMPTY, words::EMPTY_THEN, add, cx);
-            let content = padded(content.into_any_element());
+            let content = div()
+                .id("empty-project")
+                .role(Role::Group)
+                .aria_label(words::EMPTY)
+                .track_focus(&self.empty)
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(padded(content.into_any_element()));
             let form = self.form_panel(cx);
-            return frame.child(kit::beside(content.size_full(), form, cx));
+            return frame.child(kit::beside(content, form, cx));
         }
         if !canvas {
             return frame.child(padded(self.rows(cx)));

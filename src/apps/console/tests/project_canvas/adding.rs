@@ -61,6 +61,19 @@ fn answer_created(fixture: &Fixture, shop: &mut Shop) {
     shop.answer_panel(fixture, shop.services.len() - 1);
 }
 
+/// Whether the keyboard works on the canvas.
+fn keys_on_canvas(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    screen: &Entity<ProjectCanvas>,
+) -> bool {
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().expect("a canvas is on screen");
+        view.focus_handle(cx).is_focused(window)
+    })
+    .unwrap()
+}
+
 fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
     cx.update_window(window, |_, window, cx| {
         let down = MouseDownEvent {
@@ -157,6 +170,7 @@ async fn closing_the_form_keeps_what_was_typed_and_the_canvas(cx: &mut TestAppCo
     retype(cx, window, &field, "nginx");
     press(cx, window, &["escape"]);
     assert!(!open(cx));
+    assert!(keys_on_canvas(cx, window, &screen));
 
     // A button of the form that leads elsewhere only closes it here.
     click(cx, window, "add-service");
@@ -195,6 +209,7 @@ async fn the_first_service_of_a_project_is_added_beside_the_empty_one(cx: &mut T
     spoken(cx, window);
     settle(cx);
     assert_eq!(positions(cx, &screen).len(), 1);
+    assert!(keys_on_canvas(cx, window, &screen));
 }
 
 #[gpui_kit::test]
