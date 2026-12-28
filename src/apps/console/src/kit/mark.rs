@@ -1,59 +1,59 @@
-//! The mark of how something does. Each tone has a shape of its own, the same
-//! as on the canvas, so that it does not depend on its colour.
+//! The mark of how something does. Each tone has a shape of its own, so that it
+//! does not depend on its colour.
 
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, point, px, App, Bounds, Hsla, IntoElement, PathBuilder,
-    Pixels, Styled as _, Window,
+    canvas, point, px, App, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, Window,
 };
 
-use super::{hue, paint};
-use crate::model::tone::Tone;
+use super::{
+    look::{hsla, palette},
+    paint,
+};
+use crate::model::look::Tone;
 
 pub fn color(tone: Tone, cx: &App) -> Hsla {
-    match tone {
-        Tone::Good => hue::good(cx),
-        Tone::Idle | Tone::Busy => cx.theme().muted_foreground,
-        Tone::Warning => cx.theme().warning,
-        Tone::Danger => cx.theme().danger,
-    }
+    hsla(tone.mark(palette(cx)))
 }
 
 /// A mark `size` points wide. What it means is said beside it.
 pub fn mark(tone: Tone, size: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, cx| paint_mark(tone, bounds, window, cx),
+        move |bounds, _, window, cx| {
+            draw(tone, bounds.center(), size / 2., color(tone, cx), window);
+        },
     )
     .flex_none()
     .size(px(size))
 }
 
-fn paint_mark(tone: Tone, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
-    let color = color(tone, cx);
-    let radius = f32::from(bounds.size.width) / 2.;
-    let center = bounds.center();
+/// Draws a mark: full for what does well, open at rest, half full on its way,
+/// a triangle for a warning and a diamond for trouble.
+pub fn draw(tone: Tone, center: Point<Pixels>, radius: f32, color: Hsla, window: &mut Window) {
+    let at = |x: f32, y: f32| center + point(px(x * radius), px(y * radius));
+    let mut path = PathBuilder::fill();
     match tone {
-        Tone::Good => paint::circle(center, radius, color, window),
-        Tone::Idle => paint::ring(center, radius, radius * 0.4, color, window),
+        Tone::Active => return paint::circle(center, radius, color, window),
+        Tone::Idle => return paint::ring(center, radius, line(radius), color, window),
         Tone::Busy => {
-            paint::ring(center, radius, radius * 0.4, color, window);
-            paint::circle(center, radius * 0.35, color, window);
+            paint::ring(center, radius, line(radius), color, window);
+            let round = point(px(radius), px(radius));
+            path.move_to(at(0., -1.));
+            path.arc_to(round, px(0.), false, false, at(0., 1.));
+            path.close();
         }
-        Tone::Warning | Tone::Danger => {
-            let corners: &[(f32, f32)] = if tone == Tone::Warning {
-                &[(0., -1.1), (1.2, 1.), (-1.2, 1.)]
-            } else {
-                &[(0., -1.25), (1.25, 0.), (0., 1.25), (-1.25, 0.)]
-            };
-            let corners: Vec<_> = corners
-                .iter()
-                .map(|(x, y)| center + point(px(x * radius), px(y * radius)))
-                .collect();
-            let mut path = PathBuilder::fill();
+        Tone::Warning => path.add_polygon(&[at(0., -1.1), at(1.2, 1.), at(-1.2, 1.)], true),
+        Tone::Danger => {
+            let corners = [at(0., -1.25), at(1.25, 0.), at(0., 1.25), at(-1.25, 0.)];
             path.add_polygon(&corners, true);
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
         }
     }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// The line around an open mark, which stays a thin one in a large mark.
+fn line(radius: f32) -> f32 {
+    (radius * 0.3).max(1.)
 }
