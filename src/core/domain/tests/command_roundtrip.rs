@@ -1690,7 +1690,7 @@ fn samples() -> Golden {
                 snapshot_id: None,
                 manager: Default::default(),
                 object: volume,
-                spec: volume_spec.clone(),
+                spec: volume_spec,
             },
         ),
         (
@@ -2009,7 +2009,7 @@ fn samples() -> Golden {
         project,
         version,
         generation: 2,
-        spec: volume_spec,
+        spec: named_volume_spec.clone(),
         state: VolumeState::Desired,
         observed: Some(VolumeObservation {
             copy_id: id,
