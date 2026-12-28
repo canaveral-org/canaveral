@@ -3340,6 +3340,7 @@ coverage:
           - canaveral_store::replication::tests::membership_seals::joint_seal_drains_resumes_and_preserves_a_recreated_list
           - canaveral_store::replication::tests::membership_seals::final_append_refuses_a_signed_seal_for_a_different_retiring_list
           - canaveral_store::replication::tests::membership_seals::a_new_node_replays_a_finished_change_of_voters
+          - canaveral_store::replication::tests::membership_seals::a_node_that_stored_the_final_step_follows_a_new_leader
           - canaveral_store::replication::tests::membership_seals::joint_renewal_proves_its_own_roster_and_keeps_the_placement_admission
           - canaveral_store::replication::tests::membership_seals::joint_loss_waits_for_both_lists_after_installation
           - canaveral_store::replication::promises::recreated_list_drains_holds_from_its_previous_activation
@@ -4029,6 +4030,7 @@ coverage:
       - job: core/vm-linux
         tests:
           - linux_driver::process group cleanup
+          - canaveral_vm::qemu::process::tests::a_process_without_an_environment_is_gone_only_once_it_exits
           - canaveral_vm::qemu::process::tests::only_independent_members_are_excluded_after_leader_exit
   - capabilities:
       - feature:vm-linux-kvm-api-probe
@@ -8158,6 +8160,9 @@ coverage:
           - cluster_map::a_machine_that_only_runs_the_cluster_says_so
           - cluster_map::projects_without_access_are_said_and_not_guessed_at
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
+          - cluster_map::a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated
+          - cluster_map::the_map_rests_while_another_screen_is_open
+          - cluster_map::coming_back_to_the_map_does_not_hurry_a_read_that_failed
           - cluster_map::the_empty_place_adds_a_machine
           - canaveral_console::model::map::tests::a_machine_is_away_once_the_others_report_without_it
           - canaveral_console::model::map::tests::the_only_machine_that_runs_the_cluster_is_never_away
@@ -8349,15 +8354,25 @@ coverage:
           - new_service::another_version_fills_in_what_the_person_left
           - new_service::an_image_that_cannot_start_is_not_created
           - new_service::a_lost_answer_does_not_make_the_service_twice
+          - new_service::a_size_of_ones_own_and_a_port_that_was_only_typed_are_sent
+          - new_service::the_form_works_with_the_keyboard_alone
+          - new_service::an_operator_sees_how_many_machines_there_are
+          - new_service::what_no_machine_can_take_cannot_be_chosen
           - new_service::what_someone_typed_is_gone_after_they_sign_out
           - new_service::what_someone_typed_is_gone_when_another_person_takes_over
           - new_service::a_form_that_waits_to_retry_is_free_again_after_the_session_ended
           - services::a_service_shows_its_image_by_name_and_its_variables
           - services::an_image_that_cannot_be_fetched_says_why
           - canaveral_console::model::service_create::tests::a_found_image_fills_in_the_form
-          - canaveral_console::model::service_create::tests::only_versions_that_a_machine_can_run_are_offered
+          - canaveral_console::model::service_create::tests::a_version_that_no_machine_can_run_is_not_chosen
+          - canaveral_console::model::service_create::tests::a_size_is_held_against_the_machines_that_can_take_it
+          - canaveral_console::model::service_create::tests::memory_is_read_in_the_units_that_the_form_says
+          - canaveral_console::model::text::new_service::tests::sizes_are_said_as_the_map_of_the_cluster_says_them
           - canaveral_console::model::service_create::tests::a_new_service_is_checked_before_it_is_sent
           - canaveral_console::model::service_create::tests::a_command_is_split_as_it_was_typed
+          - canaveral_console::model::service_create::tests::a_size_is_a_step_that_can_be_sent_and_copies_stay_in_bounds
+          - canaveral_console::model::service_create::tests::a_port_is_added_beside_the_ones_that_are_there
+          - canaveral_console::model::service_create::tests::an_image_is_judged_by_the_problems_that_the_form_leaves
           - canaveral_console::model::service_create::tests::variables_are_checked_by_the_rules_of_the_contract
           - canaveral_console::model::service_forms::tests::a_number_of_copies_is_checked_before_it_is_sent
           - canaveral_console::model::service_forms::tests::a_container_form_is_checked_before_it_is_sent
@@ -12513,6 +12528,7 @@ coverage:
           - canaverald::storage_host::tests::the_host_never_chooses_attachment_work_and_holds_final_refusals
           - canaverald::storage_compose::substitution::control_host_provisions_its_pin_and_recovers_the_same_copy_to_grow
           - canaverald::storage_compose::substitution::control_host_requires_its_current_role_and_a_private_root_before_allocating
+          - canaverald::storage_compose::substitution::control_host_without_a_budget_and_draining_still_deletes_its_volume
           - canaverald::storage_compose::substitution::fake::discover_local_intent_then_provision_after_restart
           - canaverald::storage_compose::substitution::local::discover_local_intent_then_provision_after_restart
           - canaverald::storage_compose::substitution::fake::provision_grow_restart_and_delete
@@ -13624,6 +13640,33 @@ coverage:
           - canaveral_image_cache::tests::dropping_a_fetch_during_waiter_handoff_cancels_publication
           - canaveral_image_cache::tests::checkpoint_and_watermark_reject_unknown_nested_fields
           - canaveral_image_cache::tests::checkpoint_limit_is_inclusive_and_staging_nonce_is_bound_to_its_name
+
+  - capabilities:
+      - feature:download-resume
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_dropped_connection_continues_where_it_stopped
+          - canaveral_image_cache::download::tests::a_new_process_continues_from_the_last_flushed_bytes
+          - canaveral_image_cache::download::tests::damaged_earlier_bytes_cost_one_fresh_start
+          - canaveral_image_cache::download::tests::a_server_without_ranges_starts_over
+          - canaveral_image_cache::download::tests::cancelling_keeps_the_bytes_and_discard_removes_them
+  - capabilities:
+      - feature:download-checksum
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_changed_file_is_refused_and_not_kept
+          - canaveral_image_cache::download::tests::checksums_read_back_as_they_print
+  - capabilities:
+      - feature:download-limits
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::sizes_and_room_are_checked_before_the_disk_fills
+          - canaveral_image_cache::download::tests::a_server_that_keeps_failing_is_given_up
+          - canaveral_image_cache::download::tests::a_wrong_range_is_never_appended
+          - canaveral_image_cache::download::tests::a_token_never_leaves_over_plain_http
 
   - capabilities:
       - feature:publisher-image-catalog
@@ -15958,6 +16001,20 @@ coverage:
         tests:
           - canaveral_container::attached_network::linux::resolver_lookup_keeps_absolute_symlinks_under_task_root
   - capabilities:
+      - feature:image-start-command-found-along-path
+      - feature:image-working-directory
+      - feature:image-health-check-is-a-note
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_program_without_a_path_starts_in_the_image_directory
+          - canaveral_container::oci::tests::a_container_starts_in_the_directory_of_its_image
+          - canaveral_container::registry::tests::inspection_describes_each_platform_without_a_layer
+          - canaveral_container::registry::tests::process_projection_refuses_ambiguous_or_unsupported_defaults
+      - job: core/container-native
+        tests:
+          - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
       - registry-operation:PulledImage.process
       - registry-operation:PulledImage.checked_process
       - feature:registry-verified-process-defaults
@@ -17159,6 +17216,7 @@ coverage:
           - canaveral_console::canvas::tests::invalid_endpoints_and_port_capacity_are_checked_before_drafting
           - canaveral_console::canvas::tests::the_first_provider_refusal_is_preserved_and_absence_refuses_either_end
           - canaveral_console::canvas::tests::every_action_has_its_own_answer_and_missing_answers_disable_it
+          - canaveral_console::canvas::tests::picture::a_picture_is_as_large_as_the_block
           - canaveral_console::canvas::tests::removal::applied_connection_undo_dispatches_only_after_approval_to_its_original_provider
           - canaveral_console::canvas::tests::removal::changed_removal_permissions_and_provider_failure_keep_applied_line
           - canaveral_console::canvas::tests::removal::undo_goes_back_through_moves_lines_and_removals_in_order
@@ -17183,6 +17241,15 @@ coverage:
       - job: core/console
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
+          - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
+          - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
+          - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden
+          - canaveral_console::canvas::tests::groups::a_failed_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::an_unknown_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_starting_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_stopped_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_line_that_fails_within_a_collapsed_group_says_why
+          - canaveral_console::canvas::tests::groups::a_group_that_is_gone_leaves_its_blocks
           - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
           - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits
           - canaveral_console::canvas::tests::geometry::a_value_that_was_not_measured_leaves_a_gap
@@ -17232,6 +17299,7 @@ coverage:
           - canaveral_console::project_canvas::tests::the_canvas_follows_the_project
           - canaveral_console::project_canvas::tests::only_what_works_may_be_done_with_a_block
           - canaveral_console::project_canvas::tests::a_thing_is_described_in_one_line_without_repeating_it
+          - canaveral_console::project_canvas::tests::a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies
 
   - capabilities:
       - feature:console-project-canvas
@@ -17268,6 +17336,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::volume_work_prepares_the_whole_set_and_releases_only_remaining_grants_after_edit
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::refused_launch_keeps_the_permit_until_its_volume_detaches
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::withdrawn_offer_keeps_the_permit_until_its_volume_detaches
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::a_host_that_takes_no_new_volumes_still_detaches_and_deletes_its_own
 
   - capabilities:
       - feature:enrolled-host-local-volume
@@ -17278,6 +17347,8 @@ coverage:
           - canaverald::storage_host::member::writer::tests::held_writer_advances_only_the_read_cursor
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report
           - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
+          - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_detaches_its_volume
+          - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_deletes_its_volume
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
