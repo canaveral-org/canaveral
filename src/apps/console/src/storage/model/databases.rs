@@ -38,7 +38,7 @@ impl From<&ServiceResource> for ServiceName {
             volumes: volumes
                 .map(|volume| UsedVolume {
                     id: volume.id,
-                    folder: Some(volume.destination.clone()),
+                    folder: volume.destination.clone(),
                 })
                 .collect(),
         }
