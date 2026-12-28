@@ -372,6 +372,7 @@ impl Server {
             enrolment_address: None,
             output: None,
             metrics: Arc::default(),
+            offers: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {

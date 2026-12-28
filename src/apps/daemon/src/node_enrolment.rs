@@ -41,6 +41,7 @@ mod output;
 pub(crate) mod placement;
 mod promise;
 mod renewal;
+pub(crate) mod simulators;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
 pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport};
@@ -285,6 +286,9 @@ enum Request {
     MicroVmV1 {
         poll: microvm::Poll,
     },
+    SimulatorsV1 {
+        poll: simulators::Poll,
+    },
 }
 
 impl Request {
@@ -301,7 +305,8 @@ impl Request {
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
             | Self::MetricsV1 { .. }
-            | Self::MicroVmV1 { .. } => Err(crypto_error()),
+            | Self::MicroVmV1 { .. }
+            | Self::SimulatorsV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -379,6 +384,9 @@ enum Reply {
         seconds: u64,
     },
     MicroVmV1 {
+        leases: microvm::Leases,
+    },
+    SimulatorsV1 {
         leases: microvm::Leases,
     },
 }

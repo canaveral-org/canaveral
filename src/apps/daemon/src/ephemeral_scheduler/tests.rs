@@ -55,6 +55,8 @@ impl<S: Store> Control for Fixture<S> {
         self.offers.clone()
     }
 
+    fn admitted(&self, _: Uuid) {}
+
     async fn commit(&self, command: Command) -> StorageResult<Outcome> {
         let Command::V2(body) = &command;
         assert_eq!(body.actor, Actor::Node(self.actor));
@@ -281,12 +283,13 @@ impl<S: Store> Fixture<S> {
                 node: NODE,
                 kind: spec.kind,
                 workload_kind: spec.workload_kind,
+                access: Default::default(),
                 largest: SLOT,
                 images: Default::default(),
             });
         }
         self.offers[0].images.insert(EphemeralImage {
-            project: target.project,
+            project: Some(target.project),
             name: spec.image,
             architecture: spec.architecture,
         });
@@ -809,10 +812,10 @@ async fn only_an_offer_of_the_current_node_that_is_large_enough_counts() {
         .images
         .iter()
         .map(|image| EphemeralImage {
-            project: ProjectScope {
+            project: Some(ProjectScope {
                 project_id: Uuid::from_u128(999),
-                ..image.project
-            },
+                ..target.project
+            }),
             ..image.clone()
         })
         .collect();
@@ -838,6 +841,7 @@ fn an_offer_counts_until_it_is_withdrawn_or_old() {
         node: NODE,
         kind: EphemeralKind::LinuxSandbox,
         workload_kind: WorkloadKind::General,
+        access: Default::default(),
         largest: SLOT,
         images: Default::default(),
     };

@@ -3,10 +3,10 @@
 //! microVM's own watchdog ends it at its deadline whatever happens here.
 
 use super::{
-    member::{self, MemberState},
+    member::MemberState,
     microvm::{
-        Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES, MAX_IMAGE_NAME, MAX_REPORTS,
-        REPLY_BYTES,
+        exchange, Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES, MAX_IMAGE_NAME,
+        MAX_REPORTS,
     },
     *,
 };
@@ -269,9 +269,12 @@ impl Worker {
             // The lease deadlines in the answer count from this sample.
             let sampled = self.runtime.clock_sample().map_err(engine_unavailable)?;
             let mut pause = IDLE;
-            match tokio::time::timeout(DEADLINE, exchange(&self.state_dir, self.subject, poll))
-                .await
-                .unwrap_or(Err(Failure::Network))
+            match tokio::time::timeout(
+                DEADLINE,
+                exchange(&self.state_dir, self.subject, Request::MicroVmV1 { poll }),
+            )
+            .await
+            .unwrap_or(Err(Failure::Network))
             {
                 Ok(answer) => {
                     if self.runtime.probe().is_ok() {
@@ -385,17 +388,5 @@ fn step(
             tracing::warn!(condition = "microvm_host_step_failed", request = %request.id, ?error, "a microVM step failed and is retried");
             None
         }
-    }
-}
-
-/// Poll control over the node's own certificate.
-async fn exchange(state_dir: &Path, expected: SubjectId, poll: Poll) -> Result<Leases, Failure> {
-    let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
-    let mut stream = member::connect_as(&state, expected).await?;
-    write_frame(&mut stream, &Request::MicroVmV1 { poll }, REQUEST_LIMIT).await?;
-    match read_frame(&mut stream, REPLY_BYTES).await? {
-        Reply::MicroVmV1 { leases } => Ok(leases),
-        Reply::Rejected { code } => Err(Failure::Api(code)),
-        _ => Err(crypto_error()),
     }
 }

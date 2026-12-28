@@ -303,7 +303,7 @@ impl LinuxMicroVm {
         self.images
             .iter()
             .map(|image| EphemeralImage {
-                project: image.project,
+                project: Some(image.project),
                 name: image.name.clone(),
                 architecture: match image.architecture {
                     Architecture::X86_64 => "x86_64",

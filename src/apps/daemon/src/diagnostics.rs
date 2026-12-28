@@ -43,6 +43,8 @@ pub struct Diagnostics<S> {
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
     pub metrics: Arc<crate::metrics::Hub>,
+    /// What nodes offer to start for an ephemeral request.
+    pub offers: Arc<crate::ephemeral_scheduler::Offers>,
     /// Without it, an image lookup is unavailable.
     pub images: Option<Arc<dyn crate::ImageRegistry>>,
     /// Where models are looked up. Without it, a look-up is unavailable.
@@ -70,6 +72,7 @@ impl Diagnostics<SqliteStore> {
             membership: None,
             output: None,
             metrics: Arc::default(),
+            offers: Arc::default(),
             images: None,
             models: None,
         }

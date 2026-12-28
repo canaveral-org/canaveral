@@ -9,6 +9,9 @@ mod common;
 #[cfg(target_os = "linux")]
 #[path = "durable/microvm_host.rs"]
 mod microvm_host;
+#[cfg(target_os = "macos")]
+#[path = "durable/simulator_host.rs"]
+mod simulator_host;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 

@@ -1621,10 +1621,13 @@ async fn connection(
         )
         .await;
     }
-    if let Request::MicroVmV1 { poll } = request {
+    if matches!(
+        request,
+        Request::MicroVmV1 { .. } | Request::SimulatorsV1 { .. }
+    ) {
         let reply = match peer {
-            Some(chain) => match microvm_reply(services, captured, &chain, poll).await {
-                Ok(leases) => Reply::MicroVmV1 { leases },
+            Some(chain) => match lease_reply(services, captured, &chain, request).await {
+                Ok(reply) => reply,
                 Err(Failure::Api(code)) => Reply::Rejected { code },
                 Err(_) => Reply::Rejected {
                     code: ErrorCode::Unavailable,
@@ -1817,13 +1820,13 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-/// Authenticate a node against current trust and answer its microVM poll.
-async fn microvm_reply(
+/// Authenticate a node against current trust and answer its poll for leases.
+async fn lease_reply(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
-    poll: super::microvm::Poll,
-) -> Result<super::microvm::Leases, Failure> {
+    request: Request,
+) -> Result<Reply, Failure> {
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (accepted, _) = captured.authenticate(leaf)?;
     Admission::node_request(&services.limits.microvms, accepted.node_id)?;
@@ -1836,15 +1839,18 @@ async fn microvm_reply(
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
-    super::microvm::answer(
-        services.store,
-        services.signal,
-        services.microvms,
-        services.ca.node,
-        subject.actor(),
-        poll,
-    )
-    .await
+    let (store, signal, offers) = (services.store, services.signal, services.microvms);
+    let (controller, node) = (services.ca.node, subject.actor());
+    Ok(match request {
+        Request::MicroVmV1 { poll } => Reply::MicroVmV1 {
+            leases: super::microvm::answer(store, signal, offers, controller, node, poll).await?,
+        },
+        Request::SimulatorsV1 { poll } => Reply::SimulatorsV1 {
+            leases: super::simulators::answer(store, signal, offers, controller, node, poll)
+                .await?,
+        },
+        _ => return Err(Failure::Api(ErrorCode::InvalidRequest)),
+    })
 }
 
 async fn placement_reply(

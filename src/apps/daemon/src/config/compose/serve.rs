@@ -808,6 +808,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
                 diagnostics.metrics = Arc::clone(&hub);
+                diagnostics.offers = Arc::clone(&microvms);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
