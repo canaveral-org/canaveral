@@ -23,6 +23,9 @@ pub struct Entry {
 pub const ROOT: (u32, u32) = (0, 0);
 pub const MAX_BINARY: usize = 256 * 1024 * 1024;
 
+/// The most that one error repeats of what a program said.
+pub(crate) const DIAGNOSTIC_LIMIT: usize = 1024;
+
 pub struct Output {
     pub status: Option<i32>,
     pub stdout: Vec<u8>,
@@ -32,6 +35,18 @@ pub struct Output {
 impl Output {
     pub fn success(&self) -> bool {
         self.status == Some(0)
+    }
+
+    /// What the program said about its failure, on one line.
+    pub(crate) fn diagnostic(&self) -> String {
+        let stderr = String::from_utf8_lossy(&self.stderr);
+        let stderr = stderr.trim();
+        let end = stderr.floor_char_boundary(DIAGNOSTIC_LIMIT);
+        let mut detail = stderr[..end].replace(char::is_control, " ");
+        if end < stderr.len() {
+            detail.push('…');
+        }
+        detail
     }
 }
 
@@ -105,7 +120,12 @@ pub(crate) fn parent(path: &str) -> &str {
 pub(crate) fn command(host: &impl Host, program: &str, args: &[&str]) -> Result<Output> {
     let output = host.run(program, args)?;
     if !output.success() {
-        return Err(Error::Command(format!("{program} {}", args[0])));
+        let mut failed = format!("{program} {}", args[0]);
+        let detail = output.diagnostic();
+        if !detail.is_empty() {
+            failed = format!("{failed}: {detail}");
+        }
+        return Err(Error::Command(failed));
     }
     Ok(output)
 }

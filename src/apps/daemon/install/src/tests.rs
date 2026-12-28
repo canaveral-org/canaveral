@@ -924,7 +924,10 @@ impl Host for Fake {
                 assert_eq!((*from, *name), (self.layout.state, account));
                 assert!(state.mesh_running.is_empty() && state.entries.contains_key(program));
                 if state.keep_network {
-                    return Ok(output(1, ""));
+                    return Ok(Output {
+                        stderr: b"Restart the machine to remove it.\n".to_vec(),
+                        ..output(1, "")
+                    });
                 }
                 state.network_left = false;
             }
@@ -1719,7 +1722,7 @@ fn join_probe_preserves_bounded_stderr() {
     };
     assert!(detail.starts_with("admission refused peer: "));
     assert!(detail.ends_with('…'));
-    assert!(detail.len() <= service::JOIN_DIAGNOSTIC_LIMIT + '…'.len_utf8());
+    assert!(detail.len() <= host::DIAGNOSTIC_LIMIT + '…'.len_utf8());
     assert!(!detail.contains("TAIL"));
     assert!(boot_release(&host).is_none());
 }
@@ -3711,7 +3714,10 @@ fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
         state.mesh_running.clear();
         (state.network_left, state.keep_network) = (true, true);
     }
-    assert!(installer.uninstall(Removal::KeepState).is_err());
+    let error = installer.uninstall(Removal::KeepState).unwrap_err();
+    assert!(error
+        .to_string()
+        .ends_with("host-network: Restart the machine to remove it."));
     assert!(host.entry(host.layout.binary).unwrap().is_some());
     host.state.borrow_mut().keep_network = false;
     installer.uninstall(Removal::KeepState).unwrap();
