@@ -391,6 +391,93 @@ fn cluster_vm_planning_requires_recent_contact_and_linux_host_only_capacity() {
 }
 
 #[test]
+fn a_vm_that_can_move_or_has_a_macos_guest_says_which_node_it_is_on() {
+    for macos in [false, true] {
+        let (mut tx, _, owner, project) = fixture_with_project();
+        let object = object(project, PermanentKind::Vm, 995);
+        let mut vm = spec(PermanentKind::Vm, 10);
+        if let PermanentConfig::Vm(vm) = &mut vm.workload {
+            vm.secrets.clear();
+            if macos {
+                vm.boot = VmBoot::Macos {
+                    image: ImageRef { id: id(990) },
+                };
+            }
+        }
+        let create = if macos {
+            create(object, vm, PermanentManager::Direct)
+        } else {
+            Mutation::CreateClusterVm {
+                object,
+                spec: Box::new(vm),
+                manager: PermanentManager::Direct,
+            }
+        };
+        let created = resource_reply(run(&mut tx, command(owner, 50, None, create)));
+        let shown = |tx: &MemoryTransaction| {
+            let reply = read_view(
+                tx,
+                Query {
+                    actor: owner,
+                    at: 100,
+                    kind: QueryKind::Get(Subject::Object(object)),
+                },
+            );
+            let View::Resource(Resource::Permanent(vm)) = reply.unwrap().unwrap().value else {
+                panic!("missing VM detail");
+            };
+            vm.replica_steps
+        };
+        // It waits, and nothing says for which node.
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+        // One that moves never goes to a node that runs the cluster.
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.roles.control = false;
+        if macos {
+            host.inventory.platform = HostPlatform::Macos;
+        }
+        put_node(&mut tx, host.clone());
+        let assigned = run(
+            &mut tx,
+            command(
+                Actor::Node(CONTROL),
+                51,
+                None,
+                Mutation::AssignPermanent {
+                    object,
+                    replica: 0,
+                    generation: created.generation,
+                    node: HOST,
+                    expected_revision: host.cluster.ledger_revision,
+                },
+            ),
+        );
+        assert!(
+            matches!(assigned, Applied::Resource(Resource::Node(_))),
+            "macOS: {macos}, {assigned:?}"
+        );
+        let placed = ReplicaSteps {
+            replica: 0,
+            remote_placement: RemotePlacementStep::Placed {
+                node_id: HOST.node_id,
+            },
+        };
+        assert_eq!(shown(&tx), [placed], "macOS: {macos}");
+        assert!(stored(&tx, object).replica_steps.is_empty());
+
+        // The place of an earlier version says nothing about this one.
+        let mut edited = stored(&tx, object);
+        edited.generation += 1;
+        put_resource(
+            &mut tx,
+            Subject::Object(object),
+            Resource::Permanent(Box::new(edited)),
+        );
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+    }
+}
+
+#[test]
 fn cluster_vm_assignment_uses_the_committed_host_only_vm_role() {
     let (mut tx, operator, owner, project) = fixture_with_project();
     let object = object(project, PermanentKind::Vm, 995);

@@ -71,6 +71,10 @@ pub const STOP_INTRO: &str = "It stays stopped until someone starts it again.";
 pub const START: &str = "Start";
 pub const START_TITLE: &str = "Start service";
 pub const START_INTRO: &str = "It starts with the settings it has now.";
+pub const RESTART: &str = "Restart";
+pub const RESTART_TITLE: &str = "Restart service";
+pub const RESTART_INTRO: &str =
+    "Every copy is replaced by a new one. Until those are ready, the service does not answer.";
 pub const STOPPING: &str = "Stopping";
 pub const STOPPED: &str = "Stopped";
 pub const NO_COPY: &str = "No copy runs.";
@@ -472,6 +476,14 @@ pub fn stopping() -> Vec<String> {
     vec![
         "Traffic to it ends at once. Then each copy gets time to finish.".into(),
         "Kept: its settings, its number of copies, and its volumes with their data.".into(),
+    ]
+}
+
+/// What a restart ends, and what it leaves.
+pub fn restarting() -> Vec<String> {
+    vec![
+        "Lost: everything its copies wrote outside a volume.".into(),
+        "Kept: its settings, and its volumes with their data.".into(),
     ]
 }
 

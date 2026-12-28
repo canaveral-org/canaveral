@@ -173,11 +173,22 @@ impl ServiceScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let removes = done.is_some();
-        change.describe = match removes {
-            true => errors::describe_service_removal,
-            false => errors::describe_service_change,
+        change.describe = match done {
+            Some(_) => errors::describe_service_removal,
+            None => errors::describe_service_change,
         };
+        self.show(change, form, done, window, cx);
+    }
+
+    fn show(
+        &mut self,
+        change: Change,
+        form: Form,
+        done: Option<Done>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let removes = done.is_some();
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
         // The note of a removal says which service it is, with what is lost.
@@ -247,6 +258,23 @@ impl ServiceScreen {
             ..Form::default()
         };
         self.open(change, form, None, window, cx);
+    }
+
+    /// Opens the dialog that replaces every copy.
+    pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (place, reload) = (self.place, self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let reload = reload.clone();
+            api::restart(place, move |cx| reload(cx), cx)
+        });
+        let (title, intro) = (words::RESTART_TITLE, words::RESTART_INTRO);
+        let mut change = Change::new(title, intro, Vec::new(), words::RESTART, send);
+        change.describe = errors::describe_restart;
+        let form = Form {
+            note: words::restarting(),
+            ..Form::default()
+        };
+        self.show(change, form, None, window, cx);
     }
 
     /// Opens the dialog that changes how many copies there are and how much

@@ -56,7 +56,7 @@ pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
     card, card_head, card_text, card_title, cards, columns, details, empty, facts, large_cards,
     most_beside, named_technical, overview, person, person_head, quiet, quiet_name, side_panel,
-    side_panel_of, small_cards, spoken, technical, ticks, uneven_cards,
+    side_panel_of, small_cards, spoken, technical, technical_in, ticks, uneven_cards,
 };
 pub use charts::{copies, count, counted, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;

@@ -453,6 +453,34 @@ pub(in crate::apply) fn replica_steps(
     Ok(steps)
 }
 
+/// Where a VM is that the executor path does not place: one that moves between
+/// hosts, or one with a macOS guest. It says so only while the VM holds a
+/// reservation for the current generation, and gives no reason to wait.
+fn other_vm_steps(
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+) -> StorageResult<Vec<ReplicaSteps>> {
+    if value.state != PermanentState::Desired
+        || value.spec.kind() != PermanentKind::Vm
+        || value.spec.stopped()
+        || for_executor(reader, object, value)?
+    {
+        return Ok(Vec::new());
+    }
+    let held = value_reservation(reader, permanent_assignment(object, 0))?;
+    Ok(held
+        .filter(|held| held.generation == value.generation)
+        .map(|held| ReplicaSteps {
+            replica: 0,
+            remote_placement: RemotePlacementStep::Placed {
+                node_id: held.node.node_id,
+            },
+        })
+        .into_iter()
+        .collect())
+}
+
 /// Whether control may place the service at all: this installation runs it,
 /// its registry is allowed and its images are pinned.
 pub(in crate::apply) fn ready(
@@ -574,6 +602,9 @@ pub(in crate::apply) fn project_status(
     project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
+    if value.replica_steps.is_empty() {
+        value.replica_steps = other_vm_steps(reader, object, value)?;
+    }
     project_stopping(reader, object, value)?;
     if let Some((replica, reason)) =
         value
