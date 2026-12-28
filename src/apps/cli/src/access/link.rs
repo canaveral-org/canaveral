@@ -257,6 +257,7 @@ mod tests {
                 store,
                 operation_id: None,
                 context: None,
+                led: std::sync::Arc::default(),
                 person: false,
             };
             let signing = Signing {

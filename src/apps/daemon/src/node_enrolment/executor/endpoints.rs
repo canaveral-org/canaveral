@@ -117,7 +117,7 @@ impl Evidence {
                 .saturating_sub(MARGIN_SECONDS);
             until = until.min(
                 sent.0
-                    .saturating_add(remaining.saturating_mul(1_000_000_000)),
+                    .saturating_add(committed_seconds(remaining).as_nanos() as u64),
             );
         }
         self.until = if same_version {

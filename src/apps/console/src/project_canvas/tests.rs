@@ -8,10 +8,15 @@ use serde_json::{json, Value};
 use super::{
     layout::arrange,
     map::{service_draft, Answers, Line, Map, Thing},
+    outline::Outline,
     provider::ProjectBlocks,
     text,
 };
-use crate::canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone};
+use crate::{
+    api::ProjectLists,
+    canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone},
+    model::look,
+};
 
 const NODE: &str = "4d000000-0000-4000-8000-000000000001";
 const SCOPE: &str = "7e000000-0000-4000-8000-000000000001";
@@ -169,7 +174,7 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     assert_eq!(value(&map, route, "Port"), Some("http"));
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
     let detail = map.blocks[&volume].detail.as_deref();
-    assert_eq!(detail, Some("Volume, 10 GiB"));
+    assert_eq!(detail, Some("Volume, 10 GB"));
     assert_eq!(map.blocks[&volume].label, "/data-1");
 }
 
@@ -283,14 +288,14 @@ fn a_hostname_does_as_its_claim_says() {
             "ready",
             1,
             Tone::Warning,
-            "1 of 2 nodes take its traffic",
+            "1 of 2 machines take its traffic",
         ),
         (
             "active",
             "ready",
             0,
             Tone::Danger,
-            "No node takes its traffic",
+            "No machine takes its traffic",
         ),
         ("verified", "ready", 0, Tone::Busy, "Being opened"),
         (
@@ -342,6 +347,40 @@ fn a_hostname_does_as_its_claim_says() {
 }
 
 #[test]
+fn an_address_of_a_stopped_service_is_not_shown_as_broken() {
+    let stopped = json!([{ "type": "stopped", "reason": "stopped_on_request", "since": 9 }]);
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.stopped = Some(true);
+    web.observed = Vec::new();
+    web.conditions = serde_json::from_value(stopped).unwrap();
+    let waits = json!([{ "routeId": id(1, 1), "state": "pending", "reason": "no_ready_replica",
+                         "port": 5432, "claimGeneration": 1 }]);
+    web.ingress_routes = serde_json::from_value(waits).unwrap();
+    project.route("shop.example", 1, "http");
+    let status = json!({
+        "routeId": id(1, 1), "hostname": "shop.example", "generation": 1, "state": "active",
+        "verification": null, "txtName": "_canaveral.shop.example", "txtValue": "proof",
+        "nodes": [NODE], "readyNodes": [NODE],
+        "certificate": { "state": "ready", "expiresAt": null, "failureReason": null,
+                         "lastAttemptAt": null, "wrappingKeyIssue": null },
+    });
+    project.hostnames = Some(vec![serde_json::from_value(status).unwrap()]);
+    let thing = Thing::Route(id(1, 1));
+    let rests = (Tone::Idle, "Its service is stopped");
+    assert_eq!(state(&project.map(), thing), rests);
+
+    let listener = json!({ "kind": "tcp", "port": 5432 });
+    project.routes[0].spec.workload.config.listener = serde_json::from_value(listener).unwrap();
+    assert_eq!(state(&project.map(), thing), rests);
+
+    // One that runs again has something wrong when no copy is healthy.
+    project.services[0].spec.workload.config.stopped = None;
+    let waits = (Tone::Warning, "No healthy copy to send to");
+    assert_eq!(state(&project.map(), thing), waits);
+}
+
+#[test]
 fn the_worst_copy_decides_how_a_service_does() {
     let mut project = Project::default();
     let web = project.service("web", &[]);
@@ -362,7 +401,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&map, thing),
         (Tone::Danger, "1 of 3 healthy. Keeps stopping")
     );
-    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 nodes"));
+    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 machines"));
     assert_eq!(
         map.blocks[&thing].copies,
         [Tone::Active, Tone::Danger, Tone::Warning]
@@ -375,7 +414,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&project.map(), thing),
         (
             Tone::Warning,
-            "2 of 3 healthy. No node has enough of its budget free"
+            "2 of 3 healthy. No machine has enough room left"
         )
     );
 }
@@ -395,7 +434,8 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
     web.conditions = serde_json::from_value(stopped).unwrap();
     let map = project.map();
     assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
-    assert!(map.blocks[&thing].copies.is_empty());
+    // It keeps its number of copies for when it starts again, none of them on.
+    assert_eq!(map.blocks[&thing].copies, [Tone::Idle]);
 }
 
 #[test]
@@ -590,6 +630,20 @@ fn the_canvas_follows_the_project() {
     blocks.show(project.map(), &saved, &mut canvas).unwrap();
     before.extend(saved);
     assert_eq!(places(&blocks, &canvas), before);
+
+    // When it lies on a block that nobody saved, that block makes room.
+    let api = Thing::Service(id(2, 2));
+    let saved = BTreeMap::from([(web, before[&api])]);
+    let map = project.map();
+    blocks.show(map.clone(), &saved, &mut canvas).unwrap();
+    let after = places(&blocks, &canvas);
+    assert_eq!(after[&web], before[&api]);
+    assert_eq!(overlaps(&map, &after), []);
+    for (thing, place) in &before {
+        if ![web, api].contains(thing) {
+            assert_eq!(after[thing], *place);
+        }
+    }
 }
 
 #[test]
@@ -620,12 +674,16 @@ fn only_what_works_may_be_done_with_a_block() {
         Action::Change,
         Action::ConnectFrom,
         Action::ConnectTo,
-        Action::Disconnect,
         Action::Remove,
     ] {
-        assert_eq!(answer(&canvas, service, action), refused(text::NOT_HERE));
-        assert_eq!(answer(&canvas, volume, action), refused(text::NOT_YET));
+        assert!(answer(&canvas, service, action).is_err());
+        assert!(answer(&canvas, volume, action).is_err());
     }
+    // A line stays, and what it starts at says why.
+    let route = Thing::Route(id(1, 1));
+    let disconnect = |thing| answer(&canvas, thing, Action::Disconnect);
+    assert_eq!(disconnect(route), refused(text::LINE_OF_ADDRESS));
+    assert_eq!(disconnect(service), refused(text::LINE_OF_SERVICE));
 
     // While Canaveral does not answer, a block can still be looked at.
     assert!(blocks.set_stale(true));
@@ -634,23 +692,149 @@ fn only_what_works_may_be_done_with_a_block() {
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
 }
 
+fn outline(project: &Project) -> Outline {
+    Outline::new(&ProjectLists {
+        services: project.services.clone(),
+        volumes: project.volumes.clone(),
+        routes: project.routes.clone(),
+    })
+}
+
+#[test]
+fn a_card_says_how_a_project_does() {
+    let says = |project: &Project| {
+        let outline = outline(project);
+        let (tone, words) = outline.standing();
+        (tone, words, outline.health())
+    };
+    let mut project = Project::default();
+    let idle = (look::Tone::Idle, "Nothing in it yet".to_owned(), None);
+    assert_eq!(says(&project), idle);
+    project.volume(json!([]));
+    assert_eq!(says(&project).1, "No services");
+    project.service("web", &[1]);
+    assert_eq!(
+        says(&project),
+        (look::Tone::Active, "Service healthy".into(), None)
+    );
+    project.service("api", &[]);
+    assert_eq!(says(&project).1, "2 services healthy");
+    // The lists do not say whether an address takes traffic, so that is not
+    // left to be guessed from healthy services.
+    let mut published = Project::default();
+    published.volume(json!([]));
+    published.service("web", &[1]);
+    published.route("shop.example", 1, "http");
+    assert_eq!(
+        says(&published),
+        (
+            look::Tone::Active,
+            "Service healthy".into(),
+            Some("Address unchecked".into())
+        )
+    );
+
+    // On its way is no reason to look, so it comes without a name.
+    project.services[1].observed = serde_json::from_value(json!([report(0, "starting")])).unwrap();
+    assert_eq!(
+        says(&project),
+        (look::Tone::Busy, "1 of 2 services healthy".into(), None)
+    );
+
+    // What someone has to look at comes first, and the worst of it.
+    project.services[1].observed = serde_json::from_value(json!([report(0, "not_ready")])).unwrap();
+    assert_eq!(
+        says(&project),
+        (
+            look::Tone::Warning,
+            "api: Not healthy yet".into(),
+            Some("1 of 2 healthy".into())
+        )
+    );
+    project.route("gone.example", 9, "http");
+    assert_eq!(
+        says(&project).1,
+        "gone.example: Its service no longer exists, and 1 more"
+    );
+    assert_eq!(says(&project).0, look::Tone::Danger);
+}
+
+#[test]
+fn a_miniature_is_the_canvas_in_small() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.route("shop.example", 1, "http");
+    let outline = outline(&project);
+    let counts: Vec<_> = outline
+        .counts()
+        .into_iter()
+        .map(|(.., words)| words)
+        .collect();
+    assert_eq!(counts, ["1 service", "2 volumes", "1 address"]);
+
+    let miniature = outline.miniature;
+    let places = arrange(&project.map(), &BTreeMap::new());
+    assert_eq!(miniature.blocks.len(), places.len());
+    let named = |name: &str| {
+        let mut blocks = miniature.blocks.iter();
+        blocks.position(|block| block.name == name).unwrap()
+    };
+    let (address, web, folder) = (named("shop.example"), named("web"), named("data-1"));
+    let mut lines = miniature.lines.clone();
+    lines.sort_unstable_by_key(|(from, _)| miniature.blocks[*from].x as i32);
+    assert_eq!(lines, [(address, web), (web, folder)]);
+    let place = places[&Thing::Service(id(2, 1))];
+    let block = &miniature.blocks[web];
+    assert_eq!((block.x, block.y), (place.x, place.y));
+    // A volume that nothing uses has no folder, so it goes by its size.
+    named("10 GB");
+}
+
+#[test]
+fn a_service_names_the_public_image_that_it_runs() {
+    let public = |repository: &str, tag: Option<&str>| {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let mut image = json!({
+            "registry": "registry.example.com:5000", "repository": repository, "digest": digest,
+        });
+        if let Some(tag) = tag {
+            image["tag"] = json!(tag);
+        }
+        serde_json::from_value(image).unwrap()
+    };
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.containers[0].image = public("library/nginx", Some("1.29"));
+    let thing = Thing::Service(id(2, 1));
+    let detail = |project: &Project| project.map().blocks[&thing].detail.clone().unwrap();
+    assert_eq!(detail(&project), "nginx:1.29");
+
+    let containers = &mut project.services[0].spec.workload.config.containers;
+    containers[0].image = public("shop", None);
+    let beside = containers[0].clone();
+    containers.push(beside);
+    assert_eq!(detail(&project), "shop and 1 more");
+}
+
 #[test]
 fn a_thing_is_described_in_one_line_without_repeating_it() {
     let (service, volume) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
     let about = [
         text::about(Thing::Route(id(1, 1)), Some("TCP port 5432")),
-        text::about(service, Some("On 2 nodes")),
+        text::about(service, Some("On 2 machines")),
         text::about(service, Some("Service")),
-        text::about(volume, Some("Volume, 10 GiB")),
+        text::about(volume, Some("Volume, 10 GB")),
         text::about(volume, None),
     ];
     assert_eq!(
         about,
         [
             "Address, TCP port 5432",
-            "Service, on 2 nodes",
+            "Service, on 2 machines",
             "Service",
-            "Volume, 10 GiB",
+            "Volume, 10 GB",
             "Volume"
         ]
     );

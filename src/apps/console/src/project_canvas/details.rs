@@ -5,9 +5,12 @@ use gpui_kit::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
 };
 
-use super::{map::Thing, text as words};
+use super::{
+    map::{Address, Thing},
+    text as words,
+};
 use crate::{
-    canvas::{BlockState, Tone},
+    canvas::BlockState,
     kit::{self, colors, Symbol},
     model::look,
 };
@@ -22,28 +25,12 @@ pub struct Joined {
     pub show: AnyElement,
 }
 
-/// An address as it is read, and as it is used elsewhere.
-pub struct Address {
-    pub shown: String,
-    pub copied: String,
-}
-
 fn symbol(thing: Thing) -> Symbol {
     Symbol::Kind(match thing {
         Thing::Route(_) => look::Kind::Address,
         Thing::Service(_) => look::Kind::Service,
         Thing::Volume(_) => look::Kind::Volume,
     })
-}
-
-fn tone(tone: Tone) -> look::Tone {
-    match tone {
-        Tone::Idle => look::Tone::Idle,
-        Tone::Active => look::Tone::Active,
-        Tone::Busy => look::Tone::Busy,
-        Tone::Warning => look::Tone::Warning,
-        Tone::Danger => look::Tone::Danger,
-    }
 }
 
 /// Text that is also read out. Plain text is not.
@@ -66,13 +53,13 @@ pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement 
         .flex()
         .flex_col()
         .gap_2()
-        .children(state.map(|state| kit::status("state", tone(state.tone), state.text.clone(), cx)))
+        .children(state.map(|state| kit::status("state", state.tone, state.text.clone(), cx)))
         .child(quiet("about", about, cx))
         .into_any_element()
 }
 
 /// An address on a card, to copy.
-pub fn address(address: Address) -> AnyElement {
+pub fn address(address: &Address) -> AnyElement {
     let name = words::copy_address(&address.shown);
     let row = div()
         .flex()
@@ -84,9 +71,13 @@ pub fn address(address: Address) -> AnyElement {
                 .min_w_0()
                 .truncate(),
         )
-        .child(kit::copy_button("copy-address", address.copied, name));
+        .child(kit::copy_button(
+            "copy-address",
+            address.copied.clone(),
+            name,
+        ));
     let row = vec![row.into_any_element()];
-    kit::card("address", address.shown, None, row).into_any_element()
+    kit::card("address", address.shown.clone(), None, row).into_any_element()
 }
 
 /// Each fact on a card of its own.

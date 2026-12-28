@@ -23,7 +23,7 @@ pub(super) struct ComposedEndpoints<'r, R: Reader> {
     pub(super) reader: &'r R,
 }
 
-fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
+pub(super) fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
     obj(
         Collection::Permanent {
             project,
@@ -81,6 +81,64 @@ impl<R: Reader> EndpointGrants for ComposedEndpoints<'_, R> {
             })
             .collect())
     }
+}
+
+/// What the caller may reach on `port` of the service `object` from outside
+/// the cluster. The caller needs the right to connect in the service's
+/// project, and the port must say that it is open to clients.
+pub(super) fn client_target(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    port: &str,
+) -> Decision<ClientTarget> {
+    if !matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    ) {
+        return Err(ErrorCode::NotFound.into());
+    }
+    check(
+        reader,
+        identity,
+        Action::ConnectClient,
+        Target::Object(object),
+    )?;
+    let principal = match identity {
+        Identity::Person { account, .. } => ClientPrincipal::Account(account),
+        Identity::Key { object, .. } => ClientPrincipal::ProjectKey(object.id),
+        _ => return Err(ErrorCode::NotFound.into()),
+    };
+    let Some(Resource::Permanent(service)) = object_resource(reader, object)? else {
+        return Err(ErrorCode::NotFound.into());
+    };
+    let PermanentConfig::Service(spec) = &service.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    if service.state != PermanentState::Desired {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let port = spec
+        .containers
+        .iter()
+        .flat_map(|container| &container.ports)
+        .find(|declared| declared.name == port && declared.open_to_clients())
+        .ok_or(ErrorCode::ClientPortClosed)?
+        .port;
+    let clock = maintenance::clock(reader)?.at;
+    let copies = readiness::ready_set(reader, object, &service, clock)?
+        .into_iter()
+        .filter(|ready| ready.host_eligible)
+        .map(|ready| ready.work)
+        .collect();
+    Ok(ClientTarget {
+        principal,
+        port,
+        copies,
+    })
 }
 
 /// The project whose endpoints the execution `consumer` may read, with the
@@ -190,7 +248,8 @@ pub(crate) fn project_endpoint_aliases(
         resource_kind: PermanentKind::Service,
     };
     let mut names = BTreeMap::new();
-    let complete = every_row(reader, collection, |object, record| {
+    let mut budget = MAX_PROJECT_ENDPOINTS;
+    let complete = every_row(reader, collection, &mut budget, |object, record| {
         let Record::Resource(Resource::Permanent(value)) = record else {
             return Err(StoreError::Corrupt);
         };
@@ -238,7 +297,8 @@ pub(crate) fn project_label(
         return Ok(None);
     };
     let mut unique = true;
-    let complete = every_row(reader, collection, |object, record| {
+    let mut budget = MAX_PROJECT_ENDPOINTS;
+    let complete = every_row(reader, collection, &mut budget, |object, record| {
         match record {
             Record::Resource(Resource::Project(value)) => {
                 unique &=
@@ -258,27 +318,27 @@ fn label_of(name: &str) -> Option<String> {
         .then_some(label)
 }
 
-/// Visit the rows of `collection` within the endpoint budget, and return
-/// whether that was all of them.
-fn every_row(
+/// Visit the rows of `collection` within the `remaining` budget, which each
+/// row takes one of, and return whether that was all of them.
+pub(super) fn every_row(
     reader: &impl Reader,
     collection: Collection,
+    remaining: &mut usize,
     mut visit: impl FnMut(Object, Record) -> StorageResult<()>,
 ) -> StorageResult<bool> {
     let mut after = None;
-    let mut remaining = MAX_PROJECT_ENDPOINTS;
-    while remaining > 0 {
-        let limit = remaining.min(MAX_PAGE_SIZE.into());
+    while *remaining > 0 {
+        let limit = (*remaining).min(MAX_PAGE_SIZE.into());
         let rows = reader.objects(collection, after, limit)?;
         let count = rows.len();
         for (object, record) in rows {
             after = Some(object.id);
             visit(object, record)?;
         }
+        *remaining -= count;
         if count < limit {
             return Ok(true);
         }
-        remaining -= count;
     }
     Ok(reader.next_object_id(collection, after)?.is_none())
 }

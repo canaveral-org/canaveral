@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 
 use super::{
     super::{
+        fills::Takes,
         format,
+        look::Tone,
         map::{
             ClusterMap, Condition, Gauge, Kind, Machine, Reason, Share, Tile, Unmeasured, Waiting,
         },
-        tone::Tone,
     },
     permanent,
 };
@@ -49,7 +50,10 @@ pub const WORK_LOADING: &str = "Looking for what runs…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
 pub const METRICS_FAILED: &str = "What the machines use could not be read.";
 pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
+pub const USES_FAILED: &str = "What each app uses could not be read.";
 pub const APPS: &str = "Apps";
+/// What fills a machine besides the apps that are listed.
+pub const REST: &str = "Everything else";
 
 fn count(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
@@ -224,7 +228,7 @@ pub fn tile(tile: &Tile) -> String {
 
 fn tone(tone: Tone) -> &'static str {
     match tone {
-        Tone::Good => "healthy",
+        Tone::Active => "healthy",
         Tone::Idle => "state not known",
         Tone::Busy => "changing",
         Tone::Warning => "needs attention",
@@ -253,12 +257,54 @@ pub fn tile_name(item: &Tile) -> String {
     parts.join(", ")
 }
 
+/// Where the app that is lit up runs, such as "web is on 3 machines".
+pub fn spread(item: &Tile, machines: usize) -> String {
+    let name = tile(item);
+    match machines {
+        0 => format!("{name} is on no known machine"),
+        1 => format!("{name} is on 1 machine"),
+        machines => format!("{name} is on {machines} machines"),
+    }
+}
+
+/// The button that lights up an app wherever it is, or stops that.
+pub fn light(item: &Tile, lit: bool) -> String {
+    let name = tile(item);
+    if lit {
+        format!("Stop lighting up {name}")
+    } else {
+        format!("Light up {name}")
+    }
+}
+
 /// The button that opens what a tile stands for.
 pub fn open_tile(item: &Tile) -> String {
     match &item.project {
         Some(project) => format!("Open {} of {project}", tile(item)),
         None => format!("Open {}", tile(item)),
     }
+}
+
+/// Such as "Memory 40% in use, 25% reserved", or nothing if neither is known.
+fn percents(name: &str, gauge: Gauge) -> Option<String> {
+    let used = gauge
+        .used
+        .map(|share| format!("{}% in use", share.percent()));
+    let reserved = gauge.reserved;
+    let reserved = reserved.map(|share| format!("{}% reserved", share.percent()));
+    let said: Vec<_> = used.into_iter().chain(reserved).collect();
+    (!said.is_empty()).then(|| format!("{name} {}", said.join(", ")))
+}
+
+/// What `name` takes of its machine, for a screen reader.
+pub fn takes(name: String, takes: &Takes) -> String {
+    let parts = [
+        Some(name),
+        percents(PROCESSOR, takes.processor),
+        percents(MEMORY, takes.memory),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    parts.join(". ")
 }
 
 /// All that a card shows, for a screen reader.
@@ -269,15 +315,8 @@ pub fn machine_name(machine: &Machine) -> String {
         parts.push(NO_APPS.into());
     }
     for (name, gauge) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
-        let used = gauge
-            .used
-            .map(|share| format!("{}% in use", share.percent()));
         let reserved = gauge.reserved.filter(|_| !machine.only_control);
-        let reserved = reserved.map(|share| format!("{}% reserved", share.percent()));
-        let said: Vec<_> = used.into_iter().chain(reserved).collect();
-        if !said.is_empty() {
-            parts.push(format!("{name} {}", said.join(", ")));
-        }
+        parts.extend(percents(name, Gauge { reserved, ..gauge }));
     }
     if let Some(why) = &machine.unmeasured {
         let message = why.message.as_deref();
@@ -303,20 +342,13 @@ pub fn machine_name(machine: &Machine) -> String {
 
 /// Why something waits, in a sentence.
 pub fn reason(reason: &Reason) -> String {
-    use canaveral_sdk::types::PlacementBlockReason::*;
-    match reason {
-        Reason::Choosing => "A machine is being chosen.".into(),
-        Reason::Blocked(NoEligibleHost) => "No machine can take it.".into(),
-        Reason::Blocked(InsufficientBudget) => "No machine has enough room left.".into(),
-        Reason::Blocked(ArchitectureMismatch) => "No machine has the processor it needs.".into(),
-        Reason::Blocked(reason) => {
-            // The rest of the Console says node.
-            let text = permanent::block_reason(reason).replace("node", "machine");
-            let mut letters = text.chars();
-            let first = letters.next().map(|first| first.to_uppercase().to_string());
-            format!("{}{}.", first.unwrap_or_default(), letters.as_str())
-        }
-    }
+    let Reason::Blocked(reason) = reason else {
+        return "A machine is being chosen.".into();
+    };
+    let text = permanent::block_reason(reason);
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), letters.as_str())
 }
 
 pub fn waiting_name(waiting: &Waiting) -> String {
@@ -375,7 +407,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     waiting.sort_unstable();
     waiting.dedup();
     let mut parts = Vec::new();
-    let mut worst = Tone::Good;
+    let mut worst = Tone::Active;
     for (number, one, many, tone) in [
         (away, "machine is away", "machines are away", Tone::Danger),
         (
@@ -458,17 +490,15 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     } else {
         "Every machine is healthy"
     };
-    (Tone::Good, text.into())
+    (Tone::Active, text.into())
 }
 
 /// Said when the account cannot see inside some projects.
 pub fn hidden(projects: u64) -> Option<String> {
     match projects {
         0 => None,
-        1 => Some("What runs in 1 project is not drawn, because you have no access to it.".into()),
-        projects => Some(format!(
-            "What runs in {projects} projects is not drawn, because you have no access to them."
-        )),
+        1 => Some("1 project is hidden from you".into()),
+        projects => Some(format!("{projects} projects are hidden from you")),
     }
 }
 

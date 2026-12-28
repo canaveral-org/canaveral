@@ -15,6 +15,7 @@ use std::{
     io::{self, Write},
     path::PathBuf,
     str::FromStr,
+    sync::PoisonError,
 };
 use uuid::Uuid;
 
@@ -64,13 +65,45 @@ pub struct Named {
 pub struct Context {
     /// The installation that the IDs belong to.
     origin: String,
+    /// The account that chose it. Another one starts without a choice.
+    #[serde(default)]
+    account: Option<Uuid>,
     pub organisation: Named,
     pub project: Option<Named>,
+}
+
+/// The organisation and project that a command did not give by their ID.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Led {
+    pub organisation: Option<Uuid>,
+    pub project: Option<Uuid>,
 }
 
 impl Api {
     fn remembered(&self) -> Option<Context> {
         self.context.as_ref()?.load(self.client.origin())
+    }
+
+    /// Where names and the remembered choice led this command so far.
+    pub(super) fn led(&self) -> Led {
+        *self.led.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lead(&self, to: impl FnOnce(&mut Led)) {
+        to(&mut self.led.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// The API knows a repeated operation by the IDs in its path. A name, or
+    /// the choice of `use`, can lead elsewhere by then, and the repeat would
+    /// be a new change there.
+    fn may_look_up(&self) -> Result<(), Failure> {
+        if self.operation_id.is_none() {
+            return Ok(());
+        }
+        Err(crate::local(
+            "--operation-id needs the IDs of the organisation and the project: a name, or the \
+             choice of `canaveral use`, can lead to another one by now",
+        ))
     }
 }
 
@@ -78,21 +111,25 @@ impl Api {
 #[derive(Clone)]
 pub struct ContextFile {
     path: PathBuf,
+    /// The account that the profile is signed in to.
+    account: Option<Uuid>,
 }
 
 impl ContextFile {
     pub fn new(profiles: &ProfileStore, name: &ProfileName) -> Self {
         Self {
             path: profiles.root().join(name.as_str()).join("context.json"),
+            account: profiles.get(name).ok().flatten().and_then(|it| it.account),
         }
     }
 
-    /// The context for this installation, if there is a readable one.
+    /// What this account chose on this installation, if that is readable.
     fn load(&self, origin: &ApiOrigin) -> Option<Context> {
         let text = std::fs::read(&self.path).ok()?;
         serde_json::from_slice::<Context>(&text)
             .ok()
             .filter(|context| context.origin == origin.to_string())
+            .filter(|context| context.account == self.account)
     }
 
     fn save(&self, context: &Context) -> Result<(), Failure> {
@@ -147,11 +184,10 @@ impl Use {
             return Ok(json!({"organisation": null, "project": null}));
         }
         let Some(organisation) = self.organisation else {
-            let context = file.load(api.client.origin());
-            return Ok(json!({
-                "organisation": context.as_ref().map(|context| &context.organisation),
-                "project": context.as_ref().and_then(|context| context.project.as_ref()),
-            }));
+            let Some(context) = file.load(api.client.origin()) else {
+                return Ok(json!({"organisation": null, "project": null}));
+            };
+            return current(api, context).await;
         };
         let organisation = find_organisation(api, &organisation).await?;
         let project = match &self.project {
@@ -160,11 +196,41 @@ impl Use {
         };
         let context = Context {
             origin: api.client.origin().to_string(),
+            account: file.account,
             organisation,
             project,
         };
         file.save(&context)?;
         Ok(json!({"organisation": context.organisation, "project": context.project}))
+    }
+}
+
+/// The choice with the names of today. A command goes where the IDs lead, so
+/// after a rename the old name would point at the wrong thing.
+async fn current(api: &Api, context: Context) -> Result<Value, Failure> {
+    let organisation = context.organisation.id;
+    let read = api.send(api.client.get_organisation(organisation)).await;
+    let organisation = named_now(read, "organisation")?;
+    let project = match context.project {
+        Some(project) => {
+            let read = api.client.get_project(context.organisation.id, project.id);
+            Some(named_now(api.send(read).await, "project")?)
+        }
+        None => None,
+    };
+    Ok(json!({"organisation": organisation, "project": project}))
+}
+
+fn named_now(read: Result<Value, Failure>, what: &str) -> Result<Named, Failure> {
+    match read {
+        Ok(value) => serde_json::from_value(value).map_err(|_| Failure::Network),
+        Err(Failure::Api(refusal)) if matches!(refusal.status, 403 | 404) => {
+            Err(Failure::Guide(format!(
+                "the chosen {what} is gone, or you can't see it any more. Choose again with: \
+                 canaveral use ORGANISATION PROJECT"
+            )))
+        }
+        Err(failure) => Err(failure),
     }
 }
 
@@ -194,8 +260,10 @@ impl Place {
                 project,
             });
         }
+        api.may_look_up()?;
         // A remembered project belongs to the remembered organisation only.
-        api.remembered()
+        let scope = api
+            .remembered()
             .filter(|context| context.organisation.id == organisation)
             .and_then(|context| context.project)
             .map(|project| Scope {
@@ -205,23 +273,49 @@ impl Place {
             .ok_or(crate::local(
                 "no project chosen. Add --project NAME, or choose one for every command with: \
                  canaveral use ORGANISATION PROJECT",
-            ))
+            ))?;
+        api.lead(|led| led.project = Some(scope.project));
+        Ok(scope)
     }
 }
 
 /// The organisation of a command, by its ID or name or as remembered.
 pub async fn organisation(api: &Api, named: Option<&Reference>) -> Result<Uuid, Failure> {
-    match named {
-        Some(Reference::Id(id)) => Ok(*id),
-        Some(name) => Ok(find_organisation(api, name).await?.id),
+    if let Some(Reference::Id(id)) = named {
+        return Ok(*id);
+    }
+    api.may_look_up()?;
+    let id = match named {
+        Some(name) => find_organisation(api, name).await?.id,
         None => api
             .remembered()
             .map(|context| context.organisation.id)
             .ok_or(crate::local(
                 "no organisation chosen. Add --organisation NAME, or choose one for every \
                  command with: canaveral use ORGANISATION PROJECT",
-            )),
-    }
+            ))?,
+    };
+    api.lead(|led| led.organisation = Some(id));
+    Ok(id)
+}
+
+/// A project as a person knows it, with an ID for a name that cannot be read.
+pub async fn describe(api: &Api, organisation: Uuid, project: Uuid) -> String {
+    let (of, name) = tokio::join!(
+        api.send(api.client.get_organisation(organisation)),
+        api.send(api.client.get_project(organisation, project)),
+    );
+    let label = |read: Result<Value, Failure>, id: Uuid| {
+        let name = read
+            .ok()
+            .and_then(|item| Some(render::safe(item["name"].as_str()?)));
+        name.unwrap_or_else(|| id.to_string())
+    };
+    format!(
+        "project {} of organisation {}",
+        label(name, project),
+        label(of, organisation)
+    )
 }
 
 /// The ID of a project. An ID is not looked up, so it costs no request.
@@ -230,10 +324,13 @@ pub async fn project_id(
     organisation: Uuid,
     project: &Reference,
 ) -> Result<Uuid, Failure> {
-    match project {
-        Reference::Id(id) => Ok(*id),
-        name => Ok(find_project(api, organisation, name).await?.id),
+    if let Reference::Id(id) = project {
+        return Ok(*id);
     }
+    api.may_look_up()?;
+    let id = find_project(api, organisation, project).await?.id;
+    api.lead(|led| led.project = Some(id));
+    Ok(id)
 }
 
 /// Every organisation that the account can see.
@@ -360,6 +457,7 @@ mod tests {
         let mut api = super::super::fake_api(&fake, directory.path());
         let file = ContextFile {
             path: directory.path().join("context.json"),
+            account: Some(id(5)),
         };
         api.context = Some(file.clone());
 
@@ -397,6 +495,29 @@ mod tests {
         let elsewhere = ApiOrigin::new("https://canaveral.example".parse().unwrap()).unwrap();
         assert!(file.load(&elsewhere).is_none());
 
+        // Nor by another account that signs in to the same profile.
+        let another = ContextFile {
+            account: Some(id(6)),
+            ..file.clone()
+        };
+        assert!(another.load(api.client.origin()).is_none());
+
+        // `use` tells the names of today, because the IDs decide.
+        let show = || Use {
+            organisation: None,
+            project: None,
+            clear: false,
+        };
+        let item = |number, name| FakeResponse::new(200, json!({"id": id(number), "name": name}));
+        fake.reply("getOrganisation", item(1, "Acme"));
+        fake.reply("getProject", item(11, "Shop-old"));
+        let shown = show().run(&api).await.unwrap();
+        assert_eq!(shown["project"]["name"], "Shop-old");
+        fake.reply("getOrganisation", item(1, "Acme"));
+        fake.reply("getProject", FakeResponse::problem(404, "not_found"));
+        let failure = show().run(&api).await.unwrap_err();
+        assert!(failure.to_string().contains("the chosen project is gone"));
+
         // IDs work as before, without a request.
         let asked = fake.requests().len();
         let ids = place(Some(&other), Some(&id(9).to_string()));
@@ -410,6 +531,91 @@ mod tests {
         };
         clear.run(&api).await.unwrap();
         assert!(place(None, None).resolve(&api).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_repeat_reaches_the_same_organisation_and_project_or_none() {
+        use super::super::resources::Project;
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = super::super::fake_api(&fake, directory.path());
+        api.context = Some(ContextFile {
+            path: directory.path().join("context.json"),
+        });
+        let delete = |project: &str| Project::Delete {
+            id: project.parse().unwrap(),
+            version: 1,
+        };
+        let lost = || FakeResponse::problem(503, "unavailable");
+
+        // The answer is lost: the message gives the ID that the name led to.
+        fake.reply("listProjects", page(&[(11, "shop"), (12, "Shop")]));
+        fake.reply("deleteProject", lost());
+        let failure = delete("shop").run(&api, id(1)).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 8);
+        assert_eq!(failure.json()["projectId"], json!(id(11)));
+        assert!(failure.json().get("organisationId").is_none());
+        assert!(failure.to_string().contains(&id(11).to_string()));
+
+        // So does it for the choice of `use`.
+        fake.reply("listOrganisations", page(&[(1, "Acme")]));
+        fake.reply("listProjects", page(&[(11, "shop")]));
+        choose("Acme", Some("shop")).run(&api).await.unwrap();
+        let scope = place(None, None).resolve(&api).await.unwrap();
+        fake.reply("deleteProject", lost());
+        let call = api
+            .client
+            .delete_project(scope.organisation, scope.project, 1);
+        let failure = api.send(call).await.unwrap_err();
+        assert_eq!(failure.json()["organisationId"], json!(id(1)));
+        assert_eq!(failure.json()["projectId"], json!(id(11)));
+
+        // `shop` is gone now, and its name would lead to `Shop`. A repeat by
+        // name or by that choice sends nothing, not even a look-up.
+        api.operation_id = Some(id(7));
+        let asked = fake.requests().len();
+        let acme = id(1).to_string();
+        let shop = id(11).to_string();
+        for failure in [
+            delete("shop").run(&api, id(1)).await.unwrap_err(),
+            place(Some("Acme"), Some(&shop))
+                .resolve(&api)
+                .await
+                .unwrap_err(),
+            place(Some(&acme), Some("shop"))
+                .resolve(&api)
+                .await
+                .unwrap_err(),
+            place(Some(&acme), None).resolve(&api).await.unwrap_err(),
+            place(None, Some(&shop)).resolve(&api).await.unwrap_err(),
+        ] {
+            assert_eq!(failure.exit_code(), 2);
+            assert!(failure.to_string().contains("--operation-id needs the IDs"));
+        }
+        assert_eq!(fake.requests().len(), asked);
+
+        // By ID it goes to that project with the operation ID.
+        fake.reply("deleteProject", lost());
+        delete(&shop).run(&api, id(1)).await.unwrap_err();
+        let request = fake.requests().pop().unwrap();
+        assert_eq!(request.operation_id, api.operation_id);
+        assert!(request.path.contains(&shop));
+    }
+
+    #[tokio::test]
+    async fn a_project_is_described_by_name_or_else_by_id() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        fake.reply(
+            "getOrganisation",
+            FakeResponse::new(200, json!({"id": id(1), "name": "Acme"})),
+        );
+        fake.reply("getProject", FakeResponse::problem(403, "access_denied"));
+        assert_eq!(
+            describe(&api, id(1), id(11)).await,
+            format!("project {} of organisation Acme", id(11))
+        );
     }
 
     #[test]
