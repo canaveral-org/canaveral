@@ -37,6 +37,8 @@ type Answer = Option<Result<(), Refusal>>;
 #[derive(Default)]
 pub(super) struct ReadoutState {
     pub(super) rule_override: RefCell<Option<Answer>>,
+    /// The answer for one port, before that for all of them.
+    pub(super) port_override: RefCell<Option<(&'static str, Answer)>>,
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
     pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
     pub(super) submission: RefCell<Option<SubmissionId>>,
@@ -105,7 +107,12 @@ impl Provider for Readout {
         }
     }
 
-    fn connection(&self, _: BlockId, _: &Port, _: PortType) -> Answer {
+    fn connection(&self, _: BlockId, port: &Port, _: PortType) -> Answer {
+        if let Some((name, answer)) = self.0.port_override.borrow().as_ref() {
+            if *name == port.name {
+                return answer.clone();
+            }
+        }
         self.0
             .rule_override
             .borrow()
