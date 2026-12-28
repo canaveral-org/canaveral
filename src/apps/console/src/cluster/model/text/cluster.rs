@@ -18,7 +18,7 @@ use super::{
 
 // The control set.
 pub const CONTROL_SECTION: &str = "Control set";
-pub const CONTROL_INTRO: &str = "The control nodes that vote, as the installation last committed them, and the members that have not confirmed it yet.";
+pub const CONTROL_INTRO: &str = "The control machines that vote, as the installation last committed them, and the members that have not confirmed it yet.";
 pub const LOADING_CONTROL: &str = "Loading the control set…";
 pub const PENDING_SECTION: &str = "Waiting change";
 pub const NO_PENDING: &str = "No membership change is waiting.";
@@ -83,7 +83,7 @@ pub fn pending(report: &ControlSetReport) -> Option<Vec<(&'static str, String)>>
     let pending = report.pending.as_ref()?;
     let mut fields = vec![
         ("Change", kind(&pending.kind).into()),
-        ("Nodes", ids(&pending.nodes)),
+        ("Machines", ids(&pending.nodes)),
         ("Prepared at", position(&pending.intent_position)),
         ("Prepared against", position(&pending.expected_revision)),
         (
@@ -181,7 +181,7 @@ pub const TOKENS_EMPTY: &str = "No join token has been made yet.";
 pub const TOKENS: &str = "Join tokens";
 pub const NEW_TOKEN: &str = "New join token";
 pub const NEW_TOKEN_TITLE: &str = "Make a join token";
-pub const NEW_TOKEN_INTRO: &str = "A node joins once with the join string this makes. The Console shows the string once, and the installation keeps only a digest of the token.";
+pub const NEW_TOKEN_INTRO: &str = "A machine joins once with the join string this makes. The Console shows the string once, and the installation keeps only a digest of the token.";
 pub const TOKEN_NAME: &str = "Name (optional)";
 pub const TOKEN_ROLES: &str = "Roles (optional): control and host roles, separated by commas";
 pub const TOKEN_LIFETIME: &str = "Lifetime in seconds (optional)";
@@ -189,15 +189,15 @@ pub const CREATE_TOKEN: &str = "Make token";
 pub const JOIN_STRING_TITLE: &str = "Join string";
 pub const REVOKE: &str = "Revoke";
 pub const REVOKE_TITLE: &str = "Revoke the join token";
-pub const REVOKE_INTRO: &str = "No node can join with this token's join string any more.";
+pub const REVOKE_INTRO: &str = "No machine can join with this token's join string any more.";
 pub const UNNAMED: &str = "Unnamed token";
 
-/// Where a join string sends a node.
+/// Where a join string sends a machine.
 pub fn join_addresses(endpoints: &[String]) -> String {
     if endpoints.is_empty() {
-        "No control node advertises an enrolment address, so no node can join yet.".into()
+        "No control machine advertises an enrolment address, so no machine can join yet.".into()
     } else {
-        format!("A join string sends a node to {}.", endpoints.join(", "))
+        format!("A join string sends a machine to {}.", endpoints.join(", "))
     }
 }
 
@@ -229,7 +229,7 @@ pub fn token_detail(token: &JoinToken) -> String {
         format::date(token.expires_at)
     );
     if let Some(node) = token.used_by {
-        detail.push_str(&format!(" · used by node {node}"));
+        detail.push_str(&format!(" · used by machine {node}"));
     }
     detail
 }
@@ -258,16 +258,16 @@ pub const DISK: &str = "Disk, such as 100 GiB";
 pub const GPU_MEMORY: &str = "GPU memory, such as 0";
 pub const ORGANISATION: &str = "Organisation ID (optional)";
 pub const FAILOVER: &str = "Simulate a failover: yes or no";
-pub const REQUIRED_NODE: &str = "Required node ID (optional)";
+pub const REQUIRED_NODE: &str = "Required machine ID (optional)";
 pub const EXPLAIN: &str = "Explain";
 pub const LOADING_PLACEMENT: &str = "Asking the installation…";
-pub const DECISIONS: &str = "Each node's decision";
-pub const NO_NODES: &str = "The installation has no node to consider.";
+pub const DECISIONS: &str = "Each machine's decision";
+pub const NO_NODES: &str = "The installation has no machine to consider.";
 
 /// What the Placement screen says first.
 pub fn placement_intro() -> Vec<String> {
     vec![
-        "Ask where the installation would place a request, and why each node would or would not take it.".into(),
+        "Ask where the installation would place a request, and why each machine would or would not take it.".into(),
         "This only explains. It reserves nothing, and a later request may be placed elsewhere.".into(),
     ]
 }
@@ -309,11 +309,11 @@ pub fn decision(decision: &PlacementDecision) -> String {
 pub fn selected(explanation: &PlacementExplanation) -> String {
     match &explanation.decision {
         PlacementDecision::Place(place) => format!(
-            "The installation would place it on node {}.",
+            "The installation would place it on machine {}.",
             place.node.node_id
         ),
         PlacementDecision::Blocked(blocked) => format!(
-            "No node would take it. {}",
+            "No machine would take it. {}",
             errors::code(&ErrorCode::from(blocked.reason.as_str())).what
         ),
     }

@@ -8,10 +8,10 @@ use canaveral_sdk::types::{
 
 use super::{super::format, NO, YES};
 
-pub const LOADING_NODE: &str = "Loading the node…";
-pub const LOADING_USAGE: &str = "Loading the capacity…";
+pub const LOADING_NODE: &str = "Loading the machine…";
+pub const LOADING_USAGE: &str = "Loading the room…";
 pub const DETAILS_SECTION: &str = "Details";
-pub const CAPACITY_SECTION: &str = "Capacity";
+pub const CAPACITY_SECTION: &str = "Room";
 pub const CAPACITY_INTRO: &str =
     "Each budget beside what is reserved in it and what is free, at one revision of the ledger.";
 pub const NONE: &str = "None";
@@ -19,7 +19,7 @@ pub const NONE: &str = "None";
 /// What a person who is not an operator sees instead of the nodes.
 pub fn operator_only() -> Vec<String> {
     vec![
-        "Only an operator of the installation can see its nodes.".into(),
+        "Only an operator of the installation can see its machines.".into(),
         "Ask the operator for what you need.".into(),
     ]
 }
@@ -356,38 +356,38 @@ pub fn usage(usage: &NodeUsage) -> Vec<(&'static str, String)> {
 
 // Changing a node.
 pub const EDIT: &str = "Edit";
-pub const EDIT_TITLE: &str = "Edit the node";
-pub const EDIT_INTRO: &str = "Change the name, the roles or the budgets. A role or budget that work still uses cannot be taken away.";
-pub const NAME: &str = "Node name";
+pub const EDIT_TITLE: &str = "Edit the machine";
+pub const EDIT_INTRO: &str = "Change the name, the roles or the room for work. A role or room that work still uses cannot be taken away.";
+pub const NAME: &str = "Name of the machine";
 pub const ROLES: &str = "Roles: control and host roles, separated by commas";
-pub const PERMANENT: &str = "Permanent budget: CPU millicores, memory, disk, GPU memory";
-pub const EPHEMERAL: &str = "Ephemeral budget: CPU millicores, memory, disk, GPU memory";
+pub const PERMANENT: &str = "Room for permanent work: CPU millicores, memory, disk, GPU memory";
+pub const EPHEMERAL: &str = "Room for temporary work: CPU millicores, memory, disk, GPU memory";
 pub const HEADROOM: &str = "Headroom: CPU millicores, memory, disk, GPU memory";
 pub const SAVE: &str = "Save";
 
 pub const ROTATE: &str = "Rotate identity";
-pub const ROTATE_TITLE: &str = "Rotate the node's identity";
-pub const ROTATE_INTRO: &str = "This replaces the node's public mesh key and endpoints. Other nodes then trust only the new key, so give the node its new key first.";
+pub const ROTATE_TITLE: &str = "Rotate the machine's identity";
+pub const ROTATE_INTRO: &str = "This replaces the machine's public mesh key and endpoints. Other machines then trust only the new key, so give the machine its new key first.";
 pub const MESH_KEY: &str = "New mesh public key";
 pub const ENDPOINTS: &str = "Endpoints, separated by commas";
 pub const ROTATE_SUBMIT: &str = "Rotate";
 
 pub const REMOVE: &str = "Remove";
-pub const REMOVE_TITLE: &str = "Remove the node";
-pub const REMOVE_INTRO: &str = "The node leaves the installation and must join again to come back. The installation refuses while work is reserved on it.";
+pub const REMOVE_TITLE: &str = "Remove the machine";
+pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. The installation refuses while work is reserved on it.";
 pub const FORCE_REMOVE: &str = "Remove with reservations";
-pub const FORCE_REMOVE_TITLE: &str = "Remove the node with its reservations";
-pub const FORCE_REMOVE_INTRO: &str = "The node leaves the installation even though work is reserved on it. The reservations stay recorded until they are released.";
+pub const FORCE_REMOVE_TITLE: &str = "Remove the machine with its reservations";
+pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. The reservations stay recorded until they are released.";
 
 // The defaults for joining nodes.
-pub const DEFAULTS_SECTION: &str = "Defaults for joining nodes";
+pub const DEFAULTS_SECTION: &str = "Defaults for joining machines";
 pub const DEFAULTS_INTRO: &str =
-    "A node that joins gets these roles and budgets, unless its join token names roles.";
+    "A machine that joins gets these roles and this room, unless its join token names roles.";
 pub const LOADING_DEFAULTS: &str = "Loading the defaults…";
 pub const CHANGE_DEFAULTS: &str = "Change defaults";
-pub const DEFAULTS_TITLE: &str = "Change the defaults for joining nodes";
+pub const DEFAULTS_TITLE: &str = "Change the defaults for joining machines";
 pub const DEFAULTS_DIALOG_INTRO: &str =
-    "Nodes that join from now on get these. Nodes that have joined keep their own.";
+    "Machines that join from now on get these. Machines that have joined keep their own.";
 
 /// Every field of the defaults, with a plain label.
 pub fn defaults(defaults: &NodeDefaults) -> Vec<(&'static str, String)> {

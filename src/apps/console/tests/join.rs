@@ -40,10 +40,10 @@ async fn the_tokens_are_listed_with_what_the_schema_has(cx: &mut TestAppContext)
     let (window, _) = on_nodes(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        "A join string sends a node to 192.0.2.10:7443.",
+        "A join string sends a machine to 192.0.2.10:7443.",
         "Rack two, Available · vm · expires 16 December 2025",
         &format!(
-            "{}, Used · the default roles · expires 16 December 2025 · used by node {NODE_TWO}",
+            "{}, Used · the default roles · expires 16 December 2025 · used by machine {NODE_TWO}",
             cluster::UNNAMED
         ),
         "Revoke join token Rack two",

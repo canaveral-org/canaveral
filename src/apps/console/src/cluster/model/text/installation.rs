@@ -24,7 +24,7 @@ pub fn operator_only() -> Vec<String> {
 /// The diagnostics come from one control node, not from the installation as
 /// a whole.
 pub const DIAGNOSTICS_INTRO: &str =
-    "These come from the control node that answered. Another control node may report different values.";
+    "These come from the control machine that answered. Another control machine may report different values.";
 
 fn role(role: &InstallationDiagnosticsRolesItem) -> &str {
     match role {
