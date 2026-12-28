@@ -29,7 +29,7 @@ pub const SERVICE: &str = "Service";
 pub const VOLUME: &str = "Volume";
 pub const SECRET: &str = "Secret";
 /// Where an app finds the value of a secret.
-pub const FILE: &str = "The app reads it from";
+pub const FILE: &str = "An app reads it from";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
 /// Why a change is off while the connection is lost.

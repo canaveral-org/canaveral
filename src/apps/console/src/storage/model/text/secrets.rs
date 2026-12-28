@@ -48,7 +48,8 @@ pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete a secret";
 pub const DELETE_INTRO: &str = "The value is gone for good, and nobody can bring it back.";
 /// Why a secret that is in use has no button to delete it.
-pub const DELETE_LATER: &str = "To delete it, take it away from every service that uses it first.";
+pub const DELETE_LATER: &str =
+    "Before you can delete it, take it away from every service that uses it.";
 
 /// Where an app finds the value of the secret `name`.
 pub fn file(name: &str) -> String {
