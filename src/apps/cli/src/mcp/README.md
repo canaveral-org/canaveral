@@ -49,7 +49,7 @@ terminal tools.
 
 - 8 KiB per `files_read` or `files_write`, and per command output stream per call
 - `files_upload` and `files_download` copy a whole file between this computer and the target, up to `transfer_bytes` in the limits from discovery and never more than 2 GiB. They take several `mutation` numbers; go on with `nextMutation`, also after an error. A file here is replaced only with `replace`
-- 8 open ports for a lease, with 3 connections at a time together. More connections wait
+- 8 open ports for a lease, with 10 connections at a time together. More connections wait
 - Screenshots up to 4 MiB
 - 256 KiB per input line, 512 KiB per API response
 - 8 calls in progress, 32 lease claims held
@@ -65,8 +65,7 @@ server never renews a lease and does not release it on exit.
 
 The ports of `ports_open` close with the process, when the lease ends or pauses,
 and when its channel is lost. A channel ends after five minutes without a call or
-an open connection. Run discovery and open the ports again then. A lease has up to
-10 connections at a time through its ports; more of them wait.
+an open connection. Run discovery and open the ports again then.
 
 ## Retries
 
