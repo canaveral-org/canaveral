@@ -1466,14 +1466,13 @@ impl Fixture {
             service.as_object_mut().unwrap().remove("replicaSteps");
         }
         reply("listServices", page(services));
-        reply(
-            "listVms",
-            if count > 1 {
-                page(vec![builder()])
-            } else {
-                page(Vec::new())
-            },
-        );
+        let mut vms = vec![builder()];
+        vms.truncate(count - 1);
+        if count == 40 {
+            // The disk of this one keeps it on its machine.
+            vms[0]["spec"]["workload"]["config"]["volumes"] = json!([{ "id": UPLOADS }]);
+        }
+        reply("listVms", page(vms));
         let mut volumes = vec![volume(1, 2 % count, 10)];
         if count == 4 {
             let mut going = volume(2, 1, 5);
