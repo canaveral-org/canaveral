@@ -47,6 +47,8 @@ struct Container<'a> {
     directory: &'a Path,
     key: &'a KeyPair,
     features: BTreeSet<String>,
+    /// When it last reported. Control takes only a newer report.
+    reported_at: u64,
     member: MemberState,
     executor: Identity,
     contact: Result<(), String>,
@@ -84,8 +86,10 @@ impl Container<'_> {
 
     /// Reads the voters again, as the member loop does every report interval.
     async fn refresh(&mut self) {
+        self.reported_at += 1;
         let inventory = NodeInventory {
             features: self.features.clone(),
+            reported_at: self.reported_at,
             ..container_inventory()
         };
         self.contact = member::report_once(&mut self.member, self.directory, self.key, inventory)
@@ -650,6 +654,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         directory: &state,
         key: &key,
         features: BTreeSet::new(),
+        reported_at: container_inventory().reported_at,
         member,
         executor: Identity::pinned(state.clone(), account, &queue),
         contact: Ok(()),

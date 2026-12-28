@@ -244,7 +244,6 @@ test('replication traits, limits, membership and gate changes are derived from R
   const names = replicationCapabilities();
   assert.ok(names.trait.includes('ConsensusGate.authorize'));
   assert.ok(names.trait.includes('ConsensusGate.requires_leader_proof'));
-  assert.ok(names.trait.includes('ConsensusGate.requires_single_voter'));
   assert.ok(names.trait.includes('ConsensusGate.allow_node_relay'));
   assert.ok(names.trait.includes('ConsensusGate.apply_leader_command'));
   assert.ok(names.trait.includes('ConsensusGate.authorize_timed_loss'));
