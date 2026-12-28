@@ -9,6 +9,7 @@
 //! are not served here.
 
 mod metrics;
+pub(super) mod system;
 
 use super::{body, input::name, input::Decoded, required, Binding, Endpoint, Ids, Read, State};
 use crate::{auth::token_verifier, diagnostics, ApiResult};
@@ -35,16 +36,24 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetNodeUsage, Endpoint::NodeUsage),
     (OperationId::GetWorkQueue, Endpoint::WorkQueue),
     (OperationId::GetProjectWorkQueue, Endpoint::ProjectWorkQueue),
-    (OperationId::GetPriorityLevels, Endpoint::PriorityLevels),
-    (OperationId::SetPriorityLevels, Endpoint::PriorityLevels),
-    (OperationId::GetProjectPriority, Endpoint::ProjectPriority),
-    (
-        OperationId::SetProjectPriorityMaximum,
-        Endpoint::PriorityMaximum,
-    ),
-    (OperationId::SetWorkPriority, Endpoint::WorkPriority),
     (OperationId::ListNodeMetrics, Endpoint::NodesMetrics),
     (OperationId::GetNodeMetrics, Endpoint::NodeMetrics),
+    (OperationId::GetNodeSystem, Endpoint::NodeSystem),
+    (OperationId::RestartNode, Endpoint::RestartNode),
+    (OperationId::UpdateNodeSystem, Endpoint::UpdateNodeSystem),
+    (
+        OperationId::SetNodeUpdateSettings,
+        Endpoint::NodeUpdateSettings,
+    ),
+    (OperationId::GoBackNodeSystem, Endpoint::GoBackNodeSystem),
+    (OperationId::ShutDownNode, Endpoint::ShutDownNode),
+    (OperationId::ListNodeServices, Endpoint::NodeServices),
+    (
+        OperationId::RestartNodeService,
+        Endpoint::RestartNodeService,
+    ),
+    (OperationId::ReadNodeLog, Endpoint::NodeLog),
+    (OperationId::GetNodeHardware, Endpoint::NodeHardware),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
     (OperationId::GetNode, Endpoint::Node),
     (OperationId::EditNode, Endpoint::Node),
@@ -68,6 +77,16 @@ pub(super) const HIDES_UNAUTHENTICATED: &[Endpoint] = &[
     Endpoint::NodeUsage,
     Endpoint::NodesMetrics,
     Endpoint::NodeMetrics,
+    Endpoint::NodeSystem,
+    Endpoint::RestartNode,
+    Endpoint::UpdateNodeSystem,
+    Endpoint::NodeUpdateSettings,
+    Endpoint::GoBackNodeSystem,
+    Endpoint::ShutDownNode,
+    Endpoint::NodeServices,
+    Endpoint::RestartNodeService,
+    Endpoint::NodeLog,
+    Endpoint::NodeHardware,
     Endpoint::JoinMaterial,
     Endpoint::NodeDefaults,
     Endpoint::JoinTokens,
@@ -84,14 +103,23 @@ pub(super) const HIDES_AUTHENTICATION_FAILURE: &[Endpoint] = &[
 ];
 
 /// Endpoints served outside `query` and `mutation`: control membership,
-/// through `require_membership_operator` and `manage_membership`.
+/// through `require_membership_operator` and `manage_membership`, and what a
+/// machine does itself, through `system::change`.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ControlMembership];
+pub(super) const SPECIAL: &[Endpoint] = &[
+    Endpoint::ControlMembership,
+    Endpoint::RestartNode,
+    Endpoint::UpdateNodeSystem,
+    Endpoint::NodeUpdateSettings,
+    Endpoint::GoBackNodeSystem,
+    Endpoint::ShutDownNode,
+    Endpoint::RestartNodeService,
+];
 
 /// Cluster's PUT endpoints that replace part of an existing resource and
 /// answer 200 with it, not 201.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
-    matches!(endpoint, Endpoint::NodePlacement | Endpoint::PriorityLevels)
+    matches!(endpoint, Endpoint::NodePlacement)
 }
 
 /// Cluster's reads. `None` for an endpoint Cluster does not read.
@@ -109,13 +137,15 @@ pub(super) async fn query<S: Store>(
         Endpoint::Placement => Read::Query(QueryKind::ExplainPlacement(placement_request(query)?)),
         Endpoint::WorkQueue => Read::Query(QueryKind::WorkQueue),
         Endpoint::ProjectWorkQueue => Read::Query(QueryKind::ProjectWorkQueue(ids.project()?)),
-        Endpoint::PriorityLevels => Read::Query(QueryKind::PriorityLevels),
-        Endpoint::ProjectPriority => Read::Query(QueryKind::ProjectPriority(ids.project()?)),
         Endpoint::NodeUsage => Read::Query(QueryKind::NodeUsage {
             node_id: required(ids.node_id)?,
         }),
         Endpoint::NodesMetrics => Read::Response(metrics::all(state, actor, query).await?),
         Endpoint::NodeMetrics => Read::Response(metrics::one(state, actor, ids, query).await?),
+        Endpoint::NodeSystem => Read::Response(system::read(state, actor, ids).await?),
+        Endpoint::NodeServices | Endpoint::NodeLog | Endpoint::NodeHardware => {
+            Read::Response(system::look(state, endpoint, actor, ids, query).await?)
+        }
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),
         Endpoint::Diagnostics => Read::Response(diagnostics::get(state, actor).await?),
         Endpoint::ControlSet => Read::Response(diagnostics::control_set(state, actor).await?),
@@ -246,21 +276,6 @@ input!(NodeDefaultsPatch {
     roles: NodeRoles,
     budgets: NodeBudgets
 });
-/// Read null as a value: a body without the level is refused.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct PriorityMaximumPut {
-    #[serde(deserialize_with = "Option::deserialize")]
-    level: Option<LevelId>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct WorkPriorityPut {
-    kind: LevelKind,
-    id: Uuid,
-    #[serde(deserialize_with = "Option::deserialize")]
-    level: Option<LevelId>,
-}
 input!(NodeIdentityPatch { mesh_public_key: String, endpoints: Vec<String> });
 input!(NodePlacementPut { draining: bool });
 input!(JoinTokenPut { token: String, ttl_seconds: Option<u32>, name: Option<String>, roles: Option<NodeRoles> });
@@ -300,11 +315,7 @@ pub(super) async fn mutation(
     match (endpoint, method) {
         (RemoveNode | JoinToken, &Method::DELETE)
         | (Installation | Node | NodeDefaults | NodeIdentity, &Method::PATCH)
-        | (
-            JoinToken | RecoveryKey | NodePlacement | PriorityLevels | PriorityMaximum
-            | WorkPriority,
-            &Method::PUT,
-        )
+        | (JoinToken | RecoveryKey | NodePlacement, &Method::PUT)
         | (RecoveryKey, &Method::PATCH) => Ok(decode(endpoint, method, ids, node, request).await),
         _ => Err(Box::new(request)),
     }
@@ -360,22 +371,6 @@ async fn decode(
                     budgets: patch.budgets,
                     tenancy: patch.tenancy,
                 }
-            }
-        }
-        (PriorityLevels, &Method::PUT) => Mutation::SetPriorityLevels {
-            edit: Box::new(body(request).await?),
-        },
-        (PriorityMaximum, &Method::PUT) => Mutation::SetProjectPriorityMaximum {
-            project: ids.project()?,
-            maximum: body::<PriorityMaximumPut>(request).await?.level,
-        },
-        (WorkPriority, &Method::PUT) => {
-            let WorkPriorityPut { kind, id, level } = body(request).await?;
-            Mutation::SetWorkPriority {
-                project: ids.project()?,
-                work_kind: kind,
-                id,
-                level,
             }
         }
         (NodeDefaults, &Method::PATCH) => {

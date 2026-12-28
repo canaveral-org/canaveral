@@ -27,8 +27,6 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetDatabase, Endpoint::Database),
     (OperationId::CreateDatabase, Endpoint::Database),
     (OperationId::BindDatabase, Endpoint::Database),
-    (OperationId::DeleteDatabase, Endpoint::Database),
-    (OperationId::SetDatabaseRunning, Endpoint::DatabaseRunning),
     (OperationId::ListVolumes, Endpoint::Volumes),
     (OperationId::GetVolume, Endpoint::Volume),
     (OperationId::CreateVolume, Endpoint::Volume),
@@ -38,14 +36,6 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetVolumeRecovery, Endpoint::VolumeRecovery),
     (OperationId::ClearVolumeHold, Endpoint::ClearVolumeHold),
     (OperationId::DiscardVolumeCopy, Endpoint::DiscardVolumeCopy),
-    (
-        OperationId::PreviewVolumeSnapshot,
-        Endpoint::VolumeSnapshotPreview,
-    ),
-    (OperationId::ListVolumeSnapshots, Endpoint::VolumeSnapshots),
-    (OperationId::GetVolumeSnapshot, Endpoint::VolumeSnapshot),
-    (OperationId::CreateVolumeSnapshot, Endpoint::VolumeSnapshot),
-    (OperationId::DeleteVolumeSnapshot, Endpoint::VolumeSnapshot),
     (OperationId::ListSecrets, Endpoint::Secrets),
     (OperationId::GetSecret, Endpoint::Secret),
     (OperationId::CreateSecret, Endpoint::SealSecret),
@@ -70,7 +60,6 @@ struct DatabaseBinding {
     service_id: Option<Uuid>,
 }
 
-input!(DatabaseRunningInput { running: bool });
 // A missing licence must not read as "the publisher states none".
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,10 +77,8 @@ input!(VolumeCreate {
     name: Option<String>,
     size_bytes: u64,
     placement: VolumePlacement,
-    manager: Option<PermanentManager>,
-    snapshot_id: Option<Uuid>
+    manager: Option<PermanentManager>
 });
-input!(VolumeSnapshotCreate { volume_id: Uuid });
 input!(VolumeEdit {
     name: Option<String>,
     size_bytes: Option<u64>,
@@ -117,19 +104,12 @@ pub(super) async fn query<S: Store>(
         Endpoint::ModelLookup => {
             Read::Response(Json(look_up_model(state, actor, query).await?).into_response())
         }
-        Endpoint::Databases
-        | Endpoint::Volumes
-        | Endpoint::VolumeSnapshots
-        | Endpoint::Models
-        | Endpoint::Secrets => Read::List,
-        Endpoint::Database
-        | Endpoint::Volume
-        | Endpoint::VolumeSnapshot
-        | Endpoint::Model
-        | Endpoint::Secret => Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?))),
-        Endpoint::VolumeSnapshotPreview => Read::Query(QueryKind::VolumeSnapshotPreview {
-            object: endpoint.object(ids)?,
-        }),
+        Endpoint::Databases | Endpoint::Volumes | Endpoint::Models | Endpoint::Secrets => {
+            Read::List
+        }
+        Endpoint::Database | Endpoint::Volume | Endpoint::Model | Endpoint::Secret => {
+            Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?)))
+        }
         Endpoint::VolumeRecovery => Read::Query(QueryKind::VolumeRecovery {
             object: endpoint.object(ids)?,
         }),
@@ -211,9 +191,7 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
-        | (Database, &Method::PUT | &Method::PATCH | &Method::DELETE)
-        | (VolumeSnapshot, &Method::PUT | &Method::DELETE)
-        | (DatabaseRunning, &Method::PUT)
+        | (Database, &Method::PUT | &Method::PATCH)
         | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
         | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
@@ -247,6 +225,10 @@ async fn decode(
         }
         (Model, &Method::PUT) => {
             let input: ModelPut = body(request).await?;
+            // Loading a file of another kind, such as a pickle, can run code.
+            if !input.files.iter().all(|file| file.path.ends_with(".gguf")) {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             Mutation::AddModel {
                 id: endpoint.object(ids)?.id,
                 spec: Box::new(ModelSpec {
@@ -265,32 +247,9 @@ async fn decode(
         (Model, &Method::DELETE) => Mutation::RemoveModel {
             id: endpoint.object(ids)?.id,
         },
-        (Database, &Method::PUT) => {
-            let mut spec: DatabaseSpec = body(request).await?;
-            let served = spec.engine == DatabaseEngine::Postgresql;
-            if served {
-                spec.server.get_or_insert_default();
-            }
-            Mutation::CreateDatabase {
-                object: endpoint.object(ids)?,
-                spec,
-                launch: served.then(|| Box::new(postgresql_launch())),
-            }
-        }
-        (Database, &Method::DELETE) => Mutation::DeleteDatabase {
+        (Database, &Method::PUT) => Mutation::CreateDatabase {
             object: endpoint.object(ids)?,
-        },
-        (DatabaseRunning, &Method::PUT) => Mutation::SetDatabaseRunning {
-            object: endpoint.object(ids)?,
-            start: body::<DatabaseRunningInput>(request)
-                .await?
-                .running
-                .then(|| {
-                    Box::new(DatabaseStart {
-                        server: DatabaseServer::default(),
-                        launch: postgresql_launch(),
-                    })
-                }),
+            spec: body::<DatabaseSpec>(request).await?,
         },
         (Database, &Method::PATCH) => Mutation::BindDatabase {
             object: endpoint.object(ids)?,
@@ -311,7 +270,6 @@ async fn decode(
                     placement: input.placement,
                 },
                 manager: input.manager.unwrap_or_default(),
-                snapshot_id: input.snapshot_id,
             }
         }
         (Volume, &Method::PATCH) => {
@@ -326,13 +284,6 @@ async fn decode(
         (VolumeManagement, &Method::PUT) => Mutation::ManageVolume {
             object: endpoint.object(ids)?,
             manager: body::<VolumeManagementPut>(request).await?.manager,
-        },
-        (VolumeSnapshot, &Method::PUT) => Mutation::CreateVolumeSnapshot {
-            object: endpoint.object(ids)?,
-            volume_id: body::<VolumeSnapshotCreate>(request).await?.volume_id,
-        },
-        (VolumeSnapshot, &Method::DELETE) => Mutation::DeleteVolumeSnapshot {
-            object: endpoint.object(ids)?,
         },
         (Volume, &Method::DELETE) => Mutation::DeleteVolume {
             object: endpoint.object(ids)?,

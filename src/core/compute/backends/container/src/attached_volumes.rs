@@ -608,7 +608,6 @@ mod linux {
                     environment: None,
                     temporary_folders: None,
                 }],
-                engine: None,
                 stopped: false,
             };
             // Exercise the runtime index only. No mount or guest ownership is required.

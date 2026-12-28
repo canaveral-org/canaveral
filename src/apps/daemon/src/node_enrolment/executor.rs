@@ -58,7 +58,7 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Tells the daemon beside this executor which spec features it carries out.
+/// Tells the daemon beside this executor which features it carries out.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
     save(
@@ -237,9 +237,9 @@ impl Queue {
         save(&self.path(work, suffix), row, true)
     }
 
-    /// A directory for one execution's supervisor record. The execution's
-    /// durable cut lets a restarted executor only clean it up, so the record
-    /// serves the process that made it and nothing else reads it.
+    /// A directory for one execution's supervisor record. It only counts in
+    /// this boot: a restarted executor reads it to go on with a container
+    /// that still runs, and can only clean up one that does not.
     fn live_execution(&self, generation: Uuid) -> std::io::Result<PathBuf> {
         let directory = self.live.join(generation.to_string());
         private_file::private_state_dir(&directory)?;
@@ -728,10 +728,11 @@ impl Queue {
     }
 }
 
-/// The container executor's placement and project-endpoint reads require
-/// a sole control voter.
+/// A container starts only under voters that are not changing: the voter that
+/// grants its first lease refuses a list that is no longer, or not yet, the
+/// only one. Control offers the container again.
 #[cfg(any(target_os = "linux", test))]
-const CONTAINER_EXECUTOR_REQUIRES_SINGLE_VOTER: &str = "ordinary_renewal_requires_single_voter";
+const CONTROL_VOTERS_CHANGING: &str = "host_executor_control_voters_changing";
 
 /// The epoch of the checkpoint this process verified, the same one that
 /// projects the roster. Placement and every supervisor deadline use it and
@@ -768,26 +769,20 @@ impl ExecutorEpoch {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn sole_control_voter(
+pub(super) fn control_voters(
     checkpoint: &Checkpoint,
-) -> Result<(Uuid, canaveral_supervisor::renewal::Roster, ExecutorEpoch), Failure> {
-    let single_voter = CONTAINER_EXECUTOR_REQUIRES_SINGLE_VOTER;
-    let voters: std::collections::BTreeSet<_> = checkpoint.voter_sets.iter().flatten().collect();
-    if checkpoint.voter_sets.len() != 1 || voters.len() != 1 {
+) -> Result<(canaveral_supervisor::renewal::Roster, ExecutorEpoch), Failure> {
+    if checkpoint.voter_sets.len() != 1 {
         tracing::warn!(
-            condition = single_voter,
-            voters = voters.len(),
+            condition = CONTROL_VOTERS_CHANGING,
             voter_sets = checkpoint.voter_sets.len(),
-            "container executor requires exactly one control voter"
+            "container start waits for a change of the control voters"
         );
-        return Err(local(single_voter));
+        return Err(local(CONTROL_VOTERS_CHANGING));
     }
     let epoch = ExecutorEpoch::of_verified_checkpoint(checkpoint)?;
     let roster = roster_from_verified_checkpoint(checkpoint, epoch.0).ok_or_else(crypto_error)?;
-    let [(&control, _)] = roster.keys.iter().collect::<Vec<_>>().as_slice() else {
-        return Err(local(single_voter));
-    };
-    Ok((control, roster, epoch))
+    Ok((roster, epoch))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -1021,7 +1016,7 @@ pub(super) fn clear_refusal_condition(refusal: &canaveral_container::ClearRefusa
         LiveJournal => "host_executor_namespace_is_live",
         Absent => "host_executor_namespace_absent",
         OtherLabel(_) => "host_executor_namespace_label_mismatch",
-        Present(_) | ReplicasRemain => "host_executor_namespace_not_empty",
+        Present(_) | ReplicasRemain | ImagesKept(_) => "host_executor_namespace_not_empty",
     }
 }
 
@@ -1031,11 +1026,15 @@ pub(super) const NAMESPACE_RETAINED: &str = "host_executor_namespace_retained";
 /// A retained namespace is tried again no sooner than this.
 #[cfg(any(target_os = "linux", test))]
 pub(super) const NAMESPACE_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
-/// An idle host keeps its emptied namespace, and the images in it, this long
-/// before removing it. A replacement dispatched after a restart or redeploy
-/// arrives well inside it and finds its images in place.
+/// An idle host keeps its emptied namespace this long before removing it, so
+/// a replacement dispatched after a restart or redeploy finds it in place.
+/// Images that a stopped service may start from again keep it for longer.
 #[cfg(any(target_os = "linux", test))]
 pub(super) const NAMESPACE_SETTLE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How soon to look again whether the last image is gone from the namespace.
+#[cfg(any(target_os = "linux", test))]
+pub(super) const IMAGES_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Paces the removal of this journal's own namespace once the host has held
 /// no execution for the settle period, and names each changed outcome once. A failure never touches
@@ -1083,6 +1082,11 @@ impl NamespaceRetirement {
                 *self = Self::default();
                 return;
             }
+            Ok(Some(Err(canaveral_container::ClearRefusal::ImagesKept(_)))) => {
+                self.reported = None;
+                self.retry_at = Some(now + IMAGES_RETRY);
+                return;
+            }
             Ok(Some(Err(refusal))) => (clear_refusal_condition(&refusal), Some(refusal)),
             Err(()) => ("host_executor_engine_unavailable", None),
         };
@@ -1104,6 +1108,34 @@ impl NamespaceRetirement {
 /// left behind. Every create stays refused until an operator clears it.
 #[cfg(any(target_os = "linux", test))]
 pub(super) const NAMESPACE_FOREIGN: &str = "host_executor_namespace_foreign";
+/// The whole command that removes what the journal `previous` left behind on
+/// a machine whose executor has this queue and configuration.
+#[cfg(any(target_os = "linux", test))]
+fn clear_command(queue: &std::path::Path, config: &std::path::Path, previous: Uuid) -> String {
+    format!(
+        "canaverald host-executor-clear-namespace --queue '{}' --config '{}' \
+         --previous-journal {previous}",
+        queue.display(),
+        config.display()
+    )
+}
+
+/// Says that nothing starts until an operator runs [`clear_command`].
+#[cfg(target_os = "linux")]
+pub(super) fn report_foreign_namespace(
+    queue: &std::path::Path,
+    config: &std::path::Path,
+    previous: Uuid,
+) {
+    let command = clear_command(queue, config, previous);
+    tracing::error!(
+        condition = NAMESPACE_FOREIGN,
+        %previous,
+        "no container can start on this machine, because an earlier installation left its \
+         images behind. Stop the host executor, run `{command}` and start it again"
+    );
+}
+
 /// Any other ownership refusal on create.
 #[cfg(any(target_os = "linux", test))]
 pub(super) const OWNERSHIP_REFUSED: &str = "host_executor_ownership_refused";
@@ -1115,6 +1147,7 @@ pub(super) const OWNERSHIP_REFUSED: &str = "host_executor_ownership_refused";
 pub(super) fn prepare_refusal(
     result: &canaveral_container::Outcome,
     claim: impl FnOnce() -> Result<canaveral_container::NamespaceClaim, Failure>,
+    report_foreign: impl FnOnce(Uuid),
 ) -> &'static str {
     use canaveral_container::{NamespaceClaim, Outcome, Refusal};
     if *result != Outcome::Refused(Refusal::Ownership) {
@@ -1122,13 +1155,7 @@ pub(super) fn prepare_refusal(
     }
     match claim() {
         Ok(NamespaceClaim::OtherJournal(previous)) => {
-            tracing::warn!(
-                condition = NAMESPACE_FOREIGN,
-                %previous,
-                "the organisation's container namespace belongs to another executor journal; \
-                 stop the executor and run `canaverald host-executor-clear-namespace \
-                 --previous-journal <previous>` to remove it"
-            );
+            report_foreign(previous);
             NAMESPACE_FOREIGN
         }
         claim => {
@@ -1148,6 +1175,9 @@ mod endpoints;
 mod fence_floor;
 #[cfg(any(target_os = "linux", test))]
 mod liveness;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) mod organisation;
 #[cfg(any(target_os = "linux", test))]
 mod output;
 #[cfg(any(target_os = "linux", test))]
@@ -1189,7 +1219,9 @@ pub(super) mod tests {
             own_queue(&queue).unwrap_err().to_string(),
             local("host_executor_already_owned").to_string()
         );
-        drop(running);
+        // A process that another test starts at this moment has this file open
+        // too, so closing it here might not free the lock.
+        running.unlock().unwrap();
         drop(own_queue(&queue).unwrap());
         for (refusal, condition) in [
             (LiveJournal, "host_executor_namespace_is_live"),
@@ -1200,9 +1232,37 @@ pub(super) mod tests {
                 "host_executor_namespace_not_empty",
             ),
             (ReplicasRemain, "host_executor_namespace_not_empty"),
+            (ImagesKept(1), "host_executor_namespace_not_empty"),
         ] {
             assert_eq!(clear_refusal_condition(&refusal), condition);
         }
+    }
+
+    #[test]
+    fn the_command_that_clears_a_namespace_is_complete() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Clear {
+            #[command(flatten)]
+            clear: ClearNamespace,
+        }
+        let queue = std::path::Path::new("/var/lib/a machine/queue");
+        let config = std::path::Path::new("/etc/canaveral/executor.json");
+        let previous = Uuid::from_u128(7);
+        let command = clear_command(queue, config, previous);
+        // As a shell splits it: a quote starts or ends one word.
+        let words = command.split('\'').enumerate().flat_map(|(index, part)| {
+            if index % 2 == 1 {
+                vec![part]
+            } else {
+                part.split_whitespace().collect()
+            }
+        });
+        let words: Vec<_> = words.collect();
+        assert_eq!(words[..2], ["canaverald", "host-executor-clear-namespace"]);
+        let parsed = Clear::try_parse_from(&words[1..]).ok().unwrap().clear;
+        assert_eq!((&*parsed.queue, &*parsed.config), (queue, config));
+        assert_eq!(parsed.previous_journal, previous);
     }
 
     #[test]
@@ -1239,7 +1299,13 @@ pub(super) mod tests {
         );
         // A reset waits out a fresh settle period before the next attempt.
         assert!(!retirement.due(start));
-        assert!(retirement.due(start + NAMESPACE_SETTLE));
+        let start = start + NAMESPACE_SETTLE;
+        assert!(retirement.due(start));
+        // Images waiting for a stopped service are no fault to report.
+        let (_, logged) = conditions(|| retirement.record(start, Ok(Some(Err(ImagesKept(2))))));
+        assert!(logged.is_empty());
+        assert!(!retirement.due(start + NAMESPACE_RETRY));
+        assert!(retirement.due(start + IMAGES_RETRY));
     }
 
     #[test]
@@ -1272,17 +1338,18 @@ pub(super) mod tests {
         use canaveral_container::{Effect, NamespaceClaim, Outcome, Refusal};
         let refused = Outcome::Refused(Refusal::Ownership);
         let previous = Uuid::from_u128(7);
-        let (named, logged) =
-            conditions(|| prepare_refusal(&refused, || Ok(NamespaceClaim::OtherJournal(previous))));
-        assert_eq!(named, NAMESPACE_FOREIGN);
-        assert_eq!(logged, [("WARN".to_owned(), NAMESPACE_FOREIGN.to_owned())]);
+        let claim = || Ok(NamespaceClaim::OtherJournal(previous));
+        let mut reported = None;
+        let named = prepare_refusal(&refused, claim, |previous| reported = Some(previous));
+        assert_eq!((named, reported), (NAMESPACE_FOREIGN, Some(previous)));
+        let unreported = |previous| panic!("{previous} did not leave this namespace");
         for claim in [
             Ok(NamespaceClaim::ThisJournal),
             Ok(NamespaceClaim::Absent),
             Ok(NamespaceClaim::Unlabelled),
             Err(local("host_executor_engine_unavailable")),
         ] {
-            let (named, logged) = conditions(|| prepare_refusal(&refused, || claim));
+            let (named, logged) = conditions(|| prepare_refusal(&refused, || claim, unreported));
             assert_eq!(named, OWNERSHIP_REFUSED);
             assert_eq!(logged, [("WARN".to_owned(), OWNERSHIP_REFUSED.to_owned())]);
         }
@@ -1293,7 +1360,8 @@ pub(super) mod tests {
             Outcome::Failed(Effect::Create),
         ] {
             let (named, logged) = conditions(|| {
-                prepare_refusal(&outcome, || panic!("read the namespace for {outcome:?}"))
+                let claim = || panic!("read the namespace for {outcome:?}");
+                prepare_refusal(&outcome, claim, unreported)
             });
             assert_eq!(named, "host_executor_prepare_unconfirmed");
             assert!(logged.is_empty());
@@ -1710,7 +1778,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn a_second_control_voter_is_refused_by_name_before_contact() {
+    async fn a_container_starts_under_any_settled_list_of_control_voters() {
         let checkpoint = super::super::control::renewal_tests::heartbeat_tls()
             .await
             .checkpoint;
@@ -1718,23 +1786,23 @@ pub(super) mod tests {
             panic!("fixture has one voter set");
         };
         let sole = *voters.iter().next().unwrap();
-        let (control, roster, _) = sole_control_voter(&checkpoint).unwrap();
-        assert_eq!(control, sole);
-        assert_eq!(roster.keys.len(), 1);
+        let (roster, _) = control_voters(&checkpoint).unwrap();
+        assert!(roster.keys.keys().eq([&sole]));
         let second = Uuid::from_u128(4242);
         let mut joined = checkpoint.clone();
         joined.voter_sets = vec![[sole, second].into_iter().collect()];
         let authority = joined.authorities[&sole].clone();
         joined.authorities.insert(second, authority);
+        let (roster, _) = control_voters(&joined).unwrap();
+        assert_eq!(roster.keys.len(), 2);
         let mut joint = checkpoint.clone();
         joint.voter_sets.push([sole, second].into_iter().collect());
         let mut replaced = checkpoint.clone();
         replaced.voter_sets.push([second].into_iter().collect());
-        for checkpoint in [joined, joint, replaced] {
+        for changing in [joint, replaced] {
             assert!(matches!(
-                sole_control_voter(&checkpoint),
-                Err(Failure::Local(name))
-                if name == CONTAINER_EXECUTOR_REQUIRES_SINGLE_VOTER
+                control_voters(&changing),
+                Err(Failure::Local(name)) if name == CONTROL_VOTERS_CHANGING
             ));
         }
     }
@@ -1745,7 +1813,7 @@ pub(super) mod tests {
             .await
             .checkpoint;
         assert_eq!(checkpoint.epoch, EPOCH);
-        let (_, roster, epoch) = sole_control_voter(&checkpoint).unwrap();
+        let (roster, epoch) = control_voters(&checkpoint).unwrap();
         // One source: the epoch that projected the roster is the one placement
         // and the driver's deadline check use.
         assert_eq!(epoch.get(), checkpoint.epoch);
@@ -1770,7 +1838,7 @@ pub(super) mod tests {
             mixed.epoch = other;
             assert!(
                 matches!(
-                    sole_control_voter(&mixed),
+                    control_voters(&mixed),
                     Err(Failure::Local(name)) if name == "node certificate operation failed"
                 ),
                 "epoch {other}"
@@ -1799,6 +1867,27 @@ pub(super) mod tests {
         queue.enqueue(&conflicting).unwrap();
         assert!(queue.enqueue(&dispatch).is_err());
         assert_eq!(queue.start(&dispatch).await, RemoteResult::Unknown);
+    }
+
+    #[tokio::test]
+    async fn work_of_a_restored_control_node_does_not_meet_used_permits() {
+        let (subject, dispatch) = fixture();
+        let directory = tempfile::tempdir().unwrap();
+        let queue = Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        // What the lost node still handed out after its last backup.
+        for permit in 8..12 {
+            let mut used = dispatch.clone();
+            used.work.permit.id = permit;
+            used.spec.name = format!("lost-{permit}");
+            queue.enqueue(&used).unwrap();
+        }
+        // The same numbers again would never start.
+        assert!(queue.enqueue(&dispatch).is_err());
+        let mut restored = dispatch;
+        restored.work.permit.id += canaveral_store::backup::NUMBER_MARGIN;
+        queue.enqueue(&restored).unwrap();
+        let newest = queue.queued_intents().unwrap().pop().unwrap();
+        assert_eq!(newest.dispatch.work, restored.work);
     }
 
     pub(in crate::node_enrolment) fn fixture() -> (SubjectId, RemoteDispatch) {
@@ -1844,7 +1933,6 @@ pub(super) mod tests {
                         architecture: "aarch64".into(),
                         containers: vec![],
                         replicas: 1,
-                        engine: None,
                         stopped: false,
                     }),
                 },

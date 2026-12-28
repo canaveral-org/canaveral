@@ -267,7 +267,6 @@ pub(in crate::apply) fn cluster_guard(
             guard_node(reader, identity, work.node(), true)?;
         }
         Mutation::AssignPermanent { node, .. }
-        | Mutation::NoteWaiting { node, .. }
         | Mutation::Assign { node, .. }
         | Mutation::Unassign { node, .. }
         | Mutation::SetPlacementHold { node, .. } => {
@@ -608,17 +607,6 @@ pub(in crate::apply) fn prepare(
             );
             Ok(plan)
         }
-        Mutation::SetPriorityLevels { edit } => levels::edit(reader, version, edit),
-        Mutation::SetProjectPriorityMaximum { project, maximum } => {
-            levels::set_maximum(reader, *project, *maximum)
-        }
-        Mutation::SetWorkPriority {
-            project,
-            work_kind,
-            id,
-            level,
-        } => levels::choose(reader, *project, *work_kind, *id, *level),
-        Mutation::NoteWaiting { slots, .. } => levels::note_waiting(reader, at, slots),
         Mutation::SetNodeDefaults { roles, budgets } => {
             let previous = node_defaults(reader)?;
             expect_version(previous.version, version)?;
@@ -1216,15 +1204,13 @@ pub(in crate::apply) fn expect_ledger_revision(
 }
 
 /// The node an operator drains or undrains, with its current ledger
-/// revision. `version` must be the node's version. An operator command never
-/// acts on a removed or fenced node and never clears a fence. A node without
-/// a host role runs nothing that could move. A log entry from before
-/// [`CommandRules::HostDrain`] accepts only a node that hosts nothing but VMs.
+/// revision. `version` must be the node's version. Phase 1 accepts only an
+/// active, unfenced node whose only role is the VM host role: an operator
+/// command never acts on a removed or fenced node and never clears a fence.
 pub(in crate::apply) fn drain_target(
     reader: &impl Reader,
     node: NodeActor,
     version: Option<Version>,
-    rules: CommandRules,
 ) -> Decision<(Node, Version)> {
     let value = view::node_at(reader, node)?;
     expect_version(value.version, version)?;
@@ -1235,8 +1221,7 @@ pub(in crate::apply) fn drain_target(
         return Err(ErrorCode::NodeFenced.into());
     }
     let roles = &value.cluster.roles;
-    let only_vms = !roles.control && roles.host.len() == 1 && roles.host.contains(&HostRole::Vm);
-    if roles.host.is_empty() || (!rules.drains_services() && !only_vms) {
+    if roles.control || roles.host.len() != 1 || !roles.host.contains(&HostRole::Vm) {
         return Err(ErrorCode::NoRole.into());
     }
     let revision = node_ledger(reader, node.node_id)?.revision;

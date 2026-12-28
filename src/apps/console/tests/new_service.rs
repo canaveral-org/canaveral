@@ -89,7 +89,14 @@ fn look_up(
 }
 
 fn fields(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) -> Vec<String> {
-    let fields = cx.update(|cx| screen.read(cx).fields().map(Clone::clone));
+    let fields = cx.update(|cx| {
+        screen
+            .read(cx)
+            .fields()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     fields.iter().map(|field| value(cx, field)).collect()
 }
 
@@ -138,8 +145,10 @@ fn made() -> FakeResponse {
 /// What the screen of the new service and the list ask for.
 fn answer_new_service(fixture: &Fixture) {
     let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
-    let routes = FakeResponse::new(200, none);
-    fixture.api.reply("listRoutes", routes);
+    for operation in ["listRoutes", "listVolumes"] {
+        let none = FakeResponse::new(200, none.clone());
+        fixture.api.reply(operation, none);
+    }
     let used = FakeResponse::new(200, common::no_use());
     fixture.api.reply("getServiceMetrics", used);
     fixture.answer_services();

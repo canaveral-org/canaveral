@@ -19,6 +19,7 @@
 //!    every step either is idempotent or recognises its own partial result.
 
 mod account;
+mod adopt;
 mod deployment;
 #[cfg(any(unix, test))]
 mod directory_plist;
@@ -28,19 +29,21 @@ mod ledger;
 mod service;
 mod state_format;
 
-pub use deployment::{Deployment, InstallMode, Network};
+pub use adopt::{Takeover, KEPT_SETTINGS};
+pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network, Runtime};
 #[cfg(unix)]
 pub use host::NativeHost;
 pub use host::{Entry, Host, Kind, Output};
 pub use layout::{Layout, Platform, SETUP_FILE};
+use layout::{KEEPER_UNIT, NETWORK_UNIT};
 pub use semver::Version;
 pub use state_format::StateFormat;
 
 use account::Account;
-use host::{parent, MAX_BINARY, ROOT};
+use host::{command, parent, MAX_BINARY, ROOT};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fmt, io, path::PathBuf};
+use std::{collections::BTreeMap, fmt, io, path::PathBuf};
 
 const SCHEMA: u32 = 2;
 // Bump when replacing the running supervisor is required for compatibility.
@@ -66,7 +69,10 @@ pub enum Error {
     Unhealthy,
     JoinProbe(String),
     JoinActivation(Box<Error>),
-    RolledBack,
+    /// With what stopped the upgrade, unless an earlier run saw it.
+    RolledBack(Option<Box<Error>>),
+    /// A file system of its own in the directory for containers.
+    Mounted(String),
 }
 
 impl fmt::Display for Error {
@@ -92,7 +98,17 @@ impl fmt::Display for Error {
                 Ok(())
             }
             Self::JoinActivation(cause) => write!(out, "{cause}. The cluster still counts this member. Retry install, or retire the member before purge."),
-            Self::RolledBack => out.write_str("the upgrade failed and the previous service was restored"),
+            Self::RolledBack(cause) => {
+                out.write_str("the upgrade failed and the previous service was restored")?;
+                cause
+                    .as_ref()
+                    .map_or(Ok(()), |cause| write!(out, ": {cause}"))
+            }
+            Self::Mounted(name) => write!(
+                out,
+                "another file system is mounted at `{name}` for {}; unmount it and run this command again",
+                layout::CONTAINERS
+            ),
         }
     }
 }
@@ -126,6 +142,8 @@ pub enum Removal {
     KeepState,
     ConfirmName,
     DeleteAllState,
+    /// Remove everything and return the data to the setup it came from.
+    GiveBack,
 }
 
 #[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -138,6 +156,9 @@ struct Release {
     supervisor_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     supervisor_image: Option<SupervisorImage>,
+    /// Digests of the unit definitions beside the daemon's, by unit name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    companions: BTreeMap<String, String>,
     state_format: Option<StateFormat>,
 }
 
@@ -158,6 +179,7 @@ impl Release {
         [&self.binary_sha256, &self.definition_sha256]
             .into_iter()
             .chain(self.supervisor_sha256.iter())
+            .chain(self.companions.values())
             .chain(
                 self.supervisor_image
                     .iter()
@@ -211,6 +233,8 @@ struct Manifest {
     account_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     supervisor_account: Option<Account>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adoption: Option<adopt::Adoption>,
     release: Option<Release>,
     active: bool,
     enable_parent_owned: bool,
@@ -277,6 +301,8 @@ pub struct InstallOptions {
     /// The running build contains the lab Raft fault hook. Only such a build
     /// may install or upgrade a deployment with lab settings.
     pub lab_hooks: bool,
+    /// Take over the data of a setup made by hand. A retry may omit this.
+    pub takeover: Option<Takeover>,
 }
 
 pub fn install_current_with_options(
@@ -294,6 +320,30 @@ pub fn install_current_with_options(
     #[cfg(not(unix))]
     {
         let _ = (platform, version, state_format, options);
+        Err(Error::Unsupported)
+    }
+}
+
+/// What the installed node runs projects with, as its install record says.
+pub fn installed_runtime() -> Result<Option<Runtime>> {
+    let platform = Platform::native()?;
+    #[cfg(unix)]
+    return Installer::new(&NativeHost::new()?, platform).recorded_runtime();
+    #[cfg(not(unix))]
+    {
+        let _ = platform;
+        Err(Error::Unsupported)
+    }
+}
+
+/// What an interrupted takeover on this machine still has to move.
+pub fn unfinished_takeover() -> Result<Vec<(String, String)>> {
+    let platform = Platform::native()?;
+    #[cfg(unix)]
+    return Installer::new(&NativeHost::new()?, platform).unfinished_takeover();
+    #[cfg(not(unix))]
+    {
+        let _ = platform;
         Err(Error::Unsupported)
     }
 }
@@ -324,6 +374,12 @@ impl<'a, H: Host> Installer<'a, H> {
         }
     }
 
+    pub fn recorded_runtime(&self) -> Result<Option<Runtime>> {
+        Ok(self
+            .load()?
+            .and_then(|manifest| manifest.deployment.runtime))
+    }
+
     pub fn install(&self, version: &str) -> Result<InstallReport> {
         self.install_with_options(version, InstallOptions::default())
     }
@@ -350,6 +406,16 @@ impl<'a, H: Host> Installer<'a, H> {
                     .is_some_and(|deployment| deployment != &manifest.deployment)
                 {
                     return Err(Error::Invalid("installed service settings are fixed"));
+                }
+                if options.takeover.as_ref().is_some_and(|takeover| {
+                    !manifest
+                        .adoption
+                        .as_ref()
+                        .is_some_and(|adoption| adoption.is(self.layout.state, takeover))
+                }) {
+                    return Err(Error::Invalid(
+                        "an existing installation cannot take over another setup",
+                    ));
                 }
                 if options.stage && manifest.active {
                     return Err(Error::Invalid("an active service cannot be staged"));
@@ -408,6 +474,9 @@ impl<'a, H: Host> Installer<'a, H> {
         {
             return Err(Error::Invalid("lab settings require a Linux lab build"));
         }
+        if deployment.managed_mesh && self.layout.platform != Platform::Linux {
+            return Err(Error::Invalid("a managed mesh requires Linux"));
+        }
         if options.stage && !deployment.joins() {
             return Err(Error::Invalid(
                 "staging requires a joining installation mode",
@@ -419,10 +488,16 @@ impl<'a, H: Host> Installer<'a, H> {
             self.check(data, None, false)?;
         } else {
             self.check_unclaimed()?;
+            for (unit, _) in self.companions(&deployment) {
+                service::inspect(self.host, unit, false)?;
+                if self.host.entry(unit.definition)?.is_some() {
+                    return Err(Error::Foreign(unit.definition.into()));
+                }
+            }
         }
         let definition = self
             .layout
-            .definition_with(deployment.is_default(), deployment.lab_raft_cuts());
+            .definition_with(deployment.is_default(), &deployment);
         let supervisor_definition = (self.layout.platform == Platform::Linux
             && deployment.mode == InstallMode::HostJoin)
             .then(|| self.layout.supervisor().supervisor_definition());
@@ -448,6 +523,11 @@ impl<'a, H: Host> Installer<'a, H> {
                 .as_ref()
                 .map(|text| hash(text.as_bytes())),
             supervisor_image,
+            companions: self
+                .companions(&deployment)
+                .iter()
+                .map(|(unit, text)| (unit.service.to_owned(), hash(text.as_bytes())))
+                .collect(),
             state_format: self.host.state_format(None),
         };
         let mut state_backup = StateBackup::NotNeeded;
@@ -493,6 +573,7 @@ impl<'a, H: Host> Installer<'a, H> {
                     .is_some()
                 && self.files_present()?
                 && self.supervisor_ready(current)?
+                && self.companions_ready(&deployment, current)?
                 && service::healthy(self.host, self.layout, data.account.owner(), &deployment)?
                 && service::inspect(self.host, self.layout, true)?.enabled
             {
@@ -505,16 +586,22 @@ impl<'a, H: Host> Installer<'a, H> {
         let mut manifest = match manifest {
             Some(manifest) => manifest,
             None => {
+                let adoption = options
+                    .takeover
+                    .as_ref()
+                    .map(|takeover| self.plan_takeover(takeover, deployment.runtime.is_some()))
+                    .transpose()?;
                 let account = account::plan(self.host, self.layout)?;
                 let manifest = Manifest {
                     schema: SCHEMA,
                     installer_version: env!("CARGO_PKG_VERSION").into(),
                     paths: self.layout.into(),
                     config_sha256: hash(&config),
-                    deployment,
+                    deployment: deployment.clone(),
                     account_sha256: account_hash(&account)?,
                     account,
                     supervisor_account: None,
+                    adoption,
                     release: None,
                     active: false,
                     enable_parent_owned: self.layout.platform == Platform::Linux
@@ -562,6 +649,9 @@ impl<'a, H: Host> Installer<'a, H> {
         {
             self.stage(digest, definition.as_bytes())?;
         }
+        for (unit, text) in self.companions(&deployment) {
+            self.stage(&target.companions[unit.service], text.as_bytes())?;
+        }
         if let Some(image) = &target.supervisor_image {
             self.ensure_backup(&image.binary_sha256, self.layout.supervisor().binary)?;
         }
@@ -573,6 +663,11 @@ impl<'a, H: Host> Installer<'a, H> {
             }
             if let Some(image) = &previous.supervisor_image {
                 self.ensure_backup(&image.binary_sha256, self.layout.supervisor().binary)?;
+            }
+            for (unit, _) in self.companions(&deployment) {
+                if let Some(digest) = previous.companions.get(unit.service) {
+                    self.ensure_backup(digest, unit.definition)?;
+                }
             }
         }
         manifest.operation = Some(Operation::Install {
@@ -659,6 +754,10 @@ impl<'a, H: Host> Installer<'a, H> {
                 return Err(Error::ConfirmationRequired);
             }
         }
+        if removal == Removal::GiveBack {
+            self.plan_return(&mut manifest)?;
+            self.hold_for_return(&manifest)?;
+        }
         let purge = removal != Removal::KeepState;
         manifest.operation = Some(Operation::Remove {
             purge,
@@ -704,6 +803,7 @@ impl<'a, H: Host> Installer<'a, H> {
             return Err(Error::Invalid("missing install journal operation"));
         };
         let current = manifest.release.clone().filter(|_| manifest.active);
+        let mut cause = None;
         let joining = current.is_none() && manifest.deployment.joins();
         if stage && (!joining || !matches!(phase, Phase::Prepare | Phase::AwaitJoin)) {
             return Err(Error::Invalid("service activation is already in progress"));
@@ -712,6 +812,7 @@ impl<'a, H: Host> Installer<'a, H> {
         if matches!(phase, Phase::Prepare) {
             let must_stop = current.as_ref() != Some(&target) || !self.files_present()?;
             if must_stop {
+                self.stop_workers(&manifest.deployment)?;
                 service::stop(self.host, self.layout)?;
             }
             if state_backup == StateBackup::Required {
@@ -745,7 +846,7 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         if matches!(phase, Phase::Start) {
             if joining {
-                self.publish_definition(&target)?;
+                self.publish_definition(manifest, &target)?;
             }
             let result = self.start_services(&target).and_then(|()| {
                 service::wait_healthy(
@@ -753,7 +854,10 @@ impl<'a, H: Host> Installer<'a, H> {
                     self.layout,
                     manifest.account.owner(),
                     &manifest.deployment,
-                )
+                )?;
+                // The mesh belongs to a node, which a new cluster's first
+                // start creates.
+                self.start_companions(&manifest.deployment, &target)
             });
             if let Err(error) = result {
                 // A failed probe is an upgrade failure. Transport/filesystem
@@ -764,6 +868,7 @@ impl<'a, H: Host> Installer<'a, H> {
                 );
                 if activation_failed && current.as_ref().is_some_and(|current| current != &target) {
                     self.set_phase(manifest, &target, Phase::Restore, state_backup)?;
+                    cause = Some(Box::new(error));
                 } else {
                     if activation_failed && current.is_none() {
                         manifest.operation = Some(Operation::Remove {
@@ -799,6 +904,8 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         let previous = current.ok_or(Error::Invalid("rollback has no previous release"))?;
         if !matches!(phase, Phase::RestoreStart) {
+            self.stop_workers(&manifest.deployment)?;
+            self.remove_newer_companions(&manifest.deployment, &previous)?;
             service::stop(self.host, self.layout)?;
             // The previous definition may return only with state it can open.
             self.suspend_boot()?;
@@ -817,11 +924,12 @@ impl<'a, H: Host> Installer<'a, H> {
             manifest.account.owner(),
             &manifest.deployment,
         )?;
+        self.start_companions(&manifest.deployment, &previous)?;
         manifest.operation = None;
         manifest.cleanup = true;
         self.save(manifest)?;
         self.finish_cleanup(manifest)?;
-        Err(Error::RolledBack)
+        Err(Error::RolledBack(cause))
     }
 
     fn set_phase(
@@ -868,12 +976,116 @@ impl<'a, H: Host> Installer<'a, H> {
         service::start(self.host, self.layout)
     }
 
+    fn companions(&self, deployment: &Deployment) -> Vec<(Layout, String)> {
+        self.layout.companions(deployment)
+    }
+
+    /// The units that this release runs. An earlier one can have fewer.
+    fn companions_of(&self, deployment: &Deployment, release: &Release) -> Vec<Layout> {
+        self.companions(deployment)
+            .into_iter()
+            .map(|(unit, _)| unit)
+            .filter(|unit| release.companions.contains_key(unit.service))
+            .collect()
+    }
+
+    /// The program of a release has no command for a unit that came later.
+    fn remove_newer_companions(&self, deployment: &Deployment, release: &Release) -> Result<()> {
+        for (unit, _) in self.companions(deployment).into_iter().rev() {
+            if !release.companions.contains_key(unit.service) {
+                service::stop(self.host, unit)?;
+                service::disable(self.host, unit)?;
+                self.host.remove_file(unit.definition)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn companions_ready(&self, deployment: &Deployment, release: &Release) -> Result<bool> {
+        for unit in self.companions_of(deployment, release) {
+            let service = service::inspect(self.host, unit, true)?;
+            if !(service.running && service.enabled) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn start_companions(&self, deployment: &Deployment, release: &Release) -> Result<()> {
+        for unit in self.companions_of(deployment, release) {
+            service::start(self.host, unit)?;
+        }
+        // systemd reports a worker as started once its program runs. One that
+        // cannot work ends within moments, and stays down for two seconds.
+        for _ in 0..4 {
+            if !self.companions_ready(deployment, release)? {
+                return Err(Error::Unhealthy);
+            }
+            if deployment.managed_mesh {
+                self.host.pause();
+            }
+        }
+        Ok(())
+    }
+
+    /// These run the installed binary. The network they work in stays, and so
+    /// does the keeper, which ends every container when it stops. A container
+    /// runs on until its deadline, and the new executor takes it over.
+    fn stop_workers(&self, deployment: &Deployment) -> Result<()> {
+        for (unit, _) in self.companions(deployment).iter().rev() {
+            if ![NETWORK_UNIT, KEEPER_UNIT].contains(&unit.service) {
+                service::stop(self.host, *unit)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn stop_companion(&self, deployment: &Deployment, service: &str) -> Result<()> {
+        for (unit, _) in self.companions(deployment) {
+            if unit.service == service {
+                service::stop(self.host, unit)?;
+            }
+        }
+        Ok(())
+    }
+
     fn stop_services(&self, manifest: &Manifest) -> Result<()> {
+        self.stop_workers(&manifest.deployment)?;
+        if manifest.deployment.runtime.is_some() && self.host.entry(self.layout.binary)?.is_some() {
+            // Containers outlive their runtime's service.
+            command(self.host, self.layout.binary, &["host-runtime", "release"])?;
+        }
+        // The release can refuse, and then the keeper must not end containers.
+        self.stop_companion(&manifest.deployment, KEEPER_UNIT)?;
+        // Stopping the network removes it, for which it needs the node's state.
+        self.stop_companion(&manifest.deployment, NETWORK_UNIT)?;
         service::stop(self.host, self.layout)?;
         if manifest.supervisor_account.is_some() {
             service::stop(self.host, self.layout.supervisor())?;
             service::require_vm_scope_halt(self.host)?;
         }
+        Ok(())
+    }
+
+    /// A network whose start failed has no stop, and systemd hides a stop that
+    /// fails. Only the installed program can remove what is left.
+    fn remove_network(&self, deployment: &Deployment) -> Result<()> {
+        if !deployment.managed_mesh || self.host.entry(self.layout.binary)?.is_none() {
+            return Ok(());
+        }
+        let Layout { state, account, .. } = self.layout;
+        command(
+            self.host,
+            self.layout.binary,
+            &[
+                "host-network",
+                "remove",
+                "--state-dir",
+                state,
+                "--daemon-account",
+                account,
+            ],
+        )?;
         Ok(())
     }
 
@@ -912,7 +1124,7 @@ impl<'a, H: Host> Installer<'a, H> {
         release: &Release,
     ) -> Result<()> {
         self.prepare_files(manifest, previous, release)?;
-        self.publish_definition(release)
+        self.publish_definition(manifest, release)
     }
 
     fn prepare_files(
@@ -929,6 +1141,7 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         self.ensure_dir(parent(self.layout.binary), 0o755, ROOT)?;
         self.ensure_dir(parent(self.layout.config), 0o755, ROOT)?;
+        self.take_over(manifest)?;
         self.ensure_dir(self.layout.state, 0o700, manifest.account.owner())?;
         if self.layout.platform == Platform::MacOs {
             self.ensure_dir(self.layout.runtime, 0o700, manifest.account.owner())?;
@@ -973,7 +1186,12 @@ impl<'a, H: Host> Installer<'a, H> {
         Ok(())
     }
 
-    fn publish_definition(&self, release: &Release) -> Result<()> {
+    fn publish_definition(&self, manifest: &Manifest, release: &Release) -> Result<()> {
+        for (unit, _) in self.companions(&manifest.deployment) {
+            if let Some(digest) = release.companions.get(unit.service) {
+                self.put(unit.definition, &self.blob(digest)?, 0o644)?;
+            }
+        }
         if let Some(digest) = &release.supervisor_sha256 {
             self.put(
                 self.layout.supervisor().definition,
@@ -992,8 +1210,17 @@ impl<'a, H: Host> Installer<'a, H> {
         target: Option<&Release>,
     ) -> Result<()> {
         self.check(manifest, target, true)?;
+        if Self::returning(manifest) {
+            // After an interruption, the services may have run again.
+            self.hold_for_return(manifest)?;
+        }
         self.stop_services(manifest)?;
+        self.remove_network(&manifest.deployment)?;
         service::disable(self.host, self.layout)?;
+        for (unit, _) in self.companions(&manifest.deployment) {
+            service::disable(self.host, unit)?;
+            self.host.remove_file(unit.definition)?;
+        }
         if manifest.supervisor_account.is_some() {
             let layout = self.layout.supervisor();
             service::disable(self.host, layout)?;
@@ -1016,10 +1243,19 @@ impl<'a, H: Host> Installer<'a, H> {
         // document identifies, so the documents outlive the accounts.
         self.prune_assets(manifest, None, true)?;
         if purge {
+            self.give_back(manifest)?;
             self.host.remove_file(self.layout.config)?;
             self.host.remove_directory(self.layout.runtime, true)?;
             self.host.remove_directory(self.layout.state, true)?;
             self.remove_empty(parent(self.layout.config))?;
+            if manifest.deployment.runtime.is_some() {
+                self.host
+                    .remove_directory(layout::CONTAINERS, true)
+                    .map_err(|error| match error {
+                        Error::Foreign(name) => Error::Mounted(name),
+                        error => error,
+                    })?;
+            }
             account::remove(self.host, self.layout, &manifest.account)?;
             if let Some(account) = &manifest.supervisor_account {
                 let layout = self.layout.supervisor();
@@ -1110,6 +1346,15 @@ impl<'a, H: Host> Installer<'a, H> {
                 .map(|image| image.binary_sha256.as_str());
             self.check_file(layout.binary, 0o755, images)?;
             service::inspect(self.host, layout, true)?;
+        }
+        for (unit, _) in self.companions(&manifest.deployment) {
+            let digests = [current, target]
+                .into_iter()
+                .flatten()
+                .filter_map(|release| release.companions.get(unit.service))
+                .map(String::as_str);
+            self.check_file(unit.definition, 0o644, digests)?;
+            service::inspect(self.host, unit, true)?;
         }
         for path in [parent(self.layout.binary), parent(self.layout.config)] {
             self.check_dir(path, 0o755, ROOT, recovering)?;
@@ -1295,6 +1540,10 @@ mod tests;
 pub mod testing {
     //! Fake account and service-manager operations for integration tests.
     pub use crate::tests::{Fake, FixtureDaemon};
+
+    pub fn keeper_definition() -> String {
+        crate::Platform::Linux.layout().keeper_definition()
+    }
 
     pub fn supervisor_definition() -> String {
         crate::Platform::Linux

@@ -34,7 +34,6 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     temporary_folders: None,
                 })
                 .collect(),
-            engine: None,
             stopped: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
@@ -104,7 +103,7 @@ fn create(object: Object, spec: PermanentSpec, manager: PermanentManager) -> Mut
     }
 }
 
-/// A create logged before schema 75 was refused for these values. It keeps
+/// A create logged before schema 71 was refused for these values. It keeps
 /// that answer when it is replayed, and a new one is accepted.
 #[test]
 fn a_create_replays_the_folder_rule_of_its_entry() {
@@ -138,7 +137,7 @@ fn a_create_replays_the_folder_rule_of_its_entry() {
     }
 }
 
-/// An edit logged before schema 75 keeps the exact refusal it got then, also
+/// An edit logged before schema 71 keeps the exact refusal it got then, also
 /// when it has another fault that the earlier version found first.
 #[test]
 fn an_edit_replays_the_exact_refusal_of_its_entry() {
@@ -151,8 +150,6 @@ fn an_edit_replays_the_exact_refusal_of_its_entry() {
         CommandRules::ServiceClients,
         CommandRules::ServiceSecrets,
         CommandRules::VmSettings,
-        CommandRules::HostDrain,
-        CommandRules::LevelOrder,
     ];
     // The changed field, and the refusal with two replicas and with one.
     let changes = [
@@ -1579,7 +1576,6 @@ fn permanent_and_ephemeral_compete_for_the_same_held_quota() {
                     duration_seconds: 50,
                     access: BTreeSet::new(),
                     priority: 1,
-                    level: None,
                     preemptible: false,
                     queue_deadline: 500,
                 },

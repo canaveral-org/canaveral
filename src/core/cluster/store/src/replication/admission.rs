@@ -133,7 +133,6 @@ mod tests {
             "begin_volume_operation"
             | "report_volume"
             | "report_volume_usage"
-            | "report_volume_snapshot"
             | "grant_volume_attachments"
             | "refresh_permanent_volumes"
             | "ready_ephemeral"
@@ -150,6 +149,7 @@ mod tests {
             "relative_time" => Some(Relay::Voter),
             "allocate_volume"
             | "admit_ephemeral"
+            | "admit_offered_ephemeral"
             | "expire_ephemeral"
             | "notice_ephemeral_preemption"
             | "cancel_ephemeral_preemption"
@@ -160,7 +160,6 @@ mod tests {
             | "replace_node_enrolment_key"
             | "set_placement_hold"
             | "assign_permanent"
-            | "note_waiting"
             | "set_permanent_protection"
             | "permit_permanent_report"
             | "fence_permanent_execution"
@@ -173,22 +172,15 @@ mod tests {
             | "remove_model"
             | "create_database"
             | "bind_database"
-            | "set_database_running"
-            | "delete_database"
             | "create_secret"
             | "replace_secret"
             | "delete_secret"
             | "create_volume"
-            | "create_volume_snapshot"
-            | "delete_volume_snapshot"
             | "grow_volume"
             | "edit_volume"
             | "manage_volume"
             | "delete_volume"
             | "clear_volume_hold"
-            | "set_priority_levels"
-            | "set_project_priority_maximum"
-            | "set_work_priority"
             | "set_hostname_limits"
             | "set_shared_web_listeners"
             | "claim_hostname"
@@ -477,7 +469,6 @@ mod tests {
             | Mutation::ReplaceNodeEnrolmentKey { node, .. }
             | Mutation::RotateNodeIdentity { node, .. }
             | Mutation::AssignPermanent { node, .. }
-            | Mutation::NoteWaiting { node, .. }
             | Mutation::AllocateVolume { node, .. }
             | Mutation::Assign { node, .. }
             | Mutation::SetPlacementHold { node, .. }
@@ -521,7 +512,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 133, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 125, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

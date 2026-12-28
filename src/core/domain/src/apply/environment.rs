@@ -26,6 +26,7 @@ mod preemption;
 mod queue;
 mod records;
 pub(crate) use records::memory_assignment_ids;
+pub(super) use records::{generation_counter, is_generation_counter};
 
 use hold::*;
 // Shadows the Identity `grant` that `super::*` brings in.
@@ -44,10 +45,11 @@ use records::{
 pub(super) use cleanup::{maintain, record_terminal, scan_expiry};
 #[cfg(any(test, feature = "testing"))]
 pub(super) use invariants::check_invariants;
-pub(super) use lifecycle::{bind, guard, internal_command};
+pub(super) use lifecycle::{bind, guard, internal_command, on_node, raise_version};
 pub(super) use policy::{ceiling, read_policy};
 pub(super) use queue::{
-    choose, explain, level_rank, line, open_to, queue, relative_queue_deadline, waiting, Order,
+    choices, choose, choose_offered, explain, line, open_to, queue, relative_queue_deadline,
+    waiting,
 };
 // The work queue names what holds a machine's room.
 pub(super) use lifecycle::assigned;
@@ -72,7 +74,7 @@ pub(super) use policy::{policy, usage};
 
 // Index keys that only the domain tests build by hand.
 #[cfg(test)]
-pub(super) use queue::{class, index_shape, priority_key, rank_key, shape_count};
+pub(super) use queue::{index_shape, priority_key, rank_key, shape_count};
 
 /// What Environment records about one lease of a request: the generation
 /// that holds it and the request's state. `lease` is the request's current

@@ -239,6 +239,17 @@ fn applied(position: LogPosition) -> LeasePosition {
 }
 
 impl Grant {
+    /// The voter that says it signed this. Only [`Self::verify`] shows that
+    /// it did.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn issuer(&self) -> Option<Uuid> {
+        let envelope = STANDARD.decode(&self.envelope).ok()?;
+        match Message::decode(&envelope).ok()? {
+            Message::Grant(grant) => Some(grant.issuer),
+            _ => None,
+        }
+    }
+
     fn verify_signed(
         &self,
         claim: Start,
@@ -383,7 +394,7 @@ pub(super) async fn issue(
         .map_err(|error| store_unavailable("leader_command_authority", error))?;
     lane.check_position(authority.membership)
         .map_err(|reason| store_unavailable("check_fixed_renewal_roster", reason))?;
-    if !lane.permits_placement(&roster, claim.binding)
+    if !lane.permits_placement(&roster)
         || !roster.keys.contains_key(&authority.leader.node_id)
         || claim.heartbeat.policy != roster.policy(LeaseDuration(LEASE_DURATION_NS))
         || roster.id.index != authority.membership.index
@@ -836,8 +847,6 @@ mod tests {
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,
-            standin: false,
-            withdrawn: false,
             volumes: VolumeRequirements {
                 node: None,
                 access: VolumeAccess::Ready,

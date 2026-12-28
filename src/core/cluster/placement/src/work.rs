@@ -1,9 +1,7 @@
 //! What runs and what waits for room, and what would have to go to make
 //! room. The answers here only explain: nothing in this module stops work.
 
-use crate::{
-    allocation, CapacityLedger, LevelId, PlacementNode, PlacementRequest, Resources, Timestamp,
-};
+use crate::{allocation, CapacityLedger, PlacementNode, PlacementRequest, Resources, Timestamp};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -17,14 +15,6 @@ pub enum WorkKind {
     Desktop,
     Browser,
     Simulator,
-}
-
-/// The priority level of a piece of work.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkPriority {
-    pub id: LevelId,
-    pub name: String,
 }
 
 /// One piece of work. The project, ID and name are absent when the reader
@@ -42,7 +32,6 @@ pub struct WorkRef {
     pub name: Option<String>,
     /// The copy of an app. Zero for everything else.
     pub replica: u16,
-    pub level: WorkPriority,
     pub resources: Resources,
 }
 
@@ -95,7 +84,7 @@ pub struct MissingRoom {
 pub struct WaitingWork {
     pub work: WorkRef,
     /// The place in line, from 1, among the borrowed work in this list.
-    /// Absent for apps and virtual machines.
+    /// Absent for apps and virtual machines, which have no fixed order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -163,7 +152,7 @@ pub fn make_room(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::{
         admit_assignment, missing_room, AssignmentFacts, Bucket, HostPlatform, HostRole, Node,
@@ -179,7 +168,7 @@ pub(crate) mod tests {
     }
 
     /// A machine with room for 1000 permanent millicores.
-    pub(crate) fn machine() -> Node {
+    fn machine() -> Node {
         let mut node = Node {
             id: Uuid::from_u128(1),
             name: "host".into(),
@@ -207,7 +196,7 @@ pub(crate) mod tests {
         node
     }
 
-    pub(crate) fn request(cpu_millicores: u64) -> PlacementRequest {
+    fn request(cpu_millicores: u64) -> PlacementRequest {
         PlacementRequest {
             architecture: "aarch64".into(),
             role: HostRole::Vm,
@@ -223,7 +212,7 @@ pub(crate) mod tests {
     }
 
     /// Fills the machine with work of these sizes, numbered from 1.
-    pub(crate) fn filled(node: &Node, sizes: &[u64]) -> (CapacityLedger, Vec<Uuid>) {
+    fn filled(node: &Node, sizes: &[u64]) -> (CapacityLedger, Vec<Uuid>) {
         let mut ledger = CapacityLedger::default();
         let mut ids = Vec::new();
         for (index, size) in sizes.iter().enumerate() {

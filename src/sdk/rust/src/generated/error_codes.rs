@@ -282,8 +282,6 @@ pub enum ErrorCode {
     PreconditionRequired,
     /// `preemption_required`
     PreemptionRequired,
-    /// `priority_level_not_allowed`
-    PriorityLevelNotAllowed,
     /// `project_host_addresses_exhausted`
     ProjectHostAddressesExhausted,
     /// `project_host_slices_exhausted`
@@ -358,14 +356,6 @@ pub enum ErrorCode {
     VolumeShrink,
     /// `volume_size_invalid`
     VolumeSizeInvalid,
-    /// `volume_snapshot_in_progress`
-    VolumeSnapshotInProgress,
-    /// `volume_snapshot_in_use`
-    VolumeSnapshotInUse,
-    /// `volume_snapshot_not_ready`
-    VolumeSnapshotNotReady,
-    /// `volume_snapshot_unsupported`
-    VolumeSnapshotUnsupported,
     /// `volume_topology_unsupported`
     VolumeTopologyUnsupported,
     /// `volume_writer_busy`
@@ -515,7 +505,6 @@ impl ErrorCode {
         Self::PlatformMismatch,
         Self::PreconditionRequired,
         Self::PreemptionRequired,
-        Self::PriorityLevelNotAllowed,
         Self::ProjectHostAddressesExhausted,
         Self::ProjectHostSlicesExhausted,
         Self::ProjectNetworkCleanupPending,
@@ -553,10 +542,6 @@ impl ErrorCode {
         Self::VolumeReportStale,
         Self::VolumeShrink,
         Self::VolumeSizeInvalid,
-        Self::VolumeSnapshotInProgress,
-        Self::VolumeSnapshotInUse,
-        Self::VolumeSnapshotNotReady,
-        Self::VolumeSnapshotUnsupported,
         Self::VolumeTopologyUnsupported,
         Self::VolumeWriterBusy,
         Self::VoterRequired,
@@ -701,7 +686,6 @@ impl ErrorCode {
             Self::PlatformMismatch => "platform_mismatch",
             Self::PreconditionRequired => "precondition_required",
             Self::PreemptionRequired => "preemption_required",
-            Self::PriorityLevelNotAllowed => "priority_level_not_allowed",
             Self::ProjectHostAddressesExhausted => "project_host_addresses_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
             Self::ProjectNetworkCleanupPending => "project_network_cleanup_pending",
@@ -739,10 +723,6 @@ impl ErrorCode {
             Self::VolumeReportStale => "volume_report_stale",
             Self::VolumeShrink => "volume_shrink",
             Self::VolumeSizeInvalid => "volume_size_invalid",
-            Self::VolumeSnapshotInProgress => "volume_snapshot_in_progress",
-            Self::VolumeSnapshotInUse => "volume_snapshot_in_use",
-            Self::VolumeSnapshotNotReady => "volume_snapshot_not_ready",
-            Self::VolumeSnapshotUnsupported => "volume_snapshot_unsupported",
             Self::VolumeTopologyUnsupported => "volume_topology_unsupported",
             Self::VolumeWriterBusy => "volume_writer_busy",
             Self::VoterRequired => "voter_required",
@@ -890,7 +870,6 @@ impl From<&str> for ErrorCode {
             "platform_mismatch" => Self::PlatformMismatch,
             "precondition_required" => Self::PreconditionRequired,
             "preemption_required" => Self::PreemptionRequired,
-            "priority_level_not_allowed" => Self::PriorityLevelNotAllowed,
             "project_host_addresses_exhausted" => Self::ProjectHostAddressesExhausted,
             "project_host_slices_exhausted" => Self::ProjectHostSlicesExhausted,
             "project_network_cleanup_pending" => Self::ProjectNetworkCleanupPending,
@@ -928,10 +907,6 @@ impl From<&str> for ErrorCode {
             "volume_report_stale" => Self::VolumeReportStale,
             "volume_shrink" => Self::VolumeShrink,
             "volume_size_invalid" => Self::VolumeSizeInvalid,
-            "volume_snapshot_in_progress" => Self::VolumeSnapshotInProgress,
-            "volume_snapshot_in_use" => Self::VolumeSnapshotInUse,
-            "volume_snapshot_not_ready" => Self::VolumeSnapshotNotReady,
-            "volume_snapshot_unsupported" => Self::VolumeSnapshotUnsupported,
             "volume_topology_unsupported" => Self::VolumeTopologyUnsupported,
             "volume_writer_busy" => Self::VolumeWriterBusy,
             "voter_required" => Self::VoterRequired,

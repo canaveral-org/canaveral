@@ -9,7 +9,7 @@
 //! public path and are not served here.
 
 use super::{body, input::timed, input::Decoded, required, Binding, Endpoint, Ids, Read};
-use crate::ApiResult;
+use crate::{ephemeral_scheduler::Offers, ApiResult};
 use axum::{extract::Request, http::Method, response::IntoResponse, response::Response, Json};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
@@ -22,6 +22,10 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::RenewEphemeral, Endpoint::RenewEphemeral),
     (OperationId::ReleaseEphemeral, Endpoint::ReleaseEphemeral),
     (OperationId::ExplainEphemeral, Endpoint::ExplainEphemeral),
+    (
+        OperationId::ListEphemeralChoices,
+        Endpoint::EphemeralChoices,
+    ),
     (
         OperationId::GetOrganisationEphemeralPolicy,
         Endpoint::OrganisationEphemeralPolicy,
@@ -67,8 +71,7 @@ input!(EphemeralSubmit {
     resources: Resources,
     duration_seconds: u32,
     access: std::collections::BTreeSet<NetworkAccess>,
-    priority: Option<u8>,
-    level: Option<u16>,
+    priority: u8,
     preemptible: bool,
     queue_ttl_seconds: Option<u32>,
 });
@@ -98,7 +101,12 @@ pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
 }
 
 /// Environment's reads. `None` for an endpoint Environment does not read.
-pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
+/// The nodes' offers are not committed, so the caller passes them.
+pub(super) fn query(
+    endpoint: Endpoint,
+    ids: &Ids,
+    offers: Option<&Offers>,
+) -> ApiResult<Option<Read>> {
     Ok(Some(match endpoint {
         Endpoint::EphemeralRequests => Read::List,
         Endpoint::EphemeralRequest => {
@@ -108,6 +116,10 @@ pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
             organisation_id: ids.organisation()?,
         }),
         Endpoint::EphemeralQueue => Read::Query(QueryKind::EphemeralQueue),
+        Endpoint::EphemeralChoices => Read::Query(QueryKind::EphemeralChoices {
+            project: ids.project()?,
+            offers: offers.map(Offers::current).unwrap_or_default(),
+        }),
         Endpoint::ExplainEphemeral => Read::Query(QueryKind::ExplainEphemeral {
             project: ids.project()?,
             request_id: required(ids.request_id)?,
@@ -167,9 +179,6 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
     Ok(match endpoint {
         EphemeralRequest => {
             let input: EphemeralSubmit = body(request).await?;
-            if input.level == Some(0) || (input.level.is_some() && input.priority.is_some()) {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
             timed(
                 input.queue_ttl_seconds,
                 Mutation::SubmitEphemeral {
@@ -184,9 +193,7 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
                         resources: input.resources,
                         duration_seconds: input.duration_seconds,
                         access: input.access,
-                        priority: input.priority.unwrap_or_default(),
-                        // Without a number or a level: the default of its kind.
-                        level: input.priority.is_none().then(|| input.level.unwrap_or(0)),
+                        priority: input.priority,
                         preemptible: input.preemptible,
                         queue_deadline: 0,
                     },

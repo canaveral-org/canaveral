@@ -1959,10 +1959,6 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::Initialise { .. }
         | Mutation::RefreshOperatorSetup { .. }
         | Mutation::EditInstallation { .. }
-        | Mutation::SetPriorityLevels { .. }
-        | Mutation::SetProjectPriorityMaximum { .. }
-        | Mutation::SetWorkPriority { .. }
-        | Mutation::NoteWaiting { .. }
         | Mutation::RegisterRecoveryKey { .. }
         | Mutation::RotateRecoveryKey { .. }
         | Mutation::CreateOrganisation { .. }
@@ -1992,8 +1988,6 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::ReportModel { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
-        | Mutation::SetDatabaseRunning { .. }
-        | Mutation::DeleteDatabase { .. }
         | Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
@@ -2003,9 +1997,6 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::EditVolume { .. }
         | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
-        | Mutation::CreateVolumeSnapshot { .. }
-        | Mutation::DeleteVolumeSnapshot { .. }
-        | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. }
@@ -2036,6 +2027,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SubmitEphemeral { .. }
         | Mutation::CancelEphemeral { .. }
         | Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::RenewEphemeral { .. }
         | Mutation::ReleaseEphemeral { .. }
@@ -3249,14 +3241,7 @@ fn cluster_consults_only_the_holds_port() {
     let prepared = |tx: &MemoryTransaction, holds: &StubHolds, seq, mutation: Mutation| {
         let command = command(actor, seq, None, mutation);
         let identity = identify(tx, command.actor, command.at).unwrap();
-        mutation::prepare_cluster(
-            tx,
-            holds,
-            identity,
-            &command,
-            &command.mutation,
-            CommandRules::OwnersBuild,
-        )
+        mutation::prepare_cluster(tx, holds, identity, &command, &command.mutation)
     };
 
     // An Assign whose hold is unavailable is refused with no writes.
@@ -6157,7 +6142,6 @@ fn compose_fenceable() -> (MemoryTransaction, Uuid, Uuid) {
                     duration_seconds: 100,
                     access: BTreeSet::new(),
                     priority: 1,
-                    level: None,
                     preemptible: false,
                     queue_deadline: 500,
                 },
@@ -6238,7 +6222,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            9_005_025_801_507_753_742,
+            4_945_569_380_093_143_678,
         )
     );
 }
@@ -6586,11 +6570,11 @@ fn operator_drain_sets_only_the_draining_flag_of_a_vm_host() {
     );
 }
 
-/// A drain accepts any active, unfenced node that hosts something. An operator
-/// command never touches a fenced or removed node, so it cannot clear a fence.
-/// An entry logged before hosts with services could drain keeps its refusal.
+/// Phase 1 drains only an active, unfenced node whose single role is the VM
+/// host role. An operator command never touches a fenced or removed node,
+/// so it cannot clear a fence.
 #[test]
-fn operator_drain_refuses_fenced_removed_and_roleless_nodes() {
+fn operator_drain_refuses_fenced_removed_and_other_role_nodes() {
     let (base, operator) = fixture();
     let drain = |node, draining| Mutation::SetNodeDraining { node, draining };
     let refused = |tx: &mut MemoryTransaction, node: NodeActor, draining, code| {
@@ -6624,32 +6608,16 @@ fn operator_drain_refuses_fenced_removed_and_roleless_nodes() {
     refused(&mut tx, HOST, true, ErrorCode::NodeNotActive);
 
     let mut tx = base.clone();
-    let mut roleless = fixture_node(&tx, SECOND);
-    roleless.cluster.roles.host.clear();
-    put_node(&mut tx, roleless);
-    refused(&mut tx, SECOND, true, ErrorCode::NoRole);
-
-    for (node, host) in [
-        (SECOND, BTreeSet::from([HostRole::Container])),
-        (SECOND, BTreeSet::from([HostRole::Vm, HostRole::Container])),
-        (
-            SECOND,
-            BTreeSet::from([HostRole::Volume, HostRole::Ingress]),
-        ),
-        (CONTROL, BTreeSet::from([HostRole::Container])),
+    refused(&mut tx, CONTROL, true, ErrorCode::NoRole);
+    for host in [
+        BTreeSet::from([HostRole::Container]),
+        BTreeSet::from([HostRole::Vm, HostRole::Container]),
+        BTreeSet::new(),
     ] {
         let mut tx = base.clone();
-        let mut other = fixture_node(&tx, node);
+        let mut other = fixture_node(&tx, SECOND);
         other.cluster.roles.host = host;
         put_node(&mut tx, other);
-        let entry = Command::V2(command(operator, 1, Some(1), drain(node, true)));
-        let mut earlier = tx.clone();
-        assert_eq!(
-            apply_under(&mut earlier, entry.clone(), CommandRules::AdminsBuild).unwrap(),
-            Applied::Rejected(ErrorCode::NoRole).into()
-        );
-        assert!(!fixture_node(&earlier, node).cluster.placement.draining);
-        let Outcome::V1(applied) = apply(&mut tx, entry).unwrap();
-        assert!(drained(applied).cluster.placement.draining);
+        refused(&mut tx, SECOND, true, ErrorCode::NoRole);
     }
 }

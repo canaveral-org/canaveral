@@ -36,7 +36,7 @@
 //! result is recorded as `treeAbsent` beside `groupAbsent`. A tree that was never
 //! observed is reported as unproven. Native acceptance of that proof is open.
 use crate::simulator_tree::{
-    bounded, inventory, is_root, signal, Halt, Process, Tree, INVENTORY_LIMIT,
+    bounded, inventory, inventory_naming, is_root, signal, Halt, Process, Tree, INVENTORY_LIMIT,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -1197,7 +1197,15 @@ pub fn simulator_recovery(
     finish: bool,
     elapsed: fn() -> Result<f64>,
 ) -> Result<Value> {
-    recover_tree(path, set, udid, finish, boot_session, inventory, elapsed)
+    recover_tree(
+        path,
+        set,
+        udid,
+        finish,
+        boot_session,
+        inventory_naming,
+        elapsed,
+    )
 }
 
 fn recover_tree(
@@ -1206,7 +1214,7 @@ fn recover_tree(
     udid: &str,
     finish: bool,
     session: impl FnOnce() -> Result<String>,
-    inventory: impl FnOnce() -> Result<Vec<Process>>,
+    inventory_naming: impl FnOnce(i32) -> Result<Vec<Process>>,
     elapsed: impl FnOnce() -> Result<f64>,
 ) -> Result<Value> {
     let dir = private_directory(path)?;
@@ -1291,7 +1299,8 @@ fn recover_tree(
     // This observation may discover a descendant that will be unidentifiable
     // if a later sample sees it reparented. Leave the guard on interruption.
     begin_tree_update(&dir)?;
-    let processes = inventory()?;
+    // The companion is recognized by its arguments.
+    let processes = inventory_naming(pgid)?;
     if witness.is_none() {
         // Teardown can discard an uncommitted snapshot after the companion stops.
         // Establish that this supervisor was lost before that point while the
@@ -3437,7 +3446,7 @@ esac
                 UDID,
                 finish,
                 || Ok(session.clone()),
-                || Ok(processes.to_vec()),
+                |_| Ok(processes.to_vec()),
                 || Ok(10.0),
             )
             .unwrap()

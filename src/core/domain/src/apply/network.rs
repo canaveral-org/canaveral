@@ -21,9 +21,9 @@ pub(in crate::apply) use ports::{member_reservation, retirement_revision, Endpoi
 // Network's own files outside this module (`apply::project_network` and
 // `apply::project_endpoints`) reach its records through these.
 pub(in crate::apply) use records::{
-    host_networks, ingress_claim, ingress_project_routes, network_sequence, network_slots,
-    project_network, stage_host_networks, stage_network_sequence, stage_network_slots,
-    stage_project_network,
+    host_networks, ingress_claim, ingress_project_routes, network_sequence,
+    network_sequence_counter, network_slots, project_network, stage_host_networks,
+    stage_network_sequence, stage_network_slots, stage_project_network,
 };
 
 /// Network's admission for a mutation: hostname first, then ingress.
