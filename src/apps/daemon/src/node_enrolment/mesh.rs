@@ -1505,7 +1505,7 @@ fn write_report(
         status,
     };
     if let Ok(bytes) = serde_json::to_vec(&report) {
-        let _ = private_file::write(&runtime.join(STATUS_FILE), &bytes, true);
+        let _ = private_file::write_report(&runtime.join(STATUS_FILE), &bytes);
     }
 }
 

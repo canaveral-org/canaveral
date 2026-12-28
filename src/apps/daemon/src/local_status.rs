@@ -281,24 +281,6 @@ pub(crate) struct Monitor {
     _lock: File,
 }
 
-/// Removes files that a killed daemon was still writing. Only the daemon that
-/// holds the status lock writes in its runtime directory, so none is in use.
-fn clear_unfinished(runtime: &Path) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(runtime)? {
-        let entry = entry?;
-        let unfinished = entry.file_name().to_str().is_some_and(|name| {
-            // The names that `tempfile` gives them.
-            name.strip_prefix(".tmp").is_some_and(|random| {
-                random.len() == 6 && random.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            })
-        });
-        if unfinished && entry.file_type()?.is_file() {
-            private_file::remove(&entry.path())?;
-        }
-    }
-    Ok(())
-}
-
 impl Monitor {
     pub fn start(
         state_directory: &Path,
@@ -318,8 +300,9 @@ impl Monitor {
         private_file::remove(&report_file)
             .map_err(|_| local("could not clear the previous daemon status report"))?;
         crate::node_enrolment::mesh::clear_status(runtime)?;
-        clear_unfinished(runtime)
-            .map_err(|_| local("could not clear unfinished files in the runtime directory"))?;
+        if let Err(error) = private_file::clear_unfinished_reports(runtime) {
+            tracing::warn!(%error, "could not clear unfinished status reports");
+        }
         Ok(Self {
             state_directory,
             report_file,
@@ -483,7 +466,7 @@ impl Monitor {
 
     fn write_report(&self, report: &Report) -> Result<(), ()> {
         let bytes = serde_json::to_vec(report).map_err(|_| ())?;
-        private_file::write(&self.report_file, &bytes, true).map_err(|_| ())
+        private_file::write_report(&self.report_file, &bytes).map_err(|_| ())
     }
 }
 
@@ -906,30 +889,40 @@ mod tests {
     }
 
     #[test]
-    fn a_start_clears_files_that_a_killed_daemon_was_still_writing() {
+    fn a_start_clears_reports_that_a_killed_daemon_did_not_finish() {
+        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let runtime = directory.path().join("run");
         private_file::private_dir(&runtime).unwrap();
-        let (_, unfinished) = tempfile::NamedTempFile::new_in(&runtime)
-            .unwrap()
-            .keep()
-            .unwrap();
-        let kept =
-            [".tmp", ".tmp-notes", ".tmpABCDEFG", "mesh.sock"].map(|name| runtime.join(name));
-        for path in &kept {
-            std::fs::write(path, b"").unwrap();
-        }
-        let folder = runtime.join(".tmpFolder");
-        std::fs::create_dir(&folder).unwrap();
-
-        // A daemon that still runs keeps its files: the second one is refused.
-        let running = Monitor::start(directory.path(), &runtime, false).unwrap();
-        assert!(!unfinished.exists());
-        assert!(kept.iter().all(|path| path.exists()) && folder.exists());
+        let start = || Monitor::start(directory.path(), &runtime, false);
+        let unfinished = runtime.join(".canaveral-report-ABC123");
+        // Another program can use the same directory.
+        let other = runtime.join(".tmpABC123");
         std::fs::write(&unfinished, b"").unwrap();
-        assert!(Monitor::start(directory.path(), &runtime, false).is_err());
+        std::fs::write(&other, b"").unwrap();
+
+        let running = start().unwrap();
+        assert!(!unfinished.exists() && other.exists());
+
+        // While that daemon runs, a second start is refused and clears nothing.
+        std::fs::write(&unfinished, b"").unwrap();
+        assert!(start().is_err());
         assert!(unfinished.exists());
         drop(running);
+
+        // A directory in its place can't be removed. The daemon still starts,
+        // and clears the rest.
+        let stuck = runtime.join(".canaveral-report-stuck");
+        std::fs::create_dir(&stuck).unwrap();
+        drop(start().unwrap());
+        assert!(stuck.exists() && !unfinished.exists());
+
+        // Nor does a directory that it can't list stop it.
+        let mode = |bits| std::fs::set_permissions(&runtime, PermissionsExt::from_mode(bits));
+        mode(0o300).unwrap();
+        let started = start();
+        mode(0o700).unwrap();
+        assert!(started.is_ok());
     }
 
     #[test]
