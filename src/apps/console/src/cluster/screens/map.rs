@@ -7,7 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use canaveral_sdk::types::{Id, Node, NodeUsage};
+use canaveral_sdk::types::{Id, Node, NodeMetrics, NodeUsage};
 use gpui_kit::{
     canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
     FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -19,11 +19,11 @@ use crate::{
     kit::{
         self,
         card::{card, outline},
+        gauge::gauge,
         hue,
         machine::machine,
         mark::mark,
         meter::meter,
-        ring::ring,
         tile::{square, tile},
         Icon,
     },
@@ -60,6 +60,8 @@ pub struct MapView {
     add: Add,
     nodes: Entity<Live<Vec<Node>>>,
     usage: Option<Usage>,
+    /// What the machines use now.
+    metrics: Entity<Live<HashMap<Id, NodeMetrics>>>,
     work: Entity<Live<Work>>,
     /// The machine whose panel is open.
     pub(super) selected: Option<Id>,
@@ -67,7 +69,7 @@ pub struct MapView {
     cards: HashMap<Id, FocusHandle>,
     /// The width that the map was drawn in last.
     width: Option<Pixels>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl MapView {
@@ -78,6 +80,7 @@ impl MapView {
         cx: &mut Context<Self>,
     ) -> Self {
         let work = api::cluster_work(cx);
+        let metrics = api::node_metrics(cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&nodes, |this, _, cx| {
@@ -85,11 +88,13 @@ impl MapView {
                     cx.notify();
                 }),
                 cx.observe(&work, |_, _, cx| cx.notify()),
+                cx.observe(&metrics, |_, _, cx| cx.notify()),
             ],
             navigate,
             add,
             nodes,
             usage: None,
+            metrics,
             work,
             selected: None,
             cards: HashMap::new(),
@@ -134,10 +139,19 @@ impl MapView {
         let none = HashMap::new();
         let usage = self.usage.as_ref();
         let usage = usage.and_then(|usage| usage.live.read(cx).state().loaded());
+        let unmeasured = HashMap::new();
+        let metrics = self.metrics.read(cx).state().loaded();
+        let metrics = metrics.unwrap_or(&unmeasured);
         let work = self.work.read(cx).state().loaded();
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);
         let clock = clock.map_or(0, |time| time.as_secs());
-        Some(map::map(nodes, usage.unwrap_or(&none), work, clock))
+        Some(map::map(
+            nodes,
+            usage.unwrap_or(&none),
+            metrics,
+            work,
+            clock,
+        ))
     }
 
     /// Draws nothing, and finds out how wide the map may be.
@@ -193,7 +207,7 @@ impl MapView {
                 div()
                     .text_size(px(12.))
                     .text_color(kit::colors(cx).quiet)
-                    .child(words::RESERVED),
+                    .child(words::RINGS),
             )
     }
 
@@ -302,13 +316,13 @@ impl MapView {
 
     fn roomy(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let colors = kit::colors(cx);
-        let gauge = |name, share: Option<map::Share>, color| {
+        let gauge = |name, of: map::Gauge, color| {
             div()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap(px(6.))
-                .child(ring(share.map(map::Share::fraction), 54., color, cx))
+                .child(gauge(part(of.used), part(of.reserved), 54., color, cx))
                 .child(
                     div()
                         .text_size(px(11.))
@@ -356,13 +370,23 @@ impl MapView {
                 hue::processor(cx),
             ))
             .child(gauge(words::MEMORY, machine.memory, hue::memory(cx)))
-            .child(disk);
+            .when(machine.disk.is_some() || !machine.only_control, |this| {
+                this.child(disk)
+            });
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
             .child(self.title(machine, false, cx))
-            .when(!machine.only_control, |this| this.child(gauges))
+            .when(!machine.only_control || measured(machine), |this| {
+                this.child(gauges)
+            })
+            .children(machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
+                div()
+                    .text_size(px(12.))
+                    .text_color(colors.quiet)
+                    .child(words::unmeasured(why))
+            }))
             .when(machine.only_control, |this| {
                 this.child(
                     div()
@@ -429,13 +453,14 @@ impl MapView {
     fn small(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let colors = kit::colors(cx);
         let gone = machine.condition.is_gone();
-        let gauge = |share: Option<map::Share>, color| {
-            let text = share.map_or_else(|| "–".into(), |share| format!("{}%", share.percent()));
+        let gauge = |of: map::Gauge, color| {
+            let text = of.used.map(|share| format!("{}%", share.percent()));
+            let text = text.unwrap_or_else(|| "–".into());
             div()
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .child(ring(share.map(map::Share::fraction), 18., color, cx))
+                .child(gauge(part(of.used), part(of.reserved), 18., color, cx))
                 .child(div().text_size(px(11.)).child(text))
         };
         let tiles = &machine.tiles;
@@ -456,7 +481,7 @@ impl MapView {
                     .gap(px(14.))
                     .when(gone, |this| this.opacity(0.65))
                     .map(|this| {
-                        if machine.only_control {
+                        if machine.only_control && !measured(machine) {
                             // As high as the rings of the others.
                             return this.child(
                                 div()
@@ -640,8 +665,24 @@ impl MapView {
             )),
             _ => None,
         };
-        usage.into_iter().chain(work).collect()
+        let metrics = match self.metrics.read(cx).state() {
+            LiveState::Failed(why) => {
+                let (what, live) = (words::METRICS_FAILED, &self.metrics);
+                Some(failed("retry-metrics", what, why, live, cx))
+            }
+            _ => None,
+        };
+        usage.into_iter().chain(metrics).chain(work).collect()
     }
+}
+
+fn part(share: Option<map::Share>) -> Option<f32> {
+    share.map(map::Share::fraction)
+}
+
+/// Whether there is a number to fill a ring with.
+pub(super) fn measured(machine: &Machine) -> bool {
+    machine.processor.used.is_some() || machine.memory.used.is_some()
 }
 
 /// The tile of what runs somewhere, as the map and the panel draw it.
@@ -693,7 +734,9 @@ fn failed<T: Send + 'static>(
 
 impl Render for MapView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Both take many requests, so they rest while another screen is open.
+        // Two of them take many requests, so they rest while another screen is
+        // open.
+        self.metrics.update(cx, |live, cx| live.seen(cx));
         self.work.update(cx, |live, cx| live.seen(cx));
         if let Some(usage) = &self.usage {
             usage.live.update(cx, |live, cx| live.seen(cx));

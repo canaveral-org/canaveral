@@ -7,6 +7,7 @@ pub mod card;
 mod cards;
 mod charts;
 mod colors;
+pub mod gauge;
 pub mod hue;
 mod look;
 pub mod machine;
@@ -15,6 +16,7 @@ pub mod menu;
 pub mod meter;
 mod paint;
 pub mod ring;
+pub mod search;
 pub mod theme;
 pub mod tile;
 pub mod timeline;
@@ -38,9 +40,9 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    px, Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId,
+    Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
+    Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Toggled, Window,
 };
 
@@ -48,8 +50,8 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_title, cards, empty, person, quiet, quiet_name, side_panel, spoken,
-    technical,
+    card, card_head, card_text, card_title, cards, empty, person, quiet, quiet_name, side_panel,
+    spoken, technical, uneven_cards,
 };
 pub use charts::{chip, copies, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
@@ -247,6 +249,53 @@ pub fn main_action(
             .disabled(!enabled)
             .on_click(on_click),
     )
+}
+
+/// The same with a name of its own for a screen reader, such as on one card of
+/// several.
+pub fn named_main_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    name: String,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .primary()
+            .label(label)
+            .accessibility_label(name)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
+/// Three dots that open a menu of what is seldom done, such as removing.
+/// `name` says what the menu is about.
+pub fn more(
+    id: impl Into<ElementId>,
+    name: String,
+    enabled: bool,
+    entries: Vec<(String, OnSelect)>,
+) -> impl IntoElement {
+    let title = name.clone();
+    Button::new(id)
+        .ghost()
+        .icon(Icon::Ellipsis)
+        .accessibility_label(name)
+        .disabled(!enabled)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            entries.iter().fold(
+                menu.accessibility_label(title.clone()),
+                |menu, (label, on_select)| {
+                    let on_select = on_select.clone();
+                    menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .on_click(move |_, window, cx| on_select(window, cx)),
+                    )
+                },
+            )
+        })
 }
 
 /// A one-line text field with a visible label, which is also its name for a
@@ -588,17 +637,18 @@ pub fn section(
     wide_section(id, title, content, cx).max_w_128()
 }
 
-/// The same as wide as the screen, for cards.
+/// A titled part of a screen or a card that uses its whole width.
 pub fn wide_section(
     id: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     content: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
+    let title = title.into();
     div()
         .id(id)
         .role(Role::Group)
-        .aria_label(title)
+        .aria_label(title.clone())
         .flex()
         .flex_col()
         .gap_3()
