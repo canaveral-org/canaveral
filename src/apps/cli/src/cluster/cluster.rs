@@ -51,7 +51,7 @@ pub(super) enum Node {
     UpdateSettings {
         #[command(flatten)]
         machine: Machine,
-        /// Where new versions come from. none stops all updates.
+        /// Where new versions come from. With none, it looks for no new version.
         #[arg(long, value_parser = ["none", "dev", "nightly", "stable"])]
         track: String,
         /// When a new version is installed. With approval it waits for
@@ -405,6 +405,14 @@ impl Node {
                 hours,
                 take_older,
             } => {
+                if hours.is_some() && install.as_deref() != Some("night") {
+                    return Err(local("--hours needs --install night. Nothing was sent"));
+                }
+                if track == "none" && (install.is_some() || take_older) {
+                    return Err(local(
+                        "--track none installs nothing, so it takes no --install or --take-older. Nothing was sent",
+                    ));
+                }
                 let mut rest = json!({ "track": track });
                 if let Some(install) = install {
                     rest["install"] = json!(install);
@@ -690,6 +698,18 @@ mod tests {
                 "{wrong}"
             );
         }
+        let before = fake.requests().len();
+        for wrong in [
+            "--track dev --hours 22-04",
+            "--track dev --install approval --hours 22-04",
+            "--track none --install night",
+            "--track none --take-older",
+        ] {
+            let node = parse(&format!("node update-settings {wrong} {machine}"));
+            let failure = node.ok().unwrap().run(&api).await.unwrap_err();
+            assert_eq!(failure.exit_code(), 2, "{wrong}");
+        }
+        assert_eq!(fake.requests().len(), before);
     }
 
     #[tokio::test]
