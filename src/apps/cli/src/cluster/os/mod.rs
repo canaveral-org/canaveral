@@ -256,8 +256,9 @@ fn save_private(path: &Path, contents: &impl Serialize) -> io::Result<()> {
     saved
 }
 
+/// Parts of a message can come from a disk or from another computer.
 fn problem(message: String) -> Failure {
-    Failure::Guide(message)
+    Failure::Guide(super::render::safe(&message))
 }
 
 fn hex(bytes: &[u8]) -> String {

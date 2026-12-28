@@ -28,9 +28,12 @@ use std::{
 pub(super) const PORT: u16 = 7391;
 const PROTOCOL: &str = "canaveral-setup/1";
 const LONGEST_MESSAGE: u64 = 512 * 1024;
+/// How long somebody has to show that they are the right machine.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// A machine that installs says at least every five seconds that it is there.
-const SILENCE: Duration = Duration::from_secs(60);
+pub(super) const SILENCE: Duration = Duration::from_secs(60);
+/// Each one costs a few seconds at most, and a real network has far fewer.
+const MOST_ANSWERS: usize = 1024;
 
 /// What comes before a key in the format that TLS wants.
 const PUBLIC: [u8; 12] = [
@@ -96,7 +99,8 @@ impl ServerCertVerifier for OnlyKey {
 
 fn config(record: &Record) -> Option<Arc<ClientConfig>> {
     // Deprecated because a recording could be read by a later quantum computer.
-    // The one secret on this link is a join code, which works once and expires.
+    // A join code works once and expires, so it is worthless by then. A recovery
+    // key is not, for somebody who then also has the disk.
     #[allow(deprecated)]
     let provider = Arc::new(provider::default_provider());
     let own = [&PRIVATE[..], &from_hex(&record.operator)?].concat();
@@ -129,7 +133,53 @@ pub(super) fn from_hex(text: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-pub(super) struct Link(BufReader<StreamOwned<ClientConnection, TcpStream>>);
+/// A connection for something that has to be over at a certain moment, also
+/// when the other side sends one byte at a time.
+struct Until {
+    stream: TcpStream,
+    end: Instant,
+}
+
+impl Until {
+    fn left(&self) -> io::Result<Option<Duration>> {
+        match self.end.saturating_duration_since(Instant::now()) {
+            Duration::ZERO => Err(too_slow()),
+            left => Ok(Some(left)),
+        }
+    }
+}
+
+fn too_slow() -> io::Error {
+    io::Error::new(ErrorKind::TimedOut, "it took too long to answer")
+}
+
+/// The systems have two names for a time that is over.
+fn in_time<T>(result: io::Result<T>) -> io::Result<T> {
+    result.map_err(|error| match error.kind() {
+        ErrorKind::WouldBlock | ErrorKind::TimedOut => too_slow(),
+        _ => error,
+    })
+}
+
+impl Read for Until {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(self.left()?)?;
+        in_time(self.stream.read(buffer))
+    }
+}
+
+impl Write for Until {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(self.left()?)?;
+        in_time(self.stream.write(buffer))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+pub(super) struct Link(BufReader<StreamOwned<ClientConnection, Until>>);
 
 impl Link {
     /// Fails unless the machine at `address` started from this medium.
@@ -137,22 +187,30 @@ impl Link {
         let config = config(record).ok_or_else(|| {
             io::Error::other("the key of this medium on this computer is damaged")
         })?;
-        let mut stream = TcpStream::connect_timeout(&address, PATIENCE)?;
-        stream.set_read_timeout(Some(PATIENCE))?;
-        stream.set_write_timeout(Some(PATIENCE))?;
+        let end = Instant::now() + PATIENCE;
+        let stream = in_time(TcpStream::connect_timeout(&address, PATIENCE))?;
+        let mut stream = Until { stream, end };
         let name = ServerName::try_from("canaveral-setup").expect("a valid name");
         let mut connection = ClientConnection::new(config, name).map_err(io::Error::other)?;
         while connection.is_handshaking() {
-            connection.complete_io(&mut stream)?;
+            connection
+                .complete_io(&mut stream)
+                .map_err(|error| match error.kind() {
+                    ErrorKind::InvalidData => {
+                        io::Error::other("it did not start from this medium of yours")
+                    }
+                    _ => error,
+                })?;
         }
         if connection.alpn_protocol() != Some(PROTOCOL.as_bytes()) {
             return Err(io::Error::other("the machine speaks another protocol"));
         }
-        stream.set_read_timeout(Some(SILENCE))?;
         Ok(Self(BufReader::new(StreamOwned::new(connection, stream))))
     }
 
-    pub fn receive<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+    /// The next message, if all of it comes within this time.
+    pub fn receive<T: DeserializeOwned>(&mut self, limit: Duration) -> io::Result<T> {
+        self.0.get_mut().sock.end = Instant::now() + limit;
         let mut line = Vec::new();
         (&mut self.0)
             .take(LONGEST_MESSAGE)
@@ -168,6 +226,7 @@ impl Link {
     pub fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
         let mut line = serde_json::to_vec(message)?;
         line.push(b'\n');
+        self.0.get_mut().sock.end = Instant::now() + SILENCE;
         self.0.get_mut().write_all(&line)?;
         self.0.get_mut().flush()
     }
@@ -242,8 +301,10 @@ pub(super) fn find(
             let which = records.iter().position(|record| {
                 said[..length] == *format!("{PROTOCOL} here {}\n", record.id).as_bytes()
             });
-            if let Some(which) = which {
-                if !found.contains(&(which, from)) && found.len() < 64 {
+            // A machine answers from the port that it was asked on. So nobody
+            // can fill the list from many ports of one computer.
+            if let Some(which) = which.filter(|_| from.port() == port) {
+                if !found.contains(&(which, from)) && found.len() < MOST_ANSWERS {
                     found.push((which, from));
                 }
             }
@@ -381,6 +442,26 @@ pub(super) mod tests {
         })
     }
 
+    /// Somebody without the key, who sends the start of an answer and then one
+    /// byte at a time, to keep the other side waiting.
+    pub fn dawdler() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                std::thread::spawn(move || {
+                    let mut next: &[u8] = &[22, 3, 3, 0x40, 0, 2, 0, 0x3f, 0xfc];
+                    while stream.write_all(next).is_ok() {
+                        next = &[0];
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                });
+            }
+        });
+        address
+    }
+
     #[test]
     fn everybody_on_a_network_has_one_address() {
         let of = |address: [u8; 4], netmask: [u8; 4]| everybody(address.into(), netmask.into());
@@ -398,6 +479,7 @@ pub(super) mod tests {
     fn a_machine_is_found_by_the_medium_that_it_started_from() {
         let machine = UdpSocket::bind("127.0.0.1:0").unwrap();
         let address = machine.local_addr().unwrap();
+        let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
         std::thread::spawn(move || {
             let mut said = [0; 128];
             while let Ok((length, from)) = machine.recv_from(&mut said) {
@@ -405,6 +487,9 @@ pub(super) mod tests {
                 // It started from bb, and somebody else answers nonsense.
                 machine
                     .send_to(b"canaveral-setup/1 here cc\n", from)
+                    .unwrap();
+                stranger
+                    .send_to(b"canaveral-setup/1 here bb\n", from)
                     .unwrap();
                 if question == "canaveral-setup/1 find bb\n" {
                     machine

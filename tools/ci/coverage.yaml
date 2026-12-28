@@ -5166,6 +5166,9 @@ coverage:
           - canaveral-bin::cli::os::recovery::tests::a_disk_gets_only_its_own_keys_and_the_newest_first
           - canaveral-bin::cli::os::recovery::tests::a_key_can_come_from_a_file_with_only_the_key
           - canaveral-bin::cli::os::machine::tests::the_key_of_a_machine_is_kept_also_when_nobody_sees_the_end
+          - canaveral-bin::cli::os::machine::tests::strangers_who_dawdle_do_not_hide_a_machine
+          - canaveral-bin::cli::os::machine::tests::a_machine_that_cannot_answer_says_why_and_does_not_steer_the_terminal
+          - canaveral-bin::cli::os::machine::tests::an_order_without_an_answer_does_not_claim_that_it_arrived
           - canaveral-bin::cli::os::reach::tests::a_key_is_saved_before_its_machine_is_known_and_opens_that_machine_only
           - canaveral-bin::cli::os::reach::tests::a_machine_that_keeps_its_data_keeps_its_name_and_the_key_before_stays
           - canaveral-bin::cli::os::reach::tests::what_a_machine_says_does_not_choose_another_file

@@ -2,20 +2,34 @@
 //! Canaveral OS on one disk of one of them.
 
 use super::{
-    link::{find, networks, Link, PORT},
+    link::{find, networks, Link, PORT, SILENCE},
     medium::Record,
     problem,
     reach::Reach,
     recovery, Failure, Track,
 };
+use crate::cli::render::safe;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
+    fs, io,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    },
+    time::{Duration, Instant},
 };
+
+/// Fewer than the number of strangers that a machine lets wait at its door.
+const AT_ONCE: usize = 48;
+/// A machine hangs up when its operator is silent for a minute. So all of them
+/// have to be asked before that, however many strangers answer.
+const ASKING: Duration = Duration::from_secs(20);
+/// Time to look at every disk, also one that has to start turning first.
+const DESCRIBING: Duration = Duration::from_secs(30);
 
 #[derive(Serialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
@@ -200,34 +214,98 @@ fn places(
     })
 }
 
-/// Every machine that proves that it started from one of these media.
-fn look(records: &[Record], places: Vec<(usize, SocketAddr)>) -> Vec<Seen> {
+fn ask(record: &Record, address: SocketAddr) -> io::Result<(Link, Description)> {
+    let mut link = Link::open(record, address)?;
+    link.send(&Request::Describe)?;
+    match link.receive(DESCRIBING)? {
+        Reply::Description(about) => Ok((link, *about)),
+        Reply::Problem(refusal) => Err(io::Error::other(refusal.message)),
+        Reply::Progress(_) => Err(io::Error::other("it did not say what it is")),
+    }
+}
+
+/// Every machine that proves that it started from one of these media, and what
+/// went wrong at the other addresses. All are asked at the same time, so that
+/// nobody who dawdles hides the others.
+fn look(records: &[Record], places: &[(usize, SocketAddr)]) -> (Vec<Seen>, Vec<String>) {
+    let end = Instant::now() + ASKING;
+    let (next, answers) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    std::thread::scope(|scope| {
+        for _ in 0..places.len().min(AT_ONCE) {
+            scope.spawn(|| loop {
+                let number = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&(which, address)) = places.get(number) else {
+                    break;
+                };
+                let answer = if Instant::now() < end {
+                    ask(&records[which], address)
+                } else {
+                    Err(io::Error::other("too many others answered before it"))
+                };
+                let mut answers = answers.lock().expect("no thread panics");
+                answers.push((number, answer));
+            });
+        }
+    });
+    let mut answers = answers.into_inner().expect("no thread panics");
+    answers.sort_by_key(|(number, _)| *number);
+
     let mut seen: Vec<Seen> = Vec::new();
-    for (which, address) in places {
-        let Ok(mut link) = Link::open(&records[which], address) else {
-            continue;
-        };
-        if let Ok(Reply::Description(about)) = link
-            .send(&Request::Describe)
-            .and_then(|()| link.receive::<Reply>())
-        {
-            // One machine can answer on several addresses.
-            if !seen.iter().any(|other| other.about.start == about.start) {
-                seen.push(Seen {
-                    record: which,
-                    address,
-                    link,
-                    about: *about,
-                });
+    let mut silent = Vec::new();
+    for (number, answer) in answers {
+        let (record, address) = places[number];
+        match answer {
+            Ok((link, about)) => {
+                // One machine can answer on several addresses.
+                if !seen.iter().any(|other| other.about.start == about.start) {
+                    seen.push(Seen {
+                        record,
+                        address,
+                        link,
+                        about,
+                    });
+                }
             }
+            Err(error) => silent.push((address, error)),
         }
     }
-    seen
+    // A machine started from one medium, so it does not know the others.
+    let mut problems: Vec<_> = silent
+        .into_iter()
+        .filter(|(address, _)| !seen.iter().any(|seen| seen.address == *address))
+        .map(|(address, error)| format!("{}: {error}", address.ip()))
+        .collect();
+    problems.sort();
+    problems.dedup();
+    if problems.len() > 5 {
+        let more = problems.len() - 5;
+        problems.truncate(5);
+        problems.push(format!("and {more} more"));
+    }
+    (seen, problems)
 }
 
 pub(super) fn list(directory: &Path, address: Option<IpAddr>) -> Result<Value, Failure> {
     let records = records(directory)?;
-    let items: Vec<_> = look(&records, places(&records, address)?)
+    list_at(&records, &places(&records, address)?, address.is_some())
+}
+
+fn list_at(
+    records: &[Record],
+    places: &[(usize, SocketAddr)],
+    named: bool,
+) -> Result<Value, Failure> {
+    let (seen, problems) = look(records, places);
+    if named && seen.is_empty() {
+        return Err(problem(format!(
+            "no machine of yours answers there. {}",
+            problems.join(". ")
+        )));
+    }
+    for problem in problems {
+        eprintln!("cannot use an answer from {}", safe(&problem));
+    }
+    let items: Vec<_> = seen
         .iter()
         .map(|seen| {
             let about = &seen.about;
@@ -288,16 +366,17 @@ pub(super) enum Data {
 pub(super) fn install(directory: &Path, order: &Order) -> Result<Value, Failure> {
     let records = records(directory)?;
     let places = places(&records, order.address)?;
-    install_at(&records, places, order)
+    install_at(&records, &places, order)
 }
 
 fn install_at(
     records: &[Record],
-    places: Vec<(usize, SocketAddr)>,
+    places: &[(usize, SocketAddr)],
     order: &Order,
 ) -> Result<Value, Failure> {
     let mut found = Vec::new();
-    for seen in look(records, places) {
+    let (seen, problems) = look(records, places);
+    for seen in seen {
         let disk = seen
             .about
             .disks
@@ -308,11 +387,15 @@ fn install_at(
         }
     }
     let Some((mut seen, disk)) = found.pop() else {
-        return Err(problem(format!(
+        let mut message = format!(
             "no machine has a disk with the approval {}. It changes when the machine starts again \
              or the disk changes. Look again with `canaveral os machines`",
             order.approval
-        )));
+        );
+        if !problems.is_empty() {
+            message += &format!(". Other answers were of no use: {}", problems.join(". "));
+        }
+        return Err(problem(message));
     };
     if !found.is_empty() {
         return Err(problem(
@@ -392,41 +475,57 @@ fn install_at(
         release: &about.release,
         data,
     };
-    let away = |error: std::io::Error| {
-        problem(format!(
-            "lost the machine: {error}. The installation goes on without this computer. See how it \
-             goes with `canaveral os machines`"
-        ))
+    let lost = |error: io::Error, stage: &str| {
+        let mut message = format!("lost the machine: {error}. ");
+        message += if stage.is_empty() {
+            "Nobody knows whether it got the order. See with `canaveral os machines` whether it is \
+             being installed"
+        } else {
+            "The installation goes on without this computer. See how it goes with `canaveral os \
+             machines`"
+        };
+        if let Some(path) = &key_file {
+            message += &format!(". The recovery key for its data is in {}", path.display());
+        }
+        problem(message)
     };
-    seen.link.send(&Request::Install { plan }).map_err(away)?;
     let mut said = String::new();
+    seen.link
+        .send(&Request::Install { plan })
+        .map_err(|error| lost(error, &said))?;
     let mut known: Option<(String, String)> = None;
+    let mut saved = None;
     loop {
-        let progress = match seen.link.receive() {
+        let progress = match seen.link.receive(SILENCE) {
             Ok(Reply::Progress(progress)) => progress,
             Ok(Reply::Problem(refusal)) => return Err(problem(refusal.message)),
             Ok(Reply::Description(_)) => continue,
-            Err(error) => {
-                // It gets the key also when nobody watches.
-                if let Some((id, key)) = &known {
-                    reach.save(id, key, name)?;
-                }
-                return Err(away(error));
-            }
+            Err(error) => return Err(lost(error, &said)),
         };
-        if let (Some(id), Some(key)) = (progress.machine_id, progress.machine_key) {
-            known = Some((id, key));
+        if known.is_none() {
+            if let (Some(id), Some(key)) = (progress.machine_id, progress.machine_key) {
+                // Now, because it gets the key also when nobody watches the rest.
+                saved = reach.save(&id, &key, name).ok();
+                known = Some((id, key));
+            }
         }
         if progress.stage != said {
-            eprintln!("{}: {}", name.unwrap_or("the machine"), progress.stage);
+            let name = name.unwrap_or("the machine");
+            eprintln!("{}: {}", safe(name), safe(&progress.stage));
             said.clone_from(&progress.stage);
         }
         match (progress.stage.as_str(), progress.problem) {
             ("refused" | "failed", refusal) => {
-                return Err(problem(refusal.map_or_else(
+                let mut message = refusal.map_or_else(
                     || "the machine did not say what went wrong".to_owned(),
                     |refusal| refusal.message,
-                )));
+                );
+                if let (Some((id, _)), Some(_)) = (&known, &saved) {
+                    if let Err(error) = reach.take_back(id) {
+                        message += &format!(". {error}");
+                    }
+                }
+                return Err(problem(message));
             }
             ("restarting", _) => {
                 let mut result = json!({
@@ -446,9 +545,13 @@ fn install_at(
                 if let Some((id, key)) = &known {
                     result["id"] = json!(id);
                     // The machine is installed, whatever happens here.
-                    match reach.save(id, key, name) {
-                        Ok(path) => result["directAccessFile"] = json!(path),
-                        Err(error) => warnings.push(error.to_string()),
+                    let saved = saved.map_or_else(|| reach.save(id, key, name), Ok);
+                    let finished = saved.and_then(|path| {
+                        result["directAccessFile"] = json!(path);
+                        reach.finish()
+                    });
+                    if let Err(error) = finished {
+                        warnings.push(error.to_string());
                     }
                 }
                 if !warnings.is_empty() {
@@ -464,7 +567,7 @@ fn install_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::os::link::tests::{answer, record};
+    use crate::cli::os::link::tests::{answer, dawdler, record};
     use std::net::TcpListener;
 
     fn about(start: &str, blank: bool) -> Value {
@@ -519,7 +622,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let place = listener.local_addr().unwrap();
         let machine = answer(listener, &record, &medium, answers);
-        let said = install_at(&[record], vec![(0, place)], order);
+        let said = install_at(&[record], &[(0, place)], order);
         (
             said.map_err(|failure| failure.to_string()),
             machine.join().unwrap(),
@@ -664,11 +767,23 @@ mod tests {
         let (said, _) = run(vec![seen.clone(), named("failed")], &order);
         assert!(said.is_err() && !path.exists());
 
-        let (said, told) = run(vec![seen.clone(), named("writing")], &order);
-        assert!(said.unwrap_err().contains("lost the machine"));
+        // It is there from the first write on, whatever comes after it.
+        let nonsense = json!({ "problem": { "code": "odd", "message": "Odd." } });
+        let (said, told) = run(vec![seen.clone(), named("writing"), nonsense], &order);
+        assert_eq!(said.unwrap_err(), "Odd.");
         assert!(path.exists());
         let line = told[1]["plan"]["data"]["new"]["operatorKeys"][0].clone();
         assert!(line.as_str().unwrap().starts_with("ed25519 "));
+
+        // The machine follows an order that it already has, if it is the same.
+        let (said, again) = run(vec![seen.clone(), named("writing")], &order);
+        assert!(said.unwrap_err().contains("The installation goes on"));
+        assert_eq!(again[1], told[1]);
+        assert!(path.exists());
+        let (said, again) = run(vec![seen.clone(), named("restarting")], &order);
+        assert_eq!(said.unwrap()["directAccessFile"], json!(path));
+        assert_eq!(again[1], told[1]);
+        assert_eq!(fs::read_dir(&order.machines).unwrap().count(), 1);
 
         // The machine is installed, even if this computer cannot keep the key.
         let blocked = folder.path().join("blocked");
@@ -731,7 +846,61 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let place = listener.local_addr().unwrap();
         let machine = answer(listener, &theirs, &medium, vec![about("start-1", true)]);
-        assert!(look(&[mine], vec![(0, place)]).is_empty());
+        // Whoever names an address wants to know what is wrong there.
+        let said = list_at(&[mine], &[(0, place)], true);
+        let said = said.unwrap_err().to_string();
+        assert!(said.contains("127.0.0.1: it did not start"), "{said}");
         assert_eq!(machine.join().unwrap(), [json!(null); 0]);
+    }
+
+    #[test]
+    fn strangers_who_dawdle_do_not_hide_a_machine() {
+        let (record, medium) = record("aa");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let place = listener.local_addr().unwrap();
+        let machine = answer(listener, &record, &medium, vec![about("start-1", true)]);
+        let mut places: Vec<_> = (0..12).map(|_| (0, dawdler())).collect();
+        places.push((0, place));
+        let before = Instant::now();
+        let said = list_at(&[record], &places, false).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(said["items"][0]["identity"], "machine-1");
+        // One after the other, they would take a minute.
+        assert!(before.elapsed() < Duration::from_secs(20));
+        machine.join().unwrap();
+    }
+
+    #[test]
+    fn a_machine_that_cannot_answer_says_why_and_does_not_steer_the_terminal() {
+        let folder = tempfile::tempdir().unwrap();
+        let seen = about("start-1", true);
+        let broken =
+            json!({ "problem": { "code": "unreadable", "message": "No disks.\u{1b}[2J" } });
+        let order = order(folder.path(), &approval_of(&seen), false);
+        let (said, _) = run(vec![broken.clone()], &order);
+        let said = said.unwrap_err();
+        assert!(said.contains("127.0.0.1: No disks."), "{said}");
+        assert!(!said.contains('\u{1b}'));
+        let (said, _) = run(vec![seen, broken], &order);
+        assert_eq!(said.unwrap_err(), "No disks.\\u{1b}[2J");
+    }
+
+    #[test]
+    fn an_order_without_an_answer_does_not_claim_that_it_arrived() {
+        let keys = tempfile::tempdir().unwrap();
+        let mut seen = about("start-1", true);
+        seen["description"]["machine"]["tpm"] = json!(true);
+        let mut order = order(keys.path(), &approval_of(&seen), false);
+        order.recovery_keys = keys.path().join("recovery");
+        let (said, _) = run(vec![seen], &order);
+        let said = said.unwrap_err();
+        assert!(
+            said.contains("Nobody knows whether it got the order"),
+            "{said}"
+        );
+        let path = order.recovery_keys.join(format!("{}.json", order.approval));
+        assert!(
+            path.exists() && said.contains(path.to_str().unwrap()),
+            "{said}"
+        );
     }
 }

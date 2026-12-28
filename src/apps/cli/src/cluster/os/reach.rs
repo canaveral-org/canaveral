@@ -84,7 +84,8 @@ impl Reach {
     }
 
     /// Saves what the machine said about itself together with the key. Without
-    /// a name, the machine keeps the one that it had here.
+    /// a name, the machine keeps the one that it had here. The key also stays
+    /// where it was, for an order that is sent again, until [`Self::finish`].
     pub fn save(&self, id: &str, machine: &str, name: Option<&str>) -> Result<PathBuf, Failure> {
         // It becomes a file name here, and comes from another computer.
         let is_id = id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
@@ -94,11 +95,9 @@ impl Reach {
                     .to_owned(),
             ));
         }
-        let place = |kind: &str| self.directory.join(format!("{id}.{kind}"));
-        let (path, new) = (place("json"), place("new"));
-        let before = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Access>(&bytes).ok());
+        let (path, new) = (self.place(id, "json"), self.place(id, "new"));
+        let before = self.saved(id);
+        let again = before.as_ref().is_some_and(|before| self.is_mine(before));
         let access = Access {
             version: 1,
             id: id.to_owned(),
@@ -114,12 +113,13 @@ impl Reach {
             save_private(&new, &access)?;
             // Any machine can claim this id. If it was not this one, the key
             // of the right one is still there.
-            match fs::rename(&path, place("previous")) {
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-                _ => {}
+            if !again {
+                match fs::rename(&path, self.place(id, "previous")) {
+                    Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
             }
-            fs::rename(&new, &path)?;
-            remove(&self.started)
+            fs::rename(&new, &path)
         };
         replaced().map_err(|error| {
             problem(format!(
@@ -128,6 +128,42 @@ impl Reach {
             ))
         })?;
         Ok(path)
+    }
+
+    /// The machine was not installed, so the key before this one counts again.
+    pub fn take_back(&self, id: &str) -> Result<(), Failure> {
+        if !self.saved(id).is_some_and(|saved| self.is_mine(&saved)) {
+            return Ok(());
+        }
+        let path = self.place(id, "json");
+        let back = match fs::rename(self.place(id, "previous"), &path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => remove(&path),
+            back => back,
+        };
+        back.map_err(|error| {
+            problem(format!(
+                "cannot put the key before this one back in {}: {error}",
+                path.display()
+            ))
+        })
+    }
+
+    /// The machine is installed, so nobody sends this order again.
+    pub fn finish(&self) -> Result<(), Failure> {
+        remove(&self.started)
+            .map_err(|error| problem(format!("cannot remove {}: {error}", self.started.display())))
+    }
+
+    fn place(&self, id: &str, kind: &str) -> PathBuf {
+        self.directory.join(format!("{id}.{kind}"))
+    }
+
+    fn saved(&self, id: &str) -> Option<Access> {
+        serde_json::from_slice(&fs::read(self.place(id, "json")).ok()?).ok()
+    }
+
+    fn is_mine(&self, access: &Access) -> bool {
+        access.operator == hex(self.operator.as_bytes())
     }
 }
 
@@ -173,6 +209,12 @@ mod tests {
         let (id, key) = ("ab".repeat(16), "cd".repeat(32));
         let path = first.save(&id, &key, Some("node-1")).unwrap();
         assert_eq!(path, machines.join(format!("{id}.json")));
+        // Until the end, the same order gets the same key.
+        assert_eq!(
+            Reach::create(&machines, "0011").unwrap().line(),
+            first.line()
+        );
+        first.finish().unwrap();
         assert_eq!(
             files(&machines),
             ["0022.started".to_owned(), format!("{id}.json")]
@@ -202,15 +244,30 @@ mod tests {
         let (id, key) = ("ab".repeat(16), "cd".repeat(32));
         let first = Reach::create(folder.path(), "1").unwrap();
         first.save(&id, &key, Some("node-1")).unwrap();
+        first.finish().unwrap();
         // This one was cut off halfway.
         fs::write(folder.path().join(format!("{id}.new")), "{").unwrap();
         let second = Reach::create(folder.path(), "2").unwrap();
+        // A machine that was not installed after all has the key before it.
         let path = second.save(&id, &key, None).unwrap();
+        second.take_back(&id).unwrap();
+        assert_eq!(read(&path).operator, hex(first.operator.as_bytes()));
+        assert_eq!(second.save(&id, &key, None).unwrap(), path);
+        // Saving it again does not push out the key before it.
+        second.save(&id, &key, None).unwrap();
+        second.finish().unwrap();
         assert_eq!(read(&path).name, "node-1");
         assert_eq!(read(&path).operator, hex(second.operator.as_bytes()));
         let previous = folder.path().join(format!("{id}.previous"));
         assert_eq!(read(&previous).operator, hex(first.operator.as_bytes()));
         assert_eq!(files(folder.path()).len(), 2);
+
+        // A file that this version cannot read is not lost either.
+        fs::write(&path, "{\"version\":2}").unwrap();
+        let third = Reach::create(folder.path(), "4").unwrap();
+        third.save(&id, &key, Some("node-1")).unwrap();
+        third.finish().unwrap();
+        assert_eq!(fs::read(&previous).unwrap(), b"{\"version\":2}");
 
         // On another computer nobody knows the name.
         let other = "ef".repeat(16);
