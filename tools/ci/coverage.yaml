@@ -7737,6 +7737,12 @@ coverage:
           - canaveral_console::model::history::tests::visiting_the_current_screen_changes_nothing
           - canaveral_console::model::route::tests::the_navigation_lists_no_screen_twice
           - canaveral_console::model::route::tests::every_screen_has_its_own_name
+          - canaveral_console::model::route::tests::a_person_starts_with_what_they_have
+          - canaveral_console::model::route::tests::only_an_operator_is_offered_what_only_an_operator_can_read
+          - start::a_signed_in_person_starts_at_their_projects
+          - start::signing_in_leads_to_the_projects_once
+          - start::a_new_account_stays_where_its_id_is_shown
+          - start::installed::an_operator_starts_in_an_organisation_of_their_own
   - capabilities:
       - feature:console-keyboard-and-accessibility
     checks:
@@ -8047,6 +8053,8 @@ coverage:
           - projects::a_project_renamed_meanwhile_is_read_again
           - projects::a_project_that_is_not_empty_is_not_deleted
           - projects::the_organisation_is_chosen_from_the_keyboard
+          - projects::only_organisations_of_ones_own_are_offered
+          - projects::the_other_screens_follow_the_project_that_was_opened
   - capabilities:
       - feature:console-project-grants
     checks:
@@ -8131,6 +8139,7 @@ coverage:
           - queue::an_operator_sees_the_installation_queue_and_the_ceiling
           - queue::a_project_lists_its_requests_and_its_policies
           - queue::a_member_of_an_organisation_does_not_read_its_policy
+          - queue::a_queue_opened_without_a_connection_is_complete_once_it_is_back
           - queue::a_request_shows_its_lease_and_what_holds_it_back
           - queue::a_waiting_request_says_why_and_is_cancelled
           - queue::a_lease_is_renewed_and_released
@@ -16476,6 +16485,9 @@ coverage:
           - canaveral_console::canvas::tests::removal::changed_removal_permissions_and_provider_failure_keep_applied_line
           - canaveral_console::canvas::tests::committed_moves_undo_in_order_without_changing_connections
           - canaveral_console::canvas::tests::denied_or_invalid_moves_preserve_position_and_undo_history
+          - canaveral_console::canvas::tests::a_connection_from_the_app_is_real_without_asking_and_can_go_again
+          - canaveral_console::canvas::tests::a_block_the_app_removes_takes_its_lines_group_and_moves_along
+          - canaveral_console::canvas::tests::a_place_from_the_app_needs_no_answer_and_is_not_undone
           - canaveral_console::canvas::tests::revoking_look_blocks_move_and_undo_until_access_returns
           - canaveral_console::canvas::tests::changed_answers_take_effect_during_a_gesture_and_before_submission
           - canaveral_console::canvas::tests::missing_and_failing_providers_do_not_break_other_blocks
@@ -16506,6 +16518,7 @@ coverage:
           - canaveral_console::canvas::tests::view::keys_select_any_of_the_blocks_and_move_them_together
           - canaveral_console::canvas::tests::view::keys_reach_ports_out_of_view_and_a_nudge_keeps_the_choice
           - canaveral_console::canvas::tests::view::a_block_that_breaks_or_is_unknown_leaves_the_rest_working
+          - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 
@@ -16538,8 +16551,10 @@ coverage:
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
   - capabilities:
       - feature:service-local-volume-writer-lifecycle
+      - volume-operation:data_file
     checks:
       - job: core/foundation
         tests:
@@ -16547,12 +16562,19 @@ coverage:
           - canaverald::storage_host::local::service::tests::stale_cleanup_cannot_unmount_a_new_writer
           - canaverald::storage_host::local::service::tests::a_replayed_attach_cannot_mint_a_second_writer_handle
           - canaverald::storage_host::local::service::tests::lost_handle_waits_for_exclusive_disk_and_runtime_stop_then_preserves_data
+          - canaverald::storage_host::local::service::tests::a_disk_left_mounted_is_released_once_its_old_execution_is_gone
           - canaverald::storage_host::local::service::tests::lost_handle_needs_a_matching_acknowledged_path_and_stop_proof
           - canaverald::storage_host::local::service::tests::restarted_writer_requires_the_exact_prior_detach_receipt
           - canaverald::storage_host::local::service::filesystem::tests::initialized_filesystem_is_reused_and_never_reformatted
           - canaverald::storage_host::local::service::filesystem::tests::matching_ext2_is_neither_accepted_nor_reformatted
           - canaverald::storage_host::local::service::filesystem::tests::failed_format_and_unmarked_data_are_held
           - canaverald::storage_host::local::service::filesystem::tests::a_propagating_or_missing_mount_cannot_host_the_disk
+          - canaverald::storage_host::local::service::filesystem::tests::only_whole_volume_mounts_right_under_the_root_are_found
+          - canaverald::storage_host::local::service::filesystem::tests::a_failed_flush_holds_the_volume_until_an_operator_accepts_the_loss
+          - canaverald::storage_host::local::service::filesystem::tests::a_volume_without_room_for_its_hold_is_not_flushed
+      - job: core/host-executor-native
+        tests:
+          - canaverald::storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_service_waits_for_its_unavailable_volume_host_even_with_an_eligible_peer
