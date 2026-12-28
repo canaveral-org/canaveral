@@ -2,13 +2,15 @@
 
 use canaveral_sdk::{
     testing::{FakeApi, FakeNetworkStream, FakeResponse},
-    Error, ErrorCode, LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress, Uuid,
+    Credentials, Error, ErrorCode, LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress,
+    TargetPortAddress, Uuid,
 };
 use serde_json::json;
-use std::{io::ErrorKind, time::Duration};
+use std::{io::ErrorKind, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::Semaphore,
     time::timeout,
 };
 
@@ -190,4 +192,95 @@ async fn the_port_closes_when_the_caller_may_no_longer_use_it() {
     assert_eq!(code(&error), ErrorCode::Unauthenticated);
     assert!(event(&mut port).await.is_none());
     assert!(TcpStream::connect(port.address()).await.is_err());
+}
+
+#[tokio::test]
+async fn a_port_of_a_target_carries_a_few_connections_at_a_time_until_the_lease_ends() {
+    let api = FakeApi::new();
+    let ids = [1, 2, 3, 4].map(Uuid::from_u128);
+    let key = Credentials::anonymous();
+    let session = api
+        .client()
+        .capability_session(ids[0], ids[1], ids[2], ids[3], key);
+    let channel = Uuid::from_u128(5);
+    let target = || TargetPortAddress {
+        session: session.clone(),
+        channel,
+        port: 3000,
+        connections: Arc::new(Semaphore::new(1)),
+    };
+    let accept = || {
+        let stream = api.accept_network();
+        stream.open();
+        stream.credit(1000);
+        stream
+    };
+    let asked =
+        json!({"channel": channel, "request": {"operation": "network.tunnel", "port": 3000}});
+
+    // No program listens there yet.
+    let checked = api.accept_network();
+    checked.problem(502, "io");
+    let mut port = LocalPort::open_target(target(), 0).await.unwrap();
+    let waits = event(&mut port).await;
+    assert!(matches!(waits, Some(LocalPortEvent::Waiting(_))));
+
+    let mut first = accept();
+    let mut local = TcpStream::connect(port.address()).await.unwrap();
+    local.write_all(b"one").await.unwrap();
+    assert_eq!(first.receive().await, Some(asked.clone()));
+    assert_eq!(first.receive_binary().await.unwrap(), b"one");
+    // The second one waits until the first is done.
+    let mut second = accept();
+    let mut other = TcpStream::connect(port.address()).await.unwrap();
+    other.write_all(b"two").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(second.try_receive(), None);
+    // The target closes its side. The local program does not, and still the
+    // place comes free.
+    first.half_close();
+    assert_eq!(local.read(&mut [0; 1]).await.unwrap(), 0);
+    let closed = timeout(LIMIT, first.receive()).await.unwrap();
+    assert_eq!(closed, Some(json!({"type": "close"})));
+    assert_eq!(second.receive().await, Some(asked));
+    assert_eq!(second.receive_binary().await.unwrap(), b"two");
+    assert!(!port.ended());
+
+    second.problem(410, "capability_lease_ended");
+    is_reset(&mut other).await;
+    loop {
+        match event(&mut port).await {
+            Some(LocalPortEvent::Connected) => {}
+            Some(LocalPortEvent::Ended(error)) => {
+                assert_eq!(code(&error), ErrorCode::CapabilityLeaseEnded);
+                break;
+            }
+            other => panic!("expected the end, got {other:?}"),
+        }
+    }
+    timeout(LIMIT, async {
+        while !port.ended() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(TcpStream::connect(port.address()).await.is_err());
+
+    // A port that was closed can be opened again at once.
+    let mut wanted = 0;
+    for _ in 0..3 {
+        let _checked = accept();
+        let port = LocalPort::open_target(target(), wanted).await.unwrap();
+        wanted = port.address().port();
+        port.close().await;
+    }
+
+    let lost = api.accept_network();
+    lost.problem(503, "capability_channel_lost");
+    let refused = LocalPort::open_target(target(), 0).await;
+    let Err(LocalPortError::Refused(error)) = refused else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(code(&error), ErrorCode::CapabilityChannelLost);
 }

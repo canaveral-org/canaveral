@@ -318,7 +318,7 @@ async fn copies_that_wait_for_different_reasons_are_told_apart(cx: &mut TestAppC
             "0 of 3 copies healthy, 3 without a machine",
             "2 copies cannot be placed: no machine has the processor it needs.",
             "The service is made for Intel or AMD, 64-bit. It needs a machine with that processor.",
-            "1 copy cannot be placed: the machine is draining.",
+            "1 copy cannot be placed: the machine is being emptied.",
         ],
     );
 
@@ -877,6 +877,100 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     spec["workload"]["config"]["stopped"] = json!(false);
     assert_eq!(sent_spec(2), json!({ "spec": spec }));
     expect(&spoken(cx, window), &["1 of 1 copy healthy"]);
+}
+
+#[gpui_kit::test]
+async fn a_service_is_restarted_in_one_step(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    click(cx, window, "restart");
+    let kept = "Kept: its settings, and its volumes with their data.";
+    expect(&spoken(cx, window), &[words::RESTART_INTRO, kept]);
+    assert!(sent(&fixture, "restartService").is_empty(), "it asks first");
+    // A failure says what helps, and leaves the dialog open. The service is
+    // read again, because it may not be as it is shown.
+    for (status, code, said) in [
+        (404, "not_found", errors::NO_RESTART),
+        (409, "permanent_busy", errors::RESTART_NOT_RUNNING),
+        (412, "version_conflict", errors::RESTART_MOVED),
+    ] {
+        let refused = FakeResponse::problem(status, code);
+        fixture.api.reply("restartService", refused);
+        fixture.api.reply("getService", ok(healthy()));
+        answer_list(&fixture);
+        let before = reads(&fixture);
+        click(cx, window, "submit");
+        let open = dialog(cx, &shell);
+        assert_eq!(stage(cx, &open), Stage::Editing(Some(said)));
+        assert_eq!(reads(&fixture), before + 1, "{code}");
+    }
+    let answer = json!({ "version": 9 });
+    fixture.api.reply("restartService", ok(answer));
+    fixture.api.reply("getService", ok(healthy()));
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    let restarts = sent(&fixture, "restartService");
+    assert_eq!((restarts.len(), restarts[3].expected_version), (4, None));
+    assert!(sent(&fixture, "editService").is_empty());
+}
+
+/// Opens the dialog of a restart, has it `refused` because the service is as in
+/// `now`, and closes it. The screen then shows how the service is.
+async fn restart_too_late(
+    cx: &mut TestAppContext,
+    refused: FakeResponse,
+    now: FakeResponse,
+) -> String {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    click(cx, window, "restart");
+    fixture.api.reply("restartService", refused);
+    fixture.api.reply("getService", now);
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    assert!(dialog_open(cx, window));
+    press(cx, window, &["escape"]);
+    assert!(!dialog_open(cx, window));
+    // The button that had the focus is gone, and keys still work.
+    assert_ne!(focused(cx, window), "");
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(words::RESTART), "{tree}");
+    tree
+}
+
+#[gpui_kit::test]
+async fn a_restart_of_a_service_that_was_stopped_shows_that(cx: &mut TestAppContext) {
+    let mut stopped = healthy();
+    stopped["spec"]["workload"]["config"]["stopped"] = json!(true);
+    stopped["observed"] = json!([]);
+    stopped["conditions"] = common::stopped_service()["conditions"].clone();
+    let busy = FakeResponse::problem(409, "permanent_busy");
+    let tree = restart_too_late(cx, busy, ok(stopped)).await;
+    expect(&tree, &[words::START]);
+}
+
+#[gpui_kit::test]
+async fn a_restart_of_a_service_that_was_removed_shows_that(cx: &mut TestAppContext) {
+    let gone = || FakeResponse::problem(404, "not_found");
+    let tree = restart_too_late(cx, gone(), gone()).await;
+    expect(
+        &tree,
+        &["This no longer exists, or your account cannot see it."],
+    );
+}
+
+#[gpui_kit::test]
+async fn a_service_without_running_copies_has_no_restart(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut stopped = healthy();
+    stopped["spec"]["workload"]["config"]["stopped"] = json!(true);
+    stopped["observed"] = json!([]);
+    stopped["conditions"] = common::stopped_service()["conditions"].clone();
+    let (window, _) = on_service(cx, &fixture, vec![ok(stopped)]).await;
+    let tree = spoken(cx, window);
+    expect(&tree, &[words::START]);
+    assert!(!tree.contains(words::RESTART), "{tree}");
 }
 
 #[gpui_kit::test]

@@ -2,7 +2,7 @@
 //! loads asks this program again for each Tab, so names come from the cluster.
 
 use super::{
-    context::{self, Place, Reference},
+    context::{self, Place},
     permanent::Kind,
     reference, render, Api, Args, Failure,
 };
@@ -210,12 +210,10 @@ impl Typed {
         found
     }
 
-    /// `connect` takes only IDs.
     fn place(&self) -> Place {
-        let named = |id: &str| self.value(id).or_else(|| self.value(id).map(Reference::Id));
         Place {
-            organisation: named("organisation"),
-            project: named("project"),
+            organisation: self.value("organisation"),
+            project: self.value("project"),
         }
     }
 
@@ -308,6 +306,7 @@ fn is_plain(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::context::Reference;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
     use serde_json::{json, Value};
 

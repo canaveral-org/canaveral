@@ -605,8 +605,9 @@ fn of_cluster(mut profiles: Vec<Profile>, link: &ConnectionLink) -> Vec<Profile>
     profiles
 }
 
-/// Where first-party programs keep their state.
-fn state_directory() -> Result<PathBuf, StoreError> {
+/// Where first-party programs keep their state. This only names the directory:
+/// it makes and moves nothing.
+pub fn state_directory() -> Result<PathBuf, StoreError> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .ok_or(StoreError::NoHome)?;

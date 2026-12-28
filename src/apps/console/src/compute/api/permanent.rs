@@ -23,8 +23,8 @@ use gpui_kit::App;
 use serde_json::{json, Value};
 
 use super::{
-    changes::{client, send},
-    MutationId,
+    changes::{client, reads_again, send, send_reading},
+    MutationId, MutationState,
 };
 use crate::model::{
     errors::{self, Wording},
@@ -230,6 +230,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
+                internet_access: None,
             },
         },
     }
@@ -607,6 +608,23 @@ pub fn set_stopped(
     let mut spec = read.clone();
     spec["workload"]["config"]["stopped"] = json!(stopped);
     edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Replaces every copy of a service. Its settings stay, so this asks for no
+/// version. A refusal can mean that the service is no longer as it was read,
+/// so then it is read again too.
+pub fn restart(
+    (organisation, project, id): Place,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let client: CanaveralClient = client(cx)?;
+    let call = client.restart_service(organisation, project, id).untyped();
+    let again = |state: &MutationState| match state {
+        MutationState::Failed(error) if errors::restart_found_other(error) => true,
+        state => reads_again(state, true),
+    };
+    Ok(send_reading(call, again, reload, cx))
 }
 
 /// Changes container `index` of a service from its form.
