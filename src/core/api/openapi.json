@@ -22122,7 +22122,7 @@
             "actors": [
               "project_admin",
               "member",
-              "project_key"
+              "client_key"
             ],
             "scope": "project"
           }

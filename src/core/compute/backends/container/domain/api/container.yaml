@@ -337,7 +337,7 @@ paths:
         resumed. The server sends pings and closes a connection that stops answering them.
       x-authorization:
         - action: connect_client
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, member, client_key]
           scope: project
       security:
         - sessionCookie: []
