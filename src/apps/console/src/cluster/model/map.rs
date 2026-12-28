@@ -384,12 +384,13 @@ fn machine(
     let condition = match said {
         // What the cluster has on record about it holds without its reports.
         Condition::Away(_) if only_control => match condition(node, inventory.reported_at) {
-            known @ (Condition::Fenced | Condition::Unwell) => known,
+            known @ (Condition::Fenced | Condition::Unwell | Condition::Draining) => known,
             _ if current => Condition::Unreported,
             _ => Condition::Unheard,
         },
-        // Nothing says that it is well, however new its record is.
-        Condition::Working if only_control && inventory.health.is_none() => Condition::Unreported,
+        // Nothing says that it is well, however new its record is. One that has
+        // room set aside for apps can still lack the role that reports it.
+        Condition::Working if inventory.health.is_none() => Condition::Unreported,
         condition => condition,
     };
     let unmeasured = metrics.filter(|_| !current).map(|metrics| Unmeasured {
@@ -889,6 +890,7 @@ mod tests {
                 "architecture": "aarch64", "platform": "linux", "logicalCpus": 4,
                 "memoryBytes": 8_u64 << 30, "reportedAt": reported_at,
                 "disk": { "availableBytes": 25, "totalBytes": 100 },
+                "health": { "healthy": true, "reportedAt": reported_at },
             },
             "cluster": {
                 "budgets": { "permanent": amounts(2000, 4 << 30), "ephemeral": amounts(0, 0),
@@ -1138,6 +1140,19 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_for_apps_that_never_said_how_it_is_is_not_called_healthy() {
+        let mut nodes = [node(ONE, "One", 1_100)];
+        let says = |nodes: &[Node]| draw(nodes, None, 1_100).machines.remove(0);
+        assert_eq!(says(&nodes).condition, Condition::Working);
+        nodes[0].inventory.health = None;
+        assert!(!says(&nodes).only_control);
+        assert_eq!(says(&nodes).condition, Condition::Unreported);
+        // What the cluster decided about it comes first.
+        nodes[0].cluster.placement.draining = true;
+        assert_eq!(says(&nodes).condition, Condition::Draining);
+    }
+
+    #[test]
     fn a_machine_that_sends_only_what_it_uses_is_not_called_healthy() {
         let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
         nodes[0].cluster.roles.control = true;
@@ -1167,6 +1182,10 @@ mod tests {
         assert_eq!(condition(&nodes, "current"), Condition::Fenced);
         assert_eq!(condition(&nodes, "outdated"), Condition::Fenced);
         nodes[1].cluster.placement.fenced = false;
+        nodes[1].cluster.placement.draining = true;
+        assert_eq!(condition(&nodes, "current"), Condition::Draining);
+        assert_eq!(condition(&nodes, "outdated"), Condition::Draining);
+        nodes[1].cluster.placement.draining = false;
         nodes[1].cluster.roles.host.clear();
         let unwell = json!({ "healthy": false, "reportedAt": 1_000 });
         nodes[1].inventory.health = serde_json::from_value(unwell).unwrap();
