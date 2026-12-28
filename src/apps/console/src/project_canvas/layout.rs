@@ -1,7 +1,7 @@
 //! A place for every block, the same for everyone who opens the project.
 //!
 //! What is connected stays together, from left to right in the direction of
-//! the traffic: addresses, services, volumes. These groups are stacked beside
+//! the traffic: addresses, services and virtual machines, volumes. These groups are stacked beside
 //! each other in the shape of a window, with what has no line in rows below.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +24,7 @@ const SHAPE: f32 = 1.5;
 fn rank(thing: Thing) -> usize {
     match thing {
         Thing::Route(_) => 0,
-        Thing::Service(_) | Thing::New => 1,
+        Thing::Service(_) | Thing::Vm(_) | Thing::New => 1,
         Thing::Volume(_) => 2,
     }
 }
