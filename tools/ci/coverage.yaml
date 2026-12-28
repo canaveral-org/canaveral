@@ -1863,6 +1863,18 @@ coverage:
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
   - capabilities:
+      - mcp-tool:ports_open
+      - mcp-tool:ports_close
+    checks:
+      - job: core/mcp
+        tests:
+          - http::capability_routes::rfb::mcp::mcp_opens_a_port_of_the_target_on_this_computer
+      - job: core/sdk
+        tests:
+          - local_port::a_port_of_a_target_carries_a_few_connections_at_a_time_until_the_lease_ends
+      - job: core/microvm-native
+        tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
       - cli:mcp
       - feature:mcp-stdio-framing
       - feature:mcp-version-negotiation

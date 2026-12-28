@@ -6,17 +6,22 @@ use super::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{
     ApiResponse, Body, Call, CanaveralClient, CapabilityCall, CapabilityConnection,
-    CapabilitySession, ClientOptions, Credentials, Error,
+    CapabilitySession, ClientOptions, Credentials, Error, LocalPort, LocalPortError,
+    LocalPortEvent, TargetPortAddress,
 };
-use futures_util::{stream, StreamExt};
+use futures_util::{stream, FutureExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs::File, io::Read, sync::Arc, time::Duration};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 const MAX_API_BYTES: usize = 512 * 1024;
 const MAX_LEASE_KEYS: usize = 32;
+const MAX_PORTS: usize = 8;
+/// The API accepts four streams at a time for a lease. One stays free for
+/// files and commands.
+const PORT_CONNECTIONS: usize = 3;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A simulator can need all of the half minute that a host has for a call.
 const APP_TIMEOUT: Duration = Duration::from_secs(35);
@@ -133,6 +138,40 @@ struct Claim {
     operation_id: Uuid,
     generation: u64,
     session: Option<CapabilitySession>,
+    ports: Ports,
+}
+
+/// The ports of a target that are open on this computer. They close with the
+/// claim of its lease.
+struct Ports {
+    open: HashMap<u16, OpenPort>,
+    connections: Arc<Semaphore>,
+}
+
+impl Default for Ports {
+    fn default() -> Self {
+        Self {
+            open: HashMap::new(),
+            connections: Arc::new(Semaphore::new(PORT_CONNECTIONS)),
+        }
+    }
+}
+
+struct OpenPort {
+    channel: Uuid,
+    local: LocalPort,
+    /// No program answered the last connection.
+    waiting: bool,
+}
+
+impl OpenPort {
+    fn describe(&mut self, port: u16) -> Value {
+        while let Some(Some(event)) = self.local.event().now_or_never() {
+            self.waiting = !matches!(event, LocalPortEvent::Connected);
+        }
+        let address = self.local.address().to_string();
+        json!({"port": port, "address": address, "waiting": self.waiting})
+    }
 }
 
 pub(super) struct Client {
@@ -202,6 +241,13 @@ impl Client {
         }
     }
 
+    /// Says whether it was open.
+    pub async fn close_port(&self, request: Uuid, lease: Uuid, port: u16) -> bool {
+        let mut leases = self.leases.lock().await;
+        let claim = leases.get_mut(&(request, lease));
+        claim.is_some_and(|claim| claim.ports.open.remove(&port).is_some())
+    }
+
     pub async fn status(&self, request: Uuid) -> Result<Value> {
         let state = self.read(request).await?;
         if request_ended(&state) {
@@ -261,6 +307,7 @@ impl Client {
                     operation_id: Uuid::new_v4(),
                     generation,
                     session: None,
+                    ports: Ports::default(),
                 })
             }
         };
@@ -425,6 +472,61 @@ impl Target<'_> {
             }
         }
         result
+    }
+
+    /// Work with the open ports, unless the lease ended in the meantime.
+    async fn ports<T>(&self, work: impl FnOnce(&mut Ports) -> T) -> Result<T> {
+        let mut leases = self.client.leases.lock().await;
+        let claim = leases.get_mut(&self.scope);
+        let claim = claim.filter(|claim| claim.operation_id == self.claim_id);
+        let claim = claim.ok_or_else(|| Problem::local("not_found"))?;
+        Ok(work(&mut claim.ports))
+    }
+
+    /// Open a port of the target on this computer. One that is open already
+    /// stays as it is.
+    pub async fn open_port(&self, channel: Uuid, port: u16, wanted: Option<u16>) -> Result<Value> {
+        let known = self.ports(|ports| {
+            ports.open.retain(|_, open| !open.local.ended());
+            let same = ports.open.get_mut(&port).filter(|open| {
+                let local = open.local.address().port();
+                open.channel == channel && wanted.is_none_or(|wanted| wanted == local)
+            });
+            if let Some(open) = same {
+                return Ok(Err(open.describe(port)));
+            }
+            ports.open.remove(&port);
+            if ports.open.len() >= MAX_PORTS {
+                return Err(Problem::local("port_limit"));
+            }
+            Ok(Ok(Arc::clone(&ports.connections)))
+        });
+        let connections = match known.await?? {
+            Ok(connections) => connections,
+            Err(open) => return Ok(open),
+        };
+        let target = TargetPortAddress {
+            session: self.session.clone(),
+            channel,
+            port,
+            connections,
+        };
+        let local = match LocalPort::open_target(target, wanted.unwrap_or(0)).await {
+            Ok(local) => local,
+            Err(LocalPortError::Listen(_)) => return Err(Problem::local("local_port_taken")),
+            Err(LocalPortError::Refused(error)) => {
+                let refused = Err(Problem::from_error(error, None));
+                return self.evict_if_ended(refused, false).await;
+            }
+        };
+        let mut open = OpenPort {
+            channel,
+            local,
+            waiting: false,
+        };
+        let shown = open.describe(port);
+        self.ports(|ports| ports.open.insert(port, open)).await?;
+        Ok(shown)
     }
 
     pub async fn advertisement(&self) -> Result<Value> {
@@ -740,6 +842,7 @@ mod tests {
                     operation_id: claim_id,
                     generation: 1,
                     session: Some(session.clone()),
+                    ports: Ports::default(),
                 },
             )])),
         };
