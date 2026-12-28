@@ -19,7 +19,7 @@ pub fn machine(shape: Shape, width: f32, lamp: Hsla) -> impl IntoElement {
         move |bounds, _, window, cx| {
             let mut pen = Pen {
                 bounds,
-                scale: width / WIDTH,
+                scale: f32::from(bounds.size.width) / WIDTH,
                 window,
             };
             let ink = Ink::new(cx, lamp);
@@ -33,8 +33,8 @@ pub fn machine(shape: Shape, width: f32, lamp: Hsla) -> impl IntoElement {
         },
     )
     .flex_none()
-    .w(px(width))
-    .h(px(width / WIDTH * HEIGHT))
+    .w(super::points(width))
+    .h(super::points(width / WIDTH * HEIGHT))
 }
 
 struct Ink {

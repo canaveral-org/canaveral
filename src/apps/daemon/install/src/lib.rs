@@ -28,7 +28,7 @@ mod ledger;
 mod service;
 mod state_format;
 
-pub use deployment::{Deployment, InstallMode, Network};
+pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network, Runtime};
 #[cfg(unix)]
 pub use host::NativeHost;
 pub use host::{Entry, Host, Kind, Output};
@@ -37,10 +37,10 @@ pub use semver::Version;
 pub use state_format::StateFormat;
 
 use account::Account;
-use host::{parent, MAX_BINARY, ROOT};
+use host::{command, parent, MAX_BINARY, ROOT};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fmt, io, path::PathBuf};
+use std::{collections::BTreeMap, fmt, io, path::PathBuf};
 
 const SCHEMA: u32 = 2;
 // Bump when replacing the running supervisor is required for compatibility.
@@ -138,6 +138,9 @@ struct Release {
     supervisor_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     supervisor_image: Option<SupervisorImage>,
+    /// Digests of the unit definitions beside the daemon's, by unit name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    companions: BTreeMap<String, String>,
     state_format: Option<StateFormat>,
 }
 
@@ -158,6 +161,7 @@ impl Release {
         [&self.binary_sha256, &self.definition_sha256]
             .into_iter()
             .chain(self.supervisor_sha256.iter())
+            .chain(self.companions.values())
             .chain(
                 self.supervisor_image
                     .iter()
@@ -298,6 +302,18 @@ pub fn install_current_with_options(
     }
 }
 
+/// What the installed node runs projects with, as its install record says.
+pub fn installed_runtime() -> Result<Option<Runtime>> {
+    let platform = Platform::native()?;
+    #[cfg(unix)]
+    return Installer::new(&NativeHost::new()?, platform).recorded_runtime();
+    #[cfg(not(unix))]
+    {
+        let _ = platform;
+        Err(Error::Unsupported)
+    }
+}
+
 /// Stop and remove the installed service. The default removal keeps state.
 pub fn uninstall_current(removal: Removal) -> Result<()> {
     let platform = Platform::native()?;
@@ -322,6 +338,12 @@ impl<'a, H: Host> Installer<'a, H> {
             host,
             layout: platform.layout(),
         }
+    }
+
+    pub fn recorded_runtime(&self) -> Result<Option<Runtime>> {
+        Ok(self
+            .load()?
+            .and_then(|manifest| manifest.deployment.runtime))
     }
 
     pub fn install(&self, version: &str) -> Result<InstallReport> {
@@ -408,6 +430,9 @@ impl<'a, H: Host> Installer<'a, H> {
         {
             return Err(Error::Invalid("lab settings require a Linux lab build"));
         }
+        if deployment.managed_mesh && self.layout.platform != Platform::Linux {
+            return Err(Error::Invalid("a managed mesh requires Linux"));
+        }
         if options.stage && !deployment.joins() {
             return Err(Error::Invalid(
                 "staging requires a joining installation mode",
@@ -419,10 +444,16 @@ impl<'a, H: Host> Installer<'a, H> {
             self.check(data, None, false)?;
         } else {
             self.check_unclaimed()?;
+            for (unit, _) in self.companions(&deployment) {
+                service::inspect(self.host, unit, false)?;
+                if self.host.entry(unit.definition)?.is_some() {
+                    return Err(Error::Foreign(unit.definition.into()));
+                }
+            }
         }
         let definition = self
             .layout
-            .definition_with(deployment.is_default(), deployment.lab_raft_cuts());
+            .definition_with(deployment.is_default(), &deployment);
         let supervisor_definition = (self.layout.platform == Platform::Linux
             && deployment.mode == InstallMode::HostJoin)
             .then(|| self.layout.supervisor().supervisor_definition());
@@ -448,6 +479,11 @@ impl<'a, H: Host> Installer<'a, H> {
                 .as_ref()
                 .map(|text| hash(text.as_bytes())),
             supervisor_image,
+            companions: self
+                .companions(&deployment)
+                .iter()
+                .map(|(unit, text)| (unit.service.to_owned(), hash(text.as_bytes())))
+                .collect(),
             state_format: self.host.state_format(None),
         };
         let mut state_backup = StateBackup::NotNeeded;
@@ -493,6 +529,7 @@ impl<'a, H: Host> Installer<'a, H> {
                     .is_some()
                 && self.files_present()?
                 && self.supervisor_ready(current)?
+                && self.companions_ready(&deployment)?
                 && service::healthy(self.host, self.layout, data.account.owner(), &deployment)?
                 && service::inspect(self.host, self.layout, true)?.enabled
             {
@@ -511,7 +548,7 @@ impl<'a, H: Host> Installer<'a, H> {
                     installer_version: env!("CARGO_PKG_VERSION").into(),
                     paths: self.layout.into(),
                     config_sha256: hash(&config),
-                    deployment,
+                    deployment: deployment.clone(),
                     account_sha256: account_hash(&account)?,
                     account,
                     supervisor_account: None,
@@ -562,6 +599,9 @@ impl<'a, H: Host> Installer<'a, H> {
         {
             self.stage(digest, definition.as_bytes())?;
         }
+        for (unit, text) in self.companions(&deployment) {
+            self.stage(&target.companions[unit.service], text.as_bytes())?;
+        }
         if let Some(image) = &target.supervisor_image {
             self.ensure_backup(&image.binary_sha256, self.layout.supervisor().binary)?;
         }
@@ -573,6 +613,11 @@ impl<'a, H: Host> Installer<'a, H> {
             }
             if let Some(image) = &previous.supervisor_image {
                 self.ensure_backup(&image.binary_sha256, self.layout.supervisor().binary)?;
+            }
+            for (unit, _) in self.companions(&deployment) {
+                if let Some(digest) = previous.companions.get(unit.service) {
+                    self.ensure_backup(digest, unit.definition)?;
+                }
             }
         }
         manifest.operation = Some(Operation::Install {
@@ -712,6 +757,7 @@ impl<'a, H: Host> Installer<'a, H> {
         if matches!(phase, Phase::Prepare) {
             let must_stop = current.as_ref() != Some(&target) || !self.files_present()?;
             if must_stop {
+                self.stop_workers(&manifest.deployment)?;
                 service::stop(self.host, self.layout)?;
             }
             if state_backup == StateBackup::Required {
@@ -745,7 +791,7 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         if matches!(phase, Phase::Start) {
             if joining {
-                self.publish_definition(&target)?;
+                self.publish_definition(manifest, &target)?;
             }
             let result = self.start_services(&target).and_then(|()| {
                 service::wait_healthy(
@@ -753,7 +799,10 @@ impl<'a, H: Host> Installer<'a, H> {
                     self.layout,
                     manifest.account.owner(),
                     &manifest.deployment,
-                )
+                )?;
+                // The mesh belongs to a node, which a new cluster's first
+                // start creates.
+                self.start_companions(&manifest.deployment)
             });
             if let Err(error) = result {
                 // A failed probe is an upgrade failure. Transport/filesystem
@@ -799,6 +848,7 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         let previous = current.ok_or(Error::Invalid("rollback has no previous release"))?;
         if !matches!(phase, Phase::RestoreStart) {
+            self.stop_workers(&manifest.deployment)?;
             service::stop(self.host, self.layout)?;
             // The previous definition may return only with state it can open.
             self.suspend_boot()?;
@@ -817,6 +867,7 @@ impl<'a, H: Host> Installer<'a, H> {
             manifest.account.owner(),
             &manifest.deployment,
         )?;
+        self.start_companions(&manifest.deployment)?;
         manifest.operation = None;
         manifest.cleanup = true;
         self.save(manifest)?;
@@ -868,12 +919,83 @@ impl<'a, H: Host> Installer<'a, H> {
         service::start(self.host, self.layout)
     }
 
+    fn companions(&self, deployment: &Deployment) -> Vec<(Layout, String)> {
+        self.layout.companions(deployment)
+    }
+
+    fn companions_ready(&self, deployment: &Deployment) -> Result<bool> {
+        for (unit, _) in self.companions(deployment) {
+            let service = service::inspect(self.host, unit, true)?;
+            if !(service.running && service.enabled) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn start_companions(&self, deployment: &Deployment) -> Result<()> {
+        for (unit, _) in self.companions(deployment) {
+            service::start(self.host, unit)?;
+        }
+        // systemd reports a worker as started once its program runs. One that
+        // cannot work ends within moments, and stays down for two seconds.
+        for _ in 0..4 {
+            if !self.companions_ready(deployment)? {
+                return Err(Error::Unhealthy);
+            }
+            if deployment.managed_mesh {
+                self.host.pause();
+            }
+        }
+        Ok(())
+    }
+
+    /// These run the installed binary. The network they work in stays. A new
+    /// executor ends the containers of the one before in any case.
+    fn stop_workers(&self, deployment: &Deployment) -> Result<()> {
+        for (unit, _) in self.companions(deployment).iter().skip(1).rev() {
+            service::stop(self.host, *unit)?;
+        }
+        Ok(())
+    }
+
     fn stop_services(&self, manifest: &Manifest) -> Result<()> {
+        self.stop_workers(&manifest.deployment)?;
+        if manifest.deployment.runtime.is_some() && self.host.entry(self.layout.binary)?.is_some() {
+            // Containers outlive their runtime's service.
+            command(self.host, self.layout.binary, &["host-runtime", "release"])?;
+        }
+        // Stopping the network removes it, for which it needs the node's state.
+        if let Some((network, _)) = self.companions(&manifest.deployment).first() {
+            service::stop(self.host, *network)?;
+        }
         service::stop(self.host, self.layout)?;
         if manifest.supervisor_account.is_some() {
             service::stop(self.host, self.layout.supervisor())?;
             service::require_vm_scope_halt(self.host)?;
         }
+        Ok(())
+    }
+
+    /// A network whose start failed has no stop, and systemd hides a stop that
+    /// fails. Only the installed program can remove what is left.
+    fn remove_network(&self, deployment: &Deployment) -> Result<()> {
+        if !deployment.managed_mesh || self.host.entry(self.layout.binary)?.is_none() {
+            return Ok(());
+        }
+        let Layout { state, account, .. } = self.layout;
+        command(
+            self.host,
+            self.layout.binary,
+            &[
+                "host-network",
+                "remove",
+                "--state-dir",
+                state,
+                "--daemon-account",
+                account,
+            ],
+        )?;
         Ok(())
     }
 
@@ -912,7 +1034,7 @@ impl<'a, H: Host> Installer<'a, H> {
         release: &Release,
     ) -> Result<()> {
         self.prepare_files(manifest, previous, release)?;
-        self.publish_definition(release)
+        self.publish_definition(manifest, release)
     }
 
     fn prepare_files(
@@ -973,7 +1095,12 @@ impl<'a, H: Host> Installer<'a, H> {
         Ok(())
     }
 
-    fn publish_definition(&self, release: &Release) -> Result<()> {
+    fn publish_definition(&self, manifest: &Manifest, release: &Release) -> Result<()> {
+        for (unit, _) in self.companions(&manifest.deployment) {
+            if let Some(digest) = release.companions.get(unit.service) {
+                self.put(unit.definition, &self.blob(digest)?, 0o644)?;
+            }
+        }
         if let Some(digest) = &release.supervisor_sha256 {
             self.put(
                 self.layout.supervisor().definition,
@@ -993,7 +1120,12 @@ impl<'a, H: Host> Installer<'a, H> {
     ) -> Result<()> {
         self.check(manifest, target, true)?;
         self.stop_services(manifest)?;
+        self.remove_network(&manifest.deployment)?;
         service::disable(self.host, self.layout)?;
+        for (unit, _) in self.companions(&manifest.deployment) {
+            service::disable(self.host, unit)?;
+            self.host.remove_file(unit.definition)?;
+        }
         if manifest.supervisor_account.is_some() {
             let layout = self.layout.supervisor();
             service::disable(self.host, layout)?;
@@ -1020,6 +1152,9 @@ impl<'a, H: Host> Installer<'a, H> {
             self.host.remove_directory(self.layout.runtime, true)?;
             self.host.remove_directory(self.layout.state, true)?;
             self.remove_empty(parent(self.layout.config))?;
+            if manifest.deployment.runtime.is_some() {
+                self.host.remove_directory(layout::CONTAINERS, true)?;
+            }
             account::remove(self.host, self.layout, &manifest.account)?;
             if let Some(account) = &manifest.supervisor_account {
                 let layout = self.layout.supervisor();
@@ -1110,6 +1245,15 @@ impl<'a, H: Host> Installer<'a, H> {
                 .map(|image| image.binary_sha256.as_str());
             self.check_file(layout.binary, 0o755, images)?;
             service::inspect(self.host, layout, true)?;
+        }
+        for (unit, _) in self.companions(&manifest.deployment) {
+            let digests = [current, target]
+                .into_iter()
+                .flatten()
+                .filter_map(|release| release.companions.get(unit.service))
+                .map(String::as_str);
+            self.check_file(unit.definition, 0o644, digests)?;
+            service::inspect(self.host, unit, true)?;
         }
         for path in [parent(self.layout.binary), parent(self.layout.config)] {
             self.check_dir(path, 0o755, ROOT, recovering)?;

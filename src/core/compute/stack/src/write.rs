@@ -2,33 +2,37 @@
 //! reading that text gives the same stack.
 
 use crate::{
-    label, Architecture, Container, Health, Listener, Live, Resource, Restart, Route, Service,
-    Stack, Volume,
+    label, Architecture, Container, Health, Item, Kind, Listener, Live, Manager, Resource, Restart,
+    Route, Service, Stack, Volume,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::{Display, Write as _},
 };
+use uuid::Uuid;
 
 /// The file of a running app.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Exported {
     pub text: String,
-    /// What the file cannot say, one sentence each. A resource named here is
-    /// not in the file.
+    /// What is not in the file, and what applying the file does to it.
     pub left_out: Vec<String>,
 }
 
-/// Writes everything in `live` that is not being removed as one stack. The
-/// caller chooses which resources belong to the app.
-pub fn export(name: &str, live: &Live) -> Exported {
+/// Writes what the stack `id` manages and what nothing manages as one stack,
+/// or only `items` when there are any.
+pub fn export(name: &str, id: Uuid, live: &Live, items: &[Item]) -> Exported {
     let mut left_out = Vec::new();
     let stack = Stack {
         name: name.into(),
-        volumes: kept("volume", &live.volumes, &mut left_out),
-        services: kept("service", &live.services, &mut left_out),
-        routes: kept("route", &live.routes, &mut left_out),
+        volumes: kept(Kind::Volume, &live.volumes, id, items, &mut left_out),
+        services: kept(Kind::Service, &live.services, id, items, &mut left_out),
+        routes: kept(Kind::Route, &live.routes, id, items, &mut left_out),
     };
+    let stopped = stack.services.iter().filter(|(_, service)| service.stopped);
+    left_out.extend(stopped.map(|(name, _)| {
+        format!("service {name:?} is stopped now, but in the file it is one that runs")
+    }));
     let text = write(&stack);
     // What the API accepts and a file refuses, such as two services on one
     // volume, is said here instead of when someone applies the file.
@@ -43,24 +47,56 @@ pub fn export(name: &str, live: &Live) -> Exported {
 }
 
 fn kept<T: Clone>(
-    kind: &str,
+    kind: Kind,
     rows: &[Resource<T>],
+    stack: Uuid,
+    items: &[Item],
     left_out: &mut Vec<String>,
 ) -> BTreeMap<String, T> {
-    let mut rows: Vec<_> = rows.iter().filter(|row| !row.deleting).collect();
-    rows.sort_by_key(|row| (&row.name, row.id));
+    let mine = |row: &Resource<T>| row.manager == Manager::Stack(stack);
+    let mut rows: Vec<_> = rows.iter().collect();
+    // Names are not unique. Applying the file changes the one that the stack
+    // has, so that one goes before any other with its name.
+    rows.sort_by_key(|row| (&row.name, !mine(row), row.id));
+    let mut names = BTreeSet::new();
     let mut kept = BTreeMap::new();
     for row in rows {
         let name = &row.name;
-        match &row.spec {
-            Err(why) => left_out.push(format!("{kind} {name:?} has {why}")),
-            Ok(_) if kept.contains_key(name) => {
-                left_out.push(format!("there is a second {kind} {name:?}"));
+        let named = |item: &Item| item.kind == kind && item.name == *name;
+        let wanted = items.is_empty() || items.iter().any(named);
+        // Whether applying the file finds it missing from the stack.
+        let mut missing = mine(row);
+        let why = if !wanted {
+            if !mine(row) || row.deleting {
+                continue;
             }
-            Ok(spec) => {
-                kept.insert(name.clone(), spec.clone());
+            "it was not asked for".into()
+        } else if !mine(row) && row.manager != Manager::Direct {
+            "something else manages it".into()
+        } else if row.deleting {
+            missing = false;
+            "it is being removed".into()
+        } else if !names.insert(name) {
+            missing = false;
+            format!("there is another {kind} with that name")
+        } else {
+            match &row.spec {
+                Ok(spec) => {
+                    kept.insert(name.clone(), spec.clone());
+                    continue;
+                }
+                Err(why) => format!("it has {why}"),
             }
-        }
+        };
+        let effect = match kind {
+            _ if !missing => "",
+            Kind::Volume => ". Applying the file does not delete it",
+            Kind::Service | Kind::Route => ". Applying the file removes it",
+        };
+        left_out.push(format!(
+            "{kind} {name:?} with the ID {} is not in the file, because {why}{effect}",
+            row.id
+        ));
     }
     kept
 }
@@ -133,6 +169,7 @@ fn service(out: &mut Lines, service: &Service) {
     let Service {
         architecture,
         replicas,
+        stopped: _,
         internet,
         containers,
     } = service;

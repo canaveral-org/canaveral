@@ -93,6 +93,42 @@ async fn a_dialog_takes_the_focus_and_escape_gives_it_back(cx: &mut TestAppConte
     assert_eq!(focused(cx, window), text::account::CHANGE_NAME);
 }
 
+/// Presses Tab until the control with this name has the focus.
+fn tab_to(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
+    for _ in 0..10 {
+        if focused(cx, window) == name {
+            return;
+        }
+        press(cx, window, &["tab"]);
+    }
+    panic!("Tab does not reach {name}");
+}
+
+#[gpui_kit::test]
+async fn enter_and_space_press_the_button_of_a_dialog_that_has_the_focus(cx: &mut TestAppContext) {
+    for key in ["enter", "space"] {
+        let (fixture, window, shell) = on_account(cx).await;
+        rename_to(cx, window, &shell, "Ada Lovelace");
+        tab_to(cx, window, text::CANCEL);
+        press(cx, window, &[key]);
+        assert!(!dialog_open(cx, window), "{key} on Cancel");
+        assert!(edits(&fixture).is_empty(), "{key} on Cancel");
+
+        rename_to(cx, window, &shell, "Ada Lovelace");
+        fixture.api.reply(
+            "editMe",
+            FakeResponse::new(200, renamed("Ada Lovelace", 5)["account"].clone()),
+        );
+        fixture
+            .api
+            .reply("getMe", FakeResponse::new(200, renamed("Ada Lovelace", 5)));
+        tab_to(cx, window, text::account::SAVE);
+        press(cx, window, &[key]);
+        assert_eq!(edits(&fixture).len(), 1, "{key} on Save");
+        assert!(!dialog_open(cx, window), "{key} on Save");
+    }
+}
+
 #[gpui_kit::test]
 async fn a_new_name_is_sent_on_the_version_read_and_shown_everywhere(cx: &mut TestAppContext) {
     let (fixture, window, shell) = on_account(cx).await;

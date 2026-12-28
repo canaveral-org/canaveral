@@ -210,7 +210,7 @@ fn save_private(path: &Path, contents: &impl Serialize) -> io::Result<()> {
 }
 
 fn problem(message: String) -> Failure {
-    Failure::Os(message)
+    Failure::Guide(message)
 }
 
 fn hex(bytes: &[u8]) -> String {

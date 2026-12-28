@@ -7,6 +7,11 @@ enum Mode {
     ControlJoin,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum Runtime {
+    Containers,
+}
+
 #[derive(Args)]
 pub(crate) struct Install {
     #[arg(long, help = "Allow the installer to replace a different state format")]
@@ -19,6 +24,19 @@ pub(crate) struct Install {
     mode: Option<Mode>,
     #[arg(long, requires = "mode", help = "Network settings as a JSON object")]
     network_config: Option<String>,
+    #[arg(
+        long,
+        requires = "mode",
+        help = "Set up the mesh network and its worker on this Linux machine too"
+    )]
+    managed_mesh: bool,
+    #[arg(
+        long,
+        value_enum,
+        requires = "mode",
+        help = "Set up what this Linux machine needs to run projects, with the mesh network"
+    )]
+    runtime: Option<Runtime>,
     #[arg(
         long,
         help = "Prepare a joining service without enabling or starting it"
@@ -62,6 +80,29 @@ pub(crate) enum ServiceCommand {
 
 #[cfg(feature = "installer")]
 impl ServiceCommand {
+    #[cfg_attr(
+        test,
+        allow(dead_code, reason = "The installer test runs no command line")
+    )]
+    pub(crate) fn manages_mesh(&self) -> bool {
+        matches!(self, Self::Install(args) if args.managed_mesh || args.runtime.is_some())
+    }
+
+    #[cfg_attr(
+        any(test, not(target_os = "linux")),
+        allow(dead_code, reason = "Only a Linux command line runs containers")
+    )]
+    pub(crate) fn runs_containers(
+        &self,
+        installed: impl FnOnce() -> canaveral_install::Result<Option<canaveral_install::Runtime>>,
+    ) -> canaveral_install::Result<bool> {
+        // An upgrade takes no flags, and still brings another runtime.
+        match self {
+            Self::Install(args) => Ok(args.runtime.is_some() || installed()?.is_some()),
+            Self::Uninstall(_) => Ok(false),
+        }
+    }
+
     pub(crate) fn run(&self) -> canaveral_install::Result<Option<serde_json::Value>> {
         self.run_with(
             |version, options| {
@@ -112,6 +153,10 @@ impl ServiceCommand {
                                 Mode::ControlJoin => InstallMode::ControlJoin,
                             },
                             network,
+                            managed_mesh: args.managed_mesh || args.runtime.is_some(),
+                            runtime: args.runtime.map(|runtime| match runtime {
+                                Runtime::Containers => canaveral_install::Runtime::Containers,
+                            }),
                         })
                     })
                     .transpose()?;
@@ -197,6 +242,28 @@ mod tests {
 
     #[cfg(feature = "installer")]
     #[test]
+    fn an_upgrade_without_flags_prepares_the_runtime_of_the_node() {
+        use canaveral_install::{Error, Runtime};
+        let containers = |line: &[&str], installed: Option<Runtime>| {
+            let words = ["canaverald"].iter().chain(line);
+            let args = Grammar::try_parse_from(words).unwrap();
+            args.command.runs_containers(|| Ok(installed)).unwrap()
+        };
+        let with_flag = ["install", "--mode", "host-join", "--runtime", "containers"];
+        assert!(containers(&with_flag, None));
+        assert!(containers(&["install"], Some(Runtime::Containers)));
+        assert!(!containers(&["install"], None));
+        assert!(!containers(&["uninstall"], Some(Runtime::Containers)));
+        // A record that cannot be read stops the upgrade before it starts.
+        let args = Grammar::try_parse_from(["canaverald", "install"]).unwrap();
+        assert!(args
+            .command
+            .runs_containers(|| Err(Error::Unhealthy))
+            .is_err());
+    }
+
+    #[cfg(feature = "installer")]
+    #[test]
     fn dispatch_preserves_the_explicit_install_and_removal_choices() {
         use canaveral_install::{Error, Removal};
 
@@ -244,6 +311,7 @@ mod tests {
             "--mode",
             "control-join",
             "--stage",
+            "--managed-mesh",
             "--network-config",
             r#"{"replication_bind":"127.0.0.1:8081"}"#,
         ])
@@ -255,10 +323,35 @@ mod tests {
                     // Only a build with the lab Raft fault hook may install lab settings.
                     assert_eq!(options.lab_hooks, cfg!(feature = "lab-raft-faults"));
                     let deployment = options.deployment.unwrap();
+                    assert!(deployment.managed_mesh && deployment.runtime.is_none());
                     assert_eq!(deployment.mode, canaveral_install::InstallMode::ControlJoin);
                     assert_eq!(
                         deployment.network.replication_bind,
                         Some("127.0.0.1:8081".parse().unwrap())
+                    );
+                    Err(canaveral_install::Error::Unhealthy)
+                },
+                |_| unreachable!("install dispatched to uninstall"),
+            )
+            .unwrap_err();
+        let args = Grammar::try_parse_from([
+            "canaverald",
+            "install",
+            "--mode",
+            "host-join",
+            "--runtime",
+            "containers",
+        ])
+        .unwrap();
+        assert!(args.command.manages_mesh());
+        args.command
+            .run_with(
+                |_, options| {
+                    let deployment = options.deployment.unwrap();
+                    assert!(deployment.managed_mesh, "containers need the mesh");
+                    assert_eq!(
+                        deployment.runtime,
+                        Some(canaveral_install::Runtime::Containers)
                     );
                     Err(canaveral_install::Error::Unhealthy)
                 },
