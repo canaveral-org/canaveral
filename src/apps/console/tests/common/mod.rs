@@ -10,6 +10,7 @@ use std::{thread, time::Duration};
 pub mod daemon;
 mod fixture;
 pub mod shop;
+pub mod walk;
 
 pub use canaveral_console::window_options;
 use canaveral_console::{
