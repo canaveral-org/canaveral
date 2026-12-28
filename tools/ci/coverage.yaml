@@ -7944,7 +7944,9 @@ coverage:
           - organisations::the_organisations_are_listed
           - organisations::an_empty_list_says_so
           - organisations::a_refused_list_says_why
-          - organisations::an_operator_creates_an_organisation
+          - organisations::an_operator_creates_an_organisation_for_someone_else
+          - organisations::an_operator_creates_an_organisation_of_their_own
+          - organisations::installed::a_new_organisation_belongs_to_who_redeems_its_credential
           - organisations::an_organisation_opens_and_back_and_forward_work
           - organisations::a_missing_organisation_says_so
           - canaveral_console::model::route::tests::a_detail_screen_belongs_to_its_list
