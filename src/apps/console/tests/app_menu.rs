@@ -82,6 +82,35 @@ async fn the_menus_lead_to_every_place_with_only_a_keyboard(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+async fn escape_leads_back_from_the_menus(cx: &mut TestAppContext) {
+    let (_fixture, window, _shell) = undecorated(cx).await;
+    press(cx, window, &["tab", "tab", "tab"]);
+    let before = focused(cx, window);
+    assert!(before.is_some());
+
+    press(cx, window, &["f10"]);
+    assert_eq!(focused(cx, window).as_deref(), Some(text::APP_NAME));
+    press(cx, window, &["escape"]);
+    assert_eq!(focused(cx, window), before);
+
+    // With a menu open, the first Escape closes only the menu.
+    press(cx, window, &["f10", "enter", "right", "escape"]);
+    assert!(Tree::read(cx, window).menu().is_none());
+    assert_eq!(focused(cx, window).as_deref(), Some(text::APP_NAME));
+    press(cx, window, &["escape"]);
+    assert_eq!(focused(cx, window), before);
+
+    // Whoever left the menus with Tab is not taken back by a later Escape.
+    press(cx, window, &["f10", "shift-tab"]);
+    let left = focused(cx, window);
+    assert_ne!(left.as_deref(), Some(text::APP_NAME));
+    press(cx, window, &["tab"]);
+    assert_eq!(focused(cx, window).as_deref(), Some(text::APP_NAME));
+    press(cx, window, &["escape"]);
+    assert_eq!(focused(cx, window).as_deref(), Some(text::APP_NAME));
+}
+
+#[gpui_kit::test]
 async fn back_and_forward_are_offered_only_where_they_lead_somewhere(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = undecorated(cx).await;
     let offered = |cx: &mut TestAppContext| {
