@@ -12,6 +12,8 @@ use uuid::Uuid;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod disk;
 #[cfg(target_os = "linux")]
+pub use super::local::service::{not_held, release_mount};
+#[cfg(target_os = "linux")]
 pub use super::service::enrolled::ServiceWriters;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use disk::MemberDisk;
