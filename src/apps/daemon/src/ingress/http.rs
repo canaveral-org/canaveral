@@ -62,7 +62,7 @@ impl Table {
             .ok_or_else(invalid)?;
         let until = horizon
             .sent_nanos
-            .checked_add(nanos(MAX_SNAPSHOT_AGE.min(Duration::from_secs(lifetime))))
+            .checked_add(nanos(MAX_SNAPSHOT_AGE.min(committed_seconds(lifetime))))
             .ok_or_else(invalid)?
             .min(horizon.lease_deadline_nanos);
         // Every projected row, and the ones this node serves. A row committed

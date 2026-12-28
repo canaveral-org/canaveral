@@ -146,6 +146,11 @@ fn flush(file: &File) -> io::Result<()> {
 
 pub fn write_durable(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
     write(path, contents, replace)?;
+    sync_parent(path)
+}
+
+/// Makes the name of a file in its directory survive a power cut.
+pub fn sync_parent(path: &Path) -> io::Result<()> {
     flush(&File::open(parent(path))?)
 }
 
@@ -175,7 +180,7 @@ pub fn write(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
 
 pub fn remove_durable(path: &Path) -> io::Result<()> {
     remove(path)?;
-    flush(&File::open(parent(path))?)
+    sync_parent(path)
 }
 
 pub fn remove(path: &Path) -> io::Result<()> {

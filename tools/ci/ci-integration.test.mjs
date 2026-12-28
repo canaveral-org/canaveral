@@ -738,7 +738,7 @@ test('developer suites follow their own inputs including fixture-only groups', (
   };
   assert.deepEqual(jobsFor(['src/core/compute/backends/vm/src/lib.rs']), ['apple-helper', 'microvm-native', 'vm-driver', 'vm-firecracker', 'vm-linux']);
   assert.deepEqual(jobsFor(['tools/ci/build-firecracker-fixture.sh']), ['vm-firecracker']);
-  assert.deepEqual(jobsFor(['src/core/access/capabilities/src/lib.rs']), ['capability-agent', 'capability-windows', 'foundation', 'foundation-store', 'installer', 'installer-no-default', 'linux-agent', 'mcp', 'microvm-native']);
+  assert.deepEqual(jobsFor(['src/core/access/capabilities/src/lib.rs']), ['capability-agent', 'capability-windows', 'console-daemon', 'foundation', 'foundation-store', 'installer', 'installer-no-default', 'linux-agent', 'mcp', 'microvm-native']);
   assert.deepEqual(jobsFor(['src/core/cluster/mesh/src/relay.rs']), ['linux-mesh-wire', 'macos-mesh-wire', 'mesh-control']);
   assert.deepEqual(jobsFor(['tools/lab/mesh/test-linux.sh']), ['linux-mesh-wire']);
   assert.deepEqual(jobsFor(['tools/lab/https/test-linux.sh']), ['linux-https-wire']);
@@ -754,7 +754,7 @@ test('developer suites follow their own inputs including fixture-only groups', (
   assert.deepEqual(jobsFor(['tools/lab/image-trial/guest.sh']), ['linux-agent', 'tools']);
   // The Console is another workspace: nothing in the core reads it. It builds
   // against the SDK, so an SDK change selects it too.
-  assert.deepEqual(jobsFor(['src/apps/console/src/main.rs', 'src/apps/console/Cargo.lock', 'src/apps/console/Cargo.toml']), ['console', 'console-app']);
+  assert.deepEqual(jobsFor(['src/apps/console/src/main.rs', 'src/apps/console/Cargo.lock', 'src/apps/console/Cargo.toml']), ['console', 'console-app', 'console-link']);
   assert.ok(jobsFor(['src/sdk/rust/src/lib.rs']).includes('console'));
   // Quarantine entries are read by every inventory, including the platform jobs.
   const quarantine = jobsFor(['tools/ci/quarantine.yaml']);
