@@ -3401,6 +3401,29 @@ pub fn register_restart_node_service<R: Registrar + ?Sized>(registrar: &mut R, h
     registrar.add(operation(OperationId::RestartNodeService), call);
 }
 
+/// `restartService`: POST /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart.
+pub trait RestartService: Send + Sync {
+    fn restart_service(&self, cx: &Context, params: RestartServiceParams) -> impl Future<Output = Result<RestartServiceResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `restartService`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_restart_service<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RestartService + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.restart_service(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RestartService), call);
+}
+
 /// `revokeJoinToken`: DELETE /join-tokens/{joinTokenId}.
 pub trait RevokeJoinToken: Send + Sync {
     fn revoke_join_token(&self, cx: &Context, params: RevokeJoinTokenParams) -> impl Future<Output = Result<RevokeJoinTokenResponse, Problem>> + Send;
@@ -4155,9 +4178,9 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
 ///
 /// Its WebSocket operations (`ConnectService`) are implemented and registered by
 /// the daemon on their own.
-pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + ListServices + LookupImage + ManageService {}
+pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + ListServices + LookupImage + ManageService + RestartService {}
 
-impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + ListServices + LookupImage + ManageService> ContainerApi for T {}
+impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + ListServices + LookupImage + ManageService + RestartService> ContainerApi for T {}
 
 /// Registers every `container` operation of `handler`.
 pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4170,6 +4193,7 @@ pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(regi
     register_list_services(registrar, Arc::clone(&handler));
     register_lookup_image(registrar, Arc::clone(&handler));
     register_manage_service(registrar, Arc::clone(&handler));
+    register_restart_service(registrar, Arc::clone(&handler));
 }
 
 /// Every `environment` operation the API registers: implement each trait and

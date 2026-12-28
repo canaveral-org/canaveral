@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use canaveral_sdk::types::{
     HostnameStatus, Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
     PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, ServiceVolumeRef,
-    VmResource, VolumePlacement, VolumeResource,
+    VmResource, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::text;
@@ -89,6 +89,11 @@ pub struct Map {
     pub lines: BTreeSet<Line>,
     /// What there is to copy of each public address.
     pub addresses: BTreeMap<Thing, Address>,
+    /// Whether a new line between a service and a volume may come to each of
+    /// them, or why not.
+    pub joins: BTreeMap<Thing, Result<(), String>>,
+    /// Why the lines of a service to its volumes stay as they are.
+    pub fixed: BTreeMap<Thing, String>,
 }
 
 /// The block of a service that is not made yet: what it will be called, the
@@ -145,6 +150,16 @@ impl Map {
             state,
             answers,
         );
+        let fixed = if service.state == PermanentState::Deleting {
+            Some(text::BEING_REMOVED.into())
+        } else {
+            text::manager(&service.managed_by).map(text::changed_there)
+        };
+        let wanted = service.spec.workload.config.replicas;
+        let many = (wanted > 1).then(|| text::too_many_copies(wanted));
+        let join = fixed.clone().or(many).map_or(Ok(()), Err);
+        self.joins.insert(thing, join);
+        self.fixed.extend(fixed.map(|why| (thing, why)));
         self.blocks.insert(
             thing,
             BlockVisual {
@@ -218,10 +233,21 @@ impl Map {
         let services = answers.services.iter().flat_map(used_by);
         let uses: Vec<_> = services.filter(|used| used.id == volume.id).collect();
         let mut machines = answers.vms.iter();
-        let in_machine = machines.any(|vm| {
+        let machine = machines.find(|vm| {
             let mut volumes = vm.spec.workload.config.volumes.iter();
             volumes.any(|used| used.id == volume.id)
         });
+        let mut services = answers.services.iter();
+        let user = services
+            .find(|service| used_by(service).any(|used| used.id == volume.id))
+            .map(|service| &service.spec.name)
+            .or(machine.map(|vm| &vm.spec.name));
+        let join = match user {
+            _ if volume.state == VolumeState::Deleting => Err(text::BEING_REMOVED.into()),
+            Some(user) => Err(text::already_used(user)),
+            None => Ok(()),
+        };
+        self.joins.insert(thing, join);
         let folders: BTreeSet<_> = uses
             .iter()
             .filter_map(|used| used.destination.as_deref())
@@ -236,7 +262,7 @@ impl Map {
             let node = BTreeSet::from([local.node_id]);
             facts.extend(text::nodes(&node, answers.nodes).map(|node| (text::NODE, node)));
         }
-        let state = text::volume_state(volume, !uses.is_empty() || in_machine);
+        let state = text::volume_state(volume, !uses.is_empty() || machine.is_some());
         self.blocks.insert(
             thing,
             BlockVisual {

@@ -284,10 +284,11 @@ others_answer() { # INDEX of the machine without power
     all(del(.[$lost])[]; .longestGapMs < 10000 and .failed * 5 < .requests)' <<<"$seen" >/dev/null
 }
 ready_copies() { { copies "$web"; copies "$backend"; } | jq -s '[.[][] | select(.state == "ready")] | length'; }
+copies_on() { grep -c "^host$1 " "$scratch/running" || true; } # INDEX, in the last list of running containers
 lose() { # INDEX NAME
   local since dark back held
   running >"$scratch/running"
-  held=$(grep -c "^host$1 " "$scratch/running") || fail "host $1 runs no copy to lose"
+  held=$(copies_on "$1")
   since=$(milliseconds)
   power_cut "$1"
   machines[$1]=''
@@ -316,7 +317,13 @@ lose() { # INDEX NAME
   [[ $(wc -l <"$scratch/running") == 5 ]] || fail "not five containers: $(cat "$scratch/running")"
   kill -0 "$visitors" 2>/dev/null || fail 'the visitors stopped'
 }
-lose 3 'a host'
+# Placement doesn't promise an equal share, and a host can be without a copy.
+# So the first one to go is the one of the other two that has most.
+running >"$scratch/running"
+busiest=3
+if (($(copies_on 2) > $(copies_on 3))); then busiest=2; fi
+[[ $(copies_on "$busiest") -gt 0 ]] || fail "all copies are on one host: $(cat "$scratch/running")"
+lose "$busiest" 'a host'
 say a_lost_host_comes_back
 lose 1 'the first address'
 say the_first_address_comes_back
