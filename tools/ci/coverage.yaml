@@ -1863,6 +1863,18 @@ coverage:
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
   - capabilities:
+      - mcp-tool:terminal_open
+      - mcp-tool:terminal_read
+      - mcp-tool:terminal_write
+      - mcp-tool:terminal_resize
+      - mcp-tool:terminal_close
+    checks:
+      - job: core/mcp
+        tests:
+          - http::capability_routes::rfb::mcp::mcp_types_into_a_terminal_and_reads_it
+      - job: core/microvm-native
+        tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
       - mcp-tool:ports_open
       - mcp-tool:ports_close
     checks:
