@@ -1186,12 +1186,15 @@ async fn a_control_that_was_off_for_days_still_stores_and_renews_in_time() {
     let fixture = Fixture::start().await;
     let authority = Authority::default();
     let set_date = async |time_of_day| {
-        keep_certificate_clock(&fixture.scheduler().await.control, time_of_day)
-            .await
-            .unwrap()
+        assert!(
+            keep_certificate_clock(&fixture.scheduler().await.control, time_of_day)
+                .await
+                .unwrap()
+        )
     };
-    // The service clock stood still for three days. The authority's did not.
-    let today = AT + 3 * DAY;
+    // The service clock stood still while control was off. The authority's did
+    // not.
+    let today = EARLIEST_CERTIFICATE_DATE + 3 * DAY;
     let first = signed_at(today);
     finalise_order(&fixture, &authority, first).await;
     // Compared with the service clock, the certificate has not started.
@@ -1235,17 +1238,31 @@ async fn a_control_that_was_off_for_days_still_stores_and_renews_in_time() {
 async fn a_wrong_date_holds_the_certificate_and_says_so() {
     let fixture = Fixture::start().await;
     let authority = Authority::default();
-    let today = AT + 400 * DAY;
+    let today = EARLIEST_CERTIFICATE_DATE + 400 * DAY;
     let lifetime = signed_at(today);
     let commits = Mutex::new(Vec::new());
+    let keep_date = async |time_of_day| {
+        keep_certificate_clock(&fixture.scheduler().await.control, time_of_day)
+            .await
+            .unwrap()
+    };
     let attempt = async |time_of_day| {
         let scheduler = fixture.recording_scheduler(&commits).await;
-        keep_certificate_clock(&scheduler.control, time_of_day)
+        let possible = keep_certificate_clock(&scheduler.control, time_of_day)
             .await
             .unwrap();
+        assert_eq!(possible, time_of_day >= EARLIEST_CERTIFICATE_DATE);
         commits.lock().unwrap().clear();
         tick_scheduler(&scheduler, &authority, &mut RouteRetries::default()).await
     };
+    // Before the first order, the reason is there without asking anyone.
+    keep_date(EARLIEST_CERTIFICATE_DATE - 1).await;
+    let status = fixture.status().await;
+    assert_eq!(status.state, HostnameCertificateState::NotRequested);
+    assert_eq!(status.failure_reason, Some(Failure::ControlClockWrong));
+    keep_date(today).await;
+    assert_eq!(fixture.status().await.failure_reason, None);
+
     finalise_order(&fixture, &authority, lifetime).await;
     let order = fixture.order().await.1.unwrap();
 

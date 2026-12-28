@@ -141,7 +141,7 @@ pub async fn run_hostname_orders(
                 None
             }
         };
-        let scheduler = Scheduler {
+        let mut scheduler = Scheduler {
             control: LeaderControl { store, leader },
             store,
             directory,
@@ -150,9 +150,14 @@ pub async fn run_hostname_orders(
         };
         let mut after = None;
         let mut account_error = None;
-        if let Err(error) = keep_certificate_clock(&scheduler.control, crate::now()).await {
-            tracing::debug!(%error, "could not record the time of day for certificates");
-            continue;
+        match keep_certificate_clock(&scheduler.control, crate::now()).await {
+            Ok(true) => {}
+            // Withdrawals go on. The authority would only refuse this date.
+            Ok(false) => scheduler.wrapping = None,
+            Err(error) => {
+                tracing::debug!(%error, "could not record the time of day for certificates");
+                continue;
+            }
         }
         let Ok(at) = scheduler.control.clock().await else {
             continue;

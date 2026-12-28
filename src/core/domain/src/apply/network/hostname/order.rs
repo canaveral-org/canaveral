@@ -107,6 +107,14 @@ pub(super) fn explain(
         .last_attempt_at
         .map(|started| dates::at(reader, started))
         .transpose()?;
+    if matches!(claim.state, HostnameState::Verified | HostnameState::Active)
+        && dates::ahead(reader)?.is_some()
+        && dates::at(reader, at)? < EARLIEST_CERTIFICATE_DATE
+    {
+        // The leader starts nothing until it knows the date.
+        status.failure_reason = Some(HostnameOrderFailure::ControlClockWrong);
+        return Ok(());
+    }
     if !matches!(claim.state, HostnameState::Verified | HostnameState::Active)
         || claim.order_attempt.is_some()
     {

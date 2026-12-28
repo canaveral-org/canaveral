@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const HOSTNAME_ORDER_RETRY_SECONDS: u64 = 300;
+/// 1 December 2026. This version did not exist before, so a machine with an
+/// earlier date has not found the time yet. A build has no date of its own.
+pub const EARLIEST_CERTIFICATE_DATE: Timestamp = 1_796_083_200;
 pub const HOSTNAME_CHALLENGE_WAIT_SECONDS: u64 = 60;
 pub const HOSTNAME_CHALLENGE_FRESH_SECONDS: u64 = 3;
 
