@@ -1082,6 +1082,8 @@ pub(crate) async fn run_member(
     let key = key_from_base64(&state.private_key)?;
     let subject = state.local_identity()?.0;
     let (observed, latest) = tokio::sync::watch::channel(state.clone());
+    let (cut_off, report_soon) = tokio::sync::watch::channel(());
+    let cut_off = &cut_off;
     let mesh_latest = latest.clone();
     let vm_latest = latest.clone();
     let vm_probe = mesh.probe.clone();
@@ -1097,14 +1099,14 @@ pub(crate) async fn run_member(
     let key = &key;
     tokio::select! {
         _ = shutdown => Ok(()),
-        _ = report_inventory(&mut state, directory, key, renew_before, observed) => Ok(()),
+        _ = report_inventory(&mut state, directory, key, renew_before, observed, report_soon) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
-            async move { contact_mesh(&state?, key, request).await }
+            async move { noticed(cut_off, contact_mesh(&state?, key, request).await) }
         }) => Ok(()),
         _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
-            async move { contact_placement(&state?, key, request, probe).await }
+            async move { noticed(cut_off, contact_placement(&state?, key, request, probe).await) }
         }) => Ok(()),
         _ = async {
             #[cfg(target_os = "linux")]
@@ -1118,7 +1120,7 @@ pub(crate) async fn run_member(
             |controller| mesh::probe_live_grant(&ingress_probe, controller),
             |request| {
                 let state = pinned_state(&ingress_latest, epoch);
-                async move { contact_ingress(&state?, key, request).await }
+                async move { noticed(cut_off, contact_ingress(&state?, key, request).await) }
             },
         ) => Ok(()),
         _ = async {
@@ -1164,20 +1166,77 @@ pub(super) async fn contact_mesh(
     }
 }
 
+/// Asks for an early report when no voter would answer this host.
+fn noticed<T>(
+    cut_off: &tokio::sync::watch::Sender<()>,
+    result: Result<T, Failure>,
+) -> Result<T, Failure> {
+    if let Err(
+        Failure::Network | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials),
+    ) = &result
+    {
+        cut_off.send_replace(());
+    }
+    result
+}
+
+/// When a host reports: every interval, and at once when it is cut off.
+///
+/// The report tells it who controls the cluster now, and gives it a new
+/// certificate when the voter that issued the last one left. One early report
+/// for each interval is enough for that, also in a long outage.
+struct ReportTurns {
+    interval: tokio::time::Interval,
+    soon: tokio::sync::watch::Receiver<()>,
+    early_from: tokio::time::Instant,
+}
+
+impl ReportTurns {
+    fn new(soon: tokio::sync::watch::Receiver<()>) -> Self {
+        let mut interval = tokio::time::interval(REPORT_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        Self {
+            interval,
+            soon,
+            early_from: tokio::time::Instant::now(),
+        }
+    }
+
+    async fn next(&mut self) {
+        let Self {
+            interval,
+            soon,
+            early_from,
+        } = self;
+        let from = *early_from;
+        let early = async {
+            tokio::time::sleep_until(from).await;
+            if soon.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            _ = interval.tick() => {}
+            () = early => *early_from = tokio::time::Instant::now() + REPORT_INTERVAL,
+        }
+        self.soon.mark_unchanged();
+    }
+}
+
 async fn report_inventory(
     state: &mut MemberState,
     directory: &Path,
     key: &KeyPair,
     renew_before: u64,
     observed: tokio::sync::watch::Sender<MemberState>,
+    soon: tokio::sync::watch::Receiver<()>,
 ) {
-    let mut interval = tokio::time::interval(REPORT_INTERVAL);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut turns = ReportTurns::new(soon);
     let mut failed = false;
     let mut connected = false;
     let mut refused = false;
     loop {
-        interval.tick().await;
+        turns.next().await;
         let result = contact(state, directory, key, renew_before).await;
         let success = result.is_ok();
         match result {
@@ -2997,6 +3056,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_is_cut_off_reports_early_once_in_each_interval() {
+        let (cut_off, soon) = tokio::sync::watch::channel(());
+        let refused = |code| noticed::<()>(&cut_off, Err(Failure::Api(code))).unwrap_err();
+        let start = tokio::time::Instant::now();
+        let mut turns = ReportTurns::new(soon);
+        turns.next().await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+
+        tokio::time::advance(Duration::from_secs(2)).await;
+        refused(ErrorCode::NotFound);
+        noticed(&cut_off, Ok(())).unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(1), turns.next())
+            .await
+            .is_err());
+        refused(ErrorCode::Unavailable);
+        turns.next().await;
+        assert_eq!(start.elapsed(), Duration::from_secs(3));
+
+        // Still cut off: the ordinary report comes first, then an early one.
+        refused(ErrorCode::InvalidCredentials);
+        turns.next().await;
+        assert_eq!(start.elapsed(), REPORT_INTERVAL);
+        refused(ErrorCode::Unavailable);
+        turns.next().await;
+        assert_eq!(start.elapsed(), REPORT_INTERVAL + Duration::from_secs(3));
     }
 
     #[tokio::test(start_paused = true)]
