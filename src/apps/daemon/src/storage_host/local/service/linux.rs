@@ -578,7 +578,7 @@ mod native {
     use super::{attach_request, format_ext4, io_fault, ServiceMount, ServiceVolume};
     use crate::storage_host::{
         local::service::tests::{attach_in, fixture},
-        service::pause::Pause,
+        service::Pause,
         VolumeFault,
     };
     use canaveral_container::VerifiedTool;
