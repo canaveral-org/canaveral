@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{errors, live::LiveState, route::Route, text::services as words},
     screens::{
@@ -936,4 +938,42 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
         json!({ "spec": spec })
     );
     assert_eq!(sent(&fixture, "listServices").len(), read + 1);
+}
+
+#[gpui_kit::test]
+async fn the_use_of_a_service_is_not_read_while_another_screen_is_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, service_route());
+    let reads = || sent(&fixture, "getServiceMetrics").len();
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(10));
+        settle(cx);
+    };
+    assert_eq!(reads(), 1);
+    wait(cx);
+    assert_eq!(reads(), 2);
+    let number = "busiest copy";
+    expect(&spoken(cx, window), &[number]);
+
+    // The last answer was still on screen, so one more read follows it.
+    visit(cx, window, &shell, Route::Connection);
+    for _ in 0..4 {
+        wait(cx);
+        assert_eq!(reads(), 3);
+    }
+    // It catches up at once, and the numbers from before are gone until then.
+    let tree = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.go_to(service_route(), window, cx));
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+        .unwrap();
+    assert!(!tree.contains(number), "keeps old numbers: {tree}");
+    settle(cx);
+    expect(&spoken(cx, window), &[number]);
+    assert_eq!(reads(), 4);
 }

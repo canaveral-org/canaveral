@@ -1030,6 +1030,9 @@ fn ended(
 
 impl Render for ServicePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((_, usage, _)) = &self.usage {
+            usage.update(cx, |live, cx| live.seen(cx));
+        }
         let content = self.content(cx);
         if self.beside.is_some() {
             self.beside(content, cx)
