@@ -36,6 +36,7 @@ pub enum Resource {
     Permanent(Box<PermanentResource>),
     Volume(Box<crate::Volume>),
     Database(Box<crate::Database>),
+    VolumeSnapshot(Box<crate::VolumeSnapshot>),
     Model(Box<crate::Model>),
     Secret(Box<crate::Secret>),
     Organisation(Organisation),
@@ -85,6 +86,7 @@ impl Resource {
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
             Self::Database(value) => value.version,
+            Self::VolumeSnapshot(value) => value.version,
             Self::Model(value) => value.version,
             Self::Secret(value) => value.version,
             Self::Ephemeral(value) => value.version,
@@ -110,6 +112,7 @@ impl Resource {
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
             Self::Database(value) => value.version = version,
+            Self::VolumeSnapshot(value) => value.version = version,
             Self::Model(value) => value.version = version,
             Self::Secret(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
@@ -311,6 +314,9 @@ pub enum Mutation {
         spec: crate::VolumeSpec,
         #[serde(default, skip_serializing_if = "crate::PermanentManager::is_direct")]
         manager: crate::PermanentManager,
+        /// Fill the volume from this snapshot before anything uses it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot_id: Option<Uuid>,
     },
     /// Before schema 65, the only change to a volume. Kept so that a log
     /// from then gives the same results: it never grows a volume in use.
@@ -337,6 +343,18 @@ pub enum Mutation {
     },
     DeleteVolume {
         object: Object,
+    },
+    CreateVolumeSnapshot {
+        object: Object,
+        volume_id: Uuid,
+    },
+    DeleteVolumeSnapshot {
+        object: Object,
+    },
+    /// What the node made of its work on a snapshot.
+    ReportVolumeSnapshot {
+        object: Object,
+        report: crate::VolumeSnapshotReport,
     },
     AllocateVolume {
         object: Object,

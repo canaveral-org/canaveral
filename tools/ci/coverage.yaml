@@ -12430,6 +12430,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_stopped_database_keeps_its_data_and_starts_again_on_it
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_start_during_a_stop_waits_for_the_old_server_and_takes_the_newer_recipe
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_is_deleted_only_when_no_snapshot_of_it_is_being_made
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_key_that_may_not_use_a_database_gets_no_copy_of_its_data
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_deletion_ends_without_the_node_once_its_copy_is_given_up
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_running_database_says_that_its_node_is_out_of_reach
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_never_ran_is_deleted_without_a_host
@@ -12616,6 +12618,66 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::storage_tests::volume_logical_quota_is_exact_and_delete_retains_tombstone
           - canaveral_store::snapshot::volume_dispatch_and_ledger_survive_restart_and_snapshot
+          - command_roundtrip::command_roundtrip
+  - capabilities:
+      - api:listVolumeSnapshots
+      - api:getVolumeSnapshot
+      - api:createVolumeSnapshot
+      - api:deleteVolumeSnapshot
+      - api:previewVolumeSnapshot
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume restore
+      - cli:volume snapshot
+      - cli:volume snapshot preview
+      - cli:volume snapshot create
+      - cli:volume snapshot list
+      - cli:volume snapshot show
+      - cli:volume snapshot delete
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_snapshot_cli_says_the_cost_and_restores
+          - canaveral-bin::cli::volume::tests::a_snapshot_says_its_cost_before_it_is_made
+  - capabilities:
+      - command:CreateVolumeSnapshot
+      - command:DeleteVolumeSnapshot
+      - command:ReportVolumeSnapshot
+      - query:VolumeSnapshotWork
+      - query:VolumeSnapshotPreview
+      - state:VolumeSnapshotState.creating
+      - state:VolumeSnapshotState.ready
+      - state:VolumeSnapshotState.failed
+      - state:VolumeSnapshotState.deleting
+      - state:VolumeCondition.RestorePending
+      - error:volume_snapshot_in_progress
+      - error:volume_snapshot_in_use
+      - error:volume_snapshot_not_ready
+      - error:volume_snapshot_unsupported
+      - feature:volume-snapshot-accounting
+      - feature:volume-restore-before-use
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_snapshot_is_charged_in_full_until_its_size_is_known
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_service_goes_on_with_a_volume_that_is_copied
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_restored_volume_is_filled_before_anything_uses_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_volume_that_is_never_filled_lets_its_snapshot_go
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_preview_says_what_a_snapshot_takes_or_why_there_is_none
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_lost_node_takes_its_snapshots_with_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_volume_that_is_not_filled_yet_cannot_grow_or_be_used
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_service_waits_until_its_volume_is_filled
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_project_can_go_once_its_snapshots_are_gone
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_preview_says_that_the_project_has_no_room
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_copy_of_the_state_holds_only_whole_snapshot_rows
+          - canaveral_store::snapshot::a_member_catches_up_while_a_volume_snapshot_exists
           - command_roundtrip::command_roundtrip
   - capabilities:
       - command:AllocateVolume
@@ -12836,7 +12898,9 @@ coverage:
           - canaverald::storage_compose::substitution::local::provision_grow_restart_and_delete
           - canaverald::storage_compose::substitution::fake::restart_discovers_the_copy_and_replays_its_dispatch
           - canaverald::storage_compose::substitution::local::restart_discovers_the_copy_and_replays_its_dispatch
+          - canaverald::storage_compose::substitution::fake::a_volume_to_restore_is_never_made_empty
           - canaverald::storage_compose::substitution::fake::superseded_incarnation_cannot_step
+          - canaverald::storage_compose::substitution::local::a_volume_to_restore_is_never_made_empty
           - canaverald::storage_compose::substitution::local::superseded_incarnation_cannot_step
           - canaverald::storage_compose::substitution::fake::out_of_date_dispatch_is_refused_before_the_engine
           - canaverald::storage_compose::substitution::local::out_of_date_dispatch_is_refused_before_the_engine

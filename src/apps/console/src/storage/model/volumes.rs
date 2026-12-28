@@ -141,6 +141,10 @@ mod tests {
             (Tone::Danger, "Not available".into())
         );
         assert_eq!(
+            state(json!({ "conditions": ["provision_pending", "restore_pending"] })),
+            (Tone::Busy, "Being filled from a snapshot".into())
+        );
+        assert_eq!(
             state(json!({ "conditions": ["nearly_full", "management_drift"] })),
             (Tone::Warning, "Nearly full".into())
         );
