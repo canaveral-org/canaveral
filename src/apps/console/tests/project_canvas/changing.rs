@@ -220,7 +220,7 @@ async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {
         Session::global(cx).update(cx, |session, _| session.follow_places());
     });
     let service = drawing.shop.services[0]["id"].as_str().unwrap();
-    let draft = format!("attach {service} {} /data api\n", drawing.volume);
+    let draft = format!("attach {service} {} /data main\n", drawing.volume);
     let profile = drawing.fixture.folder().join("profiles/default");
     let file = |account| profile.join(format!("console-drafts-{account}-{PROJECT}"));
     fs::write(file(GRACE), &draft).unwrap();
