@@ -248,6 +248,16 @@ pub(crate) const EDIT_ME: Route = Route {
     body: true,
 };
 
+/// `changePassword`: `PUT /me/password`
+pub(crate) const CHANGE_PASSWORD: Route = Route {
+    operation_id: "changePassword",
+    method: "PUT",
+    path: "/me/password",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `lookUpModel`: `GET /model-lookup`
 pub(crate) const LOOK_UP_MODEL: Route = Route {
     operation_id: "lookUpModel",
@@ -395,6 +405,46 @@ pub(crate) const GET_OPEN_API: Route = Route {
     path: "/openapi.json",
     query: &[],
     versioned: false,
+    body: false,
+};
+
+/// `listOperators`: `GET /operators`
+pub(crate) const LIST_OPERATORS: Route = Route {
+    operation_id: "listOperators",
+    method: "GET",
+    path: "/operators",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getOperator`: `GET /operators/{operatorId}`
+pub(crate) const GET_OPERATOR: Route = Route {
+    operation_id: "getOperator",
+    method: "GET",
+    path: "/operators/{operatorId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `inviteOperator`: `PUT /operators/{operatorId}`
+pub(crate) const INVITE_OPERATOR: Route = Route {
+    operation_id: "inviteOperator",
+    method: "PUT",
+    path: "/operators/{operatorId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeOperator`: `DELETE /operators/{operatorId}`
+pub(crate) const REMOVE_OPERATOR: Route = Route {
+    operation_id: "removeOperator",
+    method: "DELETE",
+    path: "/operators/{operatorId}",
+    query: &[],
+    versioned: true,
     body: false,
 };
 
@@ -1334,6 +1384,7 @@ pub(crate) const ROUTES: &[Route] = &[
     REVOKE_JOIN_TOKEN,
     GET_ME,
     EDIT_ME,
+    CHANGE_PASSWORD,
     LOOK_UP_MODEL,
     LIST_NODE_METRICS,
     LIST_NODES,
@@ -1349,6 +1400,10 @@ pub(crate) const ROUTES: &[Route] = &[
     SET_SHARED_WEB_LISTENERS,
     GET_NODE_USAGE,
     GET_OPEN_API,
+    LIST_OPERATORS,
+    GET_OPERATOR,
+    INVITE_OPERATOR,
+    REMOVE_OPERATOR,
     LIST_ORGANISATIONS,
     GET_ORGANISATION,
     CREATE_ORGANISATION,
