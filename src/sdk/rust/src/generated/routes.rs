@@ -448,6 +448,16 @@ pub(crate) const GET_NODE_SYSTEM: Route = Route {
     body: false,
 };
 
+/// `goBackNodeSystem`: `POST /nodes/{nodeId}/system/go-back`
+pub(crate) const GO_BACK_NODE_SYSTEM: Route = Route {
+    operation_id: "goBackNodeSystem",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/go-back",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
 pub(crate) const RESTART_NODE: Route = Route {
     operation_id: "restartNode",
@@ -463,6 +473,16 @@ pub(crate) const UPDATE_NODE_SYSTEM: Route = Route {
     operation_id: "updateNodeSystem",
     method: "POST",
     path: "/nodes/{nodeId}/system/update",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `setNodeUpdateSettings`: `PUT /nodes/{nodeId}/system/update-settings`
+pub(crate) const SET_NODE_UPDATE_SETTINGS: Route = Route {
+    operation_id: "setNodeUpdateSettings",
+    method: "PUT",
+    path: "/nodes/{nodeId}/system/update-settings",
     query: &[],
     versioned: false,
     body: true,
@@ -1624,8 +1644,10 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SHARED_WEB_LISTENERS,
     SET_SHARED_WEB_LISTENERS,
     GET_NODE_SYSTEM,
+    GO_BACK_NODE_SYSTEM,
     RESTART_NODE,
     UPDATE_NODE_SYSTEM,
+    SET_NODE_UPDATE_SETTINGS,
     GET_NODE_USAGE,
     GET_OPEN_API,
     LIST_OPERATORS,

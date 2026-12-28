@@ -429,6 +429,13 @@ impl Networks {
             })
     }
 
+    /// Settle what is unfinished in one project, without touching the others.
+    fn settle(&mut self, project: network::ProjectId) -> Result<(), Failure> {
+        self.controller
+            .settle(project, &self.floors)
+            .map_err(engine_unavailable)
+    }
+
     fn attachment_absent(
         &mut self,
         network: network::Network,
@@ -1590,7 +1597,7 @@ impl Host {
             }
             let checkpoint = member.verified_checkpoint()?;
             // Before any control contact, which would only answer unavailable.
-            let (control, roster, epoch) = sole_control_voter(checkpoint)?;
+            let (roster, epoch) = control_voters(checkpoint)?;
             let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
                 .ok_or_else(crypto_error)?;
             after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
@@ -1602,11 +1609,6 @@ impl Host {
             {
                 return Err(local("host_executor_assignment_fenced"));
             }
-            let issuer = checkpoint
-                .peers
-                .get(&control)
-                .ok_or_else(crypto_error)?
-                .identity;
             let target = ss::Target {
                 installation: subject.installation_id,
                 host: subject.node_id,
@@ -1729,15 +1731,18 @@ impl Host {
             let placement::Reply::Authority { grant } = reply else {
                 return Err(crypto_error());
             };
-            let authority = grant.verify(
-                challenge,
-                subject,
-                NodeActor {
-                    node_id: control,
-                    incarnation: issuer.incarnation,
-                },
-                checkpoint,
-            )?;
+            // Whichever voter leads. The contact held it to its certificate,
+            // and the lease counts for every voter of the list.
+            let issuer = grant
+                .issuer()
+                .and_then(|voter| checkpoint.peers.get(&voter))
+                .ok_or_else(crypto_error)?
+                .identity;
+            let issuer = NodeActor {
+                node_id: issuer.node_id,
+                incarnation: issuer.incarnation,
+            };
+            let authority = grant.verify(challenge, subject, issuer, checkpoint)?;
             if !matches!(
                 binding.dispatch(ss::Event::Authority(&authority)).outcome,
                 Some(ss::Outcome::Accepted(_))
@@ -2800,10 +2805,16 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_network(&mut self) -> Result<(), Failure> {
         let mut networks = self.host.networks()?;
         let mut fence = |operation| {
-            networks.execute(
-                operation,
-                network::Command::Fence(self.network_id, self.assignment),
-                None,
+            recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        operation,
+                        network::Command::Fence(self.network_id, self.assignment),
+                        None,
+                    )
+                },
             )
         };
         // An earlier attempt may have been refused while a reboot had taken
@@ -2866,18 +2877,31 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             (_, handle) => handle,
         };
         if let Some(handle) = attach {
-            let detached = self.host.networks()?.execute(
-                self.op(10),
-                network::Command::Detach(
-                    handle,
-                    network::DetachProof {
-                        retired: handle,
-                        evidence: self.op(4),
-                    },
-                ),
-                None,
+            let mut networks = self.host.networks()?;
+            let detached = recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        self.op(10),
+                        network::Command::Detach(
+                            handle,
+                            network::DetachProof {
+                                retired: handle,
+                                evidence: self.op(4),
+                            },
+                        ),
+                        None,
+                    )
+                },
             )?;
             if detached != network::Outcome::Detached {
+                tracing::warn!(
+                    condition = "host_executor_detach_unconfirmed",
+                    permit = self.intent.dispatch.work.permit.id,
+                    outcome = ?detached,
+                    "the network of an ended execution was not removed"
+                );
                 return Err(local("host_executor_detach_unconfirmed"));
             }
         }

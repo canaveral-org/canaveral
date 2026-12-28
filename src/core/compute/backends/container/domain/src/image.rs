@@ -23,8 +23,12 @@ pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
 /// A host with this feature runs the server of a PostgreSQL database.
 pub const POSTGRESQL_FEATURE: &str = "postgresql";
-/// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 3] = [
+/// A host executor with this feature keeps its containers through a change of
+/// the control nodes and starts them under several. No spec asks for it.
+pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
+/// The features this version's host executor carries out in full.
+pub const SERVICE_FEATURES: [&str; 4] = [
+    EXECUTOR_CONTROL_CHANGE_FEATURE,
     POSTGRESQL_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_IMAGE_FEATURE,

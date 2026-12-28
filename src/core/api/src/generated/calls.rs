@@ -2045,6 +2045,21 @@ impl Validate for GetWorkQueueParams {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GoBackNodeSystemParams {
+    pub node_id: Id,
+}
+
+impl Validate for GoBackNodeSystemParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type GoBackNodeSystemRequest = NodeGoBackRequest;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum GrowVolumeOkBody {
@@ -3241,6 +3256,21 @@ impl Validate for SetNodePlacementParams {
 }
 
 pub type SetNodePlacementRequest = NodePlacementPut;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetNodeUpdateSettingsParams {
+    pub node_id: Id,
+}
+
+impl Validate for SetNodeUpdateSettingsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type SetNodeUpdateSettingsRequest = NodeUpdateSettings;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -4497,6 +4527,29 @@ impl GetNodeSystemResponse {
     }
 }
 
+/// The successes of `goBackNodeSystem`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GoBackNodeSystemResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl GoBackNodeSystemResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `restartNode`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RestartNodeResponse {
@@ -4528,6 +4581,29 @@ pub enum UpdateNodeSystemResponse {
 }
 
 impl UpdateNodeSystemResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `setNodeUpdateSettings`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetNodeUpdateSettingsResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl SetNodeUpdateSettingsResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

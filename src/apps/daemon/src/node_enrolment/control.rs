@@ -2027,6 +2027,21 @@ async fn placement_reply(
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
     let controller = services.ca.node;
+    // Another voter would refuse these later on, or act on what it was granted
+    // while it still led. The host asks the next voter.
+    let leads = match &request {
+        placement::Request::Poll { .. }
+        | placement::Request::Report { .. }
+        | placement::Request::Authorize { .. }
+        | placement::Request::Volume { .. }
+        | placement::Request::NetworkSync {
+            change: Some(_), ..
+        } if services.replicated => store.leader_command_authority().await.is_ok(),
+        _ => true,
+    };
+    if !leads {
+        return Err(Failure::Api(ErrorCode::Unavailable));
+    }
     let result = match request {
         placement::Request::Poll { nonce, after } => {
             if nonce.is_nil() {

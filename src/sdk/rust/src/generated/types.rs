@@ -5007,6 +5007,22 @@ impl Fits for NodeDefaultsPatch {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeGoBackRequest {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "version")]
+    pub version: String,
+}
+
+impl Fits for NodeGoBackRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeIdentityPatch {
     #[serde(rename = "endpoints")]
     pub endpoints: Vec<String>,
@@ -5199,6 +5215,22 @@ impl Fits for NodeMetricsList {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNightHours {
+    #[serde(rename = "from")]
+    pub from: u64,
+    #[serde(rename = "to")]
+    pub to: u64,
+}
+
+impl Fits for NodeNightHours {
+    fn fits(&self) -> bool {
+        true
+            && self.from.fits()
+            && self.to.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodePage {
     #[serde(rename = "items")]
     pub items: Vec<Node>,
@@ -5334,6 +5366,8 @@ string_enum! {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeSystemReport {
+    #[serde(rename = "actions")]
+    pub actions: Vec<String>,
     #[serde(rename = "bootId")]
     pub boot_id: Id,
     #[serde(rename = "health")]
@@ -5351,6 +5385,7 @@ pub struct NodeSystemReport {
 impl Fits for NodeSystemReport {
     fn fits(&self) -> bool {
         true
+            && self.actions.fits()
             && self.boot_id.fits()
             && self.health.fits()
             && self.name.fits()
@@ -5413,6 +5448,8 @@ pub struct NodeSystemUpdates {
     pub install: Option<String>,
     #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(rename = "nightHours", default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<NodeNightHours>,
     #[serde(rename = "onTrial", default, skip_serializing_if = "Option::is_none")]
     pub on_trial: Option<bool>,
     #[serde(rename = "pendingVersion", default, skip_serializing_if = "Option::is_none")]
@@ -5431,6 +5468,7 @@ impl Fits for NodeSystemUpdates {
             && self.checked_at.fits()
             && self.install.fits()
             && self.message.fits()
+            && self.night_hours.fits()
             && self.on_trial.fits()
             && self.pending_version.fits()
             && self.previous_version.fits()
@@ -5472,6 +5510,48 @@ impl Fits for NodeTenancyShared {
     fn fits(&self) -> bool {
         true
             && crate::generated_support::is_const(&self.kind, "\"shared\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeUpdateSettings {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "install", default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<NodeUpdateSettingsInstall>,
+    #[serde(rename = "nightHours", default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<NodeNightHours>,
+    #[serde(rename = "takeOlder", default, skip_serializing_if = "Option::is_none")]
+    pub take_older: Option<bool>,
+    #[serde(rename = "track")]
+    pub track: NodeUpdateSettingsTrack,
+}
+
+impl Fits for NodeUpdateSettings {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+            && self.install.fits()
+            && self.night_hours.fits()
+            && self.take_older.fits()
+            && self.track.fits()
+    }
+}
+
+string_enum! {
+    NodeUpdateSettingsInstall {
+        AtOnce => "at-once",
+        Night => "night",
+        Approval => "approval",
+    }
+}
+
+string_enum! {
+    NodeUpdateSettingsTrack {
+        None => "none",
+        Dev => "dev",
+        Nightly => "nightly",
+        Stable => "stable",
     }
 }
 
@@ -9531,6 +9611,7 @@ pub fn round_trip(
         "NodeClusterPlacement" => again::<NodeClusterPlacement>(value),
         "NodeDefaults" => again::<NodeDefaults>(value),
         "NodeDefaultsPatch" => again::<NodeDefaultsPatch>(value),
+        "NodeGoBackRequest" => again::<NodeGoBackRequest>(value),
         "NodeIdentityPatch" => again::<NodeIdentityPatch>(value),
         "NodeInventory" => again::<NodeInventory>(value),
         "NodeInventoryDisk" => again::<NodeInventoryDisk>(value),
@@ -9540,6 +9621,7 @@ pub fn round_trip(
         "NodeMetrics" => again::<NodeMetrics>(value),
         "NodeMetricsCapacity" => again::<NodeMetricsCapacity>(value),
         "NodeMetricsList" => again::<NodeMetricsList>(value),
+        "NodeNightHours" => again::<NodeNightHours>(value),
         "NodePage" => again::<NodePage>(value),
         "NodePatch" => again::<NodePatch>(value),
         "NodePlacementPut" => again::<NodePlacementPut>(value),
@@ -9557,6 +9639,9 @@ pub fn round_trip(
         "NodeTenancy" => again::<NodeTenancy>(value),
         "NodeTenancyDedicated" => again::<NodeTenancyDedicated>(value),
         "NodeTenancyShared" => again::<NodeTenancyShared>(value),
+        "NodeUpdateSettings" => again::<NodeUpdateSettings>(value),
+        "NodeUpdateSettingsInstall" => again::<NodeUpdateSettingsInstall>(value),
+        "NodeUpdateSettingsTrack" => again::<NodeUpdateSettingsTrack>(value),
         "NodeUsage" => again::<NodeUsage>(value),
         "Operator" => again::<Operator>(value),
         "OperatorPage" => again::<OperatorPage>(value),

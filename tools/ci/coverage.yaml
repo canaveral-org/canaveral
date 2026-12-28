@@ -5160,6 +5160,15 @@ coverage:
           - canaverald-bin::node_enrolment::member::tests::a_read_takes_the_first_voter_that_can_answer
           - canaverald-bin::node_enrolment::member::tests::a_member_knows_which_addresses_belong_to_one_voter
   - capabilities:
+      - feature:host-reports-that-it-follows-control-nodes
+      - feature:container-start-under-several-voters
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::host::tests::a_host_follows_control_nodes_only_when_its_executor_does
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
+          - canaverald-bin::node_enrolment::executor::tests::a_container_starts_under_any_settled_list_of_control_voters
+  - capabilities:
       - feature:container-host-keeps-its-network-when-its-issuer-leaves
     checks:
       - job: core/foundation
@@ -6904,6 +6913,30 @@ coverage:
         tests:
           - canaveral_mesh::linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again
   - capabilities:
+      - installer-cli:install --adopt
+      - installer-cli:uninstall --give-back
+      - trait:Host.rename
+      - trait:Host.own_tree
+      - installer-removal:GiveBack
+      - feature:installer-takes-over-a-hand-built-node
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::takeover::an_interrupted_takeover_goes_on_or_gives_everything_back
+          - canaveral_install::tests::takeover::a_takeover_is_refused_before_anything_changes
+          - canaveral_install::tests::takeover::a_node_keeps_what_the_earlier_setup_could_not_continue
+          - canaveral_install::tests::takeover::an_interrupted_takeover_names_what_it_still_moves
+          - canaveral_install::host::native::tests::a_second_name_of_somebody_elses_file_is_never_given_away
+          - canaveral_install::host::native::tests::native_moves_replace_nothing_and_follow_no_links
+      - job: core/foundation
+        tests:
+          - canaverald-bin::takeover::tests::an_executor_keeps_what_its_records_depend_on
+          - canaverald-bin::takeover::tests::a_node_changes_hands_without_containers_only
+          - canaverald-bin::takeover::tests::data_on_another_file_system_is_refused_before_it_moves
+          - canaverald-bin::takeover::tests::half_a_setup_is_refused
+          - canaverald-bin::takeover::tests::a_process_that_holds_a_file_is_named
+          - canaverald-bin::install_cli::tests::dispatch_preserves_the_explicit_install_and_removal_choices
+  - capabilities:
       - feature:daemon-host-executor-asks-its-organisation
     checks:
       - job: core/foundation
@@ -6922,6 +6955,7 @@ coverage:
           - canaverald-bin::host_runtime::linux::tests::containers_leave_room_for_the_machine
           - canaverald-bin::host_runtime::linux::tests::another_release_puts_its_runc_at_the_same_path
           - canaverald-bin::host_runtime::linux::tests::only_mounts_of_this_runtime_are_released
+          - canaverald-bin::host_runtime::linux::tests::a_replaced_setup_keeps_its_address_range
       - job: core/container
         tests:
           - canaveral_container::pinned::tests::a_runtime_is_downloaded_once_and_repaired_when_it_changed
@@ -7220,6 +7254,12 @@ coverage:
         tests:
           - canaveral_install::tests::interrupted_install_retry
           - canaveral_install::tests::interrupted_upgrade_and_purge_retry
+  - capabilities:
+      - installer-error:Mounted
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::a_container_host_starts_its_runtime_and_takes_everything_back
   - capabilities:
       - installer-error:RolledBack
       - installer-phase:Restore
@@ -12289,10 +12329,14 @@ coverage:
       - api:getNodeSystem
       - api:restartNode
       - api:updateNodeSystem
+      - api:setNodeUpdateSettings
+      - api:goBackNodeSystem
       - feature:node-system-boundary
       - cli:node system
       - cli:node restart
       - cli:node update-system
+      - cli:node update-settings
+      - cli:node go-back
     checks:
       - job: core/foundation
         tests:
@@ -12307,11 +12351,14 @@ coverage:
           - canaverald::node_system::hub::tests::a_collected_request_without_an_answer_may_have_happened
           - canaverald::node_system::hub::tests::a_machine_without_a_current_report_is_not_asked
           - canaverald::node_system::hub::tests::a_new_report_keeps_the_waiting_requests
+          - canaverald::node_system::hub::tests::a_machine_is_only_asked_what_it_knows
           - canaverald::node_system::boundary::tests::only_one_whole_line_from_the_list_is_a_request
           - canaverald::node_system::boundary::tests::a_status_holds_what_the_system_wrote_about_itself
           - canaverald::node_system::boundary::tests::a_restart_happens_once_and_only_for_this_start
           - canaverald::node_system::boundary::tests::a_unit_that_does_not_start_is_refused_and_can_be_asked_again
           - canaverald::node_system::boundary::tests::a_system_without_an_updater_refuses_an_update
+          - canaverald::node_system::boundary::tests::new_settings_replace_the_old_ones_and_nothing_else
+          - canaverald::node_system::boundary::tests::going_back_names_the_version_that_was_seen
           - canaverald-bin::node_enrolment::system::tests::a_request_reaches_the_machine_and_its_answer_the_caller
           - canaverald-bin::node_enrolment::system::tests::control_refuses_a_report_that_does_not_fit_the_contract
           - canaverald-bin::node_enrolment::system::tests::a_control_node_serves_its_own_machine
@@ -12321,6 +12368,7 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_restart_names_the_start_that_was_seen_and_fails_unless_accepted
           - canaveral-bin::cli::cluster::tests::a_machine_without_a_current_report_is_not_restarted_by_guess
           - canaveral-bin::cli::cluster::tests::a_repeated_restart_names_the_start_of_the_first_one
+          - canaveral-bin::cli::cluster::tests::update_settings_and_the_way_back_send_only_what_was_chosen
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage
@@ -14614,6 +14662,16 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]
   - capabilities:
+      - feature:project-network-renewal-cut-short-by-exit
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::a_renewal_cut_short_by_the_end_of_its_container_can_be_cleaned_up
+          - canaveral_network::tests::settling_one_project_leaves_the_renewals_of_another_alone
+          - canaveral_network::tests::a_neighbour_renews_after_settling_and_before_the_detach
+      - job: core/project-network-native
+        tests: [project_network_native::single_node_project_packets]
+  - capabilities:
       - feature:project-network-detach-after-namespace-exit
     checks:
       - job: core/project-network
@@ -16648,6 +16706,7 @@ coverage:
           - canaverald-bin::node_enrolment::executor::recovery::tests::crash_cuts_release_only_with_durable_proof_of_no_start
           - canaverald-bin::node_enrolment::executor::recovery::tests::attach_and_start_wait_for_their_durable_intent
           - canaverald-bin::node_enrolment::executor::recovery::tests::failed_cleanup_steps_keep_the_cut_retryable_and_never_unpin_early
+          - canaverald-bin::node_enrolment::executor::recovery::tests::a_held_cleanup_settles_the_journal_and_tries_once_more
           - canaverald-bin::node_enrolment::executor::recovery::tests::interrupted_slot_does_not_consume_a_launch_slot_or_hold_another_assignment
   - capabilities:
       - feature:host-executor-failed-freeze-still-requests-kill
@@ -16738,11 +16797,11 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::executor::tests::authority_loss_is_named_in_the_receipt_and_survives_cleanup
   - capabilities:
-      - feature:host-executor-single-control-voter-refusal
+      - feature:host-executor-settled-control-voters
     checks:
       - job: core/foundation
         tests:
-          - canaverald-bin::node_enrolment::executor::tests::a_second_control_voter_is_refused_by_name_before_contact
+          - canaverald-bin::node_enrolment::executor::tests::a_container_starts_under_any_settled_list_of_control_voters
   - capabilities:
       - feature:host-executor-checkpoint-epoch-binding
     checks:

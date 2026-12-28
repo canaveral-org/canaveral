@@ -1057,6 +1057,10 @@ pub(crate) async fn run(
     let mut turns = ScanTurns::new();
     loop {
         turns.next(signal).await;
+        // The other voters cannot place anything.
+        if replicated && store.leader_command_authority().await.is_err() {
+            continue;
+        }
         for _ in 0..64 {
             if !matches!(
                 reconciler

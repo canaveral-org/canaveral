@@ -6,7 +6,7 @@
 
 Every operation of the API, from [the contract](../src/core/api/openapi.yaml), with the SDK entry point that calls it (see [the SDK](../src/sdk/rust/README.md)). Operations are sorted by operation ID. Types are in `canaveral_sdk::types`; the schema index at the end names the type of each schema. A request that changes something carries an `Operation-Id` header when the contract lists it, and a versioned one an `If-Match` header with the resource's version.
 
-There are 157 operations.
+There are 159 operations.
 
 ## Operations
 
@@ -3585,6 +3585,48 @@ Errors:
 
 Messages: to the API none, from the API none.
 
+### `goBackNodeSystem`
+
+Start the previous version of one machine again
+
+`POST /nodes/{nodeId}/system/go-back`
+
+SDK: `CanaveralClient::go_back_node_system`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeGoBackRequest`. SDK type: `canaveral_sdk::types::NodeGoBackRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
 ### `growVolume`
 
 Grow a volume
@@ -6039,6 +6081,48 @@ Errors:
 
 Messages: to the API none, from the API none.
 
+### `setNodeUpdateSettings`
+
+Choose which versions one machine installs and when
+
+`PUT /nodes/{nodeId}/system/update-settings`
+
+SDK: `CanaveralClient::set_node_update_settings`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeUpdateSettings`. SDK type: `canaveral_sdk::types::NodeUpdateSettings`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
 ### `setOrganisationEphemeralCeiling`
 
 Set organisation ephemeral ceiling
@@ -6807,10 +6891,12 @@ Messages: to the API none, from the API none.
 | `NodeCluster` | `canaveral_sdk::types::NodeCluster` |
 | `NodeDefaults` | `canaveral_sdk::types::NodeDefaults` |
 | `NodeDefaultsPatch` | `canaveral_sdk::types::NodeDefaultsPatch` |
+| `NodeGoBackRequest` | `canaveral_sdk::types::NodeGoBackRequest` |
 | `NodeIdentityPatch` | `canaveral_sdk::types::NodeIdentityPatch` |
 | `NodeInventory` | `canaveral_sdk::types::NodeInventory` |
 | `NodeMetrics` | `canaveral_sdk::types::NodeMetrics` |
 | `NodeMetricsList` | `canaveral_sdk::types::NodeMetricsList` |
+| `NodeNightHours` | `canaveral_sdk::types::NodeNightHours` |
 | `NodePage` | `canaveral_sdk::types::NodePage` |
 | `NodePatch` | `canaveral_sdk::types::NodePatch` |
 | `NodePlacementPut` | `canaveral_sdk::types::NodePlacementPut` |
@@ -6822,6 +6908,7 @@ Messages: to the API none, from the API none.
 | `NodeSystemRequest` | `canaveral_sdk::types::NodeSystemRequest` |
 | `NodeSystemUpdates` | `canaveral_sdk::types::NodeSystemUpdates` |
 | `NodeTenancy` | `canaveral_sdk::types::NodeTenancy` |
+| `NodeUpdateSettings` | `canaveral_sdk::types::NodeUpdateSettings` |
 | `NodeUsage` | `canaveral_sdk::types::NodeUsage` |
 | `Operator` | `canaveral_sdk::types::Operator` |
 | `OperatorPage` | `canaveral_sdk::types::OperatorPage` |

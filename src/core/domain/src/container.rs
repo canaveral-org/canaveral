@@ -2,6 +2,7 @@
 //! from the combined permanent specification and execution view.
 use crate::permanent::{PermanentConfig, PermanentSpec};
 use canaveral_domain_container::service_launch_digest;
+pub use canaveral_domain_container::EXECUTOR_CONTROL_CHANGE_FEATURE;
 pub use canaveral_domain_container::{
     absolute_guest_path, environment_name_valid, environment_value_valid, postgresql_launch,
     process_arguments_valid, process_items_valid, service_volume_destination_valid,

@@ -22,8 +22,9 @@ mod visit;
 
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
-    RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    POSTGRESQL_FEATURE, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, MAX_ENVIRONMENT_BYTES,
+    MAX_ENVIRONMENT_VARIABLES, POSTGRESQL_FEATURE, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE,
 };
 pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
 pub use readiness::{healthy, last_seen, observed, probe_check, running, valid_until, Health};

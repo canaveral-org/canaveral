@@ -30,7 +30,7 @@ const ANSWER_WAIT: Duration = Duration::from_secs(2);
 
 /// Everything that can be asked of a machine. There is no request that names
 /// a program, file, service or option.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     tag = "request",
     rename_all = "snake_case",
@@ -41,6 +41,104 @@ pub enum Request {
     Status {},
     Restart(Order),
     Update(Order),
+    UpdateSettings(UpdateSettings),
+    GoBack(GoBack),
+}
+
+impl Request {
+    /// What a machine calls this in its report. `None` for what every machine
+    /// with this socket knows.
+    pub fn action(&self) -> Option<&'static str> {
+        match self {
+            Self::Status {} | Self::Restart(_) | Self::Update(_) => None,
+            Self::UpdateSettings(_) => Some(UPDATE_SETTINGS),
+            Self::GoBack(_) => Some(GO_BACK),
+        }
+    }
+}
+
+pub const RESTART: &str = "restart";
+pub const UPDATE: &str = "update";
+pub const UPDATE_SETTINGS: &str = "update-settings";
+pub const GO_BACK: &str = "go-back";
+
+/// Where new versions come from and when they are installed. This replaces all
+/// of the earlier choices.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateSettings {
+    pub boot_id: Uuid,
+    pub operation_id: Uuid,
+    pub track: Track,
+    /// Without one, the track says when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<Install>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<Hours>,
+    /// Takes the newest version of the track once, also when it is older.
+    #[serde(default)]
+    pub take_older: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Track {
+    None,
+    Dev,
+    Nightly,
+    Stable,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Install {
+    AtOnce,
+    Night,
+    Approval,
+}
+
+/// Full hours in UTC. They can cross midnight.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hours {
+    pub from: u8,
+    pub to: u8,
+}
+
+impl Hours {
+    pub fn valid(self) -> bool {
+        self.from < 24 && self.to < 24 && self.from != self.to
+    }
+}
+
+impl UpdateSettings {
+    pub fn valid(&self) -> bool {
+        self.night_hours
+            .is_none_or(|hours| hours.valid() && self.install == Some(Install::Night))
+            && !(self.track == Track::None && (self.install.is_some() || self.take_older))
+    }
+}
+
+/// Starts the previous version again. It names that version, so that a machine
+/// which was updated since does nothing.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GoBack {
+    pub boot_id: Uuid,
+    pub operation_id: Uuid,
+    pub version: String,
+}
+
+impl GoBack {
+    pub fn valid(&self) -> bool {
+        !self.version.is_empty() && fits(&self.version, 64)
+    }
+}
+
+/// A person reads these texts in a terminal, so they hold no control
+/// characters.
+fn fits(text: &str, most: usize) -> bool {
+    text.chars().count() <= most && !text.contains(char::is_control)
 }
 
 /// Which start of the machine an order is for, and the operation that it
@@ -57,7 +155,7 @@ pub struct Order {
 pub enum Answer {
     Status(Box<System>),
     Accepted,
-    /// The machine restarted since.
+    /// The machine restarted, or has another version to go back to, since.
     Changed,
     Unsupported,
     /// The machine is about to restart.
@@ -74,6 +172,9 @@ pub struct System {
     pub boot_id: Uuid,
     pub health: Health,
     pub restarting: bool,
+    /// What this machine can be asked to do.
+    #[serde(default)]
+    pub actions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<Updates>,
 }
@@ -101,6 +202,8 @@ pub struct Updates {
     pub track: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<Hours>,
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -115,19 +218,18 @@ pub struct Updates {
 }
 
 impl System {
-    /// Whether this fits the API contract. A person reads these texts in a
-    /// terminal, so they hold no control characters.
+    /// Whether this fits the API contract.
     pub fn valid(&self) -> bool {
-        let fits = |text: &str, most: usize| {
-            text.chars().count() <= most && !text.contains(char::is_control)
-        };
         let word = |text: &Option<String>| text.as_deref().is_none_or(|text| fits(text, 64));
         let sentence = |text: &Option<String>| text.as_deref().is_none_or(|text| fits(text, 512));
         fits(&self.name, 64)
             && fits(&self.version, 64)
+            && self.actions.len() <= 32
+            && self.actions.iter().all(|action| fits(action, 64))
             && sentence(&self.health.message)
             && self.updates.as_ref().is_none_or(|updates| {
                 fits(&updates.state, 64)
+                    && updates.night_hours.is_none_or(Hours::valid)
                     && [
                         &updates.track,
                         &updates.install,
@@ -192,6 +294,7 @@ pub(crate) mod tests {
                 message: None,
             },
             restarting: false,
+            actions: vec![RESTART.into()],
             updates: None,
         }
     }
@@ -204,7 +307,32 @@ pub(crate) mod tests {
         assert_eq!(read(r#"{"request":"status"}"#).unwrap(), Request::Status {});
         assert!(read(&format!(r#"{{"request":"restart",{order}}}"#)).is_ok());
         assert!(read(&format!(r#"{{"request":"update",{order}}}"#)).is_ok());
+        let settings = |rest: &str| {
+            let text = format!(r#"{{"request":"update_settings",{order},{rest}}}"#);
+            read(&text).is_ok_and(|request| match request {
+                Request::UpdateSettings(settings) => settings.valid(),
+                _ => false,
+            })
+        };
+        assert!(settings(r#""track":"none""#));
+        assert!(settings(r#""track":"stable","takeOlder":true"#));
+        assert!(settings(
+            r#""track":"dev","install":"night","nightHours":{"from":22,"to":4}"#
+        ));
         for refused in [
+            r#""track":"stable\nsource=http://example.test""#,
+            r#""track":"stable","source":"http://example.test""#,
+            r#""track":"stable","install":"now""#,
+            r#""track":"stable","install":"night","nightHours":{"from":2,"to":24}"#,
+            r#""track":"stable","install":"night","nightHours":{"from":2,"to":2}"#,
+            r#""track":"stable","install":"approval","nightHours":{"from":2,"to":5}"#,
+            r#""track":"none","install":"at-once""#,
+            r#""install":"at-once""#,
+        ] {
+            assert!(!settings(refused), "{refused}");
+        }
+        for refused in [
+            format!(r#"{{"request":"go_back",{order}}}"#),
             r#"{"request":"status","of":"x"}"#.to_owned(),
             r#"{"request":"restart"}"#.to_owned(),
             r#"{"request":"run","command":"id"}"#.to_owned(),
@@ -228,6 +356,9 @@ pub(crate) mod tests {
         updates.updates =
             Some(serde_json::from_str(r#"{"state":"idle","track":"dev","later":true}"#).unwrap());
         assert!(updates.valid());
+        let mut hours = updates.clone();
+        hours.updates.as_mut().unwrap().night_hours = Some(Hours { from: 24, to: 1 });
+        assert!(!hours.valid());
         updates.updates.as_mut().unwrap().checked_at = Some(1 << 53);
         assert!(!updates.valid());
     }

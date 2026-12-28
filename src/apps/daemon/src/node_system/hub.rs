@@ -135,6 +135,13 @@ impl Hub {
             else {
                 return Outcome::Unknown;
             };
+            // An older system would not understand it, and could not say so.
+            if request
+                .action()
+                .is_some_and(|action| !machine.system.actions.iter().any(|known| known == action))
+            {
+                return Outcome::Answered(Answer::Unsupported);
+            }
             if machine.waiting.len() == WAITING {
                 return Outcome::Undelivered;
             }
@@ -277,5 +284,29 @@ mod tests {
             job.answer.send(Answer::Busy).unwrap();
         });
         assert_eq!(outcome, Outcome::Answered(Answer::Busy));
+    }
+
+    #[tokio::test]
+    async fn a_machine_is_only_asked_what_it_knows() {
+        let hub = Hub::default();
+        let go_back = Request::GoBack(crate::node_system::GoBack {
+            boot_id: Uuid::nil(),
+            operation_id: Uuid::nil(),
+            version: "6".into(),
+        });
+        let mut system = system(1);
+        hub.record(NODE, system.clone(), 100);
+        assert_eq!(
+            hub.ask(NODE, go_back.clone(), 100).await,
+            Outcome::Answered(Answer::Unsupported)
+        );
+        system.actions.push(crate::node_system::GO_BACK.into());
+        hub.record(NODE, system, 100);
+        let (outcome, ()) = tokio::join!(hub.ask(NODE, go_back.clone(), 100), async {
+            let job = hub.collect(NODE).await.unwrap();
+            assert_eq!(job.request, go_back);
+            job.answer.send(Answer::Accepted).unwrap();
+        });
+        assert_eq!(outcome, Outcome::Answered(Answer::Accepted));
     }
 }
