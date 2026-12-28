@@ -725,7 +725,7 @@ fn a_silent_hosts_replica_is_not_shown_as_ready() {
     assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
     assert_eq!(status(&tx), Some(ReplicaState::Ready));
     // Its owner changes the check. The replica still runs the old settings,
-    // and the new ones say nothing about it.
+    // and the new ones say nothing about it. Only silence does.
     let stored = permanent::row(&tx, object).ok().unwrap();
     let mut containers = match &stored.spec.workload {
         PermanentConfig::Service(service) => serde_json::to_value(&service.containers).unwrap(),
@@ -736,8 +736,34 @@ fn a_silent_hosts_replica_is_not_shown_as_ready() {
     let edited = command(owner, 60, Some(stored.version), patch_spec(object, patch));
     let edited = resource_reply(at_committed_clock(&mut tx, edited));
     assert!(edited.generation > stored.generation);
+    assert_eq!(status(&tx), Some(ReplicaState::Ready));
+    let seen = maintenance::clock(&tx).unwrap().at;
+    maintenance::advance(&mut tx, seen + 60).unwrap();
+    let edited = shown(&tx, owner, object);
+    assert_eq!(edited.observed[0].state, ReplicaState::Uncertain);
+    let since: Vec<_> = (edited.conditions.iter())
+        .filter(|condition| condition.reason == "execution_unreported")
+        .map(|condition| condition.since)
+        .collect();
+    assert_eq!(since, [Some(seen)]);
+}
+
+/// A host that reports, but is unsure of the replica, is not silent. The
+/// condition it caused stays the only explanation.
+#[test]
+fn a_host_that_lost_a_replica_is_not_called_silent() {
+    let (mut tx, object, works) = ready_service(1, 1, true);
+    let work = works[0];
+    let applied = report(&mut tx, work, 4, RemoteResult::Unknown);
+    assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
     let now = maintenance::clock(&tx).unwrap().at;
     maintenance::advance(&mut tx, now + 60).unwrap();
-    let replaced = shown(&tx, owner, object);
-    assert!((replaced.conditions.iter()).all(|row| row.reason != "execution_unreported"));
+    let mut value = permanent::row(&tx, object).ok().unwrap();
+    container::readiness::project_silence(&tx, object, &mut value).unwrap();
+    assert_eq!(value.observed[0].state, ReplicaState::Uncertain);
+    let reasons: Vec<_> = (value.conditions.iter())
+        .filter(|condition| condition.kind == PermanentConditionType::HostUncertain)
+        .map(|condition| condition.reason.as_str())
+        .collect();
+    assert_eq!(reasons, [PermanentHold::SUPERVISION_LOST]);
 }

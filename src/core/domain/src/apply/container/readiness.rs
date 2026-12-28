@@ -1,6 +1,6 @@
 use crate::apply::permanent::*;
 use crate::apply::*;
-use canaveral_domain_container::{healthy, last_seen, probe_check, valid_until};
+use canaveral_domain_container::{healthy, last_seen, observed, probe_check, valid_until};
 pub use canaveral_domain_container::{running, Health};
 
 fn health(reader: &impl Reader, permit: ReportPermit) -> StorageResult<Health> {
@@ -36,8 +36,9 @@ pub(in crate::apply) fn require_ready(
 
 /// Call no copy ready on the word of a host that went silent: routes and
 /// names have stopped using it by then. The stored state stays, because only
-/// its host may change it. A copy of an earlier generation is being replaced,
-/// and the checks it had to pass are no longer known.
+/// its host may change it. The checks of a copy of an earlier generation are
+/// no longer known, so only the age of its last report counts. A condition
+/// that already says why its host is unsure of the copy says enough.
 pub(in crate::apply) fn project_silence(
     reader: &impl Reader,
     object: Object,
@@ -51,21 +52,30 @@ pub(in crate::apply) fn project_silence(
         let PermanentConfig::Service(service) = &slot.spec.workload else {
             return Ok(());
         };
-        if report.state != ReplicaState::Ready || report.generation != slot.generation {
+        if report.state != ReplicaState::Ready {
             continue;
         }
+        let service = (report.generation == slot.generation).then_some(service);
         let health = super::health(&OwnerView::reader(reader), permit)?.unwrap_or_default();
-        if healthy(service, &health, now) {
+        if service.map_or_else(
+            || observed(&health, now),
+            |service| healthy(service, &health, now),
+        ) {
             continue;
         }
         let seen = last_seen(service, &health);
         value.observed[index].state = ReplicaState::Uncertain;
-        value.conditions.push(PermanentCondition {
-            reason: "execution_unreported".into(),
-            message: Some(refusal_message(replica, permit)),
-            since: (seen > 0).then_some(seen),
-            ..PermanentConditionType::HostUncertain.condition()
-        });
+        let message = Some(refusal_message(replica, permit));
+        if !value.conditions.iter().any(|condition| {
+            condition.kind == PermanentConditionType::HostUncertain && condition.message == message
+        }) {
+            value.conditions.push(PermanentCondition {
+                reason: "execution_unreported".into(),
+                message,
+                since: (seen > 0).then_some(seen),
+                ..PermanentConditionType::HostUncertain.condition()
+            });
+        }
     }
     Ok(())
 }

@@ -53,9 +53,17 @@ pub fn valid_until(service: &ServiceSpec, health: &Health, now: Timestamp) -> Op
     (deadline > now).then_some(deadline)
 }
 
-/// When the evidence that `valid_until` judges was last complete.
-pub fn last_seen(service: &ServiceSpec, health: &Health) -> Timestamp {
-    let probes = service.containers.iter().zip(&health.probes);
+/// Whether a host still says that the execution runs. For a copy of an
+/// earlier generation, whose checks are no longer known.
+pub fn observed(health: &Health, now: Timestamp) -> bool {
+    observation_deadline(health.observed_at).is_some_and(|deadline| deadline > now)
+}
+
+/// When the evidence that `valid_until` judges was last complete, or the one
+/// that `observed` judges without a service.
+pub fn last_seen(service: Option<&ServiceSpec>, health: &Health) -> Timestamp {
+    let containers = service.map_or(&[][..], |service| &service.containers);
+    let probes = containers.iter().zip(&health.probes);
     probes
         .filter(|(container, _)| container.health_check.is_some())
         .map(|(_, probe)| probe.at)
