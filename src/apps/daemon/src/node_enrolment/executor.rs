@@ -1219,7 +1219,9 @@ pub(super) mod tests {
             own_queue(&queue).unwrap_err().to_string(),
             local("host_executor_already_owned").to_string()
         );
-        drop(running);
+        // A process that another test starts at this moment has this file open
+        // too, so closing it here might not free the lock.
+        running.unlock().unwrap();
         drop(own_queue(&queue).unwrap());
         for (refusal, condition) in [
             (LiveJournal, "host_executor_namespace_is_live"),
