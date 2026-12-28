@@ -131,6 +131,7 @@
     "canaverald::api": "unsplit composition foundation identity cluster environment compute container network storage access CVRL-105",
     "canaverald::auth": "identity",
     "canaverald::capability_store": "access converted",
+    "canaverald::client_stream": "container converted",
     "canaverald::compose": "composition converted",
     "canaverald::compute": "compute converted",
     "canaverald::container_output": "container converted",
@@ -144,6 +145,7 @@
     "canaverald::host": "cluster converted",
     "canaverald::ingress": "network converted",
     "canaverald::limits": "foundation converted",
+    "canaverald::metrics": "container converted",
     "canaverald::openapi": "foundation converted",
     "canaverald::reconcile": "host converted",
     "canaverald::reconcile::attachments": "host converted",
@@ -247,6 +249,7 @@
     "RemoteProgress": "canaveral-domain::apply::container",
     "ServiceHealth": "canaveral-domain::apply::container",
     "Session": "canaveral-domain::apply::identity",
+    "SessionCutoff": "canaveral-domain::apply::identity",
     "SessionId": "canaveral-domain::apply::identity",
     "Setup": "canaveral-domain::apply::identity"
   },
@@ -310,6 +313,7 @@
     "src/core/domain/src/apply/scope.rs RemoteProgress": "CVRL-92",
     "src/core/domain/src/apply/scope.rs ServiceHealth": "CVRL-92",
     "src/core/domain/src/apply/scope.rs Session": "CVRL-92",
+    "src/core/domain/src/apply/scope.rs SessionCutoff": "CVRL-92",
     "src/core/domain/src/apply/scope.rs SessionId": "CVRL-92",
     "src/core/domain/src/apply/scope.rs Setup": "CVRL-92"
   },

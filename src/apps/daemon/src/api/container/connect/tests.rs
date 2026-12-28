@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::client_stream::PER_PRINCIPAL;
-use std::sync::Mutex as StdMutex;
+use std::sync::{atomic::AtomicBool, Mutex as StdMutex};
 use tokio::io::DuplexStream;
 use tokio_tungstenite::{
     connect_async,
@@ -57,10 +57,14 @@ fn target(copies: Vec<PermanentWork>) -> ClientTarget {
     }
 }
 
-/// Answers the one read that a client connection makes.
-struct Access(StdMutex<Result<ClientTarget, ErrorCode>>);
+/// Answers the one read that a client connection makes, unless it hangs.
+struct Access(StdMutex<Result<ClientTarget, ErrorCode>>, AtomicBool);
 
 impl Access {
+    fn new(answer: Result<ClientTarget, ErrorCode>) -> Self {
+        Self(StdMutex::new(answer), AtomicBool::new(false))
+    }
+
     fn set(&self, answer: Result<ClientTarget, ErrorCode>) {
         *self.0.lock().unwrap() = answer;
     }
@@ -73,6 +77,9 @@ impl Store for Access {
         };
         assert!(matches!(query.actor, Actor::Session(_)));
         assert_eq!((object, port.as_str()), (service(), "http"));
+        if self.1.load(Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
         Ok(self.0.lock().unwrap().clone().map(|target| Versioned {
             cursor: Cursor(0),
             value: View::ClientTarget(target),
@@ -117,6 +124,7 @@ fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
         membership: None,
         output: None,
         images: None,
+        metrics: Arc::default(),
         clients: Some(Arc::clone(relay)),
         models: None,
     }
@@ -124,9 +132,13 @@ fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
 
 impl Fixture {
     async fn start(answer: Result<ClientTarget, ErrorCode>) -> Self {
+        Self::with_limits(answer, Limits::default()).await
+    }
+
+    async fn with_limits(answer: Result<ClientTarget, ErrorCode>, limits: Limits) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let store = Arc::new(Access(StdMutex::new(answer)));
+        let store = Arc::new(Access::new(answer));
         let relay = Arc::<Relay>::default();
         let signal = ChangeSignal::default();
         let router = build(
@@ -138,7 +150,7 @@ impl Fixture {
             ApiConfig {
                 origin: format!("http://{address}"),
                 secure: false,
-                limits: Limits::default(),
+                limits,
                 change_signal: signal.clone(),
             },
             None,
@@ -380,6 +392,59 @@ async fn one_caller_has_a_limited_number_of_connections() {
     open.push(fixture.connected(copy(0)).await);
 }
 
+#[tokio::test]
+async fn all_connections_of_one_caller_may_come_at_once() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    // The host takes the first offer only when all of them are there.
+    let clients = futures_util::future::join_all(
+        (0..PER_PRINCIPAL).map(|_| timeout(OPEN_LIMIT, connect_async(fixture.request()))),
+    );
+    let (clients, _services) = tokio::join!(clients, async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let mut services = Vec::new();
+        for _ in 0..PER_PRINCIPAL {
+            let job = fixture.relay.take(copy(0).node()).await.expect("an offer");
+            let (ours, service) = tokio::io::duplex(1024);
+            assert!(job.ready(ours));
+            services.push(service);
+        }
+        services
+    });
+    assert!(clients.iter().all(|client| matches!(client, Ok(Ok(_)))));
+}
+
+#[tokio::test]
+async fn a_caller_that_vanished_goes_soon_and_one_that_paused_stays() {
+    let interval = Duration::from_millis(200);
+    let limits = Limits {
+        watch_ping_interval: interval,
+        ..Limits::default()
+    };
+    let fixture = Fixture::with_limits(Ok(target(vec![copy(0)])), limits).await;
+    let quiet = interval * MISSED_PINGS * 3;
+    let mut end = [0; 1];
+
+    // This client answers pings only while the test reads from it.
+    let (_vanished, mut service) = fixture.connected(copy(0)).await;
+    let read = timeout(quiet, service.read(&mut end)).await;
+    assert_eq!(read.expect("the place is free again").unwrap(), 0);
+
+    let (mut client, mut service) = fixture.connected(copy(0)).await;
+    let listening = async { while client.next().await.unwrap().unwrap().is_ping() {} };
+    assert!(timeout(quiet, listening).await.is_err());
+
+    // It has not read this yet, so it may only have paused.
+    service.write_all(b"later").await.unwrap();
+    assert!(timeout(quiet, service.read(&mut end)).await.is_err());
+    let data = loop {
+        let next = message(&mut client).await;
+        if !next.is_ping() {
+            break next.into_data();
+        }
+    };
+    assert_eq!(&data[..], b"later");
+}
+
 #[tokio::test(start_paused = true)]
 async fn another_copy_is_tried_when_one_does_not_take_the_connection() {
     let relay = Relay::default();
@@ -414,7 +479,7 @@ async fn another_copy_is_tried_when_one_does_not_take_the_connection() {
 
 #[tokio::test(start_paused = true)]
 async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
-    let store = Arc::new(Access(StdMutex::new(Ok(target(vec![copy(0)])))));
+    let store = Arc::new(Access::new(Ok(target(vec![copy(0)]))));
     let config = ApiConfig {
         origin: "http://127.0.0.1".into(),
         secure: false,
@@ -449,9 +514,19 @@ async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
     store.set(Err(ErrorCode::Unavailable));
     let since = Instant::now();
     assert_eq!(watching.await, ErrorCode::Unavailable);
+    let in_time = BLIND_LIMIT - RECHECK * 2..BLIND_LIMIT + RECHECK_PAUSE * 2;
     let took = since.elapsed();
-    assert!(
-        (BLIND_LIMIT - RECHECK * 2..BLIND_LIMIT + RECHECK * 2).contains(&took),
-        "{took:?}"
-    );
+    assert!(in_time.contains(&took), "{took:?}");
+
+    // A store that does not answer at all gets no more time than that.
+    store.set(Ok(target(vec![copy(0)])));
+    let changes = state.config.change_signal.subscribe();
+    let watching = monitor(&state, &wanted, copy(0), changes);
+    tokio::pin!(watching);
+    assert!(still_open(&mut watching, 60).await);
+    store.1.store(true, Ordering::Relaxed);
+    let since = Instant::now();
+    assert_eq!(watching.await, ErrorCode::Unavailable);
+    let took = since.elapsed();
+    assert!(in_time.contains(&took), "{took:?}");
 }

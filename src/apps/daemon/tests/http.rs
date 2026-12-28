@@ -76,6 +76,8 @@ mod exchanges;
 mod hostname_cases;
 #[path = "http/ingress.rs"]
 mod ingress_cases;
+#[path = "http/operators.rs"]
+mod operators;
 #[path = "http/project_permissions.rs"]
 mod project_permissions;
 #[path = "http/recovery_key.rs"]
@@ -370,6 +372,7 @@ impl Server {
             enrolment_address: None,
             output: None,
             clients: None,
+            metrics: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {
@@ -1724,6 +1727,14 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),
         ),
+        (
+            "operatorId",
+            if operation == "getOperator" {
+                f.operator_account
+            } else {
+                id(if actor == "operator_member" { 912 } else { 913 })
+            },
+        ),
     ]);
     let setup = || {
         json!({
@@ -1889,6 +1900,12 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "setOrganisationEphemeralPolicy"
         | "setProjectEphemeralPolicy"
         | "setOrganisationEphemeralCeiling" => Some(json!(EphemeralPolicy::default())),
+        "inviteOperator" => {
+            Some(json!({"token": credential(CredentialKind::Setup), "ttlSeconds": 1800}))
+        }
+        "changePassword" => {
+            Some(json!({"currentPassword": PASSWORD, "newPassword": "another long password"}))
+        }
         "editMe" => Some(json!({"displayName": "New name"})),
         "redeemSetup" => {
             let unknown;
@@ -2532,6 +2549,23 @@ async fn tenant_matrix() {
                 }
             }
         }
+        if name == "removeOperator" {
+            for number in [912, 913] {
+                let token = credential(CredentialKind::Setup);
+                proposal(
+                    &f.s,
+                    f.operator,
+                    Mutation::InviteOperator {
+                        operator_id: id(number),
+                        setup: grant(number, &token, time() + 1800),
+                        note: None,
+                    },
+                    None,
+                    time(),
+                )
+                .await;
+            }
+        }
         seed_ephemeral_matrix(&f, name).await;
         let server = f.serve().await;
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
@@ -2555,6 +2589,10 @@ async fn tenant_matrix() {
             let mut actors = f.auth.keys().copied().collect::<Vec<_>>();
             // Failures must see the state before any allowed edit or deletion.
             actors.retain(|actor| *actor != "viewer");
+            if name == "changePassword" {
+                // The operator's change ends this session of the same account.
+                actors.retain(|actor| *actor != "operator_member");
+            }
             actors.sort_by_key(|actor| (is_allowed(*actor), *actor));
             for (index, actor) in actors.into_iter().enumerate() {
                 let mut case = route_case(template, name, actor, &f);
@@ -2621,9 +2659,8 @@ async fn tenant_matrix() {
                     // actor to avoid baking state changes into the matrix.
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
-                        | "rotateNodeIdentity" | "setNodePlacement" | "setNodeDefaults" => {
-                            f.auth("operator")
-                        }
+                        | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
+                        | "setNodeDefaults" => f.auth("operator"),
                         "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
                             f.auth("project_admin")
                         }
@@ -2712,6 +2749,8 @@ async fn tenant_matrix() {
                     "getInstallationDiagnostics"
                         | "lookUpModel"
                         | "getNodeUsage"
+                        | "listNodeMetrics"
+                        | "getNodeMetrics"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2756,6 +2795,8 @@ async fn tenant_matrix() {
                         name,
                         "listNodes"
                             | "getNodeUsage"
+                            | "listNodeMetrics"
+                            | "getNodeMetrics"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
@@ -2768,6 +2809,9 @@ async fn tenant_matrix() {
                 {
                     let missing = match name {
                         "getNodeUsage" => format!("/nodes/{}/usage", id(9999)),
+                        "listNodeMetrics" | "getNodeMetrics" => {
+                            format!("/nodes/{}/metrics", id(9999))
+                        }
                         "rotateNodeIdentity" | "setNodeDefaults" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
@@ -2802,9 +2846,20 @@ async fn tenant_matrix() {
                         reply.identical_missing(&missing);
                     }
                 }
-                if name == "issueFirstOwnerSetup" {
+                if matches!(
+                    name,
+                    "issueFirstOwnerSetup"
+                        | "listOperators"
+                        | "getOperator"
+                        | "inviteOperator"
+                        | "removeOperator"
+                ) {
                     if is_allowed(actor) {
-                        reply.assert_status(204);
+                        reply.assert_status(match name {
+                            "listOperators" | "getOperator" => 200,
+                            "inviteOperator" => 201,
+                            _ => 204,
+                        });
                     } else if matches!(
                         actor,
                         "unauthenticated"
@@ -2979,7 +3034,11 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
     let mut input = json!({
         "memberId": id(8), "token": credential(CredentialKind::Setup), "ttlSeconds": 1800,
     });
-    for bad_note in [" ", CredentialKind::Session.prefix()] {
+    for bad_note in [
+        " ",
+        CredentialKind::Session.prefix(),
+        CredentialKind::LeaseKey.prefix(),
+    ] {
         input["note"] = json!(bad_note);
         server
             .send(
@@ -4656,6 +4715,16 @@ async fn request_deadlines_and_header_limits() {
     )
     .await;
     let address = &server.base[7..];
+    // The socket accepts connections before the server is ready, which takes
+    // seconds on a busy machine. The deadlines count from the first answer.
+    let mut ready = TcpStream::connect(address).await.unwrap();
+    let request =
+        format!("GET /api/v1/me HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+    ready.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = Vec::new();
+    ready.read_to_end(&mut reply).await.unwrap();
+    assert!(reply.starts_with(b"HTTP/1.1 401"));
+
     let mut stream = TcpStream::connect(address).await.unwrap();
     let headers = format!(
         "PUT /api/v1/auth/sessions/{} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: 100\r\nOperation-Id: {}\r\n\r\n{{",
@@ -6221,6 +6290,68 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
         .await
         .json();
     assert!(page["items"][0].get("replicaOutput").is_none());
+    server.stop().await;
+}
+
+/// Operators read the use of machines, and those who may read the output of a
+/// service read its use. Nobody learns more than from the resource itself.
+#[tokio::test]
+async fn metrics_keep_machines_for_operators_and_services_for_their_admins() {
+    let fixture = Fixture::build().await;
+    let server = fixture.serve().await;
+    let get = async |path: &str, name: &str| {
+        server
+            .send(Method::GET, path, fixture.auth(name), None, None)
+            .await
+    };
+    let machine = format!("/nodes/{}/metrics", fixture.node);
+    let one = get(&machine, "operator").await;
+    one.assert_status(200);
+    let one = one.json();
+    assert_eq!(one["nodeId"], json!(fixture.node));
+    assert_eq!(one["state"], "none");
+    assert!(one["message"].is_string() && one.get("latest").is_none());
+    let all = get("/node-metrics?step=60", "operator").await.json();
+    let machines = all["nodes"].as_array().unwrap();
+    assert!(machines.iter().any(|node| node["nodeId"] == one["nodeId"]));
+    for path in ["/node-metrics?step=7", "/node-metrics?since=1"] {
+        get(path, "operator").await.code(ErrorCode::InvalidRequest);
+    }
+    get(&format!("/nodes/{}/metrics", id(9999)), "operator")
+        .await
+        .code(ErrorCode::NotFound);
+
+    let path = format!("{}/services/{}", fixture.project_path(), id(496));
+    let missing = format!("{}/services/{}/metrics", fixture.project_path(), id(495));
+    let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
+    spec["workload"]["config"]["replicas"] = json!(2);
+    server
+        .send(
+            Method::PUT,
+            &path,
+            fixture.auth("project_admin"),
+            Some(json!({"spec": spec})),
+            None,
+        )
+        .await
+        .assert_status(201);
+    let path = format!("{path}/metrics");
+    for name in ["project_admin", "project_key"] {
+        let reply = get(&path, name).await;
+        reply.assert_status(200);
+        let copies = reply.json()["copies"].clone();
+        assert_eq!(copies.as_array().unwrap().len(), 2, "{name}");
+        assert_eq!(copies[1]["replica"], 1);
+        assert_eq!(copies[1]["reason"], "not_placed");
+    }
+    for name in ["member", "viewer"] {
+        get(&path, name).await.code(ErrorCode::Forbidden);
+    }
+    for name in ["foreign_organisation_owner", "foreign_project_key"] {
+        let reply = get(&path, name).await;
+        assert_ne!(reply.status, 200, "{name}");
+        reply.identical_problem(&get(&missing, name).await);
+    }
     server.stop().await;
 }
 

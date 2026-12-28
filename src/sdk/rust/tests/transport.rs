@@ -13,9 +13,9 @@ use axum::{
     Router,
 };
 use canaveral_sdk::{
-    generate_credential, ApiOrigin, CanaveralClient, CapabilitySession, ClientOptions,
-    CredentialKind, Credentials, Error, ErrorCode, ListOptions, NetworkStream, UncertainReason,
-    Uuid, WatchScope, MAX_FRAME_BYTES,
+    generate_credential, ApiOrigin, CanaveralClient, CapabilitySession, CertificateProblem,
+    ClientOptions, CredentialKind, Credentials, Error, ErrorCode, ListOptions, NetworkStream,
+    UncertainReason, Uuid, WatchScope, MAX_FRAME_BYTES,
 };
 use futures_util::{future::BoxFuture, StreamExt};
 use serde_json::{json, Value};
@@ -331,15 +331,34 @@ async fn https_trusts_the_given_authority_and_no_other() {
             let _ = connection.shutdown().await;
         }
     });
-    let client = |authority: String| {
-        let origin = ApiOrigin::new(format!("https://localhost:{port}").parse().unwrap());
+    let client = |host: &str, authority: Option<&String>| {
+        let origin = ApiOrigin::new(format!("https://{host}:{port}").parse().unwrap());
         let mut options = ClientOptions::new(origin.unwrap(), Credentials::anonymous());
-        options.ca_certificate = Some(authority.into_bytes());
+        options.ca_certificate = authority.map(|authority| authority.clone().into_bytes());
         CanaveralClient::new(options).unwrap()
     };
-    assert_eq!(client(trusted).get_me().await.unwrap().data, json!({}));
-    let error = client(other).get_me().await.unwrap_err();
-    assert!(matches!(error, Error::Transport(_)));
+    let answer = client("localhost", Some(&trusted)).get_me().await;
+    assert_eq!(answer.unwrap().data, json!({}));
+    // During a change of authority a cluster can hand out both.
+    let both = format!("{other}{trusted}");
+    assert!(client("localhost", Some(&both)).get_me().await.is_ok());
+    for (host, authority, problem) in [
+        ("localhost", Some(&other), CertificateProblem::Untrusted),
+        // The public authorities did not sign it either.
+        ("localhost", None, CertificateProblem::Untrusted),
+        (
+            "127.0.0.1",
+            Some(&trusted),
+            CertificateProblem::OtherAddress,
+        ),
+    ] {
+        let error = client(host, authority).get_me().await.unwrap_err();
+        assert!(matches!(error, Error::Transport(_)));
+        assert_eq!(error.certificate_problem(), Some(problem));
+    }
+    let change = client("localhost", Some(&other)).sign_out().await;
+    let problem = change.unwrap_err().certificate_problem();
+    assert_eq!(problem, Some(CertificateProblem::Untrusted));
 }
 
 const CAPABILITY_STREAM: &str =

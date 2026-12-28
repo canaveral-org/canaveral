@@ -15,6 +15,8 @@ mod generated;
 mod generated_support;
 #[path = "cluster/join.rs"]
 mod join;
+#[path = "access/link.rs"]
+mod link;
 #[cfg(feature = "local-port")]
 #[path = "networking/local_port.rs"]
 mod local_port;
@@ -43,12 +45,15 @@ pub use credentials::{
     generate_credential, setup_account_id, CredentialError, CredentialKind, Credentials,
 };
 pub use decode::Decoded;
-pub use error::{ApiError, Error, InvalidResponseError, Problem, TransportError};
+pub use error::{
+    ApiError, CertificateProblem, Error, InvalidResponseError, Problem, TransportError,
+};
 pub use error_code::ErrorCode;
 pub use generated::options::*;
 /// The wire types of the API, generated from its contract.
 pub use generated::types;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
+pub use link::{ConnectionLink, LinkError};
 #[cfg(feature = "local-port")]
 pub use local_port::{LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress};
 pub use mutation::{

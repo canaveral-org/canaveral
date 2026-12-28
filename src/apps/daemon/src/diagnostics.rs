@@ -43,6 +43,7 @@ pub struct Diagnostics<S> {
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
     pub clients: Option<Arc<crate::client_stream::Relay>>,
+    pub metrics: Arc<crate::metrics::Hub>,
     /// Without it, an image lookup is unavailable.
     pub images: Option<Arc<dyn crate::ImageRegistry>>,
     /// Where models are looked up. Without it, a look-up is unavailable.
@@ -70,6 +71,7 @@ impl Diagnostics<SqliteStore> {
             membership: None,
             output: None,
             clients: None,
+            metrics: Arc::default(),
             images: None,
             models: None,
         }
