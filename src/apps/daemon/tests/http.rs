@@ -90,6 +90,8 @@ mod refused_changes;
 mod secret_cases;
 #[path = "http/stack.rs"]
 mod stack_cases;
+#[path = "http/unknown_callers.rs"]
+mod unknown_callers;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -6438,6 +6440,34 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
             existing.identical_problem(&missing);
             assert_ne!(existing.status, 200);
         }
+    }
+    let logs = format!("{path}/logs");
+    for name in ["project_admin", "project_key"] {
+        let reply = server
+            .send(Method::GET, &logs, fixture.auth(name), None, None)
+            .await
+            .json();
+        let silent: Vec<_> = (0..replicas)
+            .map(|replica| {
+                json!({"replica": replica, "state": "no_output", "dropped": false, "runs": []})
+            })
+            .collect();
+        assert_eq!(reply["replicas"], json!(silent), "{name}");
+        assert_eq!(reply["more"], false);
+    }
+    for name in ["member", "viewer"] {
+        server
+            .send(Method::GET, &logs, fixture.auth(name), None, None)
+            .await
+            .code(ErrorCode::Forbidden);
+    }
+    for name in ["foreign_organisation_owner", "foreign_project_key"] {
+        let auth = fixture.auth(name);
+        let missing = format!("{missing}/logs");
+        let existing = server.send(Method::GET, &logs, auth, None, None).await;
+        let missing = server.send(Method::GET, &missing, auth, None, None).await;
+        existing.identical_problem(&missing);
+        assert_ne!(existing.status, 200);
     }
     let page = server
         .send(

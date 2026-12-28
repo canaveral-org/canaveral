@@ -1665,7 +1665,8 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
-    if let Request::OutputPollV1 { retained } = request {
+    let output_session = matches!(request, Request::OutputPollV2 { .. });
+    if let Request::OutputPollV1 { retained } | Request::OutputPollV2 { retained } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
         let (accepted, _) = captured.authenticate(leaf)?;
@@ -1690,7 +1691,10 @@ async fn connection(
             ca.node,
             subject.actor(),
             organisation_id,
-            retained,
+            super::output::Poll {
+                retained,
+                session: output_session,
+            },
         )
         .await;
     }
@@ -5901,6 +5905,37 @@ pub(super) mod tests {
         (store, operator, [ca.node, mac.subject.actor()])
     }
 
+    /// A write that a fixture needs before its scenario starts. A busy machine
+    /// can hold up a leader for longer than its lease, and it then refuses
+    /// writes for a moment.
+    pub(super) async fn setup_write(
+        store: &SqliteStore,
+        if_match: Option<u64>,
+        actor: Actor,
+        mutation: Mutation,
+        operation: Option<Operation>,
+    ) -> Applied {
+        let applied = renewal_tests::settle(
+            store,
+            Command::V2(CommandV2 {
+                actor,
+                at: now(),
+                operation,
+                if_match,
+                mutation,
+            }),
+        )
+        .await;
+        match (actor, applied) {
+            // A setup credential works once, also for the same operation. Then
+            // the first attempt was applied and only its reply was lost: the
+            // sign-in that follows needs its account.
+            (Actor::Setup(_), Applied::Rejected(ErrorCode::InvalidCredentials)) => Applied::Empty,
+            (_, Applied::Rejected(code)) => panic!("setup write refused: {code:?}"),
+            (_, applied) => applied,
+        }
+    }
+
     pub(super) async fn bootstrap_operator(store: &SqliteStore, directory: &Path) -> Actor {
         bootstrap_operator_with_loss_policy(store, directory, canaverald::LossBootstrap::default())
             .await
@@ -5926,7 +5961,7 @@ pub(super) mod tests {
             .verifier(&loaded.setup_credential.unwrap())
             .unwrap();
         let account_id = bootstrap.setup_account_id();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Setup(bootstrap),
@@ -5937,12 +5972,11 @@ pub(super) mod tests {
             },
             operation(b"setup"),
         )
-        .await
-        .unwrap();
+        .await;
         let operator_session = CredentialKind::Session
             .verifier(&CredentialKind::Session.generate().unwrap())
             .unwrap();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Internal,
@@ -5955,8 +5989,7 @@ pub(super) mod tests {
             },
             operation(b"session"),
         )
-        .await
-        .unwrap();
+        .await;
         Actor::Session(operator_session)
     }
 

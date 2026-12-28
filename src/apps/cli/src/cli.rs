@@ -34,6 +34,8 @@ mod ingress_client;
 mod installation;
 #[path = "access/link.rs"]
 mod link;
+#[path = "compute/logs.rs"]
+mod logs;
 #[path = "mcp/mod.rs"]
 mod mcp;
 #[path = "storage/model.rs"]
@@ -1272,6 +1274,18 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command.run(&api, scope.organisation, scope.project).await?
         }
         Operation::Ingress { command } => command.run(&api).await?,
+        Operation::Service {
+            scope,
+            command: ingress_client::Service::Logs(options),
+        } => {
+            let scope = scope.resolve(&api).await?;
+            let mut out = std::io::stdout().lock();
+            let mut notices = std::io::stderr();
+            options
+                .run(&api, scope, args.output, &mut out, &mut notices)
+                .await?;
+            return Ok(None);
+        }
         Operation::Service { scope, command } => {
             command.run(&api, scope.resolve(&api).await?).await?
         }
