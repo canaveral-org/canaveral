@@ -1464,6 +1464,10 @@ fn a_restored_volume_moves_without_its_snapshot() {
     };
     let source = crate::volume_snapshot_engine_id(snapshot);
     assert_eq!(provision(&mut model, SECOND), Some(source));
+    // Every command above took a second of the nodes' place in the mesh.
+    for node in [HOST, SECOND] {
+        attest(&mut model.f.tx, node);
+    }
     assert_eq!(model.move_block(HOST), None);
     let started = model.start(HOST);
     assert!(matches!(started, Applied::Resource(_)), "{started:?}");
