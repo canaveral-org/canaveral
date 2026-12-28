@@ -337,8 +337,8 @@ fn recovery_key_approve_signs_offline() {
     assert!(!String::from_utf8_lossy(&refused.stdout).contains("\"signature\""));
 }
 
-/// A closed terminal ends the reader of the messages and then the run. The
-/// request must be withdrawn all the same.
+/// A closed terminal ends the reader of the messages and then the run, often
+/// with two signals. The request must be withdrawn all the same.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_whose_terminal_closed_withdraws_its_request() {
@@ -352,6 +352,8 @@ async fn a_run_whose_terminal_closed_withdraws_its_request() {
     let routes = Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri| {
         let requests = Arc::clone(&requests);
         async move {
+            // Both signals come before the first answer.
+            tokio::time::sleep(Duration::from_millis(100)).await;
             let mut requests = requests.lock().unwrap();
             let name = uri.path().rsplit('/').next().unwrap().to_owned();
             requests.push(format!("{method} {name}"));
@@ -393,11 +395,14 @@ async fn a_run_whose_terminal_closed_withdraws_its_request() {
         assert!(Instant::now() < limit, "{:?}", seen.lock().unwrap());
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let signalled = Command::new("/bin/kill")
-        .args(["-HUP", &run.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(signalled.success());
+    for _ in 0..2 {
+        let signalled = Command::new("/bin/kill")
+            .args(["-HUP", &run.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(signalled.success());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     let ended = loop {
         if let Some(ended) = run.try_wait().unwrap() {
             break ended;
