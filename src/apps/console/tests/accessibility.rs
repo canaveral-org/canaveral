@@ -149,7 +149,7 @@ const NOT_PRESSED_ID: &str = "confirm-remove";
 async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = signed_in(cx).await;
     let mut problems = Vec::new();
-    let (mut dialogs, mut menus, mut on_themselves) = (0, 0, 0);
+    let (mut dialogs, mut menus, mut on_choices) = (0, 0, 0);
     for route in every_screen() {
         visit(cx, window, &shell, route);
         let at_first = walk::buttons(&Tree::read(cx, window));
@@ -207,10 +207,12 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
                 continue;
             }
             dialogs += 1;
-            // Without a field the dialog itself has the focus, where Enter
-            // does nothing.
-            if tree.focus == tree.dialog().map(|dialog| dialog.id.clone()) {
-                on_themselves += 1;
+            // A choice does nothing with Enter, so the dialog gets it.
+            if tree
+                .focused()
+                .is_some_and(|node| node.role == "RadioButton")
+            {
+                on_choices += 1;
                 press(cx, window, &["enter"]);
                 if !common::dialog_open(cx, window) {
                     problems.push(format!("{place}: Enter closes it without an answer"));
@@ -247,7 +249,7 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
     }
     report(problems);
     assert!(dialogs > 20, "only {dialogs} dialogs were opened");
-    assert!(on_themselves > 0, "no dialog had the focus itself");
+    assert!(on_choices > 0, "no dialog opened on a choice");
     assert!(menus > 5, "only {menus} menus were opened");
 }
 
