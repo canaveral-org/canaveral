@@ -7,12 +7,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use canaveral_sdk::types::{Id, Node, NodeUsage};
+use canaveral_sdk::types::{Id, Node, NodeMetrics, NodeUsage};
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, px, AnyElement, Context, ElementId, Entity,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window,
+    canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -20,15 +19,16 @@ use crate::{
     kit::{
         self,
         card::{card, outline},
+        gauge::gauge,
         hue,
         machine::machine,
         mark::mark,
         meter::meter,
-        ring::ring,
         tile::{square, tile},
         Icon,
     },
     model::{
+        errors::Wording,
         live::LiveState,
         map::{
             self, ClusterMap, Condition, Kind, Layout, Machine, Tile, Waiting, Work, BESIDE, GAP,
@@ -60,10 +60,16 @@ pub struct MapView {
     add: Add,
     nodes: Entity<Live<Vec<Node>>>,
     usage: Option<Usage>,
+    /// What the machines use now.
+    metrics: Entity<Live<HashMap<Id, NodeMetrics>>>,
     work: Entity<Live<Work>>,
+    /// The machine whose panel is open.
+    pub(super) selected: Option<Id>,
+    /// Of the card of each machine that was drawn.
+    cards: HashMap<Id, FocusHandle>,
     /// The width that the map was drawn in last.
     width: Option<Pixels>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl MapView {
@@ -74,6 +80,7 @@ impl MapView {
         cx: &mut Context<Self>,
     ) -> Self {
         let work = api::cluster_work(cx);
+        let metrics = api::node_metrics(cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&nodes, |this, _, cx| {
@@ -81,12 +88,16 @@ impl MapView {
                     cx.notify();
                 }),
                 cx.observe(&work, |_, _, cx| cx.notify()),
+                cx.observe(&metrics, |_, _, cx| cx.notify()),
             ],
             navigate,
             add,
             nodes,
             usage: None,
+            metrics,
             work,
+            selected: None,
+            cards: HashMap::new(),
             width: None,
         };
         this.follow(cx);
@@ -112,16 +123,35 @@ impl MapView {
         });
     }
 
+    /// What the map knows of one machine.
+    pub(super) fn machine(&self, id: Id, cx: &App) -> Option<Machine> {
+        let machines = self.map(cx)?.machines;
+        machines.into_iter().find(|machine| machine.id == id)
+    }
+
+    pub(super) fn card_focus(&self, id: Id) -> Option<FocusHandle> {
+        self.cards.get(&id).cloned()
+    }
+
     /// The map as it is known now, once the machines are.
     pub fn map(&self, cx: &gpui_kit::App) -> Option<ClusterMap> {
         let nodes = self.nodes.read(cx).state().loaded()?;
         let none = HashMap::new();
         let usage = self.usage.as_ref();
         let usage = usage.and_then(|usage| usage.live.read(cx).state().loaded());
+        let unmeasured = HashMap::new();
+        let metrics = self.metrics.read(cx).state().loaded();
+        let metrics = metrics.unwrap_or(&unmeasured);
         let work = self.work.read(cx).state().loaded();
         let clock = SystemTime::now().duration_since(UNIX_EPOCH);
         let clock = clock.map_or(0, |time| time.as_secs());
-        Some(map::map(nodes, usage.unwrap_or(&none), work, clock))
+        Some(map::map(
+            nodes,
+            usage.unwrap_or(&none),
+            metrics,
+            work,
+            clock,
+        ))
     }
 
     /// Draws nothing, and finds out how wide the map may be.
@@ -149,7 +179,7 @@ impl MapView {
         .h(px(0.))
     }
 
-    fn head(&self, map: &ClusterMap, cx: &Context<Self>) -> impl IntoElement {
+    fn head(&self, map: &ClusterMap, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
         let work = self.work.read(cx).state();
         let known = work.loaded().is_some_and(|work| work.hidden == 0);
         let (tone, text) = words::summary(map, known);
@@ -165,7 +195,8 @@ impl MapView {
                     .role(Role::Status)
                     .aria_label(SharedString::from(text.clone()))
                     .flex_1()
-                    .min_w(px(280.))
+                    // Beside an open panel there may be less than that.
+                    .min_w(px(280.).min(width))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -176,36 +207,46 @@ impl MapView {
                 div()
                     .text_size(px(12.))
                     .text_color(kit::colors(cx).quiet)
-                    .child(words::RESERVED),
+                    .child(words::RINGS),
             )
     }
 
-    fn card(&self, machine: &Machine, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
+    fn card(
+        &mut self,
+        machine: &Machine,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let gone = machine.condition.is_gone();
         let navigate = self.navigate.clone();
         let route = Route::Node(machine.id);
+        let selected = self.selected == Some(machine.id);
+        let focus = self
+            .cards
+            .entry(machine.id)
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
         let surface = if gone { outline(cx) } else { card(cx) };
-        surface
-            .id(ElementId::Name(format!("open-{}", machine.id).into()))
-            .test_support()
-            .role(Role::Button)
-            .aria_label(SharedString::from(words::machine_name(machine)))
-            .focusable()
-            .tab_index(0)
+        let id = ElementId::Name(format!("open-{}", machine.id).into());
+        let name = words::machine_name(machine);
+        let surface = surface
+            .when(selected, |this| this.border_color(kit::colors(cx).ink))
             .w(px(layout.card))
             .flex()
             .flex_col()
-            .cursor_pointer()
             .hover(|style| style.border_color(kit::colors(cx).strong))
-            .focus_visible(|style| style.border_color(kit::colors(cx).focus))
-            .on_click(move |_, window, cx| navigate(route, window, cx))
             .map(|this| {
                 if layout.dense {
                     this.p(px(10.)).gap(px(9.)).child(self.small(machine, cx))
                 } else {
                     this.p(px(16.)).gap(px(14.)).child(self.roomy(machine, cx))
                 }
-            })
+            });
+        kit::pressable(id, name, surface, move |_, window, cx| {
+            navigate(route, window, cx);
+        })
+        .expanded(selected)
+        .focus(focus)
     }
 
     /// The drawing, the name and how the machine is.
@@ -261,7 +302,7 @@ impl MapView {
                                 Tone::Warning | Tone::Danger => kit::mark::color(tone, cx),
                                 _ => colors.quiet,
                             })
-                            .child(below),
+                            .child(words::unbroken(&below)),
                     ),
             )
             .child(
@@ -275,13 +316,13 @@ impl MapView {
 
     fn roomy(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let colors = kit::colors(cx);
-        let gauge = |name, share: Option<map::Share>, color| {
+        let gauge = |name, of: map::Gauge, color| {
             div()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap(px(6.))
-                .child(ring(share.map(map::Share::fraction), 54., color, cx))
+                .child(gauge(part(of.used), part(of.reserved), 54., color, cx))
                 .child(
                     div()
                         .text_size(px(11.))
@@ -329,13 +370,23 @@ impl MapView {
                 hue::processor(cx),
             ))
             .child(gauge(words::MEMORY, machine.memory, hue::memory(cx)))
-            .child(disk);
+            .when(machine.disk.is_some() || !machine.only_control, |this| {
+                this.child(disk)
+            });
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
             .child(self.title(machine, false, cx))
-            .when(!machine.only_control, |this| this.child(gauges))
+            .when(!machine.only_control || measured(machine), |this| {
+                this.child(gauges)
+            })
+            .children(machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
+                div()
+                    .text_size(px(12.))
+                    .text_color(colors.quiet)
+                    .child(words::unmeasured(why))
+            }))
             .when(machine.only_control, |this| {
                 this.child(
                     div()
@@ -379,7 +430,7 @@ impl MapView {
             .min_h(px(24.))
             .items_center()
             .when(gone, |this| this.opacity(0.75))
-            .children(tiles.iter().take(shown).map(|tile| self.tile(tile, cx)))
+            .children(tiles.iter().take(shown).map(|tile| tile_of(tile, cx)))
             .when(more > 0, |this| {
                 this.child(
                     div()
@@ -398,27 +449,18 @@ impl MapView {
             })
     }
 
-    fn tile(&self, item: &Tile, cx: &Context<Self>) -> AnyElement {
-        let glyph = match item.kind {
-            Kind::App => None,
-            Kind::Vm => Some(Icon::Cpu),
-            Kind::Volume => Some(Icon::HardDrive),
-        };
-        let color = hue::hue(item.colour, cx);
-        tile(words::tile(item), color, glyph, item.copies, item.tone, cx).into_any_element()
-    }
-
     /// A card among many: two small rings and a square for each thing.
     fn small(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let colors = kit::colors(cx);
         let gone = machine.condition.is_gone();
-        let gauge = |share: Option<map::Share>, color| {
-            let text = share.map_or_else(|| "–".into(), |share| format!("{}%", share.percent()));
+        let gauge = |of: map::Gauge, color| {
+            let text = of.used.map(|share| format!("{}%", share.percent()));
+            let text = text.unwrap_or_else(|| "–".into());
             div()
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .child(ring(share.map(map::Share::fraction), 18., color, cx))
+                .child(gauge(part(of.used), part(of.reserved), 18., color, cx))
                 .child(div().text_size(px(11.)).child(text))
         };
         let tiles = &machine.tiles;
@@ -439,7 +481,7 @@ impl MapView {
                     .gap(px(14.))
                     .when(gone, |this| this.opacity(0.65))
                     .map(|this| {
-                        if machine.only_control {
+                        if machine.only_control && !measured(machine) {
                             // As high as the rings of the others.
                             return this.child(
                                 div()
@@ -482,13 +524,7 @@ impl MapView {
     fn add_card(&self, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
         let colors = kit::colors(cx);
         let add = self.add.clone();
-        outline(cx)
-            .id("add-machine")
-            .test_support()
-            .role(Role::Button)
-            .aria_label(words::ADD)
-            .focusable()
-            .tab_index(0)
+        let surface = outline(cx)
             .w(px(layout.card))
             .min_h(px(if layout.dense { 88. } else { 120. }))
             .flex()
@@ -497,11 +533,11 @@ impl MapView {
             .gap_1()
             .text_sm()
             .text_color(colors.quiet)
-            .cursor_pointer()
             .hover(|style| style.text_color(colors.ink).border_color(colors.strong))
-            .focus_visible(|style| style.border_color(colors.focus))
-            .on_click(move |_, window, cx| add(window, cx))
-            .child(format!("+ {}", words::ADD))
+            .child(format!("+ {}", words::ADD));
+        kit::pressable("add-machine", words::ADD, surface, move |_, window, cx| {
+            add(window, cx);
+        })
     }
 
     /// Which colour is which app, where the cards have no room for names.
@@ -549,7 +585,7 @@ impl MapView {
                 .flex_col()
                 .items_start()
                 .gap(px(4.))
-                .child(self.tile(&item.tile, cx))
+                .child(tile_of(&item.tile, cx))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -569,7 +605,7 @@ impl MapView {
                 .role(Role::ListItem)
                 .aria_label(SharedString::from(words::tile_name(item)))
                 .max_w_full()
-                .child(self.tile(item, cx))
+                .child(tile_of(item, cx))
         });
         self.aside("elsewhere", words::ELSEWHERE, cx)
             .child(
@@ -605,46 +641,106 @@ impl MapView {
     }
 
     /// What could not be read or is not drawn, below the map.
-    fn notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let quiet = kit::colors(cx).quiet;
-        let line = |text: String| {
-            div()
-                .id("map-note")
-                .role(Role::Status)
-                .aria_label(SharedString::from(text.clone()))
-                .text_size(px(12.))
-                .text_color(quiet)
-                .child(text)
-        };
-        match self.work.read(cx).state() {
-            LiveState::Loaded(work) => {
-                words::hidden(work.hidden).map(|text| line(text).into_any_element())
-            }
-            LiveState::Loading => Some(line(words::WORK_LOADING.into()).into_any_element()),
+    fn notes(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let usage = self.usage.as_ref().map(|usage| &usage.live);
+        let usage = usage.and_then(|live| match live.read(cx).state() {
             LiveState::Failed(why) => {
-                let text = format!("{} {} {}", words::WORK_FAILED, why.what, why.then);
-                let work = self.work.clone();
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(line(text))
-                        .child(kit::button(
-                            "retry-work",
-                            crate::model::text::TRY_AGAIN,
-                            move |_, _, cx| work.update(cx, |live, cx| live.reload(cx)),
-                        ))
-                        .into_any_element(),
-                )
+                Some(failed("retry-usage", words::USAGE_FAILED, why, live, cx))
             }
             _ => None,
-        }
+        });
+        let work = match self.work.read(cx).state() {
+            LiveState::Loaded(work) => {
+                words::hidden(work.hidden).map(|text| note("map-note", text, cx).into_any_element())
+            }
+            LiveState::Loading => {
+                Some(note("map-note", words::WORK_LOADING.into(), cx).into_any_element())
+            }
+            LiveState::Failed(why) => Some(failed(
+                "retry-work",
+                words::WORK_FAILED,
+                why,
+                &self.work,
+                cx,
+            )),
+            _ => None,
+        };
+        let metrics = match self.metrics.read(cx).state() {
+            LiveState::Failed(why) => {
+                let (what, live) = (words::METRICS_FAILED, &self.metrics);
+                Some(failed("retry-metrics", what, why, live, cx))
+            }
+            _ => None,
+        };
+        usage.into_iter().chain(metrics).chain(work).collect()
     }
+}
+
+fn part(share: Option<map::Share>) -> Option<f32> {
+    share.map(map::Share::fraction)
+}
+
+/// Whether there is a number to fill a ring with.
+pub(super) fn measured(machine: &Machine) -> bool {
+    machine.processor.used.is_some() || machine.memory.used.is_some()
+}
+
+/// The tile of what runs somewhere, as the map and the panel draw it.
+pub(super) fn tile_of(item: &Tile, cx: &App) -> AnyElement {
+    let glyph = match item.kind {
+        Kind::App => None,
+        Kind::Vm => Some(Icon::Cpu),
+        Kind::Volume => Some(Icon::HardDrive),
+    };
+    let color = hue::hue(item.colour, cx);
+    tile(words::tile(item), color, glyph, item.copies, item.tone, cx).into_any_element()
+}
+
+fn note(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Status)
+        .aria_label(SharedString::from(text.clone()))
+        .text_size(px(12.))
+        .text_color(kit::colors(cx).quiet)
+        .child(text)
+}
+
+/// That something could not be read, why, and the button `retry`.
+fn failed<T: Send + 'static>(
+    retry: &'static str,
+    what: &str,
+    why: &Wording,
+    live: &Entity<Live<T>>,
+    cx: &App,
+) -> AnyElement {
+    let live = live.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(note(
+            (retry, 0_usize),
+            format!("{what} {} {}", why.what, why.then),
+            cx,
+        ))
+        .child(kit::button(
+            retry,
+            crate::model::text::TRY_AGAIN,
+            move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
+        ))
+        .into_any_element()
 }
 
 impl Render for MapView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Two of them take many requests, so they rest while another screen is
+        // open.
+        self.metrics.update(cx, |live, cx| live.seen(cx));
+        self.work.update(cx, |live, cx| live.seen(cx));
+        if let Some(usage) = &self.usage {
+            usage.live.update(cx, |live, cx| live.seen(cx));
+        }
         let measure = self.measure(cx);
         let Some(map) = self.map(cx) else {
             let nodes = self.nodes.clone();
@@ -668,7 +764,7 @@ impl Render for MapView {
         // Before the first frame the window is all there is to go by.
         let width = self
             .width
-            .unwrap_or_else(|| window.viewport_size().width - px(304.));
+            .unwrap_or_else(|| window.viewport_size().width - px(260.));
         let layout = map::layout(width.into(), map.machines.len(), on_none);
         let removed = |machine: &&Machine| machine.condition == Condition::Removed;
         let (gone, there): (Vec<_>, Vec<_>) = map.machines.iter().partition(removed);
@@ -717,7 +813,7 @@ impl Render for MapView {
             .flex_col()
             .gap_4()
             .child(measure)
-            .child(self.head(&map, cx))
+            .child(self.head(&map, width, cx))
             .when(layout.dense, |this| this.child(self.legend(&map, cx)))
             .child(body)
             .children(self.notes(cx))

@@ -13,6 +13,10 @@ pub(super) enum Request {
         observations: IngressObservations,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         challenge_ack: Option<Version>,
+        /// This node serves HTTPS. A controller from before schema 66
+        /// refuses a request that says so.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        serves_https: bool,
     },
     Certificate {
         nonce: Uuid,
@@ -354,6 +358,7 @@ where
                 .challenge_acknowledgement()
                 .await
                 .map_err(|_| local("ingress forwarding reactor stopped"))?,
+            serves_https: false,
         };
         let reply = match contact(request).await {
             Ok(reply) => reply,
@@ -574,6 +579,7 @@ mod tests {
                 nonce: Uuid::from_u128(1),
                 observations: listener_observations(report, BTreeSet::new()),
                 challenge_ack: Some(u64::MAX),
+                serves_https: false,
             },
         };
         let frame = serde_json::to_vec(&request).unwrap();
@@ -587,6 +593,7 @@ mod tests {
                 Request::Snapshot {
                     observations: IngressObservations(states),
                     challenge_ack: Some(u64::MAX),
+                    serves_https: false,
                     ..
                 },
         } = serde_json::from_slice(&frame).unwrap()
@@ -874,6 +881,7 @@ mod tests {
                 node: recipient.actor(),
                 revision: 1,
                 clock: 10,
+                certificate_clock: None,
                 grant_deadline: 45,
                 limits: IngressLimits::default(),
                 preparations: Vec::new(),
@@ -892,6 +900,7 @@ mod tests {
                 hostname_challenges: Vec::new(),
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
+                hostname_upstreams: Vec::new(),
             };
             let reply = |nonce, position, projection| Reply {
                 nonce,
@@ -947,6 +956,7 @@ mod tests {
             nonce: Uuid::from_u128(1),
             observations: IngressObservations::default(),
             challenge_ack: None,
+            serves_https: false,
         };
         let invalid_frames: &[(&[u8], &str)] = &[
             (b"", "could not read ingress reply length"),
@@ -986,6 +996,7 @@ mod tests {
                 node: subject.actor(),
                 revision: 1,
                 clock: 10,
+                certificate_clock: None,
                 grant_deadline: 45,
                 limits: IngressLimits::default(),
                 preparations: Vec::new(),
@@ -994,6 +1005,7 @@ mod tests {
                 hostname_challenges: Vec::new(),
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
+                hostname_upstreams: Vec::new(),
             })),
         };
         assert!(reply.matches(nonce, subject, controller, true));
@@ -1030,6 +1042,7 @@ mod tests {
                 nonce,
                 observations: IngressObservations::default(),
                 challenge_ack: None,
+                serves_https: false,
             },
         })
         .unwrap();

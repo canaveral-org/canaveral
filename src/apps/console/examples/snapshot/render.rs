@@ -6,6 +6,9 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, thread, time::Duration};
 #[path = "../../tests/common/fixture.rs"]
 #[allow(dead_code)]
 mod fixture;
+#[path = "../../tests/common/shop.rs"]
+#[allow(dead_code)]
+mod shop;
 
 #[path = "pieces.rs"]
 mod pieces;
@@ -70,6 +73,9 @@ pub enum FakeService {
     Broken,
     /// No node can take its copies.
     Waiting,
+    /// Someone stopped it, and a copy still has to.
+    Stopping,
+    Stopped,
 }
 
 impl FakeService {
@@ -81,6 +87,20 @@ impl FakeService {
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
+            Self::Stopping => [fixture::stopping_service(), fixture::stopping_service()],
+            Self::Stopped => [fixture::stopped_service(), fixture::stopped_service()],
+        }
+    }
+
+    /// What `getServiceMetrics` answers.
+    fn used(self) -> serde_json::Value {
+        match self {
+            Self::Mixed => fixture::full_use(),
+            Self::Healthy => fixture::healthy_use(),
+            Self::Starting => fixture::first_use(),
+            Self::Broken => fixture::ended_use(),
+            // One that is stopped has no copies, so the API names none.
+            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
         }
     }
 }
@@ -102,6 +122,8 @@ pub struct Snapshot {
     /// What to do on the screen first, to show the focus or a dialog for
     /// example.
     pub steps: Vec<Step>,
+    /// How many blocks the project has on its canvas.
+    pub blocks: usize,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -121,6 +143,7 @@ pub fn detail(name: &str) -> Option<Route> {
             ("organisation", &[id]) => Some(Route::Organisation(id)),
             ("node", &[id]) => Some(Route::Node(id)),
             ("project", &[organisation, id]) => Some(Route::Project(organisation, id)),
+            ("canvas", &[organisation, id]) => Some(Route::ProjectCanvas(organisation, id)),
             ("service", &[organisation, project, id]) => {
                 Some(Route::Service(organisation, project, id))
             }
@@ -139,8 +162,10 @@ pub fn detail(name: &str) -> Option<Route> {
     match name {
         "placement" => Some(Route::Placement),
         "organisation" => Some(Route::Organisation(lab)),
+        "canvas" => Some(Route::ProjectCanvas(lab, project)),
         "project" => Some(Route::Project(lab, project)),
         "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
+        "new-service" => Some(Route::NewService(lab, project)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
         "request" => Some(Route::Ephemeral(
             lab,
@@ -176,10 +201,21 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         // who owns Example Lab, so its screen and its projects have data as
         // well.
         FakeSession::SignedIn if snapshot.machines.is_some() => {
-            fixture.answer_cluster(snapshot.machines.unwrap_or(1));
+            let count = snapshot.machines.unwrap_or(1);
+            if let Route::Node(id) = snapshot.route {
+                // The panel asks before the map does.
+                fixture.answer_machine(count, &id.to_string());
+            }
+            fixture.answer_cluster(count);
         }
         FakeSession::SignedIn => {
             fixture.answer_operator();
+            if matches!(snapshot.route, Route::ProjectCanvas(..)) {
+                let shop = shop::Shop::new(snapshot.blocks);
+                shop.answer(&fixture);
+                // The arrow to the right selects this service first.
+                shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+            }
             fixture.api.reply(
                 "getOrganisation",
                 FakeResponse::new(200, fixture::organisation()),
@@ -187,7 +223,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
-            // The workloads of Example Website, for whichever screen is drawn.
+            // The workloads of Example Website, for whichever screen is drawn. Two
+            // screens read the services, each with other made-up ones.
+            if snapshot.route == Route::Databases {
+                fixture.answer_databases();
+            }
             fixture.answer_services();
             for answer in snapshot.service.answers() {
                 fixture
@@ -197,6 +237,30 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+            fixture.api.reply(
+                "getServiceMetrics",
+                FakeResponse::new(200, snapshot.service.used()),
+            );
+            if matches!(snapshot.route, Route::NewService(..)) {
+                // One machine of each kind that the image is for.
+                let mut nodes = fixture::nodes();
+                nodes["items"][0]["inventory"]["architecture"] = "x86_64".into();
+                let nodes = FakeResponse::new(200, nodes);
+                fixture.api.reply("listNodes", nodes);
+            }
+            // The healthy one is an image with nothing in its way, and the
+            // broken one is not there.
+            let mut image = fixture::nginx();
+            let version = &mut image["platforms"][0];
+            version["problems"] = serde_json::json!([]);
+            version["ports"] = serde_json::json!([8080]);
+            let ready = serde_json::json!([version.clone()]);
+            let answer = match snapshot.service {
+                FakeService::Healthy => FakeResponse::new(200, fixture::found_image(ready)),
+                FakeService::Broken => FakeResponse::problem(404, "image_not_found"),
+                _ => FakeResponse::new(200, fixture::nginx()),
+            };
+            fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
@@ -268,12 +332,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         settle(&mut cx);
     }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    if !snapshot.steps.is_empty() {
-        // A dialog that a step opened fades in by the clock of the context.
-        cx.advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    }
+    // What moves by the clock of the context, such as a dialog that fades in
+    // or a canvas that glides, comes to rest.
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
 }
 

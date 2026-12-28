@@ -117,6 +117,11 @@ impl KernelGate {
         if stat.f_type as u64 != 0xcafe4a11 {
             return Err(io::Error::other("mesh pin directory is not on bpffs"));
         }
+        Self::probe(index)
+    }
+
+    /// Whether the kernel loads, runs and attaches the gate on this link.
+    pub fn probe(index: u32) -> io::Result<()> {
         for attach_type in [program::INGRESS, program::EGRESS] {
             context(
                 load(&program::deny(), attach_type),
@@ -500,6 +505,21 @@ impl KernelGate {
                 .file_name()
                 .is_some_and(|name| name == "overlay-in" || name == "overlay-out")
         });
+        Ok(())
+    }
+
+    /// Drop overlay pins whose link is gone. The kernel detaches a TCX link when
+    /// its device is removed, and reports it on ifindex 0 from then on.
+    pub fn forget_removed_overlay(&self) -> io::Result<()> {
+        for label in ["overlay-in", "overlay-out"] {
+            let path = self.directory.join(label);
+            match object(&path, None) {
+                Ok(link) if wire::u32_at(&info::<64>(&link)?, 16)? == 0 => unlink(&path)?,
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
         Ok(())
     }
 

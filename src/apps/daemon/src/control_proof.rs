@@ -260,7 +260,29 @@ pub async fn current(store: &SqliteStore) -> Result<Checkpoint, Refusal> {
 /// Return the immediate successor within the bounded retained history.
 /// A claim outside the retained range must start with an independent pin.
 pub async fn successor(store: &SqliteStore, anchor: Position) -> Result<Option<Proof>, Refusal> {
-    let mut position = current(store).await?.position;
+    let position = current(store).await?.position;
+    retained_successor(store, anchor, position).await
+}
+
+/// The same step out of what this node has durably applied, without a quorum.
+/// Without one there may still be a newer step elsewhere.
+pub async fn applied_successor(
+    store: &SqliteStore,
+    anchor: Position,
+) -> Result<Option<Proof>, Refusal> {
+    let applied = store
+        .applied_control_snapshot()
+        .await
+        .map_err(|_| Refusal::EvidenceUnavailable)?
+        .ok_or(Refusal::EvidenceUnavailable)?;
+    retained_successor(store, anchor, applied.membership.into()).await
+}
+
+async fn retained_successor(
+    store: &SqliteStore,
+    anchor: Position,
+    mut position: Position,
+) -> Result<Option<Proof>, Refusal> {
     if position == anchor {
         return Ok(None);
     }

@@ -65,6 +65,7 @@ async fn installed_supervisors_keep_both_kvm_guests_running_in_a_two_voter_split
     // The test fixes the scheduler capacity of each logical host. The
     // installed supervisors still launch real QEMU/KVM guests.
     let inventory = NodeInventory {
+        features: Default::default(),
         platform: HostPlatform::Linux,
         architecture: std::env::consts::ARCH.into(),
         logical_cpus: 1,

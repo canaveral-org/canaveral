@@ -8,20 +8,24 @@ use std::{
 
 use gpui_kit::{
     canvas as drawing, div, point, prelude::FluentBuilder as _, px, rgb, size, App, Bounds,
-    BoxShadow, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    WindowAppearance,
+    BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window, WindowAppearance,
 };
 
 use super::{
     geometry::{snap, Camera, End, Guide, Place, Rect, Route},
+    map::Map,
+    menu::Subject,
     paint,
-    scene::{Node, Scene, Tip},
-    Action, BlockId, BlockPosition, Canvas, ConnectionId, ConnectionState, Endpoint, Refusal, Side,
+    scene::{count, Item, Node, Scene, Tip},
+    search::Search,
+    Action, BlockId, BlockPosition, Canvas, Command, ConnectionId, ConnectionState, Endpoint,
+    GroupId, Refusal, RemovalDraftId, RemovalState, Side, Undone,
 };
 use crate::{
-    kit,
+    kit::{self, menu::Menu},
     model::palette::{Appearance, Palette},
 };
 
@@ -32,7 +36,7 @@ const GLIDE: Duration = Duration::from_millis(180);
 const PULSE: Duration = Duration::from_millis(1600);
 
 /// What the person did, for the part of the application that shows a canvas.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CanvasEvent {
     /// The block may be opened, and was asked to.
     Open(BlockId),
@@ -40,8 +44,27 @@ pub enum CanvasEvent {
     Selected,
     /// These blocks have a new place, also after an undo.
     Moved(Vec<BlockId>),
-    /// A line was drawn. It is a draft until it is submitted.
+    /// A line was drawn, or one that was removed is proposed again. It is a
+    /// draft until it is submitted.
     Drafted(ConnectionId),
+    /// Removing a line was proposed. It is a draft until it is submitted.
+    Removing(RemovalDraftId),
+    /// A draft of a line, or of the removal of one, was taken back.
+    Withdrawn,
+    /// A group was collapsed, or its blocks are shown again.
+    Folded { group: GroupId, collapsed: bool },
+    /// The block may be changed, and was asked to.
+    Change(BlockId),
+    /// The block may be removed, and was asked to. It stays until it is
+    /// forgotten.
+    Remove(BlockId),
+    /// An entry that its provider added to the menu of this block.
+    BlockCommand { name: &'static str, block: BlockId },
+    /// An entry of [`CanvasView::set_commands`], chosen for this place.
+    Command {
+        name: &'static str,
+        at: BlockPosition,
+    },
 }
 
 /// Draws a [`Canvas`] and lets a person work with it.
@@ -51,11 +74,11 @@ pub struct CanvasView {
     pub(super) camera: Camera,
     /// None follows the window.
     appearance: Option<Appearance>,
-    pub(super) selection: BTreeSet<BlockId>,
+    pub(super) selection: BTreeSet<Item>,
     /// The block the arrow keys go on from. It may be out of the selection.
-    pub(super) current: Option<BlockId>,
+    pub(super) current: Option<Item>,
     pub(super) selected_line: Option<ConnectionId>,
-    pub(super) hovered: Option<BlockId>,
+    pub(super) hovered: Option<Item>,
     pub(super) hovered_port: Option<Tip>,
     /// Why no line may start at the port under the pointer.
     pub(super) port_refusal: Option<Refusal>,
@@ -68,6 +91,12 @@ pub struct CanvasView {
     pub(super) notice: Option<Refusal>,
     pub(super) focus: FocusHandle,
     pub(super) spoken: SharedString,
+    pub(super) menu: Option<(Subject, Menu)>,
+    pub(super) search: Option<Search>,
+    /// To be in sight from the next frame on.
+    revealing: Option<BlockId>,
+    /// What the menu of an empty spot has for the application.
+    pub(super) commands: Vec<Command>,
     placed: bool,
     glide: Option<(Camera, Camera, Instant)>,
     started: Instant,
@@ -81,9 +110,15 @@ pub(super) enum Gesture {
         last: Place,
         moved: bool,
     },
+    /// Looking around on the map, which stays as it was meanwhile.
+    Map {
+        map: Map,
+        /// From the pointer to the middle of what shows, on the canvas.
+        grip: Place,
+    },
     /// The button is down on a block and has not moved yet.
     Press {
-        block: BlockId,
+        block: Item,
         at: Place,
         only: bool,
     },
@@ -91,7 +126,7 @@ pub(super) enum Gesture {
     Band {
         from: Place,
         to: Place,
-        kept: BTreeSet<BlockId>,
+        kept: BTreeSet<Item>,
     },
     Connect(Connect),
     /// A drag that is not allowed, until the button is up.
@@ -106,7 +141,7 @@ pub(super) struct Drag {
     /// Where the pointer took hold, on the canvas.
     pub start: Place,
     /// The block it took hold of, which is the one that settles.
-    pub block: BlockId,
+    pub block: Item,
     pub by: Place,
     pub guides: Vec<Guide>,
 }
@@ -190,6 +225,10 @@ impl CanvasView {
             notice: None,
             focus: cx.focus_handle().tab_stop(true),
             spoken: SharedString::default(),
+            menu: None,
+            search: None,
+            revealing: None,
+            commands: Vec::new(),
             placed: false,
             glide: None,
             started: cx.background_executor().now(),
@@ -215,14 +254,17 @@ impl CanvasView {
     /// Asks every provider again. Call this when a block looks different or
     /// an answer changed. It takes effect at once, also halfway a gesture.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let failed =
-            self.scene
-                .lines
-                .iter()
-                .find_map(|line| match self.canvas.connection_state(line.id) {
-                    Some(ConnectionState::Failed(refusal)) => Some(refusal.clone()),
-                    _ => None,
-                });
+        // Also a line within a collapsed group, which has no other sign.
+        let lines = self.scene.lines.iter().map(|line| (line.id, line.removal));
+        let mut lines = lines.chain(self.scene.inner.iter().copied());
+        let failed = lines.find_map(|(id, removal)| {
+            let removal = removal.and_then(|id| self.canvas.removal_state(id));
+            match (self.canvas.connection_state(id), removal) {
+                (Some(ConnectionState::Failed(refusal)), _)
+                | (_, Some(RemovalState::Failed(refusal))) => Some(refusal.clone()),
+                _ => None,
+            }
+        });
         let chosen = match &self.gesture {
             Gesture::Connect(connect) if connect.pointer.is_none() => {
                 connect.target.map(|tip| self.scene.endpoint(tip))
@@ -230,11 +272,20 @@ impl CanvasView {
             _ => None,
         };
         let hovered_port = self.hovered_port.map(|tip| self.scene.endpoint(tip));
-        let before: Vec<_> = self.scene.nodes.iter().map(|node| node.id).collect();
+        let nodes = self.scene.nodes.iter();
+        let before: Vec<_> = nodes.map(|node| (node.id, node.blocks.clone())).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
-        let shown = |id: BlockId| self.scene.node(id).is_some();
-        if !before.into_iter().all(shown) {
-            // The last words may be about a block that is hidden now.
+        if let Some(search) = &mut self.search {
+            search.stale = true;
+        }
+        let shown = |id: Item| self.scene.node(id).is_some();
+        let all_shown = before.iter().all(|(id, blocks)| {
+            let mut blocks = blocks.iter();
+            shown(*id) && blocks.all(|&block| self.scene.node_for(block).is_some())
+        });
+        if !all_shown {
+            // The last words may be about a block that is hidden now, also
+            // about one in a group that is still there.
             self.spoken = SharedString::default();
         }
         self.selection.retain(|&id| shown(id));
@@ -283,9 +334,11 @@ impl CanvasView {
         cx.notify();
     }
 
-    /// Where a block is drawn in the window, to put something beside it.
+    /// Where a block is drawn in the window, to put something beside it. In a
+    /// collapsed group it is where the group is.
     pub fn block_bounds(&self, id: BlockId) -> Option<Bounds<Pixels>> {
-        let area = self.scene.node(id)?.area.moved(self.moved(id));
+        let node = self.scene.node_for(id)?;
+        let area = node.area.moved(self.moved(node.id));
         let origin = self.camera.to_view(point(area.x, area.y));
         let long = |length: f32| px(length * self.camera.zoom);
         Some(Bounds {
@@ -294,26 +347,36 @@ impl CanvasView {
         })
     }
 
+    /// The selected blocks, without those in a collapsed group.
     pub fn selection(&self) -> impl Iterator<Item = BlockId> + '_ {
-        self.selection.iter().copied()
+        self.selection.iter().filter_map(|item| match item {
+            Item::Block(id) => Some(*id),
+            Item::Group(_) => None,
+        })
     }
 
-    /// Selects one block and shows it, or selects none.
+    /// Selects one block and shows it, or selects none. For a block in a
+    /// collapsed group that is the group.
     pub fn select(&mut self, block: Option<BlockId>, cx: &mut Context<Self>) {
-        self.current = block.filter(|&id| self.scene.node(id).is_some());
+        let node = block.and_then(|id| self.scene.node_for(id));
+        self.select_item(node.map(|node| node.id), cx);
+    }
+
+    pub(super) fn select_item(&mut self, item: Option<Item>, cx: &mut Context<Self>) {
+        self.current = item;
         self.selection = self.current.into_iter().collect();
         self.selected_line = None;
         if let Some(node) = self.current.and_then(|id| self.scene.node(id)) {
             let area = node.area;
             self.spoken = self.describe(node).into();
-            self.reveal(area, cx);
+            self.reveal_area(area, cx);
         }
         cx.emit(CanvasEvent::Selected);
         cx.notify();
     }
 
     /// Adds a block to the selection or takes it out, and shows it.
-    pub(super) fn choose(&mut self, block: BlockId, chosen: bool, cx: &mut Context<Self>) {
+    pub(super) fn choose(&mut self, block: Item, chosen: bool, cx: &mut Context<Self>) {
         let Some(node) = self.scene.node(block) else {
             return;
         };
@@ -326,12 +389,9 @@ impl CanvasView {
         self.current = Some(block);
         self.selected_line = None;
         let state = if chosen { "" } else { "not selected, " };
-        let count = match self.selection.len() {
-            1 => "1 block selected".into(),
-            count => format!("{count} blocks selected"),
-        };
-        self.say(format!("{words}, {state}{count}"));
-        self.reveal(area, cx);
+        let selected = count(self.selected_blocks().count());
+        self.say(format!("{words}, {state}{selected} selected"));
+        self.reveal_area(area, cx);
         cx.emit(CanvasEvent::Selected);
         cx.notify();
     }
@@ -364,9 +424,65 @@ impl CanvasView {
         )
     }
 
-    pub(super) fn reveal(&mut self, area: Rect, cx: &mut Context<Self>) {
-        let from = self.glide.map_or(self.camera, |(_, to, _)| to);
-        self.glide_to(from.revealing(area, self.viewport()), cx);
+    /// Moves the canvas as far as needed to have a block in sight, and not at
+    /// all if it is. For a block in a collapsed group that is the group. The
+    /// next frame decides, so something that takes room beside the canvas can
+    /// open in the same update.
+    pub fn reveal(&mut self, block: BlockId, cx: &mut Context<Self>) {
+        self.revealing = Some(block);
+        cx.notify();
+    }
+
+    pub(super) fn reveal_area(&mut self, area: Rect, cx: &mut Context<Self>) {
+        let camera = self.aimed().revealing(area, self.viewport());
+        let map = self.corner_map(camera);
+        self.glide_to(map.map_or(camera, |map| map.uncover(area, camera)), cx);
+    }
+
+    /// The camera at the end of the glide, if there is one.
+    pub(super) fn aimed(&self) -> Camera {
+        self.glide.map_or(self.camera, |(_, to, _)| to)
+    }
+
+    /// The map in its corner, while there is something to see on it.
+    pub(super) fn map(&self) -> Option<Map> {
+        match self.gesture {
+            Gesture::Map { map, .. } => Some(map),
+            // A line can end on what would be below it.
+            Gesture::Connect(_) => None,
+            _ => {
+                let map = self.corner_map(self.camera)?;
+                // Never over the one block that the person works with.
+                let selected = self.only_selected().and_then(|id| self.scene.node(id));
+                match selected {
+                    Some(node) => {
+                        let area = node.area.moved(self.moved(node.id));
+                        map.beside(self.camera.project(area))
+                    }
+                    None => Some(map),
+                }
+            }
+        }
+    }
+
+    /// The map in the lower right corner, whatever is below it there.
+    fn corner_map(&self, camera: Camera) -> Option<Map> {
+        let viewport = self.viewport();
+        Map::new(self.scene.area()?, camera.shown(viewport), viewport)
+    }
+
+    /// The map, if it is at this place in the viewport.
+    pub(super) fn map_at(&self, at: Place) -> Option<Map> {
+        self.map().filter(|map| map.place.contains(at))
+    }
+
+    /// Shows the part of the canvas that the pointer is at on the map.
+    pub(super) fn look_from_map(&mut self, at: Place, cx: &mut Context<Self>) {
+        if let Gesture::Map { map, grip } = &self.gesture {
+            let place = map.to_canvas(at);
+            let middle = point(place.x + grip.x, place.y + grip.y);
+            self.look(self.camera.centered(middle, self.viewport()), cx);
+        }
     }
 
     /// Something beside the canvas may have opened for the selected block and
@@ -381,12 +497,16 @@ impl CanvasView {
         let Some(area) = selected.map(|node| node.area) else {
             return;
         };
-        let camera = self.glide.map_or(self.camera, |(_, to, _)| to);
-        if area.meets(&camera.shown(before)) {
-            self.reveal(area, cx);
-            if self.glide.is_some() {
-                window.request_animation_frame();
-            }
+        if area.meets(&self.aimed().shown(before)) {
+            self.reveal_now(area, window, cx);
+        }
+    }
+
+    /// Reveals an area while a frame is being made.
+    fn reveal_now(&mut self, area: Rect, window: &Window, cx: &mut Context<Self>) {
+        self.reveal_area(area, cx);
+        if self.glide.is_some() {
+            window.request_animation_frame();
         }
     }
 
@@ -422,9 +542,56 @@ impl CanvasView {
 
     /// Whether every selected block may move.
     pub(super) fn may_move(&self) -> Result<(), Refusal> {
-        self.selection
-            .iter()
-            .try_for_each(|&id| self.canvas.action(id, Action::Move))
+        self.selected_blocks()
+            .try_for_each(|id| self.canvas.action(id, Action::Move))
+    }
+
+    /// Every block that is selected, also as a part of a group.
+    pub(super) fn selected_blocks(&self) -> impl Iterator<Item = BlockId> + '_ {
+        let nodes = self.selection.iter().filter_map(|&id| self.scene.node(id));
+        nodes.flat_map(|node| node.blocks.iter().copied())
+    }
+
+    /// Collapses a group or shows its blocks again, and selects the result.
+    pub(super) fn fold(&mut self, group: GroupId, collapsed: bool, cx: &mut Context<Self>) {
+        if let Err(refusal) = self.update(cx, |canvas| canvas.set_group_collapsed(group, collapsed))
+        {
+            self.refuse(refusal);
+            return;
+        }
+        let blocks: Vec<_> = self.canvas.group_members(group).collect();
+        let nodes = blocks.iter().filter_map(|&id| self.scene.node_for(id));
+        self.selection = nodes.clone().map(|node| node.id).collect();
+        self.current = self.selection.first().copied();
+        self.selected_line = None;
+        let area = nodes
+            .map(|node| node.area)
+            .reduce(|all, area| all.joined(&area));
+        let label = self
+            .canvas
+            .groups()
+            .find_map(|(id, label, _)| (id == group).then_some(label))
+            .unwrap_or_default();
+        let done = if collapsed { "collapsed" } else { "expanded" };
+        self.say(format!("{label} {done}, {}.", count(blocks.len())));
+        if let Some(area) = area {
+            self.reveal_area(area, cx);
+        }
+        cx.emit(CanvasEvent::Folded { group, collapsed });
+        cx.emit(CanvasEvent::Selected);
+        cx.notify();
+    }
+
+    /// Collapses the group of the current block, or expands this group.
+    pub(super) fn fold_with_keys(&mut self, cx: &mut Context<Self>) {
+        match self.current.or_else(|| self.only_selected()) {
+            Some(Item::Group(group)) => self.fold(group, false, cx),
+            Some(Item::Block(block)) => match self.canvas.group_of(block) {
+                Some(group) => self.fold(group, true, cx),
+                None => self.refuse(Refusal::new("This block is not in a group.")),
+            },
+            None => self.refuse(Refusal::new("Select a block of a group first.")),
+        }
     }
 
     /// Follows the pointer with the selected blocks.
@@ -453,9 +620,8 @@ impl CanvasView {
     /// Gives the selected blocks a new place, as one step to undo.
     pub(super) fn move_selection(&mut self, by: Place, cx: &mut Context<Self>) {
         let moves: Vec<_> = self
-            .selection
-            .iter()
-            .filter_map(|&id| {
+            .selected_blocks()
+            .filter_map(|id| {
                 let from = self.canvas.block_position(id)?;
                 let position = BlockPosition {
                     x: from.x + by.x,
@@ -476,16 +642,28 @@ impl CanvasView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        match self.update(cx, Canvas::undo_move) {
-            Ok(moved) if moved.is_empty() => {}
-            Ok(moved) => cx.emit(CanvasEvent::Moved(moved)),
+        match self.update(cx, Canvas::undo) {
+            Ok(Undone::Nothing) => {}
+            Ok(Undone::Moved(blocks)) => cx.emit(CanvasEvent::Moved(blocks)),
+            Ok(Undone::Withdrawn) => {
+                self.say("Draft taken back.");
+                cx.emit(CanvasEvent::Withdrawn);
+            }
+            Ok(Undone::Removing(id)) => {
+                self.say("Removing this line is a draft now.");
+                cx.emit(CanvasEvent::Removing(id));
+            }
+            Ok(Undone::Drafted(id)) => {
+                self.say("This line is a draft again.");
+                cx.emit(CanvasEvent::Drafted(id));
+            }
             Err(refusal) => self.refuse(refusal),
         }
     }
 
     /// Why no line may start at this port.
     pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
-        let block = self.scene.nodes[port.node].id;
+        let block = self.scene.dot(port).block;
         self.canvas.action(block, Action::ConnectFrom).err()
     }
 
@@ -600,11 +778,20 @@ impl CanvasView {
         }
     }
 
-    pub(super) fn open(&mut self, id: BlockId, cx: &mut Context<Self>) {
-        let asked = [Action::Look, Action::Open]
+    /// Whether this may be done with a block that may be seen.
+    pub(super) fn asked(&self, id: BlockId, action: Action) -> Result<(), Refusal> {
+        [Action::Look, action]
             .into_iter()
-            .try_for_each(|action| self.canvas.action(id, action));
-        match asked {
+            .try_for_each(|action| self.canvas.action(id, action))
+    }
+
+    /// Opens a block, or shows the blocks of a group.
+    pub(super) fn open(&mut self, id: Item, cx: &mut Context<Self>) {
+        let id = match id {
+            Item::Block(id) => id,
+            Item::Group(group) => return self.fold(group, false, cx),
+        };
+        match self.asked(id, Action::Open) {
             Ok(()) => cx.emit(CanvasEvent::Open(id)),
             Err(refusal) => self.refuse(refusal),
         }
@@ -723,8 +910,16 @@ impl CanvasView {
     fn prepare(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let before = self.viewport();
         self.bounds = bounds;
+        let revealing = self.revealing.take();
         if self.placed {
             self.keep_in_sight(before, window, cx);
+            let node = revealing.and_then(|id| self.scene.node_for(id));
+            if let Some(area) = node.map(|node| node.area) {
+                // What the pointer holds stays below it.
+                if matches!(self.gesture, Gesture::Idle | Gesture::Press { .. }) {
+                    self.reveal_now(area, window, cx);
+                }
+            }
         } else {
             self.placed = true;
             if let Some(area) = self.scene.area() {
@@ -748,7 +943,7 @@ impl CanvasView {
                 window.request_animation_frame();
             }
         }
-        let busy = |line: &super::scene::Line| line.state == ConnectionState::Busy;
+        let busy = |line: &super::scene::Line| line.drawn == ConnectionState::Busy;
         if cx.reduce_motion() {
             self.pulse = 0.5;
         } else if self.scene.lines.iter().any(busy) {
@@ -758,52 +953,65 @@ impl CanvasView {
     }
 }
 
-fn words(refusal: &Refusal) -> String {
+pub(super) fn words(refusal: &Refusal) -> String {
     match &refusal.requirement {
         Some(requirement) => format!("{} {requirement}", refusal.reason),
         None => refusal.reason.clone(),
     }
 }
 
+/// Something that lies over the canvas.
+pub(super) fn surface(palette: &Palette, appearance: Appearance) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(palette.edge.0))
+        .bg(rgb(palette.raised.0))
+        .when(appearance == Appearance::Light, |surface| {
+            surface.shadow(vec![BoxShadow {
+                color: gpui_kit::black().opacity(0.1),
+                offset: point(px(0.), px(3.)),
+                blur_radius: px(10.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+        })
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .text_color(rgb(palette.ink.0))
+}
+
 impl Render for CanvasView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.animate(window, cx);
-        self.focused = self.focus.is_focused(window);
+        if !self.menu_applies() {
+            self.close_menu(window, cx);
+        }
+        self.look_up(cx);
+        let left = |search: &Search| !search.field.has_focus(window, cx);
+        if self.search.as_ref().is_some_and(left) {
+            self.search = None;
+        }
+        self.focused = self.focus.is_focused(window) || self.menu.is_some();
         let appearance = self.appearance(window);
         let palette = Palette::of(appearance);
         let view = cx.entity();
         let cursor = match &self.gesture {
-            Gesture::Pan { moved: true, .. } => CursorStyle::ClosedHand,
+            Gesture::Pan { moved: true, .. } | Gesture::Map { .. } => CursorStyle::ClosedHand,
             Gesture::Connect(_) => CursorStyle::Crosshair,
             Gesture::Refused { .. } => CursorStyle::OperationNotAllowed,
             _ if self.port_refusal.is_some() => CursorStyle::OperationNotAllowed,
             _ if self.hovered_port.is_some() => CursorStyle::Crosshair,
             _ => CursorStyle::Arrow,
         };
-        let surface = |refusal: &Refusal| {
-            div()
+        let reason = |refusal: &Refusal| {
+            surface(palette, appearance)
                 .absolute()
-                .flex()
-                .flex_col()
                 .gap_0p5()
                 .px_2p5()
                 .py_1p5()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(palette.edge.0))
-                .bg(rgb(palette.raised.0))
-                .when(appearance == Appearance::Light, |surface| {
-                    surface.shadow(vec![BoxShadow {
-                        color: gpui_kit::black().opacity(0.1),
-                        offset: point(px(0.), px(3.)),
-                        blur_radius: px(10.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                })
-                .text_size(px(12.))
-                .line_height(px(17.))
-                .text_color(rgb(palette.ink.0))
                 .child(SharedString::from(refusal.reason.clone()))
                 .children(refusal.requirement.clone().map(|requirement| {
                     div()
@@ -814,7 +1022,7 @@ impl Render for CanvasView {
         let viewport = self.viewport();
         let hint = self.hint().map(|(refusal, at)| {
             // Beside the pointer, on the side that has room.
-            let hint = surface(refusal).max_w(px(260.));
+            let hint = reason(refusal).max_w(px(260.));
             let hint = if at.x > viewport.x - 280. {
                 hint.right(px(viewport.x - at.x + 14.))
             } else {
@@ -833,11 +1041,12 @@ impl Render for CanvasView {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(surface(refusal).relative().max_w(px(420.)))
+                .child(reason(refusal).relative().max_w(px(420.)))
         });
 
         div()
             .id("canvas")
+            .test_support()
             .role(Role::Group)
             .aria_label("Canvas")
             .track_focus(&self.focus)
@@ -847,6 +1056,7 @@ impl Render for CanvasView {
             .cursor(cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_press))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_press))
             .on_mouse_move(cx.listener(|view, event, _, cx| view.on_move(event, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_release))
@@ -876,8 +1086,25 @@ impl Render for CanvasView {
                 .absolute()
                 .size_full(),
             )
+            // The map is painted. The keys go over the blocks, so for a screen
+            // reader it only has its name.
+            .children(self.map().map(|map| {
+                let place = map.place;
+                div()
+                    .id("overview")
+                    .test_support()
+                    .role(Role::Image)
+                    .aria_label("Overview")
+                    .absolute()
+                    .left(px(place.x))
+                    .top(px(place.y))
+                    .w(px(place.width))
+                    .h(px(place.height))
+            }))
             .children(hint)
             .children(notice)
+            .children(self.render_search(appearance, cx))
+            .children(self.menu.as_ref().map(|(_, menu)| menu.render()))
             .child(kit::announcement(
                 "canvas-announcement",
                 self.spoken.clone(),

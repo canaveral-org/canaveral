@@ -8,7 +8,6 @@ pub struct Colors {
     pub quiet: Hsla,
     /// A line or a bar that has to be seen without a hue.
     pub strong: Hsla,
-    pub focus: Hsla,
 }
 
 pub fn colors(cx: &App) -> Colors {
@@ -17,6 +16,5 @@ pub fn colors(cx: &App) -> Colors {
         ink: theme.foreground,
         quiet: theme.muted_foreground,
         strong: theme.input,
-        focus: theme.ring,
     }
 }

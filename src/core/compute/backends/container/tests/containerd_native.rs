@@ -126,6 +126,53 @@ mod linux {
         }
     }
 
+    fn check_privileges(task: &Path) {
+        let status = std::fs::read_to_string(task.join("status")).unwrap();
+        for pair in [
+            ("Uid:", "65534	65534	65534	65534"),
+            ("CapEff:", "0000000000000000"),
+            ("CapPrm:", "0000000000000000"),
+            ("CapBnd:", "0000000000000000"),
+            ("NoNewPrivs:", "1"),
+            ("Seccomp:", "2"),
+        ] {
+            assert!(
+                status.lines().any(|line| line
+                    .strip_prefix(pair.0)
+                    .is_some_and(|value| value.trim() == pair.1)),
+                "runc did not enforce {}",
+                pair.0
+            );
+        }
+        let mounts = std::fs::read_to_string(task.join("mountinfo")).unwrap();
+        assert!(
+            mounts.lines().any(|record| {
+                let record: Vec<_> = record.split_whitespace().collect();
+                record[4] == "/" && record[5].split(',').any(|value| value == "nosuid")
+            }),
+            "the root honours file capabilities and set-user-ID files"
+        );
+    }
+
+    /// The image's program is set-user-ID root and carries a file capability,
+    /// and still runs without either.
+    fn check_marked_program(root: &Path) {
+        use std::os::unix::fs::MetadataExt;
+
+        let listing = ctr(root, &["tasks", "list"]);
+        let row = listing.lines().nth(1).unwrap();
+        let pid = row.split_whitespace().nth(1).unwrap();
+        let task = PathBuf::from(format!("/proc/{pid}"));
+        let program = task.join("root/hello");
+        let file = std::fs::metadata(&program).unwrap();
+        assert_eq!((file.uid(), file.mode() & 0o7777), (0, 0o4755));
+        let mut value = [0; 64];
+        let size = rustix::fs::getxattr(&program, "security.capability", &mut value[..]).unwrap();
+        assert_eq!(value[..size][..6], [1, 0, 0, 2, 0, 4]);
+        check_privileges(&task);
+        println!("file capability and set-user-ID bit of an image program have no effect");
+    }
+
     fn check_isolation(root: &Path, parent: &Path) {
         let listing = ctr(root, &["tasks", "list"]);
         let mut count = 0;
@@ -140,23 +187,7 @@ mod linux {
             };
             let pid = pid.parse::<u32>().unwrap();
             let task = PathBuf::from(format!("/proc/{pid}"));
-            let status = std::fs::read_to_string(task.join("status")).unwrap();
-            for pair in [
-                ("Uid:", "65534	65534	65534	65534"),
-                ("CapEff:", "0000000000000000"),
-                ("CapPrm:", "0000000000000000"),
-                ("CapBnd:", "0000000000000000"),
-                ("NoNewPrivs:", "1"),
-                ("Seccomp:", "2"),
-            ] {
-                assert!(
-                    status.lines().any(|line| line
-                        .strip_prefix(pair.0)
-                        .is_some_and(|value| value.trim() == pair.1)),
-                    "runc did not enforce {}",
-                    pair.0
-                );
-            }
+            check_privileges(&task);
             assert_eq!(
                 std::fs::read_to_string(task.join("oom_score_adj"))
                     .unwrap()
@@ -171,12 +202,21 @@ mod linux {
                 );
             }
             let membership = std::fs::read_to_string(task.join("cgroup")).unwrap();
-            let cgroup = PathBuf::from(format!(
-                "/sys/fs/cgroup{}",
-                membership.trim().strip_prefix("0::").unwrap()
-            ));
+            // A host may also mount a version 1 hierarchy, listed first.
+            let unified = membership
+                .lines()
+                .find_map(|line| line.strip_prefix("0::"))
+                .unwrap();
+            let cgroup = PathBuf::from(format!("/sys/fs/cgroup{unified}"));
             assert!(cgroup.starts_with(parent) && cgroup.ends_with(id));
             assert_ne!(cgroup.parent(), Some(parent), "replica level missing");
+            // One replica may use half of the aggregate process budget.
+            assert_eq!(
+                std::fs::read_to_string(cgroup.parent().unwrap().join("pids.max"))
+                    .unwrap()
+                    .trim(),
+                "160"
+            );
             for (file, expected) in [
                 ("cpu.max", "50000 100000"),
                 ("memory.max", "33554432"),
@@ -247,7 +287,7 @@ mod linux {
             ("cpu.max", "100000 100000"),
             ("memory.max", "268435456"),
             ("memory.swap.max", "0"),
-            ("pids.max", "128"),
+            ("pids.max", "320"),
         ] {
             assert_eq!(
                 std::fs::read_to_string(parent.join(file)).unwrap().trim(),
@@ -331,7 +371,7 @@ mod linux {
                         limits: Limits {
                             cpu_millis: 1000,
                             memory_bytes: 256 << 20,
-                            processes: 128,
+                            processes: 320,
                         },
                     },
                     image_disk: ImageDiskBudget {
@@ -400,6 +440,7 @@ mod linux {
                 containers: vec![ContainerSpec {
                     name: "hello".to_owned().try_into().unwrap(),
                     image: image.clone(),
+                    working_directory: None,
                     command: vec!["/hello".into()],
                     environment: BTreeMap::new(),
                     limits: Limits {
@@ -439,6 +480,7 @@ mod linux {
                 panic!("registry replica observation refused");
             };
             assert_eq!(probe.replica, Lifecycle::Running);
+            check_marked_program(&root);
             assert_eq!(
                 runtime.stop(request(1103), &floors).unwrap(),
                 Outcome::Applied(Effect::Stop)
@@ -462,10 +504,12 @@ mod linux {
             ContainerSpec {
             name: name.to_owned().try_into().unwrap(),
             image: image.clone(),
-            command: ["/bin/sh", "-ec",
-                "mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
+            // As an image says it: a folder of its own, and a bare name.
+            working_directory: Some("/bin".into()),
+            command: ["sh", "-ec",
+                "[ \"$(pwd)\" = /bin ]; mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
                 .into_iter().map(str::to_owned).collect(),
-            environment: BTreeMap::new(),
+            environment: [("PATH".into(), "/bin".into())].into(),
             limits: Limits { cpu_millis: 500, memory_bytes: 32 << 20, processes: 32 },
             ports: Vec::new(), volumes: Vec::new(), secrets: Vec::new(),
         }
@@ -521,6 +565,16 @@ mod linux {
             .iter()
             .all(|member| member.lifecycle == Lifecycle::Running));
         check_isolation(&root, &cgroup);
+        let usage = runtime.usage_reader(cgroup.clone());
+        let used = usage.read(request(4, 1).execution);
+        assert!(used.cpu_micros.is_some_and(|micros| micros > 0), "{used:?}");
+        assert!(
+            used.memory_bytes
+                .is_some_and(|bytes| (1..64 << 20).contains(&bytes)),
+            "{used:?}"
+        );
+        // This replica has no network.
+        assert_eq!(used.network, None);
         let cache = member("web").image;
         assert_eq!(
             runtime
@@ -542,6 +596,8 @@ mod linux {
             matches!(stopped.replica, Lifecycle::Absent { sequence: 1.. }),
             "{stopped:?}"
         );
+        // A stopped replica has no numbers, not zeros.
+        assert_eq!(usage.read(request(4, 1).execution), ReplicaUsage::default());
         assert_eq!(
             runtime.destroy(request(8, 1), &floors).unwrap(),
             Outcome::Applied(Effect::Destroy)
@@ -726,6 +782,19 @@ mod linux {
         assert_eq!(
             std::fs::read(format!("/proc/{pid}/root/etc/resolv.conf")).unwrap(),
             contents
+        );
+        // Only the interfaces of the replica's own namespace count.
+        let usage = runtime.usage_reader(cgroup.clone());
+        assert_eq!(usage.read(request(1203, 3).execution).network, None);
+        assert!(Command::new("nsenter")
+            .arg(format!("--net={}", namespace.0.display()))
+            .args(["ip", "link", "add", "usage0", "type", "dummy"])
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            usage.read(request(1203, 3).execution).network,
+            Some(NetworkTotals::default())
         );
         watchdog.renew(boottime_ns() + 250_000_000).unwrap();
         let until = Instant::now() + Duration::from_secs(8);

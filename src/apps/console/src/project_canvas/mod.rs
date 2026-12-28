@@ -3,10 +3,13 @@
 //!
 //! [`map`] turns the answers of the API into blocks and lines, [`layout`]
 //! gives each block a place, and [`provider`] plugs both into the canvas.
+//! [`screen`] shows it.
 
+mod details;
 pub mod layout;
 pub mod map;
 pub mod provider;
+pub mod screen;
 mod text;
 
 #[cfg(test)]

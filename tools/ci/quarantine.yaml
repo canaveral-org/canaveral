@@ -60,3 +60,9 @@ extended:
   - test: native::real_qemu_kvm_boot
     job: core/vm-linux
     reason: Requires an operator-approved KVM host and pinned boot artifacts
+  - test: native::real_second_guest_cannot_open_a_disk_in_use
+    job: core/vm-linux
+    reason: Requires an operator-approved KVM host
+  - test: native::real_ubuntu_keeps_its_disk_across_instances
+    job: core/vm-linux
+    reason: Requires root on an operator-approved KVM host and a pinned Ubuntu cloud image

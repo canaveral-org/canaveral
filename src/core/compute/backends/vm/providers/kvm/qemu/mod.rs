@@ -11,9 +11,11 @@ mod args;
 mod disk;
 mod firecracker_adapter;
 mod firecracker_ids;
+mod lasting;
 mod owned_dir;
 use firecracker_ids::path_present;
 pub(crate) use firecracker_ids::FirecrackerPool;
+pub use lasting::LastingDisk;
 mod process;
 mod serial;
 mod watchdog;
@@ -72,6 +74,7 @@ const FIRMWARE_VARS: &str = "firmware-vars.fd";
 const QMP_SOCKET: &str = "qmp.sock";
 const WATCH_SOCKET: &str = "watch.sock";
 const AGENT_CHANNEL: &str = "studio.seventwo.canaveral.agent";
+const SCREEN_SOCKET: &str = "screen.sock";
 const SERIAL_LOG: &str = "serial.log";
 const AGENT_SOCKET: &str = "agent.sock";
 const FIRECRACKER_STAGE: &str = ".fc-stage";
@@ -758,6 +761,10 @@ impl QemuDriver {
         crate::engine_store::verify_host_directory(&config.root)
             .map_err(|_| DriverError::Refused(ErrorCode::StateDirectoryMustBeOwnerOnly))?;
         let mut driver = Self::new(config)?;
+        if let Some(subtree) = &driver.config.cgroup_subtree {
+            watchdog::enable_limits(subtree)
+                .map_err(|_| DriverError::Refused(ErrorCode::InvalidCgroupV2Subtree))?;
+        }
         driver.firecracker = Some(pool);
         Ok(driver)
     }
@@ -859,6 +866,12 @@ impl QemuDriver {
 
     pub fn instance_directory(&self, id: Uuid) -> PathBuf {
         self.config.root.join(id.to_string())
+    }
+
+    /// Where a viewer reaches the screen of a guest with a lasting disk while
+    /// it runs. The socket speaks RFB and has no password of its own.
+    pub fn screen_socket(&self, instance: &InstanceHandle) -> PathBuf {
+        self.instance_directory(instance.id).join(SCREEN_SOCKET)
     }
 
     /// Connects to the agent socket of this handle's Firecracker instance.
@@ -1281,6 +1294,8 @@ impl QemuDriver {
                 } else {
                     None
                 };
+                lasting::verify(&record.spec)
+                    .map_err(|_| DriverError::Refused(ErrorCode::BaseImageVerificationFailed))?;
                 let (base, stamp) = disk::open_base(
                     &record.spec.disk.base,
                     &record.spec.disk.sha256,
@@ -1812,7 +1827,7 @@ impl QemuDriver {
                 {
                     std::process::exit(86);
                 }
-            } else {
+            } else if !matches!(spec.boot, Boot::Lasting(_)) {
                 let overlay = dir.join(OVERLAY);
                 let mut tool = quiet_command(&self.config.qemu_img);
                 process::configure_child(&mut tool);
@@ -1832,12 +1847,12 @@ impl QemuDriver {
                 )?),
                 _ => None,
             };
-            let firmware = if spec.boot == Boot::Efi {
+            let firmware = if matches!(spec.boot, Boot::Efi | Boot::Lasting(_)) {
                 self.config.firmware.as_ref()
             } else {
                 None
             };
-            if let Some(firmware) = firmware {
+            if let Some(firmware) = firmware.filter(|_| spec.boot == Boot::Efi) {
                 let mut source = File::open(&firmware.variables_template)?;
                 let mut vars = OpenOptions::new()
                     .write(true)
@@ -2263,7 +2278,7 @@ impl Driver for QemuDriver {
         {
             return Err(DriverError::Refused(ErrorCode::UnsupportedOrInvalidVmSpec));
         }
-        if spec.boot == Boot::Efi && self.config.firmware.is_none() {
+        if matches!(spec.boot, Boot::Efi | Boot::Lasting(_)) && self.config.firmware.is_none() {
             return Err(DriverError::Refused(ErrorCode::UnsupportedBoot));
         }
         drop(_lock);

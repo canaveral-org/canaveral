@@ -397,9 +397,10 @@ pub(crate) fn container_fence_floor(
         }
         let replaced = match reader.get(&RecordKey::Subject(Subject::Object(work.object)))? {
             Some(Record::Resource(Resource::Permanent(value))) => {
-                value.state == PermanentState::Deleting
-                    || value.generation != work.generation()
-                    || work.replica >= value.spec.replica_count()
+                let slot = crate::apply::slot_resource(reader, work.object, &value, work.replica)?;
+                slot.state == PermanentState::Deleting
+                    || slot.generation != work.generation()
+                    || work.replica >= slot.spec.replica_count()
             }
             Some(Record::Pruned) | None => true,
             _ => return Err(StoreError::Corrupt),
@@ -698,6 +699,7 @@ mod tests {
             created_at: 1,
             version: 1,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,

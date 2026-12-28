@@ -19,7 +19,7 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                 .into_iter()
                 .map(|name| ServiceContainer {
                     name: name.into(),
-                    image,
+                    image: image.into(),
                     resources,
                     ports: vec![],
                     health_check: None,
@@ -28,8 +28,10 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 })
                 .collect(),
+            stopped: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Tcp { port: 8080 },
@@ -4152,7 +4154,7 @@ fn permanent_slot_can_claim_failover_reserve_after_fencing() {
 fn receipt_storage(tx: &MemoryTransaction, node: NodeActor) -> (usize, usize) {
     let principal = ReceiptPrincipal::Node(node);
     let owned = |budget: &ReceiptBudget| match budget {
-        ReceiptBudget::Ordinary(owner) => *owner == principal,
+        ReceiptBudget::Ordinary(owner) | ReceiptBudget::Canvas(owner) => *owner == principal,
         ReceiptBudget::Scheduler(owner)
         | ReceiptBudget::Observation(owner)
         | ReceiptBudget::Terminal(owner) => *owner == node,

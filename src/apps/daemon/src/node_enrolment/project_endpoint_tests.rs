@@ -31,7 +31,7 @@ async fn offer_service(
             replicas: 1,
             containers: vec![ServiceContainer {
                 name: "fixture".into(),
-                image,
+                image: image.into(),
                 resources: RESOURCES,
                 ports: Vec::new(),
                 health_check: None,
@@ -40,7 +40,9 @@ async fn offer_service(
                 secrets: Vec::new(),
                 command: None,
                 args: None,
+                environment: None,
             }],
+            stopped: false,
         }),
     };
     propose(
@@ -84,6 +86,7 @@ async fn offer_service(
     };
     assert!(matches!(
         submit(RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images)
@@ -200,6 +203,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     );
     let trusted = [authority.certificate.clone()];
     let inventory = NodeInventory {
+        features: Default::default(),
         platform: HostPlatform::Linux,
         architecture: "aarch64".into(),
         logical_cpus: 2,
@@ -544,6 +548,21 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     // The offered service is not ready, so its name is withheld.
     assert_eq!(shop.answer("waiting"), ProjectAnswer::Unavailable);
 
+    // What the host may forget: control names the permits it still works on
+    // and the last one it issued.
+    let settled = async |state: &member::MemberState| {
+        let request = placement::Request::SettledPermits {
+            nonce: Uuid::new_v4(),
+        };
+        let (probe, _unused) = mesh::probe_channel();
+        member::contact_placement(state, &key, request, probe).await
+    };
+    let Ok(placement::Reply::SettledPermits { through, open, .. }) = settled(&current).await else {
+        panic!("expected the settled permits");
+    };
+    assert_eq!(through, foreign.permit.id);
+    assert_eq!(open, [web, waiting, foreign]);
+
     // The label moves to the other project. While both have it neither
     // answers to it, and at no step does it lead from one to the other.
     let rename = async |project, name: &str| {
@@ -603,6 +622,9 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     assert_eq!(shop.answer("web"), ProjectAnswer::Unavailable);
     // It was asked for names once, not on every read.
     assert_eq!(undecodable.load(Ordering::Acquire), 1);
+    // It cannot say what the host may forget either, so the host keeps it all.
+    assert!(settled(&previous).await.is_err());
+    assert_eq!(undecodable.load(Ordering::Acquire), 2);
     // The upgraded control is noticed at the next retry.
     shop.retry_names();
     shop.read(&current, subject, waiting).await.unwrap();

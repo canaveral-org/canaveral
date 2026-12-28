@@ -889,10 +889,17 @@ fn durable_mesh_identity_rotates_without_disclosing_the_private_key() {
     assert_eq!(reopened.key.public(), public);
     first.published(&directory).unwrap();
     IdentityFile::rotate(&directory).unwrap();
-    let rotated = IdentityFile::open_or_create(&directory, local, None).unwrap();
+    let mut rotated = IdentityFile::open_or_create(&directory, local, None).unwrap();
     assert_ne!(rotated.key.public(), public);
     assert_eq!(rotated.key.previous_public, Some(public));
     assert!(!rotated.key.first_use && rotated.key.pending);
+    // A restore brings no journal of peer plans, so the worker starts one.
+    let public = rotated.key.public();
+    rotated.published(&directory).unwrap();
+    IdentityFile::rotate_restored(&directory).unwrap();
+    let restored = IdentityFile::open_or_create(&directory, local, None).unwrap();
+    assert_eq!(restored.key.previous_public, Some(public));
+    assert!(restored.key.first_use && restored.key.pending);
     assert!(IdentityFile::open_or_create(
         &directory,
         SubjectId {
@@ -947,6 +954,7 @@ pub(in crate::node_enrolment) fn plan_node(
         created_at: 1,
         version: 1,
         inventory: NodeInventory {
+            features: Default::default(),
             platform: HostPlatform::Linux,
             architecture: "aarch64".into(),
             logical_cpus: 1,
@@ -1253,11 +1261,13 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
         )
         .unwrap();
     };
-    let read = || installed_project_prefixes_at(runtime.path(), state.path(), Some(clock));
+    let own = rustix::process::geteuid().as_raw();
+    let read = || installed_project_prefixes_at(runtime.path(), state.path(), own, Some(clock));
     let grant = |node: u128| {
         runtime_grant_at(
             runtime.path(),
             state.path(),
+            own,
             subject(),
             Uuid::from_u128(node),
             &clock,
@@ -1293,7 +1303,29 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
         None,
         "the controller needs a verified direct path"
     );
-    assert!(installed_project_prefixes_at(runtime.path(), state.path(), None::<Clock>).is_empty());
+    assert!(
+        installed_project_prefixes_at(runtime.path(), state.path(), own, None::<Clock>).is_empty()
+    );
+    // A report that another account wrote is nobody's.
+    let other = own + 1;
+    assert!(
+        installed_project_prefixes_at(runtime.path(), state.path(), other, Some(clock)).is_empty()
+    );
+    assert_eq!(
+        runtime_grant_at(
+            runtime.path(),
+            state.path(),
+            other,
+            subject(),
+            subject().node_id,
+            &clock
+        ),
+        None
+    );
+    // Control never grants this long, so the daemon made it up.
+    time.set(Duration::from_secs(99));
+    assert_eq!(grant(2), None, "a grant longer than control gives");
+    time.set(Duration::from_secs(100));
     // A refresh that stops leaves the report stale before the grant ends.
     time.set(Duration::from_secs(100) + REPORT_FRESHNESS);
     assert!(read().is_empty());
@@ -1588,11 +1620,12 @@ async fn fetches(script: &[Answer]) -> Vec<(Duration, Option<u64>)> {
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let endpoint: SocketAddr = "192.0.2.2:51820".parse().unwrap();
     let config = Config {
-        advertise: Some(endpoint),
+        advertise: Some(Advertise::Fixed(endpoint)),
         listen_port: 51820,
         interface: "cvlg0".into(),
         socket,
     };
+    let locator = address::Locator::new(Advertise::Fixed(endpoint), 51820, Vec::new);
     let (sent, mut observed) = tokio::sync::mpsc::unbounded_channel();
     let start = tokio::time::Instant::now();
     let mut answers = script.iter();
@@ -1616,7 +1649,7 @@ async fn fetches(script: &[Answer]) -> Vec<(Duration, Option<u64>)> {
     };
     let mut fetches = Vec::new();
     tokio::select! {
-        () = contact(config, endpoint, state.path(), state.path(), (local, AuthorityEpoch::BOOTSTRAP), None, control) => {
+        () = contact(config, locator, state.path(), state.path(), (local, AuthorityEpoch::BOOTSTRAP), None, control) => {
             panic!("the daemon stopped contacting control")
         }
         () = serve_worker(listener, &mut machine) => panic!("the daemon left the worker"),

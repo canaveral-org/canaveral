@@ -229,9 +229,10 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
             text::ACCOUNT_ID,
             text::PASSWORD,
             text::SIGN_IN,
-            text::TRY_AGAIN,
-            text::ADD_PROFILE,
             text::SETUP_SECTION,
+            text::start::CREATE,
+            text::start::CONNECT,
+            text::ADD_PROFILE,
         ];
         for expected in screen
             .iter()
@@ -304,6 +305,24 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn the_focus_moves_on_when_its_control_goes_away(cx: &mut TestAppContext) {
+    in_shell(cx, |shell, window, cx| {
+        window.click("add-profile", cx);
+        window.render_frame(cx);
+        assert_eq!(focus(window), text::PROFILE_NAME);
+        // Cancel takes the form away, with itself.
+        press(window, cx, &["tab", "tab", "tab", "tab"]);
+        assert_eq!(focus(window), text::CANCEL);
+        press(window, cx, &["enter"]);
+        window.render_frame(cx);
+        assert_eq!(focus(window), "content", "the nearest place left");
+        press(window, cx, &["secondary-2"]);
+        assert_ne!(shell.read(cx).route(), Route::Connection, "keys still work");
+    })
+    .await;
+}
+
+#[gpui_kit::test]
 async fn changing_the_appearance_keeps_the_place(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
         press(window, cx, &["shift-tab", "shift-tab", "up", "enter"]);
@@ -333,7 +352,7 @@ async fn a_screen_reader_gets_every_screen(cx: &mut TestAppContext) {
             let session = session.read(cx);
             let state = session.state();
             let mut expected = match route {
-                Route::Connection => text::connection(state, session.address(), session.profile()),
+                Route::Connection => text::connection(state, session.title(), session.profile()),
                 Route::Account => text::account_unavailable(state),
                 // Every other screen reads from the API, so it says how to
                 // sign in.
@@ -377,12 +396,12 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
             text::CA_CERTIFICATE_FILE,
             text::SAVE_PROFILE,
             text::CANCEL,
-            text::SETUP_SECTION,
+            "Account",
         ] {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), expected);
         }
-        press(window, cx, &["enter"]);
+        window.click("open-setup", cx);
         window.render_frame(cx);
         assert_eq!(focus(window), text::SETUP_CREDENTIAL);
         for expected in [
@@ -391,7 +410,7 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
             text::REPEAT_PASSWORD,
             text::SET_UP,
             text::CANCEL,
-            "Account",
+            text::start::CREATE,
         ] {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), expected);
@@ -406,10 +425,11 @@ async fn a_screen_reader_gets_every_control_of_the_connection_screen(cx: &mut Te
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("add-profile", cx);
-        window.click("open-setup", cx);
     })
     .unwrap();
-    let tree = common::spoken(cx, window);
+    let signing_in = common::spoken(cx, window);
+    common::click(cx, window, "open-setup");
+    let tree = signing_in.clone() + &common::spoken(cx, window);
     for name in [
         text::ACCOUNT_ID,
         text::PASSWORD,

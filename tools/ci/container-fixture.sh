@@ -114,7 +114,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
   -keyout "$downloads/registry-ca.key" -out "$downloads/registry-ca.pem"
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -subj /CN=127.0.0.1 -keyout "$downloads/registry.key" -out "$downloads/registry.csr"
-printf '%s\n' 'subjectAltName=IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$downloads/registry.ext"
+printf '%s\n' 'subjectAltName=IP:127.0.0.1,DNS:registry.canaveral.test' 'extendedKeyUsage=serverAuth' > "$downloads/registry.ext"
 openssl x509 -req -CA "$downloads/registry-ca.pem" -CAkey "$downloads/registry-ca.key" \
   -CAcreateserial -days 1 -in "$downloads/registry.csr" -extfile "$downloads/registry.ext" \
   -outform DER -out "$downloads/registry-cert.der"

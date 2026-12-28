@@ -56,6 +56,16 @@ impl Sample {
 pub fn sample() -> Sample {
     let mut sample = Sample::new();
     sample.readouts.warning.set(true);
+    let command = |label: &str, answer| Command {
+        name: "sample",
+        label: label.into(),
+        answer,
+    };
+    let refusal = Refusal::new("Only its owner may do this.");
+    sample.counters.commands.replace(vec![
+        command("Count again", Ok(())),
+        command("Start at zero", Err(refusal)),
+    ]);
     for (id, x, y) in [(1, 0., 0.), (2, 0., 190.), (3, 0., 380.)] {
         sample.block(id, counter::KIND, x, y);
     }
