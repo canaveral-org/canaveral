@@ -24,7 +24,7 @@ use gpui_kit::{
 /// The menus at the top of the window, which come first for Tab. macOS shows
 /// them at the top of the screen instead.
 const MENUS: &[&str] = if cfg!(target_os = "linux") {
-    &[text::APP_NAME, text::GO_MENU]
+    &[text::APP_NAME, text::GO_MENU, text::VIEW_MENU]
 } else {
     &[]
 };

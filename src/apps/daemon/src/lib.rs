@@ -47,6 +47,8 @@ pub mod ingress;
 mod limits;
 #[doc(hidden)]
 pub mod metrics;
+#[doc(hidden)]
+pub mod node_system;
 pub mod openapi;
 // The local reconciler and the workload driver it steps are public only to
 // the integration tests, through the `testing` feature.

@@ -103,16 +103,23 @@ impl Adding {
 
     pub fn close(&mut self, cx: &mut App) {
         (self.open, self.at) = (false, None);
-        if self.made.is_none() {
-            self.block = None;
-        }
+        self.give_up(cx);
         self.leave(cx);
+    }
+
+    /// Takes the block away when its form is closed and no service comes of
+    /// it. Answers whether there was one. The spot of a service that is on its
+    /// way stays taken.
+    pub fn give_up(&mut self, cx: &App) -> bool {
+        let coming = |form: &Entity<NewServiceScreen>| form.read(cx).is_sending();
+        let kept = self.open || self.made.is_some() || self.form.as_ref().is_some_and(coming);
+        !kept && self.block.take().is_some()
     }
 
     /// Nobody sees the form for now, so what it makes is not waited for.
     pub fn leave(&self, cx: &mut App) {
         if let Some(form) = &self.form {
-            form.update(cx, |form, _| form.leave());
+            form.update(cx, |form, cx| form.leave(cx));
         }
     }
 
@@ -120,10 +127,12 @@ impl Adding {
     pub fn panel(
         &self,
         close: impl Fn(&mut Window, &mut App) + 'static,
+        low: bool,
         cx: &App,
     ) -> Option<AnyElement> {
         let form = self.form.clone().filter(|_| self.open)?;
-        let panel = kit::side_panel_of("add-service-panel", words::NEW_SERVICE, close, form, cx);
+        let name = words::NEW_SERVICE;
+        let panel = kit::side_panel_of("add-service-panel", name, close, form, low, cx);
         Some(panel.into_any_element())
     }
 }
