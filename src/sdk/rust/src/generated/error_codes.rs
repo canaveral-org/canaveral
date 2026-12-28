@@ -266,6 +266,8 @@ pub enum ErrorCode {
     PreconditionRequired,
     /// `preemption_required`
     PreemptionRequired,
+    /// `priority_level_not_allowed`
+    PriorityLevelNotAllowed,
     /// `project_host_addresses_exhausted`
     ProjectHostAddressesExhausted,
     /// `project_host_slices_exhausted`
@@ -469,6 +471,7 @@ impl ErrorCode {
         Self::PlatformMismatch,
         Self::PreconditionRequired,
         Self::PreemptionRequired,
+        Self::PriorityLevelNotAllowed,
         Self::ProjectHostAddressesExhausted,
         Self::ProjectHostSlicesExhausted,
         Self::ProjectNetworkCleanupPending,
@@ -636,6 +639,7 @@ impl ErrorCode {
             Self::PlatformMismatch => "platform_mismatch",
             Self::PreconditionRequired => "precondition_required",
             Self::PreemptionRequired => "preemption_required",
+            Self::PriorityLevelNotAllowed => "priority_level_not_allowed",
             Self::ProjectHostAddressesExhausted => "project_host_addresses_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
             Self::ProjectNetworkCleanupPending => "project_network_cleanup_pending",
@@ -806,6 +810,7 @@ impl From<&str> for ErrorCode {
             "platform_mismatch" => Self::PlatformMismatch,
             "precondition_required" => Self::PreconditionRequired,
             "preemption_required" => Self::PreemptionRequired,
+            "priority_level_not_allowed" => Self::PriorityLevelNotAllowed,
             "project_host_addresses_exhausted" => Self::ProjectHostAddressesExhausted,
             "project_host_slices_exhausted" => Self::ProjectHostSlicesExhausted,
             "project_network_cleanup_pending" => Self::ProjectNetworkCleanupPending,

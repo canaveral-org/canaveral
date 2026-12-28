@@ -1692,8 +1692,6 @@ components:
     GivesWay:
       description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.
       enum: [nothing, unload, pause, stop]
-    PriorityWorkKind:
-      enum: [database, app, vm, model, sandbox, desktop, browser, simulator]
     PriorityLevel:
       type: object
       additionalProperties: false
