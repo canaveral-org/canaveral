@@ -40,6 +40,8 @@ pub struct Container {
     pub environment: BTreeMap<String, String>,
     /// Port numbers by port name.
     pub ports: BTreeMap<String, u16>,
+    /// The ports that people and project keys can reach from their own device.
+    pub clients: BTreeSet<String>,
     pub health: Option<Health>,
     pub restart: Restart,
     /// Directories in the container by volume name.
@@ -239,6 +241,7 @@ impl Container {
             args,
             environment,
             ports,
+            clients,
             health,
             restart,
             volumes,
@@ -259,6 +262,9 @@ impl Container {
         }
         for (name, port) in ports {
             rows.add(format!("{at}.ports.{name}"), port, false);
+        }
+        for name in clients {
+            rows.add(format!("{at}.clients.{name}"), "open", false);
         }
         if let Some(health) = health {
             let Health {
