@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{
     GrantCandidate, Id, KeyAction, Project, ProjectKey, ProjectMember, ProjectRole,
+    ProjectRoleChange,
 };
 use gpui_kit::{
     div, prelude::FluentBuilder as _, App, Context, ElementId, Entity, IntoElement,
@@ -37,12 +38,18 @@ pub struct ProjectScreen {
     project: Entity<Live<Project>>,
     members: Entity<Live<Vec<ProjectMember>>>,
     candidates: Entity<Live<Vec<GrantCandidate>>>,
+    history: Option<RoleHistory>,
     keys: Entity<Live<Vec<ProjectKey>>>,
     /// The key whose details are open.
     key: Option<(Id, Entity<Live<ProjectKey>>, Subscription)>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: [Subscription; 5],
+}
+
+struct RoleHistory {
+    changes: Entity<Live<Vec<ProjectRoleChange>>>,
+    _observing: Subscription,
 }
 
 /// Opens a dialog about one person's access.
@@ -60,7 +67,7 @@ impl ProjectScreen {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),
                 cx.observe(&project, |_, _, cx| cx.notify()),
-                cx.observe(&members, |_, _, cx| cx.notify()),
+                cx.observe(&members, |screen, _, cx| screen.members_updated(cx)),
                 cx.observe(&candidates, |_, _, cx| cx.notify()),
                 cx.observe(&keys, |_, _, cx| cx.notify()),
             ],
@@ -70,6 +77,7 @@ impl ProjectScreen {
             project,
             members,
             candidates,
+            history: None,
             keys,
             key: None,
             navigate,
@@ -120,12 +128,28 @@ impl ProjectScreen {
         })
     }
 
+    fn members_updated(&mut self, cx: &mut Context<Self>) {
+        if self.members.read(cx).state().has_answered() && self.history.is_none() {
+            let changes = live::project_role_changes(self.organisation, self.id, cx);
+            let observing = cx.observe(&changes, |_, _, cx| cx.notify());
+            self.history = Some(RoleHistory {
+                changes,
+                _observing: observing,
+            });
+        }
+        cx.notify();
+    }
+
     /// Reads again who has access, and who can get it.
     fn reload_access(&self) -> Rc<dyn Fn(&mut App)> {
         let (members, candidates) = (self.members.clone(), self.candidates.clone());
+        let history = self.history.as_ref().map(|history| history.changes.clone());
         Rc::new(move |cx| {
             members.update(cx, |live, cx| live.reload(cx));
             candidates.update(cx, |live, cx| live.reload(cx));
+            if let Some(history) = &history {
+                history.update(cx, |live, cx| live.reload(cx));
+            }
         })
     }
 
@@ -537,8 +561,50 @@ impl ProjectScreen {
             },
             cx,
         );
-        let content = div().flex().flex_col().gap_3().child(grant).child(list);
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(grant)
+            .child(list)
+            .children(self.role_history(cx));
         kit::section("access", words::GRANTS_SECTION, content, cx).into_any_element()
+    }
+
+    fn role_history(&self, cx: &App) -> Option<gpui_kit::AnyElement> {
+        if !self.members.read(cx).state().has_answered() {
+            return None;
+        }
+        let changes = &self.history.as_ref()?.changes;
+        let reload = changes.clone();
+        let list = kit::live(
+            "role-history-data",
+            changes.read(cx).state(),
+            kit::LiveText {
+                loading: words::ROLE_HISTORY_LOADING,
+                empty: vec![words::ROLE_HISTORY_EMPTY.into()],
+            },
+            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            |changes| {
+                let rows = changes
+                    .iter()
+                    .map(|change| {
+                        let main = words::role_change(change);
+                        let beside = format::moment(change.changed_at);
+                        ListRow {
+                            name: format!("{main}, {beside}"),
+                            main,
+                            beside,
+                            current: false,
+                            actions: Vec::new(),
+                        }
+                    })
+                    .collect();
+                kit::rows("role-changes", words::ROLE_HISTORY, rows, cx).into_any_element()
+            },
+            cx,
+        );
+        Some(kit::section("role-history", words::ROLE_HISTORY, list, cx).into_any_element())
     }
 
     fn keys_section(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {

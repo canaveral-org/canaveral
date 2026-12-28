@@ -4373,6 +4373,21 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::OwnersBuild,
         ),
+        (
+            serde_json::json!({"service_edit": {"command": bare}}),
+            None,
+            CommandRules::ServiceEdit,
+        ),
+        (
+            serde_json::json!({"admins_build": {"command": bare}}),
+            None,
+            CommandRules::AdminsBuild,
+        ),
+        (
+            serde_json::json!({"admins_build": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::AdminsBuild,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4395,13 +4410,14 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::OwnersBuild, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::AdminsBuild, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
     for unknown in [
         serde_json::json!({"later_rule": {"command": bare}}),
         serde_json::json!({"owners_build": {"command": bare, "later": true}}),
+        serde_json::json!({"admins_build": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
