@@ -747,29 +747,34 @@ impl Render for NewServiceScreen {
             .is_some_and(|width| kit::in_points(width, cx) >= WIDE);
         // Where little is in sight, the picture goes below the form.
         let low = kit::is_low(window, cx);
+        let form = div()
+            .flex()
+            .map(|this| {
+                if low && !wide {
+                    this.flex_col()
+                } else {
+                    this.items_start()
+                }
+            })
+            .gap_6()
+            .p_6()
+            .child(form)
+            .children((self.pictured && (wide || low)).then(|| self.preview(wide, cx)));
         div()
-            .size_full()
+            .w_full()
             .relative()
             .flex()
             .flex_col()
             .child(self.measure(cx))
             .children((self.pictured && !wide && !low).then(|| self.preview(false, cx)))
-            .child(kit::scrolling(
-                "form",
-                div()
-                    .flex()
-                    .map(|this| {
-                        if low && !wide {
-                            this.flex_col()
-                        } else {
-                            this.items_start()
-                        }
-                    })
-                    .gap_6()
-                    .p_6()
-                    .child(form)
-                    .children((self.pictured && (wide || low)).then(|| self.preview(wide, cx))),
-            ))
+            .map(|this| {
+                if low {
+                    // It scrolls with what is around it.
+                    this.child(form)
+                } else {
+                    this.h_full().child(kit::scrolling("form", form))
+                }
+            })
             .child(self.footer(cx))
             .into_any_element()
     }

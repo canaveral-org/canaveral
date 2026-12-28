@@ -8165,6 +8165,9 @@ coverage:
           - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
           - accessibility::the_canvas_of_a_project_works_with_larger_text
           - accessibility::the_canvas_of_a_project_works_with_the_largest_text
+          - accessibility::the_form_on_the_canvas_works_with_only_a_keyboard
+          - accessibility::the_form_on_the_canvas_works_with_larger_text
+          - accessibility::the_form_on_the_canvas_works_with_the_largest_text
           - canaveral_console::canvas::tests::find::what_was_found_grows_with_the_text_and_stays_in_sight
           - canaveral_console::canvas::tests::view::a_reason_grows_with_the_text_and_stays_on_the_canvas
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard

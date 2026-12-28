@@ -888,16 +888,16 @@ impl ProjectCanvas {
             .into_any_element()
     }
 
-    fn form_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn form_panel(&self, low: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let canvas = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| Self::close_form(&canvas, window, cx);
-        self.adding.panel(close, cx)
+        self.adding.panel(close, low, cx)
     }
 
     /// What is beside the canvas: the form that is open, or what is known of
     /// the one block selected.
-    fn details(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(form) = self.form_panel(cx) {
+    fn details(&mut self, low: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(form) = self.form_panel(low, cx) {
             self.panel = None;
             return Some(form);
         }
@@ -1046,6 +1046,15 @@ impl Render for ProjectCanvas {
             return frame.child(padded(self.rows(cx)));
         }
         let frame = frame.children(self.unsaved(cx));
+        let low = kit::is_low(window, cx);
+        // The keys of the canvas are of no use while the form is filled in, and
+        // it needs all the room there is.
+        if self.adding.is_open() && kit::is_narrow(window, cx) {
+            self.panel = None;
+            let form = self.form_panel(low, cx);
+            let form = div().size_full().flex().justify_center().children(form);
+            return frame.child(kit::beside(form, None, cx));
+        }
         let view = self.canvas(window, cx);
         let focus = view.focus_handle(cx);
         let view = kit::focus_frame(view, &focus, window, cx);
@@ -1053,7 +1062,7 @@ impl Render for ProjectCanvas {
             .size_full()
             .when(self.lost, |canvas| canvas.opacity(0.5))
             .child(view);
-        let details = self.details(cx);
+        let details = self.details(low, cx);
         frame.child(kit::beside(view, details, cx))
     }
 }

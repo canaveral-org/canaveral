@@ -333,6 +333,11 @@ fn walk_new_service(
     fixture.api.reply("lookupImage", found);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, shell, Route::NewService(lab, project));
+    report(fill_in(cx, window));
+}
+
+/// Walks the form with each of its parts open, and answers what is wrong.
+fn fill_in(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
     let tree = Tree::read(cx, window);
     let image = tree.nodes.iter().find(|node| node.role == "TextInput");
     let image = image.expect("a field for the image");
@@ -370,7 +375,41 @@ fn walk_new_service(
     }
     let found = walk::problems(cx, window);
     problems.extend(found.iter().map(|it| format!("with variables: {it}")));
-    report(problems);
+    problems.extend(walk::too_low(cx, window));
+    problems
+}
+
+/// The same form in a panel, opened from the canvas.
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    walk_form_on_canvas(100, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_larger_text(cx: &mut TestAppContext) {
+    walk_form_on_canvas(125, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_the_largest_text(cx: &mut TestAppContext) {
+    walk_form_on_canvas(200, cx).await;
+}
+
+async fn walk_form_on_canvas(text: u16, cx: &mut TestAppContext) {
+    let (fixture, window, _shell) = canvas_of_shop(text, cx).await;
+    let found = FakeResponse::new(200, nginx());
+    fixture.api.reply("lookupImage", found);
+    let buttons = walk::buttons(&Tree::read(cx, window));
+    let add = buttons.iter().find(|it| it.element.contains("add-service"));
+    assert!(walk::go_to(cx, window, add.expect("a service is added")));
+    press(cx, window, &["enter"]);
+    report(fill_in(cx, window));
+
+    press(cx, window, &["escape"]);
+    let tree = Tree::read(cx, window);
+    let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
+    let canvas = canvas.expect("the canvas is back").clone();
+    assert!(on_canvas(cx, window, &canvas), "the focus is elsewhere");
 }
 
 /// Tab leads to the canvas as a whole. The keys within it are its own, so this
@@ -391,7 +430,11 @@ async fn the_canvas_of_a_project_works_with_the_largest_text(cx: &mut TestAppCon
     walk_canvas(200, cx).await;
 }
 
-async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
+/// Opens the canvas of a small project in the smallest window.
+async fn canvas_of_shop(
+    text: u16,
+    cx: &mut TestAppContext,
+) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     // An address, the service behind it and the volume of that service.
@@ -409,7 +452,11 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
     settle(cx);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, &shell, Route::ProjectCanvas(lab, project));
+    (fixture, window, shell)
+}
 
+async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = canvas_of_shop(text, cx).await;
     let mut problems = Vec::new();
     let tree = Tree::read(cx, window);
     let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");

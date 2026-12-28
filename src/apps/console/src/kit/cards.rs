@@ -291,18 +291,26 @@ pub fn side_panel(
 }
 
 /// The same, for content that fills the panel and scrolls by itself, such as a
-/// form that keeps its buttons in sight.
+/// form that keeps its buttons in sight. In a `low` window it does not, and all
+/// of it scrolls together.
 pub fn side_panel_of(
     id: &'static str,
     name: impl Into<SharedString>,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     content: impl IntoElement,
+    low: bool,
     cx: &App,
 ) -> impl IntoElement {
     let (name, on_close) = (name.into(), Rc::new(on_close));
     let head = panel_head(name.clone(), on_close.clone());
-    panel(id, name, on_close, cx)
-        .child(div().flex_none().px_4().pt_4().child(head))
+    let head = div().flex_none().px_4().pt_4().child(head);
+    let panel = panel(id, name, on_close, cx);
+    if low {
+        let whole = div().child(head).child(content);
+        return panel.child(super::scrolling("panel-content", whole));
+    }
+    panel
+        .child(head)
         .child(div().flex_1().min_h_0().child(content))
 }
 

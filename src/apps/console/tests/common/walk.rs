@@ -222,15 +222,15 @@ fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<Stri
             return Some("nothing on the screen has the focus".to_owned());
         };
         let bounds = focused.bounds();
-        // What scrolls is cut off at the edge of its area, not of the window.
+        // What scrolls is cut off at the edge of its area, and that one can be
+        // in another.
         let area = elements
             .iter()
             .filter(|it| it.path().last() == Some(&"scroll-area".into()))
             .filter(|it| focused.path().starts_with(it.path()))
-            .max_by_key(|it| it.path().len())
-            .map_or_else(
-                || Bounds::new(Point::default(), window.viewport_size()),
-                |it| it.bounds(),
+            .fold(
+                Bounds::new(Point::default(), window.viewport_size()),
+                |seen, it| seen.intersect(&it.bounds()),
             );
         // A card can be taller than the area.
         let fits = bounds.size.height <= area.size.height;

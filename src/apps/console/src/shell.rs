@@ -538,8 +538,14 @@ impl Shell {
             .flex()
             .flex_col();
         let place = SharedString::from(format!("{route:?}"));
-        let screen = if scrolls && kit::is_low(window, cx) {
-            let around = around.child(div().p_6().child(content));
+        let screen = if kit::is_low(window, cx) {
+            // No bar stays in its place. A screen that scrolls by itself keeps
+            // most of the window, which the keyboard brings into view.
+            let around = around.child(match route {
+                _ if scrolls => div().p_6().child(content),
+                Route::NewService(..) => div().child(content),
+                _ => div().h(window.viewport_size().height * 0.75).child(content),
+            });
             kit::scrolling(place, div().child(bars).child(around)).into_any_element()
         } else {
             let around = around.flex_1().min_h_0().map(|this| {
