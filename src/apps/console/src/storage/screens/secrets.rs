@@ -1,4 +1,4 @@
-//! The dialogs that make a secret and give it a new value. A value goes from
+//! The dialogs that make a secret, give it a new value and delete it. A value goes from
 //! the field to the API and is nowhere shown again.
 
 use std::{cell::RefCell, rc::Rc};
@@ -12,11 +12,7 @@ use super::{
 };
 use crate::{
     api::{self, live},
-    model::{
-        errors,
-        secrets::{self, Used},
-        text::secrets as words,
-    },
+    model::{errors, secrets, text::secrets as words},
 };
 
 /// What happens with a secret once it is made.
@@ -65,18 +61,19 @@ pub fn create((organisation, project): (Id, Id), made: Made, window: &mut Window
     change_dialog::open_form(change, form, Some(done), window, cx);
 }
 
+/// Reads again what shows the secret, once it has changed.
+pub type Reload = Rc<dyn Fn(&mut App)>;
+
 /// Opens the dialog that replaces the value of a secret, on the version that
-/// was read.
+/// was read. `note` says which one it is and who uses it.
 pub fn replace(
-    (organisation, project): (Id, Id),
-    secret: &Used,
+    place: (Id, Id, Id),
+    version: u64,
+    note: Vec<String>,
+    reload: Reload,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let Some((_, version)) = secret.known else {
-        return;
-    };
-    let place = (organisation, project, secret.id);
     let mut change = Change::new(
         words::REPLACE_TITLE,
         words::REPLACE_INTRO,
@@ -84,13 +81,41 @@ pub fn replace(
         words::SAVE,
         Box::new(move |values, cx| {
             let value = secrets::value(&values.text[0])?;
-            let reload = move |cx: &mut App| live::reload_secrets(organisation, project, cx);
-            api::replace_secret(place, version, &value, reload, cx)
+            let reload = reload.clone();
+            api::replace_secret(place, version, &value, move |cx| reload(cx), cx)
         }),
     );
     change.describe = errors::describe_secret_change;
     let form = Form {
-        note: words::replacing(secret),
+        note,
+        ..Form::default()
+    };
+    change_dialog::open_versioned(change, form, window, cx);
+}
+
+/// Opens the dialog that deletes the secret `name`, on the version that was
+/// read.
+pub fn delete(
+    place: (Id, Id, Id),
+    version: u64,
+    name: String,
+    reload: Reload,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut change = Change::new(
+        words::DELETE_TITLE,
+        words::DELETE_INTRO,
+        Vec::new(),
+        words::DELETE,
+        Box::new(move |_, cx| {
+            let reload = reload.clone();
+            api::delete_secret(place, version, move |cx| reload(cx), cx)
+        }),
+    );
+    change.describe = errors::describe_secret_change;
+    let form = Form {
+        note: vec![name],
         ..Form::default()
     };
     change_dialog::open_versioned(change, form, window, cx);

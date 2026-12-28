@@ -6,14 +6,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
     HostnameStatus, Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
-    PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, VolumePlacement,
-    VolumeResource,
+    PermanentRouteConfigListener, PermanentState, RouteResource, SecretResource, ServiceResource,
+    VolumePlacement, VolumeResource,
 };
 
 use super::text;
 use crate::{
     canvas::{BlockRow, BlockState, BlockVisual, Tone},
-    model::services::{self, Rest},
+    model::{
+        secrets,
+        services::{self, Rest},
+        text::secrets as words,
+    },
 };
 
 /// One thing of a project, by what it is and its ID.
@@ -22,6 +26,7 @@ pub enum Thing {
     Route(Id),
     Service(Id),
     Volume(Id),
+    Secret(Id),
     /// The service that the form beside the canvas is about to make. It is not
     /// in the project yet.
     New,
@@ -43,6 +48,8 @@ pub struct Answers<'a> {
     pub services: &'a [ServiceResource],
     pub volumes: &'a [VolumeResource],
     pub routes: &'a [RouteResource],
+    /// Their names. The API never gives a value.
+    pub secrets: &'a [SecretResource],
     /// The claims of the hostnames that the routes listen on, once they are
     /// read. A route whose claim is not here has none.
     pub hostnames: Option<&'a [HostnameStatus]>,
@@ -80,7 +87,7 @@ pub type Fact = (&'static str, String);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Map {
     pub blocks: BTreeMap<Thing, BlockVisual>,
-    /// What else is known of an address or a volume, by name. A block has no
+    /// What else is known of an address, a volume or a secret, by name. A block has no
     /// room for it. A service has a panel that reads it by itself.
     pub facts: BTreeMap<Thing, Vec<Fact>>,
     pub lines: BTreeSet<Line>,
@@ -111,6 +118,9 @@ impl Map {
         for volume in answers.volumes {
             map.volume(volume, &answers);
         }
+        for secret in answers.secrets {
+            map.secret(secret, &answers);
+        }
         for route in answers.routes {
             let address = Address::of(route);
             map.addresses.insert(Thing::Route(route.id), address);
@@ -140,6 +150,17 @@ impl Map {
                 });
             } else {
                 missing = true;
+            }
+        }
+        for container in containers {
+            for used in &container.secrets {
+                // One that is not here is not known, which says nothing of it.
+                if answers.secrets.iter().any(|known| known.id == used.id) {
+                    self.lines.insert(Line {
+                        from: thing,
+                        to: Thing::Secret(used.id),
+                    });
+                }
             }
         }
         let (mut state, copies) = text::service_state(service, copies);
@@ -197,6 +218,22 @@ impl Map {
             },
         );
         self.facts.insert(thing, facts);
+    }
+
+    fn secret(&mut self, secret: &SecretResource, answers: &Answers) {
+        let thing = Thing::Secret(secret.id);
+        let used = !secrets::readers_of(secret.id, answers.services).is_empty();
+        self.blocks.insert(
+            thing,
+            BlockVisual {
+                label: secret.name.clone(),
+                detail: Some(text::what(thing).into()),
+                state: Some(text::secret_state(used)),
+                ..Default::default()
+            },
+        );
+        let file = words::file(&secret.name);
+        self.facts.insert(thing, vec![(text::FILE, file)]);
     }
 
     fn route(&mut self, route: &RouteResource, answers: &Answers) {

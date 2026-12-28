@@ -1,5 +1,7 @@
 //! The passwords and keys of a service, and what can be done with them.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::{PermanentState, ServiceResource};
 use gpui_kit::{
     div, px, AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
@@ -12,6 +14,7 @@ use super::{
     ServicePanel,
 };
 use crate::{
+    api::live,
     kit::{self, Symbol},
     model::{
         live::LiveState,
@@ -101,12 +104,15 @@ impl ServicePanel {
         } else {
             head = head.child(text);
         }
-        let actions = used.known.is_some().then(|| {
+        let actions = used.known.as_ref().map(|(_, version)| {
             let enabled = self.changes_secrets(service, cx);
             let (organisation, project, _) = self.place;
-            let one = used.clone();
+            let (place, version) = ((organisation, project, used.id), *version);
+            let note = words::replacing(used);
             let replace = move |_: &ClickEvent, window: &mut gpui_kit::Window, cx: &mut App| {
-                screens::secrets::replace((organisation, project), &one, window, cx);
+                let reload = move |cx: &mut App| live::reload_secrets(organisation, project, cx);
+                let (note, reload) = (note.clone(), Rc::new(reload));
+                screens::secrets::replace(place, version, note, reload, window, cx);
             };
             let (container, id) = (used.container, used.id);
             let taken = name.clone();

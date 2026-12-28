@@ -44,6 +44,12 @@ pub const TAKE_INTRO: &str =
 pub const TAKE_LATER_INTRO: &str =
     "The service does not have the secret when it starts again. An app that needs it may not start.";
 
+pub const DELETE: &str = "Delete";
+pub const DELETE_TITLE: &str = "Delete a secret";
+pub const DELETE_INTRO: &str = "The value is gone for good, and nobody can bring it back.";
+/// Why a secret that is in use has no button to delete it.
+pub const DELETE_LATER: &str = "To delete it, take it away from every service that uses it first.";
+
 /// Where an app finds the value of the secret `name`.
 pub fn file(name: &str) -> String {
     format!("/run/secrets/{name}")
@@ -69,18 +75,18 @@ pub fn named(words: &str, name: &str) -> String {
 /// Who else reads a secret, and which container does.
 pub fn shared(used: &Used) -> Option<String> {
     let reader = used.reader.as_ref().map(|name| format!("Read by {name}"));
-    let others = others(&used.others);
+    let others = by("Also used by", &used.others);
     match (reader, others) {
         (Some(reader), Some(others)) => Some(format!("{reader}. {others}")),
         (reader, others) => reader.or(others),
     }
 }
 
-fn others(names: &[String]) -> Option<String> {
+fn by(words: &str, names: &[String]) -> Option<String> {
     let (last, rest) = names.split_last()?;
     Some(match rest {
-        [] => format!("Also used by {last}"),
-        rest => format!("Also used by {} and {last}", rest.join(", ")),
+        [] => format!("{words} {last}"),
+        rest => format!("{words} {} and {last}", rest.join(", ")),
     })
 }
 
@@ -90,10 +96,21 @@ pub fn hidden(count: usize) -> String {
     format!("{count} {secrets}. Only admins of the project see their names and change them.")
 }
 
-/// The note of the dialog that replaces a value.
+/// The note of the dialog that replaces the value of a secret that a service
+/// uses.
 pub fn replacing(used: &Used) -> Vec<String> {
-    let mut note = vec![name(used).to_owned()];
-    note.extend(others(&used.others));
+    replaced(name(used), by("Also used by", &used.others))
+}
+
+/// The note of the same dialog where no service was chosen: `readers` are all
+/// that use the secret.
+pub fn replacing_for_all(name: &str, readers: &[String]) -> Vec<String> {
+    replaced(name, by("Used by", readers))
+}
+
+fn replaced(name: &str, readers: Option<String>) -> Vec<String> {
+    let mut note = vec![name.to_owned()];
+    note.extend(readers);
     note.push(NOT_SHOWN.into());
     note
 }

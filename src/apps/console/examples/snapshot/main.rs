@@ -28,7 +28,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
-  --blocks <number>      The blocks on the canvas of a project [12]
+  --blocks <number>      The blocks on the canvas of a project, besides
+                         two secrets [12]
   --machines <number>    So many made-up machines on the Cluster screen
   --projects <number>    So many made-up projects on the Projects screen
 

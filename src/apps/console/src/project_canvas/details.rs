@@ -26,11 +26,13 @@ pub struct Joined {
 }
 
 fn symbol(thing: Thing) -> Symbol {
-    Symbol::Kind(match thing {
+    let kind = match thing {
         Thing::Route(_) => look::Kind::Address,
         Thing::Service(_) | Thing::New => look::Kind::Service,
         Thing::Volume(_) => look::Kind::Volume,
-    })
+        Thing::Secret(_) => return Symbol::Secret,
+    };
+    Symbol::Kind(kind)
 }
 
 /// Text that is also read out. Plain text is not.
@@ -43,7 +45,7 @@ fn said(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
         .child(text)
 }
 
-fn quiet(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+pub fn quiet(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     said(id, text).text_xs().text_color(colors(cx).quiet)
 }
 

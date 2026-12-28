@@ -19,6 +19,9 @@ pub struct ProjectThings {
     pub services: Vec<ServiceResource>,
     pub volumes: Vec<VolumeResource>,
     pub routes: Vec<RouteResource>,
+    /// None for someone who may not see them, or on a cluster from before
+    /// there were any.
+    pub secrets: Vec<SecretResource>,
     /// The claims of the hostnames that the routes listen on. A route whose
     /// claim is not here has none.
     pub hostnames: Vec<HostnameStatus>,
@@ -26,12 +29,15 @@ pub struct ProjectThings {
 
 impl ProjectThings {
     pub fn is_empty(&self) -> bool {
-        self.services.is_empty() && self.volumes.is_empty() && self.routes.is_empty()
+        self.services.is_empty()
+            && self.volumes.is_empty()
+            && self.routes.is_empty()
+            && self.secrets.is_empty()
     }
 }
 
-/// The things of a project: its routes, then its services, then its volumes,
-/// so whatever one of them names was there to be read after it.
+/// The things of a project: its routes, then its services, then its volumes
+/// and secrets, so whatever one of them names was there to be read after it.
 pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<ProjectThings>> {
     let read: Read<ProjectThings> = Arc::new(move |client| {
         let client = client.clone();
@@ -47,10 +53,12 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
                 client.list_volumes(organisation, project, page)
             })
             .await?;
+            let secrets = secrets(&client, organisation, project).await?;
             Ok(ProjectThings {
                 services,
                 volumes: decoded(volumes)?,
                 routes,
+                secrets,
                 hostnames,
             })
         })
@@ -75,6 +83,27 @@ fn decoded<T: Decode>(items: Vec<Value>) -> Result<Vec<T>, Error> {
     items
         .map(|item| T::decode(item).ok_or_else(|| invalid(200)))
         .collect()
+}
+
+async fn secrets(
+    client: &CanaveralClient,
+    organisation: Id,
+    project: Id,
+) -> Result<Vec<SecretResource>, Error> {
+    let listed = items(client, move |client, page| {
+        client.list_secrets(organisation, project, page)
+    });
+    match listed.await {
+        Err(error)
+            if matches!(
+                error.code(),
+                Some(ErrorCode::Forbidden | ErrorCode::NotFound)
+            ) =>
+        {
+            Ok(Vec::new())
+        }
+        listed => decoded(listed?),
+    }
 }
 
 async fn services(

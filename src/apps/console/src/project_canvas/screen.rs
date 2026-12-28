@@ -11,10 +11,10 @@ use std::{
 
 use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity,
-    Window,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, ClickEvent, Context,
+    ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, WeakEntity, Window,
 };
 
 use super::{
@@ -22,7 +22,7 @@ use super::{
     details::{self, Joined},
     layout::covers,
     map::{Answers, Map, Thing},
-    places::Places,
+    places::{self, Places},
     provider::{ProjectBlocks, COPY},
     text as words,
 };
@@ -40,8 +40,9 @@ use crate::{
         look::Kind,
         palette::Appearance,
         route::Route,
+        secrets,
         session::Session as SessionState,
-        text,
+        text::{self, secrets as secret_words},
     },
     screens::{self, new_service::NewServiceScreen, Navigate},
     service_panel::{self, ServicePanel},
@@ -93,6 +94,8 @@ pub struct ProjectCanvas {
     /// Where blocks were put. Before the first move there are none, and the
     /// layout decides.
     places: Places,
+    /// A secret was moved, of which the project keeps no place.
+    strayed: bool,
     saving: Option<MutationId>,
     /// Runs until the moves stop for a moment. Nothing is saved before.
     pause: Option<Task<()>>,
@@ -148,6 +151,7 @@ impl ProjectCanvas {
             saved,
             asked: false,
             places: Places::default(),
+            strayed: false,
             saving: None,
             pause: None,
             unsaved: None,
@@ -292,6 +296,7 @@ impl ProjectCanvas {
         self.adding.settle();
         self.asked = false;
         self.places = Places::default();
+        self.strayed = false;
         self.saving = None;
         self.pause = None;
         self.unsaved = None;
@@ -371,7 +376,7 @@ impl ProjectCanvas {
         self.draw(cx);
     }
 
-    /// Where every block of the project is drawn now.
+    /// Where every block is drawn now of which the project keeps the place.
     fn shown(&self, cx: &App) -> BTreeMap<Thing, BlockPosition> {
         let Some(drawn) = &self.drawn else {
             return BTreeMap::new();
@@ -379,7 +384,7 @@ impl ProjectCanvas {
         let canvas = drawn.view.read(cx).canvas();
         let blocks = drawn.blocks.all();
         blocks
-            .filter(|(thing, _)| *thing != Thing::New)
+            .filter(|(thing, _)| places::is_kept(*thing))
             .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
             .collect()
     }
@@ -502,6 +507,7 @@ impl ProjectCanvas {
             services: &things.services,
             volumes: &things.volumes,
             routes: &things.routes,
+            secrets: &things.secrets,
             hostnames: Some(&things.hostnames),
             nodes: &self.known_nodes,
         });
@@ -606,15 +612,17 @@ impl ProjectCanvas {
             }
             CanvasEvent::Moved(blocks) => {
                 let moved = blocks.iter().filter_map(|block| drawn.blocks.thing(*block));
-                // The block of a service that is being made has no place in the
-                // project yet.
-                let moved: Vec<_> = moved.filter(|thing| *thing != Thing::New).collect();
+                let moved: Vec<_> = moved.collect();
+                let secret = |thing: &Thing| matches!(thing, Thing::Secret(_));
+                self.strayed |= moved.iter().any(secret);
+                let moved = moved.into_iter().filter(|thing| places::is_kept(*thing));
+                let moved: Vec<_> = moved.collect();
                 if !moved.is_empty() {
                     let shown = self.shown(cx);
                     self.places.moved(moved, &shown);
                     self.save_soon(cx);
-                    cx.notify();
                 }
+                cx.notify();
             }
             CanvasEvent::BlockCommand { name, block } if *name == COPY => {
                 let thing = drawn.blocks.thing(*block);
@@ -643,7 +651,7 @@ impl ProjectCanvas {
         match thing {
             Thing::Service(id) => Some(Route::Service(organisation, project, id)),
             Thing::Route(id) => Some(Route::RouteDetail(organisation, project, id)),
-            Thing::Volume(_) | Thing::New => None,
+            Thing::Volume(_) | Thing::Secret(_) | Thing::New => None,
         }
     }
 
@@ -652,7 +660,7 @@ impl ProjectCanvas {
         let navigate = self.navigate.clone();
         let id = match thing {
             Thing::Route(id) | Thing::Service(id) | Thing::Volume(id) => id,
-            Thing::New => return None,
+            Thing::Secret(_) | Thing::New => return None,
         };
         let button = kit::action(
             ElementId::Name(format!("open-{id}").into()),
@@ -731,6 +739,7 @@ impl ProjectCanvas {
         let texts = match failed {
             Some(wording) => vec![words::NOT_SAVED.into(), wording.what.to_string()],
             None if self.places.only_here() => vec![words::NOT_KEPT.into()],
+            None if self.strayed => vec![words::SECRET_NOT_KEPT.into()],
             None => return None,
         };
         let again = failed.is_some().then(|| {
@@ -858,6 +867,9 @@ impl ProjectCanvas {
             .children(part("volumes", words::VOLUMES, |thing| {
                 matches!(thing, Thing::Volume(_))
             }))
+            .children(part("secrets", words::SECRETS, |thing| {
+                matches!(thing, Thing::Secret(_))
+            }))
             .into_any_element()
     }
 
@@ -910,7 +922,53 @@ impl ProjectCanvas {
         self.known_details(selected?, cx)
     }
 
-    /// What the canvas itself knows of an address or a volume.
+    /// What can be done with a secret: it gets a new value, and one that no
+    /// service uses can be deleted.
+    fn secret(&self, id: Id, cx: &App) -> Option<AnyElement> {
+        let (things, _) = self.known.as_ref()?;
+        let secret = things.secrets.iter().find(|secret| secret.id == id)?;
+        let readers = secrets::readers_of(id, &things.services);
+        let (organisation, project) = self.place;
+        let (place, version) = ((organisation, project, id), secret.version);
+        let shown = self.things.downgrade();
+        let reload: screens::secrets::Reload = Rc::new(move |cx| {
+            live::reload_secrets(organisation, project, cx);
+            let _ = shown.update(cx, |things, cx| things.reload(cx));
+        });
+        let label = |words| Some(secret_words::named(words, &secret.name));
+        let replace = {
+            let note = secret_words::replacing_for_all(&secret.name, &readers);
+            let reload = reload.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let (note, reload) = (note.clone(), reload.clone());
+                screens::secrets::replace(place, version, note, reload, window, cx);
+            }
+        };
+        let words = secret_words::REPLACE;
+        let replace = kit::action("replace", words, label(words), !self.lost, replace);
+        let mut actions = vec![replace.into_any_element()];
+        if readers.is_empty() {
+            let name = secret.name.clone();
+            let delete = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let (name, reload) = (name.clone(), reload.clone());
+                screens::secrets::delete(place, version, name, reload, window, cx);
+            };
+            let words = secret_words::DELETE;
+            let delete = kit::action("delete", words, label(words), !self.lost, delete);
+            actions.push(delete.into_any_element());
+        }
+        let later = (!readers.is_empty())
+            .then(|| details::quiet("delete-later", secret_words::DELETE_LATER, cx));
+        let part = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(kit::row("secret-actions", actions))
+            .children(later);
+        Some(part.into_any_element())
+    }
+
+    /// What the canvas itself knows of an address, a volume or a secret.
     fn known_details(&self, thing: Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
         let map = self.map();
         let shown = map.blocks.get(&thing)?;
@@ -956,6 +1014,10 @@ impl ProjectCanvas {
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),
+            match thing {
+                Thing::Secret(id) => self.secret(id, cx),
+                _ => None,
+            },
         ];
         let parts = div()
             .flex()

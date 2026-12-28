@@ -33,6 +33,7 @@ impl Outline {
             services: &things.services,
             volumes: &things.volumes,
             routes: &things.routes,
+            secrets: &[],
             hostnames: None,
             nodes: &[],
         });
@@ -52,8 +53,9 @@ impl Outline {
                 }
                 Thing::Volume(_) => outline.volumes += 1,
                 Thing::Route(_) => outline.addresses += 1,
-                // Only the canvas itself has it, while its form is open.
-                Thing::New => continue,
+                // The lists have no secrets, and only the canvas itself has a
+                // new service, while its form is open.
+                Thing::Secret(_) | Thing::New => continue,
             }
             if let Some(state) = &block.state {
                 if matches!(tone, Tone::Warning | Tone::Danger) {

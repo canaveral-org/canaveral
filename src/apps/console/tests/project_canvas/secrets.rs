@@ -1,0 +1,157 @@
+//! The passwords and keys of a project on its canvas.
+
+use canaveral_console::model::{errors, text::secrets as words};
+use canaveral_sdk::testing::FakeRequest;
+
+use super::*;
+
+fn password() -> Thing {
+    Thing::Secret(parsed(common::DATABASE_PASSWORD))
+}
+
+fn mail_key() -> Thing {
+    Thing::Secret(parsed(common::MAIL_KEY))
+}
+
+fn sent(fixture: &Fixture, operation: &str) -> Vec<FakeRequest> {
+    let mut requests = fixture.api.requests();
+    requests.retain(|request| request.operation == operation);
+    requests
+}
+
+/// The part of the screen that a person reads beside the canvas.
+fn expect(tree: &str, texts: &[&str]) {
+    for text in texts {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_secret_says_who_uses_it_and_gets_a_new_value(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(5).with_secrets();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    assert_eq!(positions(cx, &screen).len(), 7);
+    let tree = choose(cx, window, &screen, password());
+    let file = "/run/secrets/database-password";
+    expect(&tree, &["In use", "Show web", "Show api", file]);
+    // It goes only once no service uses it, which is said.
+    expect(&tree, &[words::DELETE_LATER]);
+    assert!(!tree.contains("Delete: database-password"), "{tree}");
+
+    click(cx, window, "replace");
+    expect(
+        &spoken(cx, window),
+        &["Used by web and api", words::NOT_SHOWN],
+    );
+    cx.update_window(window, |_, window, cx| window.input("made up value", cx))
+        .unwrap();
+    assert!(!spoken(cx, window).contains("made up value"));
+    shop.secrets[0]["version"] = json!(4);
+    let replaced = FakeResponse::new(200, shop.secrets[0].clone());
+    fixture.api.reply("replaceSecret", replaced);
+    shop.answer(&fixture);
+    click(cx, window, "submit");
+    settle(cx);
+    let first = &sent(&fixture, "replaceSecret")[0];
+    assert_eq!(first.expected_version, Some(3));
+    assert_eq!(first.body, json!({ "valueBase64": "bWFkZSB1cCB2YWx1ZQ==" }));
+
+    // The next one is made from what the first left.
+    click(cx, window, "replace");
+    spoken(cx, window);
+    cx.update_window(window, |_, window, cx| window.input("another", cx))
+        .unwrap();
+    let refused = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("replaceSecret", refused);
+    click(cx, window, "submit");
+    expect(&spoken(cx, window), &[&errors::SECRETS_FOR_ADMINS.what]);
+    let second = &sent(&fixture, "replaceSecret")[1];
+    assert_eq!(second.expected_version, Some(4));
+}
+
+#[gpui_kit::test]
+async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(5).with_secrets();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let tree = choose(cx, window, &screen, mail_key());
+    expect(&tree, &["Not used by a service", "Delete: mail-key"]);
+    assert!(!tree.contains(words::DELETE_LATER), "{tree}");
+
+    // Someone gave it to a service meanwhile.
+    click(cx, window, "delete");
+    expect(&spoken(cx, window), &["mail-key", words::DELETE_INTRO]);
+    let used = FakeResponse::problem(409, "secret_in_use");
+    fixture.api.reply("deleteSecret", used);
+    click(cx, window, "submit");
+    expect(
+        &spoken(cx, window),
+        &["A service still uses this secret.", "mail-key"],
+    );
+
+    fixture
+        .api
+        .reply("deleteSecret", FakeResponse::new(204, Value::Null));
+    shop.secrets.pop();
+    shop.answer(&fixture);
+    click(cx, window, "submit");
+    settle(cx);
+    let deletes = sent(&fixture, "deleteSecret");
+    assert_eq!(deletes.len(), 2);
+    assert_eq!(deletes[1].expected_version, Some(1));
+    assert!(deletes[1].path.ends_with(common::MAIL_KEY));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("mail-key"), "{tree}");
+    assert_eq!(positions(cx, &screen).len(), 6);
+}
+
+#[gpui_kit::test]
+async fn a_moved_secret_is_not_saved_and_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(5).with_secrets();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let before = positions(cx, &screen);
+    let note = "does not keep where you put a secret yet";
+    choose(cx, window, &screen, mail_key());
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    assert!(!spoken(cx, window).contains(note));
+    press(cx, window, &["alt-shift-up"]);
+    stop_moving(cx);
+    assert_ne!(positions(cx, &screen), before);
+    assert_eq!(saves(&fixture), Vec::<Value>::new());
+    expect(&spoken(cx, window), &[note]);
+
+    // A service that moves is saved, and the secrets are left out of it.
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    press(cx, window, &["alt-shift-up"]);
+    answer_places(&fixture, &json!([]));
+    fixture
+        .api
+        .reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
+    let saved = &saves(&fixture)[0]["places"];
+    let kinds: Vec<_> = saved.as_array().unwrap().iter().collect();
+    assert_eq!(kinds.len(), 5, "{saved}");
+    assert!(!saved.to_string().contains(common::MAIL_KEY), "{saved}");
+}
+
+#[gpui_kit::test]
+async fn the_canvas_works_where_secrets_are_not_shown(cx: &mut TestAppContext) {
+    for (status, code) in [(403, "forbidden"), (404, "not_found")] {
+        let fixture = Fixture::signed_in();
+        let refused = FakeResponse::problem(status, code);
+        fixture.api.reply("listSecrets", refused);
+        let shop = Shop::new(5).with_secrets();
+        let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+        assert_eq!(positions(cx, &screen).len(), 5);
+        let tree = spoken(cx, window);
+        assert!(!tree.contains("This is how the project was on"), "{tree}");
+    }
+}

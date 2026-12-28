@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
-    HostnameStatus, Id, Node, RouteResource, ServiceResource, VolumeResource,
+    HostnameStatus, Id, Node, RouteResource, SecretResource, ServiceResource, VolumeResource,
 };
 use serde_json::{json, Value};
 
@@ -33,6 +33,7 @@ struct Project {
     services: Vec<ServiceResource>,
     volumes: Vec<VolumeResource>,
     routes: Vec<RouteResource>,
+    secrets: Vec<SecretResource>,
     nodes: Vec<Node>,
     hostnames: Option<Vec<HostnameStatus>>,
 }
@@ -43,6 +44,7 @@ impl Project {
             services: &self.services,
             volumes: &self.volumes,
             routes: &self.routes,
+            secrets: &self.secrets,
             nodes: &self.nodes,
             hostnames: self.hostnames.as_deref(),
         })
@@ -91,6 +93,23 @@ impl Project {
             .unwrap(),
         );
         self.volumes.last_mut().unwrap()
+    }
+
+    /// A secret that these services read, by their number.
+    fn secret(&mut self, name: &str, services: &[usize]) {
+        let secret = id(6, self.secrets.len() + 1);
+        self.secrets.push(
+            serde_json::from_value(json!({
+                "id": secret, "name": name, "version": 1,
+                "project": { "organisationId": SCOPE, "projectId": SCOPE },
+            }))
+            .unwrap(),
+        );
+        for service in services {
+            let config = &mut self.services[service - 1].spec.workload.config;
+            let secret = serde_json::from_value(json!({ "id": secret })).unwrap();
+            config.containers[0].secrets.push(secret);
+        }
     }
 
     /// An address of the service with this number, on this port of it.
@@ -176,6 +195,40 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     let detail = map.blocks[&volume].detail.as_deref();
     assert_eq!(detail, Some("Volume, 10 GB"));
     assert_eq!(map.blocks[&volume].label, "/data-1");
+}
+
+#[test]
+fn a_secret_has_a_line_from_every_service_that_uses_it() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.service("worker", &[]);
+    project.secret("database-password", &[1, 2]);
+    project.secret("mail-key", &[]);
+    let (web, worker) = (Thing::Service(id(2, 1)), Thing::Service(id(2, 2)));
+    let (used, loose) = (Thing::Secret(id(6, 1)), Thing::Secret(id(6, 2)));
+    let map = project.map();
+    for from in [web, worker] {
+        assert!(map.lines.contains(&Line { from, to: used }), "{from:?}");
+    }
+    assert_eq!(map.lines.len(), 3);
+    assert_eq!(map.blocks[&used].label, "database-password");
+    assert_eq!(state(&map, used), (Tone::Active, "In use"));
+    assert_eq!(state(&map, loose), (Tone::Idle, "Not used by a service"));
+    assert_eq!(
+        value(&map, used, text::FILE),
+        Some("/run/secrets/database-password")
+    );
+    // It stands on the side of what a service uses, and covers no volume.
+    let places = arrange(&map, &BTreeMap::new());
+    assert!(places[&used].x > places[&web].x);
+    assert_eq!(overlaps(&map, &places), []);
+
+    // Someone who may not see the secrets reads nothing wrong of the service.
+    project.secrets.clear();
+    let map = project.map();
+    assert_eq!(map.lines.len(), 1);
+    assert_eq!(state(&map, web), (Tone::Active, "Healthy"));
 }
 
 #[test]
@@ -560,6 +613,7 @@ fn the_canvas_follows_the_project() {
     project.service("web", &[1]);
     project.service("api", &[]);
     project.route("example.com", 1, "http");
+    project.secret("mail-key", &[1]);
     let (mut blocks, mut canvas) = ProjectBlocks::canvas();
     let unmoved = BTreeMap::new();
     let map = project.map();
@@ -670,6 +724,12 @@ fn only_what_works_may_be_done_with_a_block() {
         refused(text::VOLUME_NOT_OPENED)
     );
     assert_eq!(answer(&canvas, volume, Action::Move), Ok(()));
+    let secret = Thing::Secret(id(6, 1));
+    assert_eq!(
+        answer(&canvas, secret, Action::Open),
+        refused(text::SECRET_NOT_OPENED)
+    );
+    assert_eq!(answer(&canvas, secret, Action::Move), Ok(()));
     for action in [
         Action::Change,
         Action::ConnectFrom,
@@ -678,6 +738,7 @@ fn only_what_works_may_be_done_with_a_block() {
     ] {
         assert!(answer(&canvas, service, action).is_err());
         assert!(answer(&canvas, volume, action).is_err());
+        assert!(answer(&canvas, secret, action).is_err());
     }
     // A line stays, and what it starts at says why.
     let route = Thing::Route(id(1, 1));

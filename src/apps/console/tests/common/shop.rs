@@ -6,7 +6,10 @@ use std::{thread, time::Duration};
 use canaveral_sdk::testing::{FakeReply, FakeResponse};
 use serde_json::{json, Value};
 
-use super::fixture::{no_use, Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
+use super::fixture::{
+    no_use, secret, with_secrets, Fixture, DATABASE_PASSWORD, IMAGE, LAB, MAIL_KEY, NODE_ONE,
+    NODE_TWO, PROJECT,
+};
 
 /// What a service of the shop has besides itself.
 struct Part {
@@ -101,6 +104,7 @@ pub struct Shop {
     pub services: Vec<Value>,
     pub volumes: Vec<Value>,
     pub routes: Vec<Value>,
+    pub secrets: Vec<Value>,
     /// Where the project keeps its blocks.
     pub places: Vec<Value>,
 }
@@ -118,6 +122,19 @@ impl Shop {
         }
         assert_eq!(shop.len(), blocks, "the shop has no more parts");
         shop
+    }
+
+    /// With a password that the first two services read, and a key that none
+    /// does.
+    pub fn with_secrets(mut self) -> Self {
+        for service in self.services.iter_mut().take(2) {
+            *service = with_secrets(service.take(), &[DATABASE_PASSWORD]);
+        }
+        self.secrets = vec![
+            secret(DATABASE_PASSWORD, "database-password", 3),
+            secret(MAIL_KEY, "mail-key", 1),
+        ];
+        self
     }
 
     fn len(&self) -> usize {
@@ -228,6 +245,7 @@ impl Shop {
                 .reply("getService", FakeResponse::new(200, service.clone()));
         }
         fixture.api.reply("listVolumes", page(&self.volumes));
+        fixture.api.reply("listSecrets", page(&self.secrets));
         let places = json!({ "places": self.places });
         fixture
             .api
@@ -296,11 +314,11 @@ impl Shop {
             ("listServices", &self.services),
             ("listRoutes", &self.routes),
             ("listVolumes", &self.volumes),
+            ("listSecrets", &self.secrets),
         ] {
             let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
             fixture.api.reply(operation, FakeResponse::new(200, page));
         }
-        fixture.answer_secrets();
     }
 }
 

@@ -63,10 +63,16 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
     }
 }
 
-/// None for what the project does not have yet, so that is never saved.
+/// Whether the project keeps the place of this. It does not have a new service
+/// yet, and keeps none of a secret.
+pub fn is_kept(thing: Thing) -> bool {
+    place(thing, BlockPosition { x: 0., y: 0. }).is_some()
+}
+
+/// None for what the project keeps no place of, so that is never saved.
 fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
     let (kind, id) = match thing {
-        Thing::New => return None,
+        Thing::New | Thing::Secret(_) => return None,
         Thing::Route(id) => (CanvasKind::Route, id),
         Thing::Service(id) => (CanvasKind::Service, id),
         Thing::Volume(id) => (CanvasKind::Volume, id),

@@ -27,6 +27,9 @@ pub const SENDS_TO: &str = "Sends to";
 pub const MANAGED_BY: &str = "Managed by";
 pub const SERVICE: &str = "Service";
 pub const VOLUME: &str = "Volume";
+pub const SECRET: &str = "Secret";
+/// Where an app finds the value of a secret.
+pub const FILE: &str = "The app reads it from";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
 /// Why a change is off while the connection is lost.
@@ -34,9 +37,14 @@ pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.
 /// Why a line stays that leads from an address.
 pub const LINE_OF_ADDRESS: &str =
     "An address always leads somewhere. Open the address to send it somewhere else.";
-/// Why a line stays that leads from a service to a volume.
+/// Why a line stays that leads from a service to a volume or a secret.
 pub const LINE_OF_SERVICE: &str =
-    "The volume is part of the service, which cannot be changed on the canvas yet.";
+    "What a service uses is part of the service. Select the service to see what can be changed.";
+/// Why a secret does not open.
+pub const SECRET_NOT_OPENED: &str =
+    "A secret has no screen of its own. What can be done with it is beside the canvas.";
+/// Said after a secret was moved.
+pub const SECRET_NOT_KEPT: &str = "Canaveral does not keep where you put a secret yet, so it goes back beside its service when you leave.";
 
 pub fn port_gone(service: &str, port: &str) -> String {
     format!("{service} has no port {port}")
@@ -205,10 +213,11 @@ pub const NOT_KEPT: &str = "This cluster is too old to keep where you put the bl
 pub const READING_AGAIN: &str = "Trying again…";
 pub const EMPTY: &str = "This project is empty.";
 pub const EMPTY_THEN: &str =
-    "Services, volumes and public addresses show up here as soon as someone makes them.";
+    "Services, volumes, secrets and public addresses show up here as soon as someone makes them.";
 pub const ADDRESSES: &str = "Public addresses";
 pub const SERVICES: &str = "Services";
 pub const VOLUMES: &str = "Volumes";
+pub const SECRETS: &str = "Secrets";
 /// The name of the cards with what is known of an address or a volume.
 pub const KNOWN: &str = "Known of it";
 pub const JOINED: &str = "Joined to";
@@ -263,6 +272,15 @@ pub fn hostname_state(claim: Option<&HostnameStatus>, stopped: bool) -> BlockSta
     }
 }
 
+/// Whether a service has a secret.
+pub fn secret_state(used: bool) -> BlockState {
+    if used {
+        state(Tone::Active, "In use")
+    } else {
+        state(Tone::Idle, "Not used by a service")
+    }
+}
+
 /// Why a volume does not open.
 pub const VOLUME_NOT_OPENED: &str =
     "A volume has no screen of its own. What is known of it is beside the canvas.";
@@ -285,6 +303,7 @@ pub fn what(thing: Thing) -> &'static str {
         Thing::Route(_) => "Address",
         Thing::Service(_) | Thing::New => SERVICE,
         Thing::Volume(_) => VOLUME,
+        Thing::Secret(_) => SECRET,
     }
 }
 

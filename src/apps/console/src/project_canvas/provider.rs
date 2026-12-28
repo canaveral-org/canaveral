@@ -24,6 +24,9 @@ const TRAFFIC: PortType = PortType("traffic");
 /// A folder that a service keeps its data in.
 const STORAGE: PortType = PortType("storage");
 
+/// A password or a key that a service reads.
+const SECRETS: PortType = PortType("secret");
+
 const fn port(name: &'static str, side: Side, kind: PortType, direction: Direction) -> Port {
     Port {
         name,
@@ -41,17 +44,23 @@ const SENDS: &str = "sends to";
 const RECEIVES: &str = "receives";
 const KEEPS: &str = "keeps data in";
 const HOLDS: &str = "holds data of";
+const READS: &str = "reads";
+const READ_BY: &str = "read by";
 
 static ROUTE_PORTS: &[Port] = &[port(SENDS, Side::Right, TRAFFIC, Direction::Output)];
 static SERVICE_PORTS: &[Port] = &[
     port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
     port(KEEPS, Side::Right, STORAGE, Direction::Output),
+    port(READS, Side::Right, SECRETS, Direction::Output),
 ];
 static VOLUME_PORTS: &[Port] = &[port(HOLDS, Side::Left, STORAGE, Direction::Input)];
+
+static SECRET_PORTS: &[Port] = &[port(READ_BY, Side::Left, SECRETS, Direction::Input)];
 
 const ROUTE: &str = "public address";
 const SERVICE: &str = "service";
 const VOLUME: &str = "volume";
+const SECRET: &str = "secret";
 
 const fn color(light: u32, dark: u32) -> BlockColor {
     BlockColor {
@@ -65,6 +74,7 @@ fn kind(thing: Thing) -> &'static str {
         Thing::Route(_) => ROUTE,
         Thing::Service(_) | Thing::New => SERVICE,
         Thing::Volume(_) => VOLUME,
+        Thing::Secret(_) => SECRET,
     }
 }
 
@@ -111,6 +121,7 @@ impl Provider for Things {
             Action::Look => Ok(()),
             Action::Open => match thing {
                 Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
+                Thing::Secret(_) => Err(Refusal::new(text::SECRET_NOT_OPENED)),
                 Thing::Route(_) | Thing::Service(_) | Thing::New => Ok(()),
             },
             // Not possible on the canvas yet, so the menu leaves it out.
@@ -122,7 +133,9 @@ impl Provider for Things {
             // The API takes a line away only with a change of what it starts at.
             Action::Disconnect => Err(Refusal::new(match thing {
                 Thing::Route(_) => text::LINE_OF_ADDRESS,
-                Thing::Service(_) | Thing::Volume(_) | Thing::New => text::LINE_OF_SERVICE,
+                Thing::Service(_) | Thing::Volume(_) | Thing::Secret(_) | Thing::New => {
+                    text::LINE_OF_SERVICE
+                }
             })),
         })
     }
@@ -143,7 +156,7 @@ impl Provider for Things {
 }
 
 /// The kinds of blocks of a project.
-fn kinds() -> [BlockKind; 3] {
+fn kinds() -> [BlockKind; 4] {
     let route = BlockKind {
         name: ROUTE,
         icon: "icons/globe.svg",
@@ -156,7 +169,13 @@ fn kinds() -> [BlockKind; 3] {
         color: color(0x7447b8, 0xc29bf2),
         ports: VOLUME_PORTS,
     };
-    [route, service_kind(), volume]
+    let secret = BlockKind {
+        name: SECRET,
+        icon: "icons/key-round.svg",
+        color: color(0x8a5a00, 0xe0b04a),
+        ports: SECRET_PORTS,
+    };
+    [route, service_kind(), volume, secret]
 }
 
 /// Keeps a canvas the same as the project.
@@ -266,6 +285,7 @@ impl ProjectBlocks {
             }
             let (from, to) = match line.to {
                 Thing::Volume(_) => (KEEPS, HOLDS),
+                Thing::Secret(_) => (READS, READ_BY),
                 _ => (SENDS, RECEIVES),
             };
             let end = |thing: &Thing, port: &str| Endpoint {

@@ -3,6 +3,8 @@
 #[path = "project_canvas/adding.rs"]
 mod adding;
 mod common;
+#[path = "project_canvas/secrets.rs"]
+mod secrets;
 
 use std::time::Duration;
 
