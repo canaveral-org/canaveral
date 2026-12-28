@@ -8,8 +8,10 @@ set -Eeuo pipefail
 
 [[ $# == 1 && -x $1/canaverald && -x $1/canaveral ]]
 [[ $EUID == 0 ]] || exec sudo -n bash "$0" "$1"
-daemon=$1/canaverald client=$1/canaveral
-pins=$(dirname "$0")/../../../src/core/compute/backends/container/runtime-pins.json
+# Entering a machine leaves the current folder.
+programs=$(realpath "$1") here=$(dirname "$(realpath "$0")")
+daemon=$programs/canaverald client=$programs/canaveral
+pins=$here/../../../src/core/compute/backends/container/runtime-pins.json
 digest=${CANAVERAL_TEST_IMAGE:-sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028} # busybox 1.37
 umask 077
 scratch=$(mktemp -d /var/lib/canaveral-restore.XXXXXXXX)
@@ -135,7 +137,7 @@ mesh() { # MACHINE ADDRESS NODE
   for other in 10 11 12; do
     [[ $other == "$2" ]] || peers+=(--peer "198.18.124.$other=$net.$other")
   done
-  on "$name" bash "$(dirname "$0")/provision-linux.sh" prepare --acknowledge-host-forwarding --namespace mesh \
+  on "$name" bash "$here/provision-linux.sh" prepare --acknowledge-host-forwarding --namespace mesh \
     --host-link mesh-host --installation "$installation" --node "$3" --endpoint "198.18.124.$2" \
     --gateway 169.254.241.1 "${peers[@]}" >"$scratch/$name-mesh.log" 2>&1
   mkdir "$scratch/$name/adapter"
