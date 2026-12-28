@@ -11,6 +11,8 @@ mod ephemeral;
 mod images;
 #[path = "../networking/api/ingress.rs"]
 mod ingress;
+#[path = "../access/api/links.rs"]
+mod links;
 pub mod live;
 #[path = "../cluster/api/map.rs"]
 mod map;
@@ -388,6 +390,10 @@ pub struct Session {
     /// The account that the person set up in this run, until they sign out or
     /// switch profiles.
     new_account: Option<Id>,
+    /// A pasted link, until the person decides about it.
+    reviewing: Option<links::Reviewing>,
+    /// The link that the person made for someone else.
+    made_link: Option<model::MadeLink>,
     connecting: Option<Task<()>>,
     /// Looks for changes by other programs while profiles are in use.
     /// Dropping the session ends it.
@@ -419,6 +425,8 @@ pub fn init(connection: Connection, cx: &mut App) {
             attempt: Attempt::Idle,
             working: None,
             new_account: None,
+            reviewing: None,
+            made_link: None,
             connecting: None,
             poll: None,
         };
@@ -442,6 +450,38 @@ impl Session {
     /// recorded it.
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// The person's name for the cluster in use, if they gave it one.
+    pub fn cluster_name(&self) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|row| row.current)
+            .and_then(|row| row.cluster_name.as_deref())
+    }
+
+    /// What the cluster in use is called: the person's name for it, or else
+    /// where it is.
+    pub fn title(&self) -> &str {
+        match self.rows.iter().find(|row| row.current) {
+            Some(row) => row.title(),
+            None if self.is_this_computer() => model::THIS_COMPUTER,
+            None => &self.address,
+        }
+    }
+
+    /// The saved cluster that a sign-in would replace: a setting gives its
+    /// profile another address.
+    pub fn replaced(&self) -> Option<&ProfileRow> {
+        let name = self.profile()?;
+        self.rows
+            .iter()
+            .find(|row| row.name == name && !row.current)
+    }
+
+    fn is_this_computer(&self) -> bool {
+        let address = self.address.parse().ok().map(ApiOrigin::new);
+        matches!(address, Some(Ok(address)) if address.is_this_computer())
     }
 
     /// The name of the profile in use, once it is known. `None` for a lone
@@ -482,11 +522,12 @@ impl Session {
         let connection = self.connection.clone();
         let opened = bridge::run_blocking(cx, move || {
             let opening = connection.open();
-            let current = opening.profile.as_ref().map(|(_, name)| name.clone());
+            let opened = opening.opened.as_ref().ok();
+            let origin = opened.map(|opened| opened.client.origin());
             let rows = opening
                 .profile
                 .as_ref()
-                .map(|(profiles, _)| profiles::rows(profiles, current.as_ref()));
+                .map(|(profiles, name)| profiles::rows(profiles, Some((name, origin))));
             let loaded = opening.opened.map(|opened| {
                 let credentials = opened.store.load(opened.client.origin());
                 (opened, credentials)

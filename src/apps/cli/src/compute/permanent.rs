@@ -99,6 +99,10 @@ pub(super) enum Command {
         #[arg(long)]
         version: Option<u64>,
     },
+    /// Replace every copy of a service. It does not answer for a moment.
+    Restart {
+        id: Uuid,
+    },
     /// Read the next matching watch event or checkpoint.
     Watch {
         #[arg(long, allow_hyphen_values = true)]
@@ -248,6 +252,12 @@ impl Command {
                 client
                     .edit_service(org, project, id, version, Body::raw(body))
                     .untyped()
+            }
+            Self::Restart { id } => {
+                if !matches!(kind, Kind::Service) {
+                    return Err(crate::local("only services can be restarted"));
+                }
+                return api.send(client.restart_service(org, project, id)).await;
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
@@ -800,6 +810,29 @@ mod stop_tests {
             );
             assert_eq!(edit.expected_version, Some(sent));
         }
+    }
+
+    #[tokio::test]
+    async fn a_restart_is_one_request_for_a_service_only() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        for kind in [Kind::Vm, Kind::Route] {
+            let failure = Command::Restart { id }.run(&api, id, id, kind).await;
+            assert!(matches!(failure.unwrap_err(), Failure::Local(_)));
+        }
+        assert!(fake.requests().is_empty());
+        fake.reply(
+            "restartService",
+            FakeResponse::new(200, json!({"version": 9})),
+        );
+        let shown = Command::Restart { id }
+            .run(&api, id, id, Kind::Service)
+            .await
+            .unwrap();
+        assert_eq!(shown, json!({"version": 9}));
+        assert_eq!(fake.requests().len(), 1);
     }
 
     #[tokio::test]

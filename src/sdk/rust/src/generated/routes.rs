@@ -1228,6 +1228,16 @@ pub(crate) const GET_SERVICE_METRICS: Route = Route {
     body: false,
 };
 
+/// `restartService`: `POST /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart`
+pub(crate) const RESTART_SERVICE: Route = Route {
+    operation_id: "restartService",
+    method: "POST",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1572,6 +1582,7 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_SERVICE,
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
+    RESTART_SERVICE,
     LIST_VMS,
     GET_VM,
     CREATE_VM,

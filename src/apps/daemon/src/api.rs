@@ -186,6 +186,7 @@ enum Endpoint {
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
     ServiceMetrics,
+    ServiceRestart,
     ImageLookup,
     ControlSet,
     ControlMembership,
@@ -763,6 +764,10 @@ async fn dispatch<S: Store + 'static>(
         .ok_or(ErrorCode::InvalidRequest)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
+    }
+    if matches!(endpoint, Endpoint::ServiceRestart) {
+        let service = Endpoint::PermanentItem(PermanentKind::Service).object(&ids)?;
+        return container::restart(&state, credentials.actor, service, id).await;
     }
     let if_match = if matches!(
         endpoint,
@@ -1602,6 +1607,7 @@ mod tests {
                     "listServices",
                     "lookupImage",
                     "manageService",
+                    "restartService",
                 ],
             ),
             (

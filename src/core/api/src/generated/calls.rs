@@ -2793,6 +2793,23 @@ pub type RenewEphemeralRequest = EphemeralRenew;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestartServiceParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for RestartServiceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RevokeJoinTokenParams {
     pub join_token_id: Id,
 }
@@ -5971,6 +5988,29 @@ pub enum GetServiceMetricsResponse {
 }
 
 impl GetServiceMetricsResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `restartService`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RestartServiceResponse {
+    /// 200
+    Ok(PermanentWriteReceipt),
+}
+
+impl RestartServiceResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
