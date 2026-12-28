@@ -51,6 +51,8 @@ pub struct Resource<T> {
     /// A route that holds a public port or hostname. It refuses changes. The
     /// API says this only for one route at a time.
     pub published: bool,
+    /// A service that somebody stopped. It is known also when `spec` is not.
+    pub stopped: bool,
     /// What it is set to, or why a file cannot say that.
     pub spec: Result<T, String>,
 }

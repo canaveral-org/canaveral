@@ -29,15 +29,19 @@ impl<'a> Stack<'a> {
     async fn run(&self, command: &str, file: &str, choices: &[&str]) -> (i32, Value) {
         let path = self.directory.path().join("app.yaml");
         std::fs::write(&path, file).unwrap();
+        let mut words = vec![command, path.to_str().unwrap()];
+        words.extend(choices);
+        self.call(&words).await
+    }
+
+    async fn call(&self, words: &[&str]) -> (i32, Value) {
         let mut call = std::process::Command::new(common::client_binary());
         call.args(["--output", "json", "--api", &self.server.base])
             .arg("--session-file")
             .arg(self.directory.path().join("session"))
             .args(["stack", "--organisation", &self.fixture.org.to_string()])
             .args(["--project", &self.fixture.project.project_id.to_string()])
-            .arg(command)
-            .arg(path)
-            .args(choices);
+            .args(words);
         tokio::task::spawn_blocking(move || {
             let output = call.output().unwrap();
             let printed = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
@@ -178,6 +182,71 @@ async fn a_change_behind_a_published_route_is_refused_before_anything_changes() 
         .collect();
     assert_eq!(names, [("published", "name"), ("published", "port")]);
     assert_eq!(before, stack.list("services").await);
+}
+
+/// An app that somebody made by hand becomes a stack without any change to
+/// what runs.
+#[tokio::test]
+async fn an_app_made_by_hand_is_exported_and_taken_over_unchanged() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let stack = Stack::new(&f, &server);
+    let owner = f.auth("project_admin");
+    let first = format!(
+        "stack: first\nservices:\n  web:\n    architecture: aarch64\n    containers:\n      \
+         web: {{ image: \"ghcr.io/example/web@{DIGEST}\", memory: 64MiB, ports: {{ http: 8080 }}, \
+         environment: {{ GREETING: \"a: 'b' # c\" }} }}\n\
+         routes:\n  site: {{ tcp: 8443, to: web/http, audience: public }}\n"
+    );
+    let (code, report) = stack.run("apply", &first, &[]).await;
+    assert_eq!(code, 0, "{report:#}");
+
+    // What a stack has is not offered to another one.
+    let (code, other) = stack.call(&["export", "second"]).await;
+    assert_eq!((code, &other["file"]), (0, &json!("stack: second\n")));
+    let notes = other["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 3, "{other:#}");
+    assert!(notes[2].as_str().unwrap().contains("at least one service"));
+
+    for kind in ["services", "routes"] {
+        let row = stack.list(kind).await.remove(0);
+        let path = format!(
+            "{}/{kind}/{}/management",
+            f.project_path(),
+            row["id"].as_str().unwrap()
+        );
+        let body = json!({"manager": {"kind": "direct"}});
+        server
+            .send(
+                Method::PUT,
+                &path,
+                owner,
+                Some(body),
+                row["version"].as_u64(),
+            )
+            .await
+            .assert_status(200);
+    }
+    let (code, second) = stack.call(&["export", "second"]).await;
+    assert_eq!((code, &second["notes"]), (0, &json!([])));
+    let file = second["file"].as_str().unwrap();
+    let before = [stack.list("services").await, stack.list("routes").await];
+    let adopt = ["--adopt", "service/web", "--adopt", "route/site"];
+    let (code, report) = stack.run("apply", file, &adopt).await;
+    assert_eq!((code, &report["complete"]), (0, &json!(true)), "{report:#}");
+    let (code, plan) = stack.run("plan", file, &[]).await;
+    assert_eq!((code, &plan["state"]), (0, &json!("matches")), "{plan:#}");
+    let after = [stack.list("services").await, stack.list("routes").await];
+    for (before, after) in before.iter().flatten().zip(after.iter().flatten()) {
+        assert_eq!(
+            (&before["id"], &before["spec"]),
+            (&after["id"], &after["spec"])
+        );
+        assert_eq!(
+            after["managedBy"],
+            json!({"kind": "stack", "id": plan["stackId"]})
+        );
+    }
 }
 
 /// From an empty project to a changed app and back, with a change by hand
