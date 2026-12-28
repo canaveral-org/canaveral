@@ -176,6 +176,7 @@ pub fn disk(share: Share) -> String {
 pub fn condition(condition: Condition) -> Option<String> {
     let text = match condition {
         Condition::Working => return None,
+        Condition::Control => CONTROL,
         Condition::Removed => "Removed",
         Condition::Joining => "Joining",
         Condition::Away(seconds) => {
@@ -229,6 +230,14 @@ pub fn about(machine: &Machine) -> String {
 /// full it is, such as "Takes no apps · 8 CPUs · 16 GB".
 pub fn no_apps(machine: &Machine) -> String {
     parts(Some(NO_APPS.into()), machine)
+}
+
+/// What a machine is, below how it is.
+pub fn about_below(machine: &Machine) -> String {
+    match machine.condition {
+        Condition::Control => parts(None, machine),
+        _ => about(machine),
+    }
 }
 
 fn parts(first: Option<String>, machine: &Machine) -> String {
@@ -336,7 +345,12 @@ pub fn takes(name: String, takes: &Takes) -> String {
 /// All that a card shows, for a screen reader.
 pub fn machine_name(machine: &Machine) -> String {
     let mut parts = vec![machine.name.clone(), about(machine)];
-    parts.push(condition(machine.condition).unwrap_or_else(|| HEALTHY.into()));
+    parts.extend(match machine.condition {
+        Condition::Working => Some(HEALTHY.into()),
+        // What it is says so already.
+        Condition::Control => None,
+        other => condition(other),
+    });
     if machine.only_control {
         parts.push(NO_APPS.into());
     }
@@ -485,7 +499,8 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             Tone::Busy,
         ),
         (
-            machines(|condition| matches!(condition, Condition::Unheard | Condition::Unreported)),
+            // One that only runs the cluster never says it, and that is right.
+            machines(|condition| condition == Condition::Unreported),
             "machine does not say how it is",
             "machines do not say how they are",
             Tone::Idle,

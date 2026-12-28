@@ -679,8 +679,9 @@ async fn a_machine_that_only_runs_the_cluster_says_so(cx: &mut TestAppContext) {
     fixture.answer_cluster(4);
     let (window, _) = on_map(cx, &fixture).await;
     let tree = spoken(cx, window);
+    assert!(!tree.contains("does not say how it is"), "{tree}");
     // It reported ten hours before the others, and it is what answered.
-    let whole = "Birch. Runs the cluster · 8 CPUs · 16 GB. Health not reported. Takes no apps. Processor 21% in use. Memory 44% in use";
+    let whole = "Birch. Runs the cluster · 8 CPUs · 16 GB. Takes no apps. Processor 21% in use. Memory 44% in use";
     assert_spoken(
         &tree,
         &[
@@ -688,6 +689,10 @@ async fn a_machine_that_only_runs_the_cluster_says_so(cx: &mut TestAppContext) {
             "Volume, 5 GB, being removed",
         ],
     );
+    fixture.answer_machine(4, &machine_id(0));
+    click(cx, window, format!("open-{}", machine_id(0)));
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &[r#""label": "Runs the cluster. 8 CPUs · 16 GB""#]);
 }
 
 #[gpui_kit::test]

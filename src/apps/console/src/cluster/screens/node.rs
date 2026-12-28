@@ -502,7 +502,7 @@ impl NodeScreen {
             tone => kit::mark::color(tone, cx),
         };
         let condition = map::condition(machine.condition).unwrap_or_else(|| map::HEALTHY.into());
-        let about = map::about(machine);
+        let about = map::about_below(machine);
         let head = div()
             .id("machine-state")
             .role(Role::Group)
