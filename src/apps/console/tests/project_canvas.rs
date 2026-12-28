@@ -597,6 +597,7 @@ async fn a_new_admin_gets_the_canvas_when_they_open_the_project_again(cx: &mut T
     let shop = Shop::new(3);
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, refused).await;
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+    fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
     fixture.api.reply("listProjectMembers", admin());
     visit(cx, window, &shell, canvas_route());
