@@ -413,6 +413,15 @@ impl Fixture {
             self.api
                 .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
         }
+        self.answer_metrics(Vec::new());
+    }
+
+    /// What the machines use now, for the map.
+    pub fn answer_metrics(&self, nodes: Vec<Value>) {
+        self.api.reply(
+            "listNodeMetrics",
+            FakeResponse::new(200, json!({ "nodes": nodes })),
+        );
     }
 
     /// What the Nodes screen reads for its parts below the map, once each.
@@ -1166,7 +1175,9 @@ pub fn machines(count: usize) -> Value {
             let seen = 1_765_756_800_u64;
             node["inventory"] = json!({
                 "architecture": architecture, "platform": platform, "logicalCpus": cpus,
-                "memoryBytes": memory << 30, "osName": "Debian", "osVersion": "12",
+                "memoryBytes": memory << 30,
+                "osName": if platform == "macos" { "macOS" } else { "Debian" },
+                "osVersion": if platform == "macos" { "26" } else { "12" },
                 "reportedAt": if index == 3 { seen - 7_500 } else { seen },
                 "health": { "healthy": true, "reportedAt": seen },
                 "disk": { "totalBytes": (cpus * 32) << 30,
@@ -1224,6 +1235,45 @@ pub fn volume(id: usize, node: usize, gib: u64) -> Value {
     })
 }
 
+/// What each of `count` machines uses. The one that is away has only its last
+/// numbers, and those with macOS are not measured.
+fn machine_metrics(count: usize) -> Vec<Value> {
+    let machines = machines(count);
+    let machines = machines["items"].as_array().unwrap();
+    let newest = machines.iter().map(|of| &of["inventory"]["reportedAt"]);
+    let newest = newest.filter_map(Value::as_u64).max().unwrap();
+    let each = machines.iter().enumerate().map(|(index, machine)| {
+        let inventory = &machine["inventory"];
+        let cpu = inventory["logicalCpus"].as_u64().unwrap() * 1000;
+        let memory = inventory["memoryBytes"].as_u64().unwrap();
+        let mut metrics = json!({
+            "nodeId": machine["id"], "now": newest, "state": "current",
+            "capacity": { "cpuMillicores": cpu, "memoryBytes": memory },
+        });
+        let part = |salt: u64| 4 + (index as u64 * 53 + salt) % 84;
+        let latest = json!({
+            "at": newest, "cpuMillicores": cpu / 100 * part(17), "memoryBytes": memory / 100 * part(40),
+        });
+        let mut not = |state: &str, reason: &str, message: &str| {
+            metrics["state"] = json!(state);
+            metrics["reason"] = json!(reason);
+            metrics["message"] = json!(message);
+        };
+        let mac = inventory["platform"] == "macos";
+        if mac {
+            not("none", "unsupported_platform", "Canaveral does not measure use on a Mac yet.");
+        } else if inventory["reportedAt"].as_u64() < Some(newest - 60) && index > 0 {
+            let message = "There is no contact with this machine. These are its last numbers.";
+            not("outdated", "unreachable", message);
+        }
+        if !mac {
+            metrics["latest"] = latest;
+        }
+        metrics
+    });
+    each.collect()
+}
+
 impl Fixture {
     /// One project of the two organisations: Example Website.
     pub fn answer_one_project(&self) {
@@ -1232,6 +1282,18 @@ impl Fixture {
             self.api.reply("listProjects", FakeResponse::new(200, page));
         }
         self.answer_joining(Value::Null);
+    }
+
+    /// What the panel of the machine `id` among `count` reads, once each.
+    pub fn answer_machine(&self, count: usize, id: &str) {
+        let machines = machines(count);
+        let mut all = machines["items"].as_array().unwrap().iter();
+        if let Some(machine) = all.find(|machine| machine["id"] == id) {
+            self.api
+                .reply("getNode", FakeResponse::new(200, machine.clone()));
+        }
+        self.api
+            .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
     }
 
     /// Everything that the map of `count` machines reads, once each: the
@@ -1257,6 +1319,7 @@ impl Fixture {
             }
             reply("getNodeUsage", usage);
         }
+        self.answer_metrics(machine_metrics(count));
         let mut organisations = organisations();
         organisations["items"].as_array_mut().unwrap().truncate(1);
         organisations["items"][0]["projectCount"] = json!(1);
@@ -1340,9 +1403,11 @@ impl Fixture {
             self.answer_node();
             self.answer_owner_reads();
             // The map of the cluster reads each service of each project.
-            for _ in 0..8 {
+            for index in 0..8 {
+                let mut service = api_service_output();
+                service["spec"]["name"] = json!(format!("example-api-{index}"));
                 self.api
-                    .reply("getService", FakeResponse::new(200, api_service_output()));
+                    .reply("getService", FakeResponse::new(200, service));
             }
             self.answer_project();
             self.answer_vms();
@@ -1354,6 +1419,7 @@ impl Fixture {
                 ("getProjectKey", project_keys()["items"][0].clone()),
                 ("listDatabases", databases()),
                 ("listServices", service_resources()),
+                ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
                 ("getVm", builder()),
                 ("getRoute", web()),
@@ -1370,3 +1436,96 @@ impl Fixture {
         }
     }
 }
+
+/// What `getServiceMetrics` answers about a service with no copy that was
+/// measured.
+pub fn no_use() -> Value {
+    json!({ "now": 1_798_412_345, "copies": [] })
+}
+
+/// What one copy used in the last minutes, a value for every ten seconds.
+/// Memory is in MiB. `None` is a moment that was not measured.
+fn copy_use(replica: u64, node: &str, points: &[Option<(u64, u64)>]) -> Value {
+    let processor: Vec<_> = points.iter().map(|one| one.map(|one| one.0)).collect();
+    let memory: Vec<_> = points
+        .iter()
+        .map(|one| one.map(|one| one.1 << 20))
+        .collect();
+    let nothing = vec![0; points.len()];
+    let last = points.len() - 1;
+    let end = 1_798_412_340;
+    json!({
+        "replica": replica, "nodeId": node, "state": "current",
+        "latest": { "at": end, "cpuMillicores": processor[last], "memoryBytes": memory[last],
+                    "networkReceiveBytesPerSecond": 0, "networkSendBytesPerSecond": 0 },
+        "points": { "start": end - last as u64 * 10, "stepSeconds": 10,
+                    "cpuMillicores": processor, "memoryBytes": memory,
+                    "networkReceiveBytesPerSecond": nothing, "networkSendBytesPerSecond": nothing },
+    })
+}
+
+/// A made-up curve of `count` points around `middle`, which ends there.
+fn curve(count: u64, middle: u64, swing: u64, seed: u64) -> Vec<u64> {
+    let wave = |index: u64| {
+        let back = (count - 1 - index) as f64;
+        let seed = seed as f64;
+        let long = (back / (17. + seed)).sin() * 0.7;
+        let short = (back / (3.1 + seed / 7.)).sin() * (back / 11.).sin() * 0.6;
+        (middle as f64 + swing as f64 * (long + short)).max(0.) as u64
+    };
+    (0..count).map(wave).collect()
+}
+
+fn both(processor: Vec<u64>, memory: Vec<u64>) -> Vec<Option<(u64, u64)>> {
+    processor.into_iter().zip(memory).map(Some).collect()
+}
+
+/// What the copies of [`healthy_service`] used. The numbers of copy 0 have a
+/// gap, and copy 2 started 20 minutes ago.
+pub fn healthy_use() -> Value {
+    let mut first = both(curve(360, 190, 60, 1), curve(360, 210, 12, 4));
+    first[200..215].fill(None);
+    let second = both(curve(360, 140, 50, 3), curve(360, 236, 9, 2));
+    let third = both(curve(120, 90, 40, 5), curve(120, 180, 8, 1));
+    json!({ "now": 1_798_412_345, "copies": [
+        copy_use(0, NODE_ONE, &first),
+        copy_use(1, NODE_TWO, &second),
+        copy_use(2, NODE_ONE, &third),
+    ] })
+}
+
+/// One copy that fills its memory, for a service with one copy or several.
+pub fn full_use() -> Value {
+    let memory = (0..360).map(|index| 190 + index * 7 / 9).collect();
+    let copy = both(curve(360, 210, 80, 2), memory);
+    json!({ "now": 1_798_412_345, "copies": [copy_use(0, NODE_ONE, &copy)] })
+}
+
+/// The copy of [`full_use`], which ended a few minutes ago.
+pub fn ended_use() -> Value {
+    let mut used = full_use();
+    used["now"] = json!(1_798_412_645);
+    let copy = &mut used["copies"][0];
+    copy["state"] = json!("outdated");
+    copy["reason"] = json!("not_running");
+    copy["message"] = json!(ENDED);
+    used
+}
+
+/// What the installation says of a copy that ended.
+pub const ENDED: &str =
+    "This copy has not been measured lately, so it probably does not run. These are its last numbers.";
+
+/// A copy that started a minute ago, and one on a machine that does not
+/// measure.
+pub fn first_use() -> Value {
+    let copy = both(vec![480, 310, 120, 60, 45], vec![40, 96, 120, 124, 125]);
+    json!({ "now": 1_798_412_345, "copies": [
+        copy_use(0, NODE_ONE, &copy),
+        { "replica": 1, "nodeId": NODE_TWO, "state": "none", "reason": "not_measured", "message": NOT_MEASURED },
+    ] })
+}
+
+/// What the installation says of a machine that does not measure.
+pub const NOT_MEASURED: &str =
+    "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";

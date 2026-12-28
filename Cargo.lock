@@ -528,6 +528,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "unicode-width",
  "uuid",
 ]
 
@@ -718,6 +719,7 @@ dependencies = [
 name = "canaveral-image-cache"
 version = "0.10.0"
 dependencies = [
+ "flate2",
  "futures-util",
  "hex",
  "http",
@@ -799,6 +801,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "tempfile",
  "uuid",
 ]
@@ -894,6 +897,7 @@ name = "canaveral-vm"
 version = "0.10.0"
 dependencies = [
  "canaveral-vm",
+ "flate2",
  "libc",
  "nix",
  "rustix",
@@ -901,6 +905,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "subtle",
+ "tar",
  "tempfile",
  "uuid",
 ]
@@ -4503,6 +4508,12 @@ name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unicode-xid"
