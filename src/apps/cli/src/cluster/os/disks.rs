@@ -6,7 +6,10 @@
 use super::hex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +41,9 @@ pub(super) struct Facts {
     pub serial: String,
     /// The port that the disk is in.
     pub place: String,
+    /// The system gives a disk another number each time it appears. Without
+    /// it, a stick could pass for one that was in the same port before.
+    pub appeared: String,
     /// The computer keeps working when somebody pulls this disk out.
     pub removable: bool,
     pub writable: bool,
@@ -47,6 +53,7 @@ pub(super) struct Facts {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Partition {
+    /// Everything that tells it apart, also its size.
     pub id: String,
     pub name: String,
     /// Where it is mounted, or what else holds it.
@@ -80,8 +87,9 @@ pub(super) fn judge(facts: Vec<Facts>) -> Vec<Disk> {
                 Some("it is built into this computer".to_owned())
             } else if !used.is_empty() {
                 Some(format!(
-                    "it is in use ({}). Eject that first",
-                    used.join(", ")
+                    "it is in use ({}). {}",
+                    used.join(", "),
+                    how_to_free(&facts.device)
                 ))
             } else if !facts.writable {
                 Some("it is write-protected".to_owned())
@@ -106,6 +114,29 @@ pub(super) fn judge(facts: Vec<Facts>) -> Vec<Disk> {
         .collect()
 }
 
+/// Not by ejecting it: that takes the disk off the list.
+pub(super) fn how_to_free(device: &Path) -> String {
+    if cfg!(target_os = "macos") {
+        format!(
+            "Run `diskutil unmountDisk {}` first, and do not eject it",
+            device.display()
+        )
+    } else {
+        "Unmount it first, or stop what uses it".to_owned()
+    }
+}
+
+/// Whether the disk has left this computer. Linux does not need that.
+#[cfg(target_os = "macos")]
+pub(super) fn let_go(device: &Path) -> Option<bool> {
+    Some(system::eject(device))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn let_go(_: &Path) -> Option<bool> {
+    None
+}
+
 fn names(facts: &Facts) -> Vec<String> {
     let mut names: Vec<_> = facts
         .partitions
@@ -128,6 +159,7 @@ fn id(facts: &Facts) -> String {
     add(&facts.model);
     add(&facts.serial);
     add(&facts.place);
+    add(&facts.appeared);
     add(&facts.bytes.to_string());
     add(&facts.connection);
     for partition in &facts.partitions {
@@ -150,6 +182,8 @@ pub(super) mod system {
         path::Path,
         process::{Command, Stdio},
     };
+
+    const DISKUTIL: &str = "/usr/sbin/diskutil";
 
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
@@ -183,6 +217,19 @@ pub(super) mod system {
         mount_point: String,
         #[serde(default, rename = "DiskUUID")]
         uuid: String,
+        /// The only one of a FAT partition.
+        #[serde(default, rename = "VolumeUUID")]
+        volume: String,
+        #[serde(default)]
+        size: u64,
+    }
+
+    #[derive(Deserialize)]
+    struct Media {
+        #[serde(default, rename = "BSD Name")]
+        name: String,
+        #[serde(rename = "IORegistryEntryID")]
+        number: u64,
     }
 
     #[derive(Deserialize)]
@@ -208,10 +255,13 @@ pub(super) mod system {
         writable_media: bool,
     }
 
-    /// The plist that diskutil prints, as JSON.
-    fn diskutil(arguments: &[&str]) -> io::Result<Vec<u8>> {
-        let unreadable = || io::Error::other("diskutil did not list the disks");
-        let list = Command::new("/usr/sbin/diskutil")
+    fn unreadable() -> io::Error {
+        io::Error::other("macOS did not list the disks")
+    }
+
+    /// The plist that a program prints, as JSON.
+    fn read(program: &str, arguments: &[&str]) -> io::Result<Vec<u8>> {
+        let list = Command::new(program)
             .args(arguments)
             .stderr(Stdio::null())
             .output()?;
@@ -238,22 +288,38 @@ pub(super) mod system {
     }
 
     pub(super) fn facts() -> io::Result<Vec<Facts>> {
-        let list: List = serde_json::from_slice(&diskutil(&["list", "-plist"])?)?;
+        let list: List = serde_json::from_slice(&read(DISKUTIL, &["list", "-plist"])?)?;
+        let media = read("/usr/sbin/ioreg", &["-a", "-r", "-c", "IOMedia", "-d", "1"])?;
+        let media: Vec<Media> = serde_json::from_slice(&media)?;
         list.all_disks_and_partitions
             .iter()
             .filter(|disk| disk.stores.is_empty())
             .map(|disk| {
                 let name = &disk.itself.device_identifier;
-                let info = serde_json::from_slice(&diskutil(&["info", "-plist", name])?)?;
-                Ok(combine(disk, info, &list))
+                let info = serde_json::from_slice(&read(DISKUTIL, &["info", "-plist", name])?)?;
+                let appeared = media.iter().find(|media| media.name == *name);
+                let appeared = appeared.ok_or_else(unreadable)?.number.to_string();
+                Ok(combine(disk, info, appeared, &list))
             })
             .filter(|facts| !matches!(facts, Ok(None)))
             .filter_map(Result::transpose)
             .collect()
     }
 
+    /// Takes the disk off this computer, so that nobody has to wonder when it
+    /// can be pulled out. That also empties the cache in the disk.
+    pub(super) fn eject(device: &Path) -> bool {
+        Command::new(DISKUTIL)
+            .arg("eject")
+            .arg(device)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
     /// `None` for an attached disk image.
-    fn combine(disk: &Whole, info: Info, list: &List) -> Option<Facts> {
+    fn combine(disk: &Whole, info: Info, appeared: String, list: &List) -> Option<Facts> {
         if info.virtual_or_physical == "Virtual" {
             return None;
         }
@@ -279,7 +345,10 @@ pub(super) mod system {
                     .iter()
                     .any(|kind| part.content.starts_with(kind));
                 Partition {
-                    id: part.uuid.clone(),
+                    id: format!(
+                        "{} {} {} {}",
+                        part.uuid, part.volume, part.size, part.content
+                    ),
                     name: part.volume_name.clone(),
                     used: if !part.mount_point.is_empty() {
                         Some(part.mount_point.clone())
@@ -300,6 +369,7 @@ pub(super) mod system {
             connection: info.bus_protocol,
             serial: String::new(),
             place: info.device_tree_path,
+            appeared,
             removable: info.removable_media_or_external_device,
             writable: info.writable_media,
             sector: info.device_block_size,
@@ -315,7 +385,8 @@ pub(super) mod system {
             .filter(|disk| disk.stores.is_empty())
             .filter_map(|disk| {
                 let info = info(&disk.itself.device_identifier);
-                combine(disk, serde_json::from_str(&info).unwrap(), &list)
+                let info = serde_json::from_str(&info).unwrap();
+                combine(disk, info, "7".to_owned(), &list)
             })
             .collect()
     }
@@ -363,11 +434,19 @@ pub(super) mod system {
                 (fields.next(), fields.next(), fields.next())
             {
                 mounted.entry(number.to_owned()).or_insert(place.to_owned());
+                // Btrfs has a number of its own, so go by the device too.
+                if let Some(device) = fields.skip_while(|field| *field != "-").nth(2) {
+                    mounted.entry(device.to_owned()).or_insert(place.to_owned());
+                }
             }
         }
         let used = |device: &Path, name: &str| {
             let holders = names(device.join("holders"));
-            if let Some(place) = mounted.get(&text(device.join("dev"))) {
+            let number = text(device.join("dev"));
+            let mount = mounted
+                .get(&number)
+                .or_else(|| mounted.get(&format!("/dev/{name}")));
+            if let Some(place) = mount {
                 Some(place.clone())
             } else if swaps
                 .lines()
@@ -408,16 +487,20 @@ pub(super) mod system {
             let card = text(device.join("device/type")) == "SD";
             let partition = |device: &Path, name: &str| {
                 let about = about(device);
-                let first = |names: &[&str]| {
-                    names
-                        .iter()
-                        .find_map(|name| about.get(*name).filter(|value| !value.is_empty()))
-                        .cloned()
-                        .unwrap_or_default()
-                };
+                let property = |name: &str| about.get(name).cloned().unwrap_or_default();
+                let ids = ["ID_PART_TABLE_UUID", "ID_PART_ENTRY_UUID", "ID_FS_UUID"];
+                let label = property("ID_FS_LABEL");
                 Partition {
-                    id: first(&["ID_PART_ENTRY_UUID", "ID_FS_UUID"]),
-                    name: first(&["ID_FS_LABEL", "ID_PART_ENTRY_NAME"]),
+                    id: format!(
+                        "{} {}",
+                        ids.map(property).join(" "),
+                        text(device.join("size"))
+                    ),
+                    name: if label.is_empty() {
+                        property("ID_PART_ENTRY_NAME")
+                    } else {
+                        label
+                    },
                     used: used(device, name),
                 }
             };
@@ -444,7 +527,10 @@ pub(super) mod system {
                 },
                 serial: property("ID_SERIAL"),
                 place: path.to_string_lossy().into_owned(),
-                removable: usb || card || text(device.join("removable")) == "1",
+                appeared: text(device.join("diskseq")),
+                // Not what the kernel calls removable: that can be a disk in
+                // the computer, on a port that allows changing it.
+                removable: usb || card,
                 writable: text(device.join("ro")) == "0",
                 sector: text(device.join("queue/logical_block_size"))
                     .parse()
@@ -477,6 +563,7 @@ mod tests {
             connection: "USB".into(),
             serial: "0001".into(),
             place: "port-1".into(),
+            appeared: "7".into(),
             removable: true,
             writable: true,
             sector: 512,
@@ -547,11 +634,13 @@ mod tests {
         let id = |facts: Facts| judge(vec![facts]).remove(0).id;
         let first = id(stick());
         assert_eq!(first, id(stick()));
-        let mut changed = vec![stick(), stick(), stick()];
+        let mut changed = vec![stick(), stick(), stick(), stick()];
         // Another stick in the same port gets the same device name.
         changed[0].serial = "0002".into();
         changed[1].partitions[0].id = "bb".into();
         changed[2].place = "port-2".into();
+        // The system may not see any difference between two sticks.
+        changed[3].appeared = "8".into();
         for facts in changed {
             assert_ne!(first, id(facts));
         }
@@ -594,7 +683,10 @@ mod tests {
                 ("Example disk0", Some("it is built into this computer")),
                 (
                     "Example disk4",
-                    Some("it is in use (/Volumes/Photos). Eject that first")
+                    Some(
+                        "it is in use (/Volumes/Photos). Run `diskutil unmountDisk /dev/rdisk4` \
+                         first, and do not eject it"
+                    )
                 ),
                 ("Example disk6", None),
             ]
@@ -615,7 +707,8 @@ mod tests {
         };
         write(
             "proc/self/mountinfo",
-            "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n21 1 8:33 / /media/photos rw - ext4 /dev/sdc1 rw\n",
+            "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n21 1 8:33 / /media/photos rw - ext4 /dev/sdc1 rw\n\
+             22 1 0:52 / /media/films rw shared:9 - btrfs /dev/sde1 rw\n",
         );
         write(
             "proc/swaps",
@@ -627,6 +720,8 @@ mod tests {
             ("sdb", "usb2/2-1", "8:16", ""),
             ("sdc", "usb2/2-2", "8:32", ""),
             ("sdd", "usb2/2-3", "8:48", ""),
+            ("sde", "usb2/2-4", "8:64", ""),
+            ("sdf", "ata2", "8:80", ""),
             ("mmcblk0", "mmc0", "179:0", "MMC"),
             ("mmcblk1", "mmc1", "179:8", "SD"),
         ] {
@@ -634,7 +729,9 @@ mod tests {
             write(&format!("{device}/dev"), number);
             write(&format!("{device}/size"), "31250000");
             write(&format!("{device}/ro"), "0");
-            write(&format!("{device}/removable"), "0");
+            // As the kernel says it of a disk in a bay for changing disks.
+            write(&format!("{device}/removable"), "1");
+            write(&format!("{device}/diskseq"), "7");
             write(&format!("{device}/queue/logical_block_size"), "512");
             write(
                 &format!("{device}/device/model"),
@@ -653,6 +750,7 @@ mod tests {
             ("sda/sda1", "8:1"),
             ("sdb/sdb1", "8:17"),
             ("sdc/sdc1", "8:33"),
+            ("sde/sde1", "8:65"),
         ] {
             write(&format!("sys/block/{part}/dev"), number);
             write(&format!("sys/block/{part}/partition"), "1");
@@ -670,6 +768,8 @@ mod tests {
         assert_eq!(refused("sdb"), "");
         assert!(refused("sdc").contains("in use (/media/photos)"));
         assert!(refused("sdd").contains("in use (swap space)"));
+        assert!(refused("sde").contains("in use (/media/films)"));
+        assert!(refused("sdf").contains("built into"));
         assert!(refused("mmcblk0").contains("built into"));
         assert_eq!(refused("mmcblk1"), "");
         let stick = disks
@@ -680,6 +780,23 @@ mod tests {
             (&*stick.serial, stick.bytes),
             ("Example_0001", 16_000_000_000)
         );
+
+        // The same stick again, and another partition of the same size.
+        let first = stick.id.clone();
+        for (path, text) in [
+            ("sys/block/sdb/diskseq", "8"),
+            (
+                "run/udev/data/b8:17",
+                "E:ID_FS_LABEL=HOLIDAY\nE:ID_FS_UUID=1234-ABCD\n",
+            ),
+            ("sys/block/sdb/sdb1/size", "2048"),
+        ] {
+            let before = fs::read(root.path().join(path)).unwrap_or_default();
+            write(path, text);
+            let disks = judge(system::facts_below(root.path()).unwrap());
+            assert!(disks.iter().all(|disk| disk.id != first), "{path}");
+            fs::write(root.path().join(path), before).unwrap();
+        }
 
         fs::remove_file(root.path().join("proc/swaps")).unwrap();
         assert!(system::facts_below(root.path()).is_err());
