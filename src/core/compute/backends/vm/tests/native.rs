@@ -503,7 +503,13 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
 
         driver.system_powerdown(&started).unwrap();
         let limit = Instant::now() + Duration::from_secs(180);
-        while driver.observe(&vm.1).unwrap().state == VmState::Running {
+        loop {
+            match driver.observe(&vm.1) {
+                // A process that is ending may not answer. Look again.
+                Err(DriverError::OutcomeUnknown(_)) => {}
+                seen if seen.as_ref().unwrap().state == VmState::Running => {}
+                _ => break,
+            }
             assert!(Instant::now() < limit, "the guest did not power off");
             thread::sleep(Duration::from_millis(250));
         }
