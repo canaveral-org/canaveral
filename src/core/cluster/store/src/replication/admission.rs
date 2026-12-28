@@ -210,6 +210,7 @@ mod tests {
             | "issue_lease_key"
             | "issue_setup"
             | "manage_permanent"
+            | "place_canvas_blocks"
             | "redeem_setup"
             | "register_recovery_key"
             | "release_ephemeral"
@@ -502,7 +503,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 115, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 116, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
