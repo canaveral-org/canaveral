@@ -11,7 +11,7 @@ use crate::SETTLE_SECONDS;
 pub(super) struct Cluster {
     pub(super) tx: MemoryTransaction,
     hosts: Vec<NodeActor>,
-    owner: Actor,
+    pub(super) owner: Actor,
     services: Vec<Object>,
     seq: u64,
     /// Copies from this generation on start but never become healthy.

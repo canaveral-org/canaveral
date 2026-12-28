@@ -42,6 +42,15 @@ fn generations(cluster: &Cluster, replicas: u16) -> Vec<Version> {
         .collect()
 }
 
+/// The reason and the message of a change that the service shows.
+fn changing(cluster: &Cluster) -> Option<(String, String)> {
+    shown(&cluster.tx, cluster.owner, cluster.service())
+        .conditions
+        .into_iter()
+        .find(|condition| condition.kind == PermanentConditionType::Changing)
+        .map(|condition| (condition.reason, condition.message.unwrap()))
+}
+
 #[test]
 fn a_change_replaces_every_copy_while_as_many_keep_serving() {
     for replicas in [2, 3, 5] {
@@ -70,6 +79,14 @@ fn a_change_that_never_becomes_healthy_leaves_the_old_copies_and_can_be_undone()
     let standins = cluster.moves().standins;
     assert_eq!(standins.len(), 1, "one new copy was tried");
     assert!(standins.values().all(|copy| copy.generation == broken));
+    assert_eq!(
+        changing(&cluster),
+        Some((
+            "waiting_for_new_copy".into(),
+            "0 of 3 copies have the new settings. No other copy stops until the newest one is healthy."
+                .into()
+        ))
+    );
 
     cluster.broken_from = Version::MAX;
     rename(&mut cluster, &name);
@@ -79,6 +96,7 @@ fn a_change_that_never_becomes_healthy_leaves_the_old_copies_and_can_be_undone()
         before,
         "the old copies never restarted"
     );
+    assert_eq!(changing(&cluster), None);
     assert_eq!(cluster.moves(), ServiceMoves::default());
 }
 

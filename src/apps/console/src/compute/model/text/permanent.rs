@@ -129,7 +129,8 @@ pub fn condition(condition: &PermanentCondition) -> String {
         ManagementDrift => "It drifted from its manager",
         DeletionPending => "Its deletion is pending",
         ScalingDown => "Scaling down",
-        // Their messages are whole sentences, and neither is a fault.
+        // Their messages are whole sentences, and none is a fault.
+        Changing => return condition.message.clone().unwrap_or("Changing.".into()),
         Stopping => return condition.message.clone().unwrap_or("Stopping.".into()),
         Stopped => return condition.message.clone().unwrap_or("Stopped.".into()),
         Unknown(other) => return format!("Condition {other}: {}.", condition.reason),

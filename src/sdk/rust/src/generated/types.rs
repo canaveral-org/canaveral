@@ -5269,6 +5269,7 @@ string_enum! {
         Stopping => "stopping",
         Stopped => "stopped",
         PlacementBlocked => "placement_blocked",
+        Changing => "changing",
     }
 }
 

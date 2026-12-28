@@ -6756,7 +6756,8 @@
           "scaling_down",
           "stopping",
           "stopped",
-          "placement_blocked"
+          "placement_blocked",
+          "changing"
         ]
       },
       "PermanentContainer": {

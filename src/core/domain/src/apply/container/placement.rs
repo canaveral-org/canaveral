@@ -454,6 +454,7 @@ pub(in crate::apply) fn project_status(
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
     project_stopping(reader, object, value)?;
+    project_change(reader, object, value)?;
     if let Some((replica, reason)) =
         value
             .replica_steps
@@ -546,6 +547,50 @@ fn project_stopping(
         ));
     }
     condition.message = Some(message);
+    Ok(())
+}
+
+/// Say how far a change of the settings is, and whether it waits for a new
+/// copy. When new copies never become healthy, it stays at that.
+fn project_change(
+    reader: &impl Reader,
+    object: Object,
+    value: &mut PermanentResource,
+) -> Decision<()> {
+    if value.state != PermanentState::Desired || value.spec.stopped() {
+        return Ok(());
+    }
+    let rollout = rollout::rollout(reader, object)?;
+    let moves = moves::moves(reader, object)?;
+    let extra = moves
+        .standins
+        .iter()
+        .find(|(_, copy)| copy.reason == MoveReason::Change && !moves::over(value, &rollout, copy))
+        .map(|(&slot, _)| slot);
+    let count = value.spec.replica_count();
+    let mut new = Vec::new();
+    for slot in 0..count {
+        if !rollout::outdated(reader, object, value, &rollout, slot)? {
+            new.push(slot);
+        }
+    }
+    let changed = new.len();
+    if changed == usize::from(count) && extra.is_none() {
+        return Ok(());
+    }
+    let clock = maintenance::clock(reader)?.at;
+    let mut waiting = false;
+    for slot in new.into_iter().chain(extra) {
+        waiting |= readiness::ready(reader, object, slot, clock)?.is_none();
+    }
+    let mut condition = PermanentConditionType::Changing.condition();
+    let mut message = format!("{changed} of {count} copies have the new settings.");
+    if waiting {
+        condition.reason = "waiting_for_new_copy".into();
+        message.push_str(" No other copy stops until the newest one is healthy.");
+    }
+    condition.message = Some(message);
+    value.conditions.push(condition);
     Ok(())
 }
 

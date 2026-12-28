@@ -4642,6 +4642,7 @@ components:
       - stopping
       - stopped
       - placement_blocked
+      - changing
     PermanentContainer:
       properties:
         args:

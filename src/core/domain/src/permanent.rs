@@ -76,6 +76,8 @@ pub enum PermanentConditionType {
     Stopped,
     /// Derived when a service is read; never stored.
     PlacementBlocked,
+    /// A change replaces the copies one by one. Derived like the one above.
+    Changing,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -109,6 +111,7 @@ impl PermanentConditionType {
             Self::Stopping => "replicas_stopping",
             Self::Stopped => "stopped_on_request",
             Self::PlacementBlocked => PlacementBlockReason::NoEligibleHost.reason(),
+            Self::Changing => "replacing_copies",
         };
         PermanentCondition {
             kind: self,
