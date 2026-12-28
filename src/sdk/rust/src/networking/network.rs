@@ -1,5 +1,6 @@
-//! TCP through a lease's target: `canaveral.network.v1`, a WebSocket per
-//! stream. `network.tunnel` dials a port of the target, and `network.forward`
+//! TCP over a WebSocket per stream: to a port of a service with
+//! `canaveral.connect.v1`, and through a lease's target with
+//! `canaveral.network.v1`. `network.tunnel` dials a port of the target, and `network.forward`
 //! listens on one and hands out tickets for the connections that arrive.
 //!
 //! These streams have no Operation-Id, resume cursor or replay: a lost
@@ -7,13 +8,15 @@
 
 use crate::{
     capability::{parse_event, within, CapabilitySession},
+    client::Call,
+    generated::routes::CONNECT_SERVICE,
     generated::types::{
         NetworkControl, NetworkControlReject, NetworkControlVariant1, NetworkControlVariant1Type,
         NetworkEvent, NetworkOpen, NetworkOpenRequest, NetworkOpenRequestAccept,
         NetworkOpenRequestVariant1, NetworkOpenRequestVariant1Operation,
     },
     transport::{invalid_frame, Frame, Socket},
-    Error,
+    CanaveralClient, Error,
 };
 use futures_util::Stream;
 use std::{
@@ -25,9 +28,44 @@ use std::{
 use uuid::Uuid;
 
 const NETWORK_PROTOCOL: &str = "canaveral.network.v1";
+const CONNECT_PROTOCOL: &str = "canaveral.connect.v1";
+/// A frame of data, or a problem.
+const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// The most that one binary frame carries, which is also the most that one
 /// credit event grants.
 pub const MAX_FRAME_BYTES: usize = 32768;
+
+impl CanaveralClient {
+    /// Open one TCP connection to the named port of a service, which has to
+    /// be open to clients. The API picks a healthy copy and is connected to
+    /// it when this returns. The client's timeout covers the wait.
+    ///
+    /// The API ends the connection with a problem when the caller may no
+    /// longer use the port, or the copy goes. A connection cannot be resumed;
+    /// a new one can reach another copy.
+    pub async fn connect_service(
+        &self,
+        organisation_id: Uuid,
+        project_id: Uuid,
+        service_id: Uuid,
+        port_name: &str,
+    ) -> Result<NetworkStream, Error> {
+        within(self.shared.timeout, async {
+            let params = [
+                organisation_id.to_string(),
+                project_id.to_string(),
+                service_id.to_string(),
+                port_name.to_owned(),
+            ];
+            let call = Call::new(self, &CONNECT_SERVICE, &params);
+            let socket = self
+                .connect(call, CONNECT_PROTOCOL, MAX_MESSAGE_BYTES)
+                .await?;
+            NetworkStream::opened(socket).await
+        })
+        .await
+    }
+}
 
 impl CapabilitySession {
     /// Dial a TCP port of the target, which the API pins to its loopback
@@ -69,11 +107,7 @@ impl CapabilitySession {
     ) -> Result<NetworkStream, Error> {
         within(self.timeout(), async {
             let socket = self.open_network(channel, request).await?;
-            let mut stream = NetworkStream::new(socket);
-            while !stream.opened {
-                stream.step().await?;
-            }
-            Ok(stream)
+            NetworkStream::opened(socket).await
         })
         .await
     }
@@ -135,7 +169,7 @@ async fn await_open(socket: &mut Socket) -> Result<(), Error> {
     }
 }
 
-/// One TCP connection through a lease's target. It carries one call at a
+/// One TCP connection to a service or through a lease's target. It carries one call at a
 /// time. Dropping it closes the connection, which cancels the stream.
 ///
 /// To pass data both ways, alternate: `read` while nothing is left to send,
@@ -158,6 +192,15 @@ pub struct NetworkStream {
 }
 
 impl NetworkStream {
+    /// The stream of `socket` once the API reports it ready.
+    async fn opened(socket: Socket) -> Result<Self, Error> {
+        let mut stream = Self::new(socket);
+        while !stream.opened {
+            stream.step().await?;
+        }
+        Ok(stream)
+    }
+
     fn new(socket: Socket) -> Self {
         Self {
             socket: Some(socket),

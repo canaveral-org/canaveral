@@ -556,6 +556,32 @@ impl HostRenewalTrust {
             authenticated_digest: self.roster.configuration_digest(duration),
         }
     }
+
+    fn policy(&self) -> RenewalPolicy {
+        let config = self.configuration();
+        config.roster.policy(config.duration)
+    }
+
+    /// Moves a live execution along a signed change of the control voters,
+    /// from the ones it has pinned and one committed step at a time. Its
+    /// deadline stays: only a grant from the new voters can extend it.
+    /// `activate` makes its supervisor save one step. After a refused step
+    /// both stay at the last one that it saved.
+    pub fn follow(
+        &mut self,
+        handoff: &RosterHandoff,
+        mut activate: impl FnMut(ConfigurationInput<'_>, ConfigurationInput<'_>) -> Result<(), Outcome>,
+    ) -> Result<(), Outcome> {
+        let epoch = self.epoch();
+        let verified = handoff
+            .verify(epoch)
+            .map_err(|_| Outcome::WrongRenewalPolicy)?;
+        for next in &verified.anchored_path(Some(self.policy()), epoch)?[1..] {
+            activate(self.configuration(), next.configuration())?;
+            *self = next.clone();
+        }
+        Ok(())
+    }
 }
 
 /// A bounded suffix of committed checkpoints relayed by the enrolled host.
@@ -606,10 +632,7 @@ impl VerifiedRosterHandoff {
         let index = self
             .0
             .iter()
-            .position(|trust| {
-                let config = trust.configuration();
-                pinned == Some(config.roster.policy(config.duration))
-            })
+            .position(|trust| pinned == Some(trust.policy()))
             .ok_or(Outcome::WrongRenewalPolicy)?;
         Ok(&self.0[index..])
     }

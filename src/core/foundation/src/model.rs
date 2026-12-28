@@ -1,5 +1,6 @@
 use crate::{NodeActor, PermanentKind};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use uuid::Uuid;
 
 pub type Timestamp = u64;
@@ -14,6 +15,14 @@ pub const fn issuer_deadline(at: Timestamp, duration: u64) -> Option<Timestamp> 
         Some(nominal) => nominal.checked_add(2 * CLOCK_TICK_CAP as u64),
         None => None,
     }
+}
+
+/// The shortest that `seconds` of the committed clock last on the clock of
+/// another machine. The control leader counts them on its own clock, and
+/// either clock may be off by 0.1%. A machine that holds something until a
+/// moment on the committed clock waits this long, so it never outlasts it.
+pub const fn committed_seconds(seconds: u64) -> Duration {
+    Duration::from_millis(seconds.saturating_mul(998))
 }
 pub type Version = u64;
 
@@ -266,6 +275,12 @@ errors! {
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
+    ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
+    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),
+    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine running the service did not answer"),
+    ClientCopyLost => ("client_copy_lost", 503, "The connection to the service was lost"),
+    ClientConnectionRefused => ("client_connection_refused", 502, "The service did not accept the connection"),
+    ClientConnectionLimit => ("client_connection_limit", 429, "Too many open client connections"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),

@@ -132,6 +132,7 @@
     "canaverald::api": "unsplit composition foundation identity cluster environment compute container network storage access CVRL-105",
     "canaverald::auth": "identity",
     "canaverald::capability_store": "access converted",
+    "canaverald::client_stream": "container converted",
     "canaverald::compose": "composition converted",
     "canaverald::compute": "compute converted",
     "canaverald::container_output": "container converted",
