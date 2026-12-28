@@ -44,7 +44,12 @@ pub fn tile(
         )
         .when(count > 1, |this| {
             let count = SharedString::from(format!("×{count}"));
-            this.child(div().text_size(super::points(11.)).text_color(quiet).child(count))
+            this.child(
+                div()
+                    .text_size(super::points(11.))
+                    .text_color(quiet)
+                    .child(count),
+            )
         })
         .child(mark(tone, 6.))
 }

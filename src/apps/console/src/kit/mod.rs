@@ -51,14 +51,14 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, most_beside, person, quiet, quiet_name, side_panel,
-    spoken, technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, empty, most_beside, person, quiet, quiet_name,
+    side_panel, spoken, technical, uneven_cards,
 };
 pub use charts::{chip, copies, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
-pub use text_size::{in_points, points};
 pub use said::{announce, announced, announcement, problem, Announced};
+pub use text_size::{in_points, points};
 
 pub use colors::colors;
 
@@ -873,6 +873,9 @@ pub fn signed_out(
         })
 }
 
+/// How wide a dialog is, in points of the usual text.
+const DIALOG: f32 = 448.;
+
 /// Opens a dialog over the window, named by `title`, with `content` inside.
 /// Focus stays inside it, and returns to where it was when the dialog closes.
 /// A `dismissable` dialog also closes with Escape, its close button or a
@@ -901,6 +904,8 @@ pub fn open_dialog_while(
     window.open_dialog(cx, move |dialog, _, cx| {
         let dismissable = dismissable(cx);
         dialog
+            // It is never wider than the window.
+            .w(px(DIALOG * text_size::scale(cx)))
             .title(title)
             .close_button(dismissable)
             .keyboard(dismissable)

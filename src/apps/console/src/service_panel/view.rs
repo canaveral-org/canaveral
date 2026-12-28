@@ -120,7 +120,8 @@ impl ServicePanel {
             .child(
                 div()
                     .when(large, |this| {
-                        this.text_size(kit::points(20.)).font_weight(FontWeight::SEMIBOLD)
+                        this.text_size(kit::points(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
                     })
                     .child(look::status("state", glance.tone(), word, cx)),
             )
@@ -185,7 +186,13 @@ impl ServicePanel {
             .flex()
             .flex_col()
             .gap(kit::points(8.))
-            .child(div().flex().flex_wrap().gap(kit::points(16.)).children(charts))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(kit::points(16.))
+                    .children(charts),
+            )
             .children(old.map(|what| quiet(0, words::no_newer(what))))
             .children(messages)
             .into_any_element()
@@ -342,7 +349,9 @@ impl ServicePanel {
         let main = list_words::copy_main(copy);
         let name = format!("{main}. {}", list_words::copy_detail(copy, nodes));
         let small = |id: &'static str, text: String| {
-            said(id, text).text_size(kit::points(12.)).text_color(colors.quiet)
+            said(id, text)
+                .text_size(kit::points(12.))
+                .text_color(colors.quiet)
         };
         div()
             .id(ElementId::Integer(copy.replica))
@@ -696,7 +705,12 @@ impl ServicePanel {
                 .rounded(px(8.))
                 .hover(|this| this.bg(colors.tile))
                 .child(what)
-                .child(div().text_size(kit::points(12.)).text_color(colors.quiet).child(now));
+                .child(
+                    div()
+                        .text_size(kit::points(12.))
+                        .text_color(colors.quiet)
+                        .child(now),
+                );
             (name, surface)
         };
         let (name, surface) = change(

@@ -237,9 +237,13 @@ impl MapView {
             .hover(|style| style.border_color(kit::colors(cx).strong))
             .map(|this| {
                 if layout.dense {
-                    this.p(kit::points(10.)).gap(kit::points(9.)).child(self.small(machine, cx))
+                    this.p(kit::points(10.))
+                        .gap(kit::points(9.))
+                        .child(self.small(machine, cx))
                 } else {
-                    this.p(kit::points(16.)).gap(kit::points(14.)).child(self.roomy(machine, cx))
+                    this.p(kit::points(16.))
+                        .gap(kit::points(14.))
+                        .child(self.roomy(machine, cx))
                 }
             });
         kit::pressable(id, name, surface, move |_, window, cx| {
@@ -614,7 +618,13 @@ impl MapView {
                     .text_color(quiet)
                     .child(words::ELSEWHERE_WHY),
             )
-            .child(div().flex().flex_wrap().gap(kit::points(6.)).children(tiles))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(kit::points(6.))
+                    .children(tiles),
+            )
     }
 
     /// A group of what is on no machine.

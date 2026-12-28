@@ -12,6 +12,7 @@ use canaveral_console::{
         Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, CanvasView,
         GroupId, Provider, Refusal, Registry, Rgb, Zoom,
     },
+    kit,
     model::{route::Route, text},
     shell::Shell,
     window_options,
@@ -113,8 +114,36 @@ async fn every_screen_works_with_only_a_keyboard(cx: &mut TestAppContext) {
     walk_screens(cx, window, &shell);
 }
 
+/// Nothing may end up out of reach or out of sight when the text is twice as
+/// large, not even in the smallest window.
+fn largest_text(cx: &mut TestAppContext) {
+    let largest = *kit::text_size::STEPS.last().unwrap();
+    assert_eq!(largest, 200);
+    cx.update(|cx| kit::text_size::set(largest, cx));
+    settle(cx);
+}
+
 #[gpui_kit::test]
-async fn every_signed_out_screen_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+async fn every_screen_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_screens(cx, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn every_signed_out_screen_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    smallest(cx, window);
+    largest_text(cx);
+    walk_screens(cx, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn every_signed_out_screen_works_with_only_works_with_only_a_keyboard(
+    cx: &mut TestAppContext,
+) {
     let fixture = Fixture::signed_out();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
@@ -162,10 +191,22 @@ const NOT_PRESSED_ID: &str = "confirm-remove";
 #[gpui_kit::test]
 async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = signed_in(cx).await;
+    walk_dialogs(cx, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn every_dialog_and_menu_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_dialogs(cx, window, &shell);
+}
+
+/// Opens each dialog and menu of each screen and walks it.
+fn walk_dialogs(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity<Shell>) {
     let mut problems = Vec::new();
     let (mut dialogs, mut menus, mut on_choices) = (0, 0, 0);
     for route in every_screen() {
-        visit(cx, window, &shell, route);
+        visit(cx, window, shell, route);
         let at_first = walk::buttons(&Tree::read(cx, window));
         let mut waiting = VecDeque::from(at_first.clone());
         let mut known: HashSet<_> = waiting.iter().map(|it| it.element.clone()).collect();
@@ -179,7 +220,7 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
             }
             let place = format!("{}, {}", route.title(), button.name);
             if cx.update(|cx| shell.read(cx).route()) != route {
-                visit(cx, window, &shell, route);
+                visit(cx, window, shell, route);
             }
             let opener = shown_by.get(&button.element);
             if let Some(opener) = opener.filter(|_| !is_there(cx, window, &button)) {

@@ -286,7 +286,12 @@ pub fn technical(
         .text_size(kit::points(12.))
         .text_color(colors.quiet)
         .hover(|this| this.text_color(colors.ink))
-        .child(svg().path(chevron).size(kit::points(14.)).text_color(colors.quiet))
+        .child(
+            svg()
+                .path(chevron)
+                .size(kit::points(14.))
+                .text_color(colors.quiet),
+        )
         .child(title);
     div()
         .flex()

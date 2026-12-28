@@ -143,25 +143,32 @@ pub fn side_bar(
         .id("navigation")
         .role(Role::Navigation)
         .aria_label(name)
+        .flex()
         .flex_none()
+        .flex_col()
         .w_20()
         .h_full()
         .bg(hsla(palette(cx).grouped))
-        .child(
-            div()
-                .id("places")
-                .role(Role::TabList)
-                .aria_label(name)
-                .aria_orientation(Orientation::Vertical)
-                .on_key_down(walk)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_1()
-                .size_full()
-                .py_3()
-                .children(places),
-        )
+        // Large text in a small window leaves no room for all of them.
+        .child(super::scrolling(
+            "places-area",
+            div().flex().flex_col().child(
+                div()
+                    .id("places")
+                    .role(Role::TabList)
+                    .aria_label(name)
+                    .aria_orientation(Orientation::Vertical)
+                    .on_key_down(walk)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .w_full()
+                    .flex_1()
+                    .py_3()
+                    .children(places),
+            ),
+        ))
 }
 
 /// The screens inside one place, as words. The current one has a surface.
@@ -241,7 +248,10 @@ pub fn top_bar(
     notice: Option<AnyElement>,
     tools: Option<AnyElement>,
     action: Option<MainAction>,
+    cx: &App,
 ) -> impl IntoElement {
+    // Larger text gets a second line where one is too short.
+    let large = super::text_size::percent(cx) > 100;
     // Beside menus stands the short name of a place. A long name of one thing
     // stands alone, and is cut off where there is no room.
     let title = div()
@@ -254,7 +264,13 @@ pub fn top_bar(
         .flex_none()
         .items_center()
         .gap_4()
-        .h(super::points(56.))
+        .map(|this| {
+            if large {
+                this.flex_wrap().min_h(super::points(56.)).py_2()
+            } else {
+                this.h(super::points(56.))
+            }
+        })
         .px_6()
         // The arrow, not the edge of its button, lines up with the screen.
         .child(
@@ -271,7 +287,13 @@ pub fn top_bar(
                 .flex_1()
                 .items_center()
                 .gap_2()
-                .min_w_0()
+                .map(|this| {
+                    if large {
+                        this.flex_wrap().min_w(super::points(140.))
+                    } else {
+                        this.min_w_0()
+                    }
+                })
                 .child(title)
                 .children(place),
         )

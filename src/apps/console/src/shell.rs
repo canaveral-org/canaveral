@@ -51,8 +51,16 @@ pub(crate) fn init(cx: &mut App) {
         ("secondary-q".into(), Quit.boxed_clone(), None),
         ("secondary-[".into(), GoBack.boxed_clone(), Some(CONTEXT)),
         ("secondary-]".into(), GoForward.boxed_clone(), Some(CONTEXT)),
-        ("secondary--".into(), SmallerText.boxed_clone(), Some(OFF_CANVAS)),
-        ("secondary-0".into(), UsualText.boxed_clone(), Some(OFF_CANVAS)),
+        (
+            "secondary--".into(),
+            SmallerText.boxed_clone(),
+            Some(OFF_CANVAS),
+        ),
+        (
+            "secondary-0".into(),
+            UsualText.boxed_clone(),
+            Some(OFF_CANVAS),
+        ),
     ];
     // Plus needs Shift on many keyboards. The menu shows the last of these.
     for key in ["secondary-=", "secondary-shift-=", "secondary-+"] {
@@ -444,6 +452,7 @@ impl Shell {
             self.notice(cx),
             self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
+            cx,
         )
     }
 

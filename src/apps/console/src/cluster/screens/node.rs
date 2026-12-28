@@ -318,11 +318,15 @@ impl NodeScreen {
                 .min_w_0()
                 .child(gauge(part(of.used), part(of.reserved), 56., color, cx))
                 .child(
-                    div().min_w_0().text_size(kit::points(12.)).child(name).child(
-                        div()
-                            .text_color(colors.quiet)
-                            .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
-                    ),
+                    div()
+                        .min_w_0()
+                        .text_size(kit::points(12.))
+                        .child(name)
+                        .child(
+                            div()
+                                .text_color(colors.quiet)
+                                .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
+                        ),
                 )
         };
         // Nothing is ever reserved on a machine that only runs the cluster.

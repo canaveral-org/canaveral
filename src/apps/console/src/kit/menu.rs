@@ -45,12 +45,13 @@ impl Menu {
         cx: &mut Context<V>,
     ) -> Self {
         let on_choose = Rc::new(on_choose);
+        let scale = super::text_size::scale(cx);
         let view = cx.weak_entity();
         let menu = PopupMenu::build(window, cx, |menu, _, _| {
             let mut menu = menu
                 .accessibility_label(name)
-                .min_w(px(180.))
-                .max_w(px(320.));
+                .min_w(px(180. * scale))
+                .max_w(px(320. * scale));
             let mut index = 0;
             for section in sections {
                 if index > 0 && !section.is_empty() {

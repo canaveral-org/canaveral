@@ -936,7 +936,9 @@ impl Render for NewServiceScreen {
             .child(self.name.render(cx))
             .children(settings);
         // The picture is beside the form, and above it where there is no room.
-        let wide = self.width.is_some_and(|width| kit::in_points(width, cx) >= WIDE);
+        let wide = self
+            .width
+            .is_some_and(|width| kit::in_points(width, cx) >= WIDE);
         div()
             .size_full()
             .relative()
