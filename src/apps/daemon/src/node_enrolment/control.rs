@@ -2371,28 +2371,12 @@ async fn placement_reply(
             if !services.replicated || nonce.is_nil() || executions.len() > 1024 {
                 return Err(Failure::Api(ErrorCode::InvalidRequest));
             }
-            let barrier = store
-                .leader_barrier()
-                .await
-                .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
-            if barrier.leader.node_id != controller.node_id
-                || barrier.leader.incarnation != controller.incarnation
-            {
-                return Err(Failure::Api(ErrorCode::Unavailable));
-            }
-            let snapshot = store
-                .read(Query {
-                    actor: Actor::Internal,
-                    at: 0,
-                    kind: QueryKind::ContainerFenceFloor {
-                        node: subject.actor(),
-                        executions,
-                    },
-                })
-                .await
-                .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
-                .map_err(Failure::Api)?;
-            let View::ContainerFenceFloor(fenced) = snapshot.value else {
+            let floor = QueryKind::ContainerFenceFloor {
+                node: subject.actor(),
+                executions,
+            };
+            let View::ContainerFenceFloor(fenced) = leader_view(store, controller, floor).await?
+            else {
                 return Err(crypto_error());
             };
             placement::Reply::FenceFloor {
@@ -2402,8 +2386,51 @@ async fn placement_reply(
                 fenced,
             }
         }
+        placement::Request::SettledPermits { nonce } => {
+            if !services.replicated || nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let settled = QueryKind::SettledPermits {
+                node: subject.actor(),
+            };
+            let View::SettledPermits { through, open } =
+                leader_view(store, controller, settled).await?
+            else {
+                return Err(crypto_error());
+            };
+            placement::Reply::SettledPermits {
+                nonce,
+                controller,
+                recipient: subject,
+                through,
+                open,
+            }
+        }
     };
     Ok(result)
+}
+
+/// Reads one committed state this controller holds as the leader, after
+/// everything committed so far.
+async fn leader_view(
+    store: &SqliteStore,
+    controller: NodeActor,
+    kind: QueryKind,
+) -> Result<View, Failure> {
+    let unavailable = || Failure::Api(ErrorCode::Unavailable);
+    let barrier = store.leader_barrier().await.map_err(|_| unavailable())?;
+    if barrier.leader.node_id != controller.node_id
+        || barrier.leader.incarnation != controller.incarnation
+    {
+        return Err(unavailable());
+    }
+    let query = Query {
+        actor: Actor::Internal,
+        at: 0,
+        kind,
+    };
+    let snapshot = store.read(query).await.map_err(|_| unavailable())?;
+    Ok(snapshot.map_err(Failure::Api)?.value)
 }
 
 async fn mesh_reply(
@@ -4142,14 +4169,31 @@ mod tests {
         ClosedVolumeRemoval,
     }
 
-    #[tokio::test]
-    async fn enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report() {
-        remote_placement_fixture(PlacementCase::LocalVolume).await;
+    /// The calls of a volume case nest deeper than the 2 MiB of a test thread.
+    fn volume_case(case: PlacementCase) {
+        let run = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(remote_placement_fixture(case));
+        };
+        std::thread::Builder::new()
+            .stack_size(4 << 20)
+            .spawn(run)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
-    #[tokio::test]
-    async fn enrolled_writer_blocks_launch_until_attachment_and_release_until_stop() {
-        remote_placement_fixture(PlacementCase::VolumeWriter).await;
+    #[test]
+    fn enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report() {
+        volume_case(PlacementCase::LocalVolume);
+    }
+
+    #[test]
+    fn enrolled_writer_blocks_launch_until_attachment_and_release_until_stop() {
+        volume_case(PlacementCase::VolumeWriter);
     }
 
     #[tokio::test]
