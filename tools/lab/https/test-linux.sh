@@ -35,6 +35,8 @@ made=()
 cleanup() {
   local result=$? pid left
   trap - EXIT
+  # Go on when a step fails, also when a full disk takes no message.
+  set +e
   if ((result != 0)); then
     echo "FAILED after: ${step:-start}" >&2
     cat "$scratch/wait.err" >&2 2>/dev/null || true
@@ -53,9 +55,9 @@ cleanup() {
     sleep .5
   done
   if [[ -d $cgroup ]]; then echo "the cgroup $cgroup remains" >&2; result=1; fi
-  awk -v root="$scratch/" 'index($2, root) == 1 {print $2}' /proc/self/mounts | sort -r | xargs -r -n1 umount -l
+  awk -v root="$scratch/" 'index($2, root) == 1 {print $2}' /proc/self/mounts | sort -r | xargs -r -n1 umount -l || result=1
   for left in ${made[@]+"${made[@]}"}; do umount -l "$left" && rmdir "$left" || result=1; done
-  rm -rf "$scratch"
+  rm -rf --one-file-system "$scratch" || result=1
   exit "$result"
 }
 trap cleanup EXIT
