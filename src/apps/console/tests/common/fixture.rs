@@ -797,12 +797,14 @@ impl Fixture {
         self.api.reply("listVms", FakeResponse::new(200, vms()));
     }
 
-    /// The projects of Example Lab and the routes of Example Website, once
-    /// each.
+    /// The projects of Example Lab, and the routes of Example Website with
+    /// the services they send to, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
+        self.api
+            .reply("listServices", FakeResponse::new(200, services()));
     }
 
     /// What the Queue screen reads for Example Website, once each, for its
@@ -1478,12 +1480,15 @@ impl Fixture {
             self.answer_project();
             self.answer_vms();
             self.answer_queue(true);
-            self.answer_routes();
+            self.answer_projects();
             for (operation, body) in [
+                ("listRoutes", routes()),
                 ("getOrganisation", organisation()),
                 ("getSetupAudit", setup_audit()["items"][0].clone()),
                 ("getProjectKey", project_keys()["items"][0].clone()),
                 ("listDatabases", databases()),
+                // Whole, as the API sends them: several screens read them.
+                ("listServices", service_resources()),
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
