@@ -30,6 +30,10 @@ mod registry_fixture;
 mod remote_placement;
 #[cfg(unix)]
 mod service_secrets;
+#[cfg(unix)]
+mod state_backup;
+#[cfg(all(feature = "installer", target_os = "linux"))]
+mod takeover;
 
 #[cfg(unix)]
 use clap::{CommandFactory, Parser};
@@ -323,7 +327,7 @@ fn main() -> ExitCode {
     }
 
     let args = Args::parse();
-    match args.command.run() {
+    match args.command.run(None) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             match args.output {

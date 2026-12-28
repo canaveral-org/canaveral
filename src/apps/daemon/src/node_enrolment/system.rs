@@ -36,7 +36,7 @@ pub(super) async fn serve(
         // Too many machines wait already. This one still gets what is there.
         Err(_) => hub.take(node),
     };
-    let request = job.as_ref().map(|job| job.request);
+    let request = job.as_ref().map(|job| job.request.clone());
     write_frame(stream, &Reply::SystemOfferV1 { request }, REPLY_LIMIT).await?;
     let Some(job) = job else {
         return Ok(());
@@ -254,6 +254,7 @@ mod tests {
                 message: None,
             },
             restarting: false,
+            actions: Vec::new(),
             updates: None,
         }
     }

@@ -386,7 +386,7 @@ impl NodeScreen {
             .child(
                 div()
                     .flex_none()
-                    .when(gone, |this| this.opacity(0.5))
+                    .when(gone, |this| this.opacity(kit::system::faded(0.5, cx)))
                     .child(kit::machine::machine(machine.shape, 64., lamp)),
             )
             .child(
@@ -446,7 +446,7 @@ impl NodeScreen {
             .flex()
             .flex_col()
             .gap_3()
-            .when(gone, |this| this.opacity(0.65))
+            .when(gone, |this| this.opacity(kit::system::faded(0.65, cx)))
             .child(
                 div()
                     .flex()
@@ -705,7 +705,9 @@ impl NodeScreen {
                     // heading is.
                     .ml(px(-1.))
                     .gap(kit::points(4.))
-                    .when(machine.condition.is_gone(), |this| this.opacity(0.75))
+                    .when(machine.condition.is_gone(), |this| {
+                        this.opacity(kit::system::faded(0.75, cx))
+                    })
                     .children(heads)
                     .children(rows)
                     .children(rest)

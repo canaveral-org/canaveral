@@ -381,6 +381,13 @@ impl CapabilityConnection {
         within(self.timeout, self.exchange(call)).await
     }
 
+    /// The same connection with another limit for each [`Self::call`], for work
+    /// that takes the target longer than the client waits otherwise.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
     /// Whether the connection can carry another call.
     pub fn is_usable(&self) -> bool {
         self.socket.is_some()
