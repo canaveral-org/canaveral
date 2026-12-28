@@ -995,10 +995,7 @@ fn log_counts(path: &Path) -> Result<bool, OpenError> {
         return Ok(false);
     }
     log.read_exact(&mut header).map_err(|_| unavailable())?;
-    let mut words = [[0; 4]; 8];
-    for (word, bytes) in words.iter_mut().zip(header.chunks_exact(4)) {
-        word.copy_from_slice(bytes);
-    }
+    let words = header.as_chunks::<4>().0;
     let magic = u32::from_be_bytes(words[0]);
     let read = if magic & 1 == 1 {
         u32::from_be_bytes
@@ -1006,9 +1003,9 @@ fn log_counts(path: &Path) -> Result<bool, OpenError> {
         u32::from_le_bytes
     };
     let (mut first, mut second) = (0_u32, 0_u32);
-    for pair in words[..6].chunks_exact(2) {
-        first = first.wrapping_add(read(pair[0])).wrapping_add(second);
-        second = second.wrapping_add(read(pair[1])).wrapping_add(first);
+    for [even, odd] in words[..6].as_chunks::<2>().0 {
+        first = first.wrapping_add(read(*even)).wrapping_add(second);
+        second = second.wrapping_add(read(*odd)).wrapping_add(first);
     }
     Ok(magic & !1 == 0x377f_0682
         && u32::from_be_bytes(words[6]) == first
