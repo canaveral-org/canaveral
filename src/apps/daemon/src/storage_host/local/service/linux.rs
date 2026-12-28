@@ -331,6 +331,12 @@ impl ServiceVolume {
             .map_err(diverged)
     }
 
+    /// Flush and unmount a writer that control no longer knows. Dropping it
+    /// afterwards gives up the disk lock.
+    pub(in crate::storage_host) fn let_go(&mut self) -> Result<(), VolumeFault> {
+        self.unmount().map_err(io_fault)
+    }
+
     fn unmount(&mut self) -> io::Result<()> {
         if self.flush_failed {
             return Err(invalid("volume writeback failed"));

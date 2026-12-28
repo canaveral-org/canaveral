@@ -1292,6 +1292,29 @@ pub(in crate::apply) fn end_lapsed(
     Ok(Some(plan))
 }
 
+/// Move a service `margin` generations on without changing what it runs. Its
+/// images stay the ones it was resolved to, so a tag that moved since changes
+/// nothing and no registry has to answer.
+pub(in crate::apply) fn raise_generation(
+    reader: &impl Reader,
+    object: Object,
+    margin: u64,
+) -> Decision<Plan> {
+    let mut value = permanent::row(reader, object)?;
+    let mut plan = Plan::new(Applied::Empty);
+    let raised = value
+        .generation
+        .checked_add(margin)
+        .filter(|generation| *generation <= MAX_API_INTEGER)
+        .ok_or(StoreError::Corrupt)?;
+    if let Some(images) = storage::pinned_images(reader, object, value.generation)? {
+        storage::pin_images(&mut plan, object, raised, images);
+    }
+    value.generation = raised;
+    permanent::publish(&mut plan, object, value)?;
+    Ok(plan)
+}
+
 fn report(
     reader: &impl Reader,
     quota: &impl TenantQuota,

@@ -32,6 +32,9 @@ use zeroize::Zeroizing;
 const DIRECTORY: &str = "backups";
 const SUFFIX: &str = ".canaveral-backup";
 const STORE: &str = "store/state.sqlite3";
+/// Work in progress in a folder of backups.
+const IMAGE: &str = ".image-";
+const PARTIAL: &str = ".partial-";
 pub(crate) const DEFAULT_MINUTES: u64 = 15;
 /// How often to look whether a backup is due.
 const CHECK: Duration = Duration::from_secs(20);
@@ -138,7 +141,7 @@ async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<Pat
     // belong together.
     let files = node_files(settings).map_err(failed)?;
     let scratch = tempfile::Builder::new()
-        .prefix(".image-")
+        .prefix(IMAGE)
         .tempdir_in(&directory)
         .map_err(failed)?;
     let image = scratch.path().join("state.sqlite3");
@@ -151,7 +154,7 @@ async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<Pat
     }
     tokio::task::spawn_blocking(move || {
         let path = directory.join(name(at));
-        let mut out = tempfile::NamedTempFile::new_in(&directory)?;
+        let mut out = partial(&directory)?;
         seal(&mut out, &state, files, &image, at)?;
         drop(scratch);
         publish(out, &path)?;
@@ -210,6 +213,28 @@ fn seal(
     }
     io::copy(&mut image, &mut sealer)?;
     sealer.finish()?;
+    Ok(())
+}
+
+fn partial(directory: &Path) -> io::Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix(PARTIAL)
+        .tempfile_in(directory)
+}
+
+/// Remove what a crash left behind. An image is a copy of the state that is
+/// not encrypted yet.
+fn remove_unfinished(directory: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let unfinished = |prefix: &str| name.to_str().is_some_and(|name| name.starts_with(prefix));
+        if unfinished(IMAGE) {
+            fs::remove_dir_all(entry.path())?;
+        } else if unfinished(PARTIAL) {
+            fs::remove_file(entry.path())?;
+        }
+    }
     Ok(())
 }
 
@@ -285,7 +310,7 @@ fn prune(directory: &Path, installation: uuid::Uuid, now: u64) -> io::Result<()>
 fn copy(file: &Path, folder: &Path) -> io::Result<()> {
     // Only into a folder that is there: a missing one may be a disk that is
     // not mounted, and the copy would land on the disk below it.
-    let mut out = tempfile::NamedTempFile::new_in(folder)?;
+    let mut out = partial(folder)?;
     io::copy(&mut File::open(file)?, &mut out)?;
     publish(out, &folder.join(file.file_name().unwrap_or_default()))
 }
@@ -326,6 +351,12 @@ struct Basis {
 /// Keep backups current until the daemon stops.
 pub(crate) async fn run(store: &SqliteStore, settings: Settings, status: watch::Sender<Status>) {
     let installation = store.marker().installation_id;
+    match remove_unfinished(&settings.state.join(DIRECTORY)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            tracing::warn!(condition = "state_backup_leftovers", %error, "could not remove an unfinished backup");
+        }
+        _ => {}
+    }
     status.send_modify(|status| {
         status.last_backup_at = list(&settings.state.join(DIRECTORY), installation)
             .ok()

@@ -1825,6 +1825,22 @@ impl<E: Engine> ProjectNetworks<E> {
         Ok(())
     }
 
+    /// The installed networks without a port. One that control does not list
+    /// is left over from a control node that a restore replaced, and blocks
+    /// the project's next network until [`Self::cleanup_slice`] removed it.
+    pub fn empty_networks(&self) -> Vec<(Network, Subnet)> {
+        self.state
+            .projects
+            .iter()
+            .filter(|(id, project)| {
+                !project.removed
+                    && project.endpoints.is_empty()
+                    && !self.state.pending.contains_key(id)
+            })
+            .map(|(_, project)| (project.network, project.subnet))
+            .collect()
+    }
+
     /// Clean a quarantined address or retire the exact empty network of a
     /// slice control has retired. Control commits only routed slices; the
     /// journal decides how the host network behind one is cleaned:

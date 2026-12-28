@@ -163,7 +163,11 @@ and **never start the old machine again**.
 4. Start the service. Services start after about two minutes, when everything
    the lost node allowed to run has stopped.
 
-Other machines reconnect by themselves. **Everything changed after the backup
+If the lost node's configuration set `acme_wrapping_key_file`, move the file
+that the restore names as `wrappingKeyFile` there before step 4.
+
+Other machines reconnect by themselves. Upgrade one that runs an older release:
+until then, a service with a volume can stay down there. **Everything changed after the backup
 is lost.** A machine that joined after it must join again, and one removed
 after it is back in the list. Volumes on the lost machine itself are gone.
 

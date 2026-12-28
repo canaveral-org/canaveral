@@ -663,6 +663,20 @@ impl LocalVolumes {
         self.run(request, Action::Attach(exposure), None, floors)
     }
 
+    /// Attach a path, also when the journal still records an older writer of
+    /// it. A controller restored from a backup counts the copy as released,
+    /// but no longer knows the holder it would have to name in a stop
+    /// attestation. The higher epoch shows that control moved on, and the
+    /// free disk lock that no writer is left. A held lock is
+    /// [`Error::Busy`] and leaves the operation ID unused.
+    pub fn attach_after_lapsed_writer(
+        &self,
+        request: Request,
+        floors: &Floors,
+    ) -> Result<AttachReply, Error> {
+        self.run_over(request, Action::Attach(Exposure::Path), None, floors, true)
+    }
+
     /// A fresh detach requires the capability. Pass None when replaying the
     /// same operation ID after the handle has already been consumed. Use
     /// `resolve_detach` with a stop attestation if detach closed the handle
@@ -992,10 +1006,21 @@ impl LocalVolumes {
         attachment: Option<&mut Attachment>,
         floors: &Floors,
     ) -> Result<AttachReply, Error> {
+        self.run_over(request, action, attachment, floors, false)
+    }
+
+    fn run_over(
+        &self,
+        request: Request,
+        action: Action,
+        attachment: Option<&mut Attachment>,
+        floors: &Floors,
+        lapsed: bool,
+    ) -> Result<AttachReply, Error> {
         let lock = self.root.lock()?;
         let floors = self.raise(floors);
         let journal = self.read_recovered(&lock, &floors)?;
-        let reply = self.run_recovered(request, action, attachment, &floors, journal);
+        let reply = self.run_recovered(request, action, attachment, &floors, journal, lapsed);
         // A durable outcome stays successful even when the filesystem still
         // lacks room for the reserve. New allocation and writer admission
         // require the reserve to be back in place.
@@ -1010,6 +1035,7 @@ impl LocalVolumes {
         attachment: Option<&mut Attachment>,
         floors: &Floors,
         mut journal: Journal,
+        lapsed: bool,
     ) -> Result<AttachReply, Error> {
         let use_reserve = action.uses_reserve();
         let response = |outcome| AttachReply {
@@ -1060,9 +1086,16 @@ impl LocalVolumes {
         }
 
         let slot = journal.slot(request.identity);
-        if let Some(outcome) =
-            self.preflight(&journal, &intent, slot, attachment.as_deref(), floors)?
-        {
+        let lapsed = lapsed
+            && slot.is_some_and(|slot| journal.entries[slot].attached == Some(Exposure::Path));
+        if let Some(outcome) = self.preflight(
+            &journal,
+            &intent,
+            slot,
+            attachment.as_deref(),
+            floors,
+            lapsed,
+        )? {
             self.record_outcome(&mut journal, intent, outcome.clone(), use_reserve)?;
             return Ok(response(outcome));
         }
@@ -1127,6 +1160,7 @@ impl LocalVolumes {
         slot: Option<usize>,
         attachment: Option<&Attachment>,
         floors: &Floors,
+        lapsed: bool,
     ) -> Result<Option<Outcome>, Error> {
         let id = intent.request.identity;
         let old = slot.map(|slot| journal.entries[slot]);
@@ -1170,7 +1204,9 @@ impl LocalVolumes {
             return refused(Refusal::Missing);
         }
         match intent.action {
-            Action::Attach(_) | Action::Grow(_) | Action::Delete if entry.attached.is_some() => {
+            Action::Attach(_) | Action::Grow(_) | Action::Delete
+                if entry.attached.is_some() && !lapsed =>
+            {
                 return refused(Refusal::NotDetached)
             }
             // Every attachment raises the epoch, so a committed attach always
@@ -1215,6 +1251,9 @@ impl LocalVolumes {
         }
         if usage(&file)?.logical != entry.logical {
             return refused(Refusal::Ownership);
+        }
+        if lapsed && exclusive(&file)?.is_none() {
+            return Err(Error::Busy);
         }
         Ok(None)
     }

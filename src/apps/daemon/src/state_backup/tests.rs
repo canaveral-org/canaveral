@@ -60,6 +60,22 @@ fn removes_only_old_backups_of_this_installation() {
 }
 
 #[test]
+fn a_start_removes_what_a_crash_left_of_a_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let kept = write(directory.path(), INSTALLATION, 60);
+    let image = directory.path().join(format!("{IMAGE}x"));
+    fs::create_dir(&image).unwrap();
+    fs::write(image.join("state.sqlite3"), b"not encrypted").unwrap();
+    partial(directory.path()).unwrap().keep().unwrap();
+    remove_unfinished(directory.path()).unwrap();
+    let left: Vec<_> = fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(left, [kept]);
+}
+
+#[test]
 fn copies_only_into_a_folder_that_is_there() {
     let directory = tempfile::tempdir().unwrap();
     let file = write(directory.path(), INSTALLATION, 60);

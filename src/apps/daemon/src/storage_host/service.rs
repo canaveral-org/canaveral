@@ -462,6 +462,19 @@ impl VolumeAuthority {
 }
 
 impl<H> ServiceVolumeSlot<H> {
+    /// Whether `job` attaches the same copy for `work` as a later writer than
+    /// the one here. Control does so only once it counts this one as gone.
+    #[cfg(any(test, target_os = "linux"))]
+    fn lapsed(&self, job: &WriterJob, work: PermanentWork) -> bool {
+        self.object == job.object
+            && self.work.permit.id < work.permit.id
+            && self.writer.as_ref().is_some_and(|writer| {
+                let (copy, generation, epoch) = writer.copy;
+                (copy, generation) == (job.copy.id, job.copy.engine_generation)
+                    && epoch < job.copy.epoch
+            })
+    }
+
     /// The local and enrolled paths share the writer state machine. A
     /// retry may repeat a report but cannot acquire another disk handle.
     pub(super) fn apply_writer<D: ServiceVolumeDriver<Holder = H>>(

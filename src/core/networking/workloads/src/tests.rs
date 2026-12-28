@@ -1804,6 +1804,30 @@ fn ingress_repeats_a_failed_check_at_startup() {
 }
 
 #[test]
+fn an_empty_network_control_does_not_list_makes_room_for_the_next() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let mut driver = opened(&dir, &engine, &floors);
+    let (left, next) = (generation(1, 9), generation(1, 1 << 40));
+    let (old, new) = (slice([10, 128, 0, 64]), slice([10, 128, 0, 128]));
+    run(&mut driver, 1, Command::EnsureRouted(left, old));
+    // It stands in the way of a later network of its project.
+    assert_eq!(
+        run(&mut driver, 2, Command::EnsureRouted(next, new)),
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert_eq!(driver.empty_networks(), [(left, old)]);
+    assert!(driver.cleanup_slice(left, old, None, &floors).unwrap());
+    assert_eq!(driver.empty_networks(), []);
+    assert_eq!(
+        run(&mut driver, 3, Command::EnsureRouted(next, new)),
+        Outcome::Ensured(new)
+    );
+}
+
+#[test]
 fn a_held_network_can_be_swept_once_a_reboot_took_it() {
     let dir = directory();
     let engine = Fake::default();

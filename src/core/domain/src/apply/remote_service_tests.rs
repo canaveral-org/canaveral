@@ -166,6 +166,7 @@ fn placement(tx: &MemoryTransaction, object: Object, replica: u16) -> View {
 
 fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> NodeActor {
     let node = reserve_replica(tx, object, replica);
+    let generation = permanent::row(tx, object).ok().unwrap().generation;
     assert!(matches!(
         remote(
             tx,
@@ -173,7 +174,7 @@ fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> No
             RemotePlacement::Offer {
                 object,
                 replica,
-                generation: 1,
+                generation,
                 node,
             }
         ),

@@ -8,8 +8,8 @@ use canaveral_domain::{
     VolumeOperation,
 };
 use canaveral_volume::{
-    AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Exposure, Floors, Identity,
-    LocalVolumes, Observation, Outcome, Refusal, Request, VolumeId, VolumeState,
+    AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Floors, Identity, LocalVolumes,
+    Observation, Outcome, Refusal, Request, VolumeId, VolumeState,
 };
 
 #[cfg(target_os = "linux")]
@@ -78,8 +78,11 @@ fn acquire_writer(
     request: Request,
     floors: &Floors,
 ) -> Result<Attachment, VolumeFault> {
+    // Control attaches only a copy it counts as released. A journal that
+    // still names an older writer means that control was restored from a
+    // backup and does not know that writer.
     let reply = engine
-        .attach(request, Exposure::Path, floors)
+        .attach_after_lapsed_writer(request, floors)
         .map_err(fault)?;
     let (issued, attachment) = match reply {
         AttachReply {
@@ -479,6 +482,31 @@ mod tests {
         assert!(driver
             .recover_service_writer(node, &job, || panic!("newer epoch"))
             .is_err());
+    }
+
+    #[test]
+    fn a_restored_control_node_attaches_over_a_writer_it_does_not_know() {
+        let (_dir, driver, job, writer) = restarted_writer();
+        let engine = driver.engine.as_ref().unwrap();
+        let floors = floors(&[job.floor]).unwrap();
+        let next = Request {
+            operation: nonzero(1 << 33).unwrap(),
+            identity: Identity {
+                epoch: nonzero(1 << 32).unwrap(),
+                consumer: ConsumerId::try_from(Uuid::from_u128(77)).unwrap(),
+                ..writer.identity()
+            },
+        };
+        // The old writer may still run. Asking again later still works.
+        for _ in 0..2 {
+            assert!(matches!(
+                acquire_writer(engine, next, &floors),
+                Err(VolumeFault::Busy)
+            ));
+        }
+        drop(writer);
+        let writer = acquire_writer(engine, next, &floors).unwrap();
+        assert_eq!(writer.identity(), next.identity);
     }
 
     #[test]

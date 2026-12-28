@@ -90,6 +90,17 @@ impl ServiceWriters {
             }) {
                 slots.remove(&key);
             }
+            // A control node restored from a backup attaches a later writer
+            // without knowing this one. The runtime refuses to drop the pins
+            // of an execution that is still there.
+            if let Some(lapsed) = slots.get_mut(&key).filter(|slot| slot.lapsed(job, work)) {
+                let mut runtime = runtime.lock().map_err(|_| HELD)?;
+                unpin(&mut runtime, lapsed.work).map_err(|_| ErrorCode::VolumeWriterBusy)?;
+                if let Some(writer) = &mut lapsed.writer {
+                    writer.holder.let_go().map_err(|_| HELD)?;
+                }
+                slots.remove(&key);
+            }
             slots.entry(key).or_insert(fresh)
         };
         if slot.work != work {

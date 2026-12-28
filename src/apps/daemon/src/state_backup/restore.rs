@@ -93,11 +93,17 @@ impl Restore {
             })?;
         let content = sealed::Opener::new(file, bytes, &key);
         let restored = restore(&state, replaced, content, request.installation_id, age).await?;
-        Ok(json!({
+        let mut report = json!({
             "installationId": request.installation_id,
             "backupMadeAt": request.created_at,
             "addresses": restored,
-        }))
+        });
+        // Its place is a setting, which this command does not read.
+        let key = state.join(WRAPPING_KEY);
+        if key.try_exists().map_err(startup)? {
+            report["wrappingKeyFile"] = json!(key);
+        }
+        Ok(report)
     }
 }
 
