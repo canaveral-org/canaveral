@@ -16534,8 +16534,10 @@ coverage:
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
   - capabilities:
       - feature:service-local-volume-writer-lifecycle
+      - volume-operation:data_file
     checks:
       - job: core/foundation
         tests:
@@ -16543,12 +16545,19 @@ coverage:
           - canaverald::storage_host::local::service::tests::stale_cleanup_cannot_unmount_a_new_writer
           - canaverald::storage_host::local::service::tests::a_replayed_attach_cannot_mint_a_second_writer_handle
           - canaverald::storage_host::local::service::tests::lost_handle_waits_for_exclusive_disk_and_runtime_stop_then_preserves_data
+          - canaverald::storage_host::local::service::tests::a_disk_left_mounted_is_released_once_its_old_execution_is_gone
           - canaverald::storage_host::local::service::tests::lost_handle_needs_a_matching_acknowledged_path_and_stop_proof
           - canaverald::storage_host::local::service::tests::restarted_writer_requires_the_exact_prior_detach_receipt
           - canaverald::storage_host::local::service::filesystem::tests::initialized_filesystem_is_reused_and_never_reformatted
           - canaverald::storage_host::local::service::filesystem::tests::matching_ext2_is_neither_accepted_nor_reformatted
           - canaverald::storage_host::local::service::filesystem::tests::failed_format_and_unmarked_data_are_held
           - canaverald::storage_host::local::service::filesystem::tests::a_propagating_or_missing_mount_cannot_host_the_disk
+          - canaverald::storage_host::local::service::filesystem::tests::only_whole_volume_mounts_right_under_the_root_are_found
+          - canaverald::storage_host::local::service::filesystem::tests::a_failed_flush_holds_the_volume_until_an_operator_accepts_the_loss
+          - canaverald::storage_host::local::service::filesystem::tests::a_volume_without_room_for_its_hold_is_not_flushed
+      - job: core/host-executor-native
+        tests:
+          - canaverald::storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_service_waits_for_its_unavailable_volume_host_even_with_an_eligible_peer
