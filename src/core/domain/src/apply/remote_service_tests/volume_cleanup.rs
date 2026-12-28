@@ -22,7 +22,7 @@ impl ServiceWithVolume {
         step.map(|step| *step)
     }
 
-    fn on_host(&mut self, seq: u64, mutation: Mutation) -> Applied {
+    pub(super) fn on_host(&mut self, seq: u64, mutation: Mutation) -> Applied {
         run(
             &mut self.tx,
             command(Actor::Node(SECOND), seq, None, mutation),
@@ -46,7 +46,7 @@ impl ServiceWithVolume {
         *copy
     }
 
-    fn begin(&mut self, seq: u64, operation: VolumeOperation) -> Applied {
+    pub(super) fn begin(&mut self, seq: u64, operation: VolumeOperation) -> Applied {
         let copy = self.copy();
         self.on_host(
             seq,
@@ -80,7 +80,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn offer(&mut self) -> PermanentWork {
+    pub(super) fn offer(&mut self) -> PermanentWork {
         let object = self.service;
         resource_reply(remote(
             &mut self.tx,
@@ -104,6 +104,12 @@ impl ServiceWithVolume {
 
     pub(super) fn attach(&mut self) -> PermanentWork {
         let work = self.offer();
+        self.attach_to(work);
+        work
+    }
+
+    /// The host attaches the volume for its offered `work`.
+    pub(super) fn attach_to(&mut self, work: PermanentWork) {
         assert_eq!(
             self.on_host(7, Mutation::GrantVolumeAttachments { work }),
             Applied::Empty
@@ -125,7 +131,6 @@ impl ServiceWithVolume {
             self.begin(10, VolumeOperation::Detach),
             Applied::Rejected(ErrorCode::VolumeNotReady)
         );
-        work
     }
 
     pub(super) fn delete_service(&mut self) {
@@ -143,7 +148,7 @@ impl ServiceWithVolume {
         ));
     }
 
-    fn cleanup(&mut self) -> Applied {
+    pub(super) fn cleanup(&mut self) -> Applied {
         let offer = RemotePlacement::Offer {
             object: self.service,
             replica: 0,

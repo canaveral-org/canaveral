@@ -59,7 +59,7 @@ pub use ingress::{
 };
 pub use live::{Live, WithSpec};
 pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
-pub use map::{cluster_work, machine_hour, node_metrics, node_usages, service_uses};
+pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,

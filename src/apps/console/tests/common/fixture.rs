@@ -275,6 +275,7 @@ pub fn node(id: &str, name: &str, control: bool) -> Value {
             "memoryBytes": 17_179_869_184_u64, "reportedAt": 1_765_756_800,
             "osName": "Debian", "osVersion": "12",
             "disk": { "availableBytes": 107_374_182_400_u64, "totalBytes": 214_748_364_800_u64 },
+            "health": { "healthy": true, "reportedAt": 1_765_756_800 },
         },
         "cluster": {
             "budgets": budgets(), "controlCa": null,
@@ -575,6 +576,20 @@ impl Fixture {
                 self.api
                     .reply(list, FakeResponse::new(200, nothing.clone()));
             }
+        }
+    }
+
+    /// What Home reads for a member of the two organisations, in which nothing
+    /// runs: its own look at everything, and the cards of the projects.
+    pub fn answer_home(&self) {
+        self.answer_organisations();
+        // The two reads can come in any order, so every organisation has the
+        // same two projects.
+        for _ in 0..3 {
+            self.answer_projects();
+        }
+        for _ in 0..3 {
+            self.answer_empty_projects();
         }
     }
 
