@@ -391,6 +391,7 @@
     "tools/release/publish.mjs",
     "tools/release/signing.mjs",
     "tools/release/toolchain.mjs",
+    "tools/release/console-deb.mjs",
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
     ".github/workflows/release.yaml",
