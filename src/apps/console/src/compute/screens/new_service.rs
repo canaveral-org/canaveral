@@ -182,9 +182,11 @@ impl NewServiceScreen {
         }
     }
 
-    /// Whether the service was asked for, and nobody knows yet what came of it.
-    pub fn is_sending(&self) -> bool {
-        matches!(self.stage, Stage::Sending)
+    /// Whether a service may still come of the form: it was asked for, or made
+    /// without anyone being told.
+    pub fn is_coming(&self) -> bool {
+        let made = self.made.or(self.unseen);
+        made.is_some() || matches!(self.stage, Stage::Sending)
     }
 
     /// The service that was made while nobody saw the form, once.

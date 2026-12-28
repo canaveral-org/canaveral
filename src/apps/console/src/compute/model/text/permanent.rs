@@ -56,6 +56,8 @@ pub const CONDITIONS: &str = "Needs attention";
 pub const NO_CONDITIONS: &str = "Nothing";
 pub const REPLICAS: &str = "Copies";
 pub const NOT_REPORTED: &str = "Not reported yet";
+/// A copy or a virtual machine whose version before the last edit still runs.
+pub const REPLACING: &str = "Replacing the old version";
 
 /// The words of a resource's state.
 pub fn state(state: &PermanentState) -> String {
@@ -97,7 +99,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         HostJoining => "the machine is still joining",
         HostRemoved => "the machine was removed",
         HostFenced => "the machine is fenced",
-        HostDraining => "the machine is draining",
+        HostDraining => "the machine is being emptied",
         HostNotEnrolled => "the machine is not enrolled",
         HostOutdated => "the machine runs an earlier version that cannot run it",
         MeshAdmissionMissing => "the machine is not admitted to the mesh",
