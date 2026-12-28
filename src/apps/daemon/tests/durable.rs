@@ -2102,6 +2102,22 @@ async fn a_waiting_service_does_not_hold_back_another_control_node() {
     let (status, body) = apply(added).await;
     assert_eq!(status, 200, "{body}");
 
+    // The command line passes the explanation of a refusal on.
+    let shown = daemon.cli(&control, &["node", "show", &candidate]).await;
+    let version = shown["version"].as_u64().unwrap().to_string();
+    let output = Command::new(common::client_binary())
+        .args(["--api", &daemon.origin(), "--session-file"])
+        .arg(&control.session)
+        .args(["node", "remove", &candidate, "--version", &version])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    let explained = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{explained}");
+    assert!(explained.contains("Remove the learner"), "{explained}");
+
     // Nobody could finish a change that keeps none of the current voters.
     let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
     let replace = json!({"Transition":{"voters":[other],

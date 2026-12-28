@@ -388,6 +388,9 @@ impl Server {
             models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {
                 Box::pin(async move {
+                    if let Some(refusal) = refused_changes::held_back(operation) {
+                        return Err(refusal);
+                    }
                     Ok(
                         json!({"operationId": operation, "position": {"term":1,"index":0,"leader":id(1)}}),
                     )
