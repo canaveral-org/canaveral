@@ -430,6 +430,41 @@ paths:
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/ephemeral-choices:
+    get:
+      operationId: listEphemeralChoices
+      x-domain-binding: QueryKind::EphemeralChoices
+      summary: List what an ephemeral request can name
+      x-authorization:
+        - action: read_ephemeral
+          actors: [project_admin, member, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EphemeralChoices'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "410": {$ref: '#/components/responses/Problem410'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/ephemeral-policy:
     get:
       operationId: getOrganisationEphemeralPolicy
@@ -834,6 +869,32 @@ components:
       properties:
         fits: {type: boolean}
         reason: {enum: [ephemeral_transition, ephemeral_quota, unavailable, null]}
+    EphemeralChoices:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          description: >-
+            What machines offer to this project now, such as an iPhone model with an iOS version.
+            A machine without room still counts: a request for its images waits.
+          type: array
+          items: {$ref: '#/components/schemas/EphemeralChoice'}
+    EphemeralChoice:
+      type: object
+      additionalProperties: false
+      required: [kind, workloadKind, image, architecture, access, minimum]
+      properties:
+        kind: {$ref: '#/components/schemas/EphemeralKind'}
+        workloadKind: {enum: [general, macos_guest, ios_simulator]}
+        minimum:
+          description: The least resources that a request for this image may ask for.
+          $ref: '#/components/schemas/ResourceAmounts'
+        image: {type: string, minLength: 1, maxLength: 512}
+        architecture: {type: string, minLength: 1, maxLength: 64}
+        access:
+          description: The network access that this image always has. A request has to name exactly this.
+          $ref: '#/components/schemas/EphemeralNetworkAccess'
     EphemeralQueue:
       type: object
       additionalProperties: false

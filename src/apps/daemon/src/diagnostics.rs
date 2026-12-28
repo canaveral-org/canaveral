@@ -55,6 +55,8 @@ pub struct Diagnostics<S> {
     /// Seals the values of project secrets. Without it they are refused.
     pub secrets: Option<Arc<dyn crate::SecretCustody>>,
     pub metrics: Arc<crate::metrics::Hub>,
+    /// What nodes offer to start for an ephemeral request.
+    pub offers: Arc<crate::ephemeral_scheduler::Offers>,
     /// Without it, an image lookup is unavailable.
     pub images: Option<Arc<dyn crate::ImageRegistry>>,
     /// Where models are looked up. Without it, a look-up is unavailable.
@@ -84,6 +86,7 @@ impl Diagnostics<SqliteStore> {
             clients: None,
             secrets: None,
             metrics: Arc::default(),
+            offers: Arc::default(),
             images: None,
             models: None,
         }
