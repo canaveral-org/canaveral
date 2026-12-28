@@ -13,7 +13,7 @@ mod acl;
 mod files;
 mod profiles;
 
-pub use profiles::{Connected, Profile, ProfileName, ProfileStore};
+pub use profiles::{moved_by, Connected, Profile, ProfileName, ProfileStore};
 
 use crate::{ApiOrigin, CredentialKind, Credentials, Secret};
 use files::{read_private, write_private, Checked, Lock};

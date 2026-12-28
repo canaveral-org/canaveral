@@ -36,6 +36,20 @@ coverage:
           - durable::version_is_a_standalone_probe
           - client_binary::version_uses_the_installed_command_name
   - capabilities:
+      - feature:cli-readable-output
+    checks:
+      - job: core/foundation
+        tests:
+          - client_binary::a_pipe_gets_json_unless_it_asks_for_a_table
+          - canaveral-bin::cli::render::tests::only_a_terminal_or_a_request_gets_tables
+          - canaveral-bin::cli::render::tests::tables_align_cut_long_texts_and_never_cut_an_id
+          - canaveral-bin::cli::render::tests::color_is_added_only_on_request_and_does_not_move_columns
+          - canaveral-bin::cli::render::tests::names_cannot_steer_the_terminal
+          - canaveral-bin::cli::render::tests::fields_show_every_value
+          - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
+          - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
+          - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
+  - capabilities:
       - feature:openapi-probe
     checks:
       - job: core/foundation
@@ -2489,6 +2503,11 @@ coverage:
           - canaveral_store::tests::foreign_or_newer_store_refused
           - canaveral_store::tests::existing_store_refuses_missing_and_empty_files
           - canaveral_store::tests::corrupt_store_refused
+          - canaveral_store::tests::store_opens_after_an_interrupted_checkpoint
+          - canaveral_store::tests::store_that_its_log_cannot_repair_is_refused_unchanged
+          - canaveral_store::tests::empty_store_keeps_its_log
+          - canaveral_store::tests::store_opens_beside_a_log_that_sqlite_ignores
+          - canaveral_store::tests::newer_store_is_refused_without_touching_its_log
           - canaveral_store::tests::current_layout_can_snapshot_and_restore
           - canaveral_store::tests::replay::golden_formats_are_the_first_release_formats
           - canaveral_store::tests::replay::first_release_records_are_stable
@@ -7261,6 +7280,18 @@ coverage:
           - ci-scoping::a contract change selects the contract, Rust, SDK and documentation checks
           - coverage-checker::a change to a boundary input always runs boundary enforcement
   - capabilities:
+      - feature:ci-shared-test-round
+    checks:
+      - job: validate
+        tests:
+          - ci-scoping::the round runs each planned check once and builds started programs first
+          - ci-scoping::the parts of a divided suite run every test once
+          - ci-scoping::test results name each failure and notice a program that stopped
+          - ci-scoping::a failed test runs five more times and never counts as a clean pass
+          - ci-scoping::the summary fails on missing results and says when tests were repeated
+          - ci-scoping::the round can cost nothing and reaches no key or shared cache
+          - coverage-checker::every workflow job runs on a free standard runner
+  - capabilities:
       - feature:ci-required-gate
     checks:
       - job: validate
@@ -7485,6 +7516,19 @@ coverage:
           - canaveral_sdk::stored::profiles::tests::a_second_cluster_with_a_known_name_needs_another_one
           - canaveral_sdk::stored::profiles::tests::a_profile_from_before_links_learns_its_cluster_and_stays_signed_in
           - transport::https_trusts_the_given_authority_and_no_other
+      - job: core/console
+        tests:
+          - links::a_new_computer_connects_with_a_link
+          - links::a_false_cluster_is_noticed_before_the_sign_in
+          - links::a_link_that_moves_a_cluster_asks_first_and_signs_out
+          - links::a_link_offers_the_address_that_still_answers
+          - links::an_operator_makes_a_link_for_someone_else
+          - links::the_cluster_on_this_computer_stays_one_step_away
+          - links::an_address_with_a_public_certificate_needs_no_file
+          - links::a_saved_cluster_comes_before_the_ways_to_another
+          - links::an_earlier_refusal_does_not_hide_a_false_cluster
+          - links::a_link_names_every_saved_cluster_that_it_moves
+          - links::a_set_address_does_not_get_the_name_of_a_saved_cluster
   - capabilities:
       - cli:cluster
       - cli:cluster connect
@@ -7946,7 +7990,7 @@ coverage:
           - session::the_session_of_the_command_line_tool_signs_the_console_in
           - session::nobody_signed_in_means_signed_out
           - session::a_session_for_another_installation_is_not_used
-          - session::an_expired_session_can_be_tried_again
+          - session::an_expired_session_ends_with_a_new_sign_in
           - session::a_list_refused_for_an_expired_session_ends_it
           - nodes::revocation::a_real_session_revocation_clears_the_nodes_screen
           - session::an_unreachable_installation_loses_the_connection
@@ -8020,6 +8064,7 @@ coverage:
           - profiles::choosing_a_profile_switches_to_it_and_its_session
           - profiles::installed::switches_real_installations_and_signs_out
           - profiles::adding_a_profile_checks_it_saves_it_and_switches_to_it
+          - profiles::another_cluster_gets_an_empty_sign_in
           - profiles::removing_a_signed_in_profile_signs_it_out_first
           - profiles::a_refused_sign_out_keeps_the_profile
           - profiles::removing_the_profile_in_use_switches_to_default
@@ -13021,6 +13066,7 @@ coverage:
         tests:
           - canaveral_volume::local::snapshot::tests::room_promised_to_volumes_is_not_used_for_snapshots
           - canaveral_volume::local::snapshot::tests::a_plan_uses_the_speed_the_last_snapshot_measured
+          - canaveral_volume::local::snapshot::tests::space_that_a_volume_only_holds_is_not_copied
       - job: core/storage-native
         tests:
           - snapshot_native::a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume
