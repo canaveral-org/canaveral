@@ -2048,7 +2048,7 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let machine = format!("{project}/vms/{}", Uuid::new_v4());
     let spec = json!({"spec":{"schemaVersion":1,"name":"build-box","workload":{"kind":"vm","config":{
         "architecture":"aarch64","volumes":[],"secrets":[],
-        "resources":{"cpuMillicores":0,"memoryBytes":0,"diskBytes":0,"gpuMemoryBytes":0},
+        "resources":{"cpuMillicores":100,"memoryBytes":0,"diskBytes":0,"gpuMemoryBytes":0},
         "boot":{"platform":"linux","image":{"id":Uuid::new_v4()}}
     }}}});
     let (status, body) = send(
