@@ -14,6 +14,7 @@
 
 use super::output::control;
 use crate::api::*;
+use canaveral_api::OperationId;
 use std::time::Duration;
 
 /// How often an edit is tried while the service changes underneath it.
@@ -124,7 +125,8 @@ impl<S: Store + 'static> Restart<'_, S> {
     /// The operation of one attempt. Its ID and fingerprint are the same each
     /// time the caller repeats the request, whatever the version is by then.
     fn command(&self, stopped: bool, attempt: u8) -> ApiResult<CommandV2> {
-        let step = ("restartService", self.object, self.id, stopped, attempt);
+        let restart = OperationId::RestartService.as_str();
+        let step = (restart, self.object, self.id, stopped, attempt);
         let fingerprint =
             Fingerprint::of(&serde_json::to_vec(&step).map_err(|_| ErrorCode::Internal)?);
         let id = uuid::Builder::from_custom_bytes(
