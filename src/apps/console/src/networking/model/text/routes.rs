@@ -241,6 +241,16 @@ fn verification(result: &HostnameVerificationResult) -> String {
     text.into()
 }
 
+/// What the check of a hostname found, from the API's answer to it.
+pub fn checked(answer: &serde_json::Value) -> String {
+    let status = serde_json::from_value::<HostnameStatus>(answer.clone());
+    let found = status.ok().and_then(|status| status.verification);
+    match found {
+        Some(found) => format!("Hostname check: {}.", verification(&found.result)),
+        None => "The hostname was checked. The details say what was found.".into(),
+    }
+}
+
 fn certificate(state: &HostnameCertificateStatusState) -> String {
     use HostnameCertificateStatusState::*;
     let text = match state {

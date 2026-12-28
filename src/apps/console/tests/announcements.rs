@@ -56,7 +56,7 @@ async fn a_change_is_said_each_time_it_is_made(cx: &mut TestAppContext) {
         let new: Vec<_> = after.iter().filter(|text| !before.contains(text)).collect();
         // Text that stays the same is not read out again.
         assert_eq!(new.len(), 1, "{new:?}");
-        assert!(new[0].starts_with("Done: "), "{new:?}");
+        assert!(new[0].starts_with("Accepted: "), "{new:?}");
         before = after;
     }
 }

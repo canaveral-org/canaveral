@@ -293,6 +293,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -326,6 +327,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         let screen = cx.entity().downgrade();
         let shown: change_dialog::Done = Box::new(move |window, cx| {
@@ -351,6 +353,7 @@ impl NodesScreen {
             send: Box::new(move |_, cx| api::revoke_join_token(&tokens, id, version, cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -410,6 +413,7 @@ impl NodesScreen {
                 }
             },
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }

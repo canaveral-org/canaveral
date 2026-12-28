@@ -25,6 +25,7 @@ pub fn expiry(expires_at: Option<u64>) -> Vec<String> {
 }
 
 /// Said when a change is made and its dialog is gone, from the dialog's title.
-pub fn done(title: &str) -> String {
-    format!("Done: {title}.")
+/// Not that it is done: a service that is deleted, for one, still has to stop.
+pub fn accepted(title: &str) -> String {
+    format!("Accepted: {title}.")
 }
