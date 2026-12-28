@@ -28,10 +28,6 @@ const WORKLOAD_CONNECTIONS: usize = 1024;
 const NODE_CONNECTIONS: usize = 8192;
 /// Workloads that are counted. One that no longer fits gets no connection.
 const COUNTED_WORKLOADS: usize = 4096;
-/// Set on a packet from the link that the host's table checked. The host's
-/// routing rules refuse any other one, so nothing leaves once that table is
-/// gone. The bit is free in the marks of Docker, Kubernetes and Tailscale.
-pub(crate) const CHECKED: &str = "0x2a";
 /// Marks the exceptions in Docker's chain.
 const MARK: &str = "canaveral-internet";
 
@@ -208,7 +204,6 @@ pub(crate) fn host_table(
     denied.extend(way.map(|way| way.gateway));
     let set = denied_set(&denied);
     let (mut open, mut guarded, mut nat) = (String::new(), String::new(), String::new());
-    let mut checked = String::new();
     if let Some(Way { index, gateway, .. }) = way {
         open = format!(
             "    iifname \"{HOST_LINK}\" ip daddr @denied counter drop
@@ -216,7 +211,6 @@ pub(crate) fn host_table(
     iifname \"{HOST_LINK}\" oif {index} rt ip nexthop {gateway} counter accept
     iif {index} oifname \"{HOST_LINK}\" ct state established,related counter accept\n"
         );
-        checked = format!("    meta mark set {CHECKED}\n");
         if guard {
             guarded = format!("    meta nfproto ipv4 iif {index} oif != {index} counter drop\n");
         }
@@ -241,7 +235,7 @@ pub(crate) fn host_table(
     fib daddr type != unicast counter drop
     ip daddr @denied counter drop
     udp dport {PROBE_PORT} counter drop
-{checked}  }}
+  }}
   chain host_input {{
     type filter hook input priority raw; policy accept;
     iifname \"{HOST_LINK}\" counter drop
@@ -259,6 +253,25 @@ pub(crate) fn host_table(
 {nat}  chain leave {{
     type filter hook postrouting priority srcnat + 10; policy accept;
     iifname \"{HOST_LINK}\" rt ipsec exists counter drop
+  }}
+}}
+"
+    )
+}
+
+/// Lets the machine take what the link sends. The inner end addresses every
+/// packet to a card the machine does not have, which the kernel drops before
+/// any routing. So nothing gets in once someone flushes the machine's rules,
+/// and with them this table. A routing rule cannot do this: a machine that
+/// checks the way back to a sender would refuse every answer because of it.
+pub(crate) fn take_table(owner: &str) -> String {
+    format!(
+        "table netdev {TABLE} {{
+  comment \"{owner}\"
+  chain take {{
+    type filter hook ingress device \"{HOST_LINK}\" priority filter; policy accept;
+    ether type != ip counter drop
+    meta pkttype set host
   }}
 }}
 "
@@ -578,6 +591,14 @@ mod tests {
     }
 
     #[test]
+    fn the_machine_takes_only_ipv4_and_only_with_our_table() {
+        let table = take_table("owner");
+        assert!(table.starts_with("table netdev cvl_internet {\n  comment \"owner\"\n"));
+        assert!(table.contains("hook ingress device \"cvl-wan-host\""));
+        assert!(table.contains("ether type != ip counter drop\n    meta pkttype set host\n  }"));
+    }
+
+    #[test]
     fn a_closed_host_side_forwards_and_translates_nothing() {
         let handoff = Handoff(Ipv4Addr::new(169, 254, 242, 0));
         let closed = host_table("owner", handoff, None, &[], false);
@@ -601,7 +622,7 @@ mod tests {
         // Before connection tracking and any address translation.
         assert!(open.contains("type filter hook prerouting priority raw;"));
         assert!(open.contains("fib daddr type != unicast counter drop"));
-        assert!(open.contains("ip daddr @denied counter drop\n    udp dport 266 counter drop\n    meta mark set 0x2a\n  }"));
+        assert!(open.contains("ip daddr @denied counter drop\n    udp dport 266 counter drop\n  }"));
     }
 
     #[test]

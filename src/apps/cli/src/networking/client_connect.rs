@@ -1,7 +1,7 @@
 //! `connect`: one port of a private service on this computer. Each local
 //! connection is one connection to a healthy copy, through the API.
 
-use super::{read_credential, Api, Failure, Output};
+use super::{completion, read_credential, Api, Failure, Output};
 use canaveral_sdk::{
     collect_pages, types::ServiceResource, CanaveralClient, Credentials, ListOptions, LocalPort,
     LocalPortError, LocalPortEvent, ServicePortAddress,
@@ -19,6 +19,7 @@ pub(super) struct Connect {
     project: Uuid,
     /// The service's name or ID. For an app that is shown to you, the ID that
     /// `canaveral app list` gives, and the name of the port after it.
+    #[arg(add = completion::resources())]
     service: String,
     /// The name of the port. Leave it out when the service has one port that
     /// is open to clients.

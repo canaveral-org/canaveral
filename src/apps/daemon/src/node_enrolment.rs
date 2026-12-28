@@ -1,4 +1,4 @@
-use crate::{local, local_cli::Failure, private_file};
+use crate::{local, local_cli::Failure, private_file, state_backup::copies};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
@@ -44,14 +44,20 @@ mod output;
 pub(crate) mod placement;
 mod promise;
 mod renewal;
+pub(crate) mod simulators;
+mod superseded;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
-pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport};
-pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
+pub(crate) mod system;
+pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport, BOOTSTRAP_FILE};
+pub(crate) use control::{listen, loss_detector, reports_from_its_store, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
-pub(crate) use member::{join, lock_state, run_member, Join, MemberState};
+pub(crate) use member::{
+    join, lock_directory, lock_state, run_member, Join, MemberServices, MemberState,
+};
 pub(crate) use mesh::Advertise as MeshAdvertise;
+pub(crate) use superseded::Fence;
 
 /// Private state refuses group-writable parents, including a scratch
 /// directory created with the default permissions under umask 0002.
@@ -76,7 +82,7 @@ impl From<Failure> for HostEnrolmentFailure {
     }
 }
 
-const FILE: &str = "node-enrolment.json";
+pub(crate) const MEMBER_FILE: &str = "node-enrolment.json";
 const SERVER_NAME: &str = "canaveral-enrolment";
 const EXPORTER: &[u8] = b"EXPORTER-Canaveral-Node-Enrolment-v1";
 const REQUEST_LIMIT: usize = 16 * 1024;
@@ -284,6 +290,15 @@ enum Request {
     OutputPollV1 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    /// The next part of a backup newer than the one on this machine.
+    BackupV1 {
+        request: copies::Request,
+    },
+    /// A checkpoint that a control node with this one's key signed. See
+    /// [`superseded`].
+    ControlV1 {
+        proof: Proof,
+    },
     /// The reply is a series of `OutputOfferV2` on this connection.
     OutputPollV2 {
         retained: Vec<canaverald::container_output::Slot>,
@@ -296,6 +311,9 @@ enum Request {
         /// The machine's own clock, in Unix seconds.
         now: u64,
     },
+    SystemV1 {
+        system: Box<canaverald::node_system::System>,
+    },
     MicroVmV1 {
         poll: microvm::Poll,
     },
@@ -305,6 +323,14 @@ enum Request {
     },
     ModelsV1 {
         request: models::Request,
+    },
+    SimulatorsV1 {
+        poll: simulators::Poll,
+    },
+    /// Holds this connection open for what the borrower of one simulator asks.
+    SimulatorLineV1 {
+        lease: Uuid,
+        offer: canaveral_capability::Advertisement,
     },
 }
 
@@ -321,11 +347,16 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
+            | Self::BackupV1 { .. }
+            | Self::ControlV1 { .. }
             | Self::OutputPollV2 { .. }
             | Self::MicroVmAgentV1 { .. }
             | Self::MicroVmV1 { .. }
+            | Self::SimulatorsV1 { .. }
+            | Self::SimulatorLineV1 { .. }
             | Self::ClientPollV1
             | Self::MetricsV1 { .. }
+            | Self::SystemV1 { .. }
             | Self::ModelsV1 { .. } => Err(crypto_error()),
         }
     }
@@ -397,6 +428,10 @@ enum Reply {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
     },
+    /// The bytes of the part follow the message.
+    BackupV1 {
+        part: Option<copies::Part>,
+    },
     OutputOfferV2 {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
@@ -412,6 +447,9 @@ enum Reply {
         /// And call again after this long.
         seconds: u64,
     },
+    SystemOfferV1 {
+        request: Option<canaverald::node_system::Request>,
+    },
     MicroVmV1 {
         leases: microvm::Leases,
     },
@@ -419,6 +457,10 @@ enum Reply {
     ModelsV1 {
         reply: models::Reply,
     },
+    SimulatorsV1 {
+        leases: microvm::Leases,
+    },
+    SimulatorLineV1,
 }
 
 #[derive(Serialize, Deserialize)]

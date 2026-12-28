@@ -49,6 +49,14 @@ crate::operations::options! {
         /// With step, return only points that start at or after this moment.
         since: Option<u64> => "since",
     }
+    /// The query parameters of [`CanaveralClient::read_node_log`](crate::CanaveralClient::read_node_log).
+    #[derive(Default)]
+    ReadNodeLogOptions {
+        /// Only the lines of this service, for example canaveral-core.service.
+        service: Option<String> => "service",
+        /// How many lines at most, 100 when absent.
+        lines: Option<u16> => "lines",
+    }
     /// The query parameters of [`CanaveralClient::lookup_image`](crate::CanaveralClient::lookup_image).
     #[derive(Default)]
     LookupImageOptions {

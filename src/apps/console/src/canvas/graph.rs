@@ -422,6 +422,29 @@ impl Canvas {
         block.call(|| provider.action(id, action)).ok()?
     }
 
+    /// Whether a line can start at this port of a block, or None without an
+    /// answer. Only ports of one type can be joined, so that is the type its
+    /// provider is asked about.
+    pub(super) fn starts_at(&self, id: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
+        // Its refusal is about the whole block, and is told apart from this.
+        let _ = self.offered(id, Action::ConnectFrom)?;
+        let block = self.block(id).ok()?;
+        let provider = self.provider(block).ok()?;
+        block
+            .call(|| provider.connection(id, port, port.kind))
+            .unwrap_or_else(|refusal| Some(Err(refusal)))
+    }
+
+    /// Whether a new line may start at this port now.
+    pub(super) fn may_start(&self, id: BlockId, port: &Port) -> Result<(), Refusal> {
+        self.action(id, Action::ConnectFrom)?;
+        let endpoint = Endpoint {
+            block: id,
+            port: port.name.into(),
+        };
+        self.room(&endpoint, port, None)
+    }
+
     /// What its provider adds to the menu of a block.
     pub(super) fn commands(&self, id: BlockId) -> Vec<Command> {
         let commands = || {
@@ -992,7 +1015,17 @@ impl Canvas {
                 .connection(endpoint.block, local.port, peer.kind)
         })?;
         answer.unwrap_or_else(|| Err(Refusal::new("These two cannot be connected.")))?;
-        if let Some(capacity) = local.port.capacity {
+        self.room(endpoint, local.port, except)
+    }
+
+    /// Whether the port can take one more line.
+    fn room(
+        &self,
+        endpoint: &Endpoint,
+        port: &Port,
+        except: Option<ConnectionId>,
+    ) -> Result<(), Refusal> {
+        if let Some(capacity) = port.capacity {
             let count = self
                 .connections
                 .iter()

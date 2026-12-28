@@ -2,12 +2,14 @@ use crate::{
     auth::{self, RateLimit},
     cursor::{Owner, Position, Sealer},
     diagnostics::Diagnostics,
-    now, watch, ApiResult, ChangeSignal, Limits,
+    now,
+    unknown_callers::UnknownCallers,
+    watch, ApiResult, ChangeSignal, Limits,
 };
 use axum::{
     body::to_bytes,
     extract::{ConnectInfo, FromRequestParts, Path, Request, State as AxumState},
-    http::{header, HeaderValue, Method, StatusCode},
+    http::{header, Extensions, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{on, MethodFilter},
@@ -80,6 +82,7 @@ pub(crate) struct State<S> {
     hostname_verifier: hostname::Verifier,
     image_lookups: container::ImageLookups,
     pub rate: Arc<Mutex<RateLimit>>,
+    pub unknown_callers: UnknownCallers,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
     // Order watch snapshots with API mutations. Socket I/O never takes this permit.
     pub changes: RwLock<()>,
@@ -185,6 +188,7 @@ enum Endpoint {
     Database,
     Volumes,
     Volume,
+    VolumeManagement,
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
@@ -199,6 +203,7 @@ enum Endpoint {
     ServiceConnection,
     ServiceMetrics,
     ImageLookup,
+    SystemImages,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -211,6 +216,7 @@ enum Endpoint {
     RenewEphemeral,
     ReleaseEphemeral,
     ExplainEphemeral,
+    EphemeralChoices,
     LeaseKey,
     Access(capabilities::AccessOperation),
     OrganisationEphemeralPolicy,
@@ -222,6 +228,16 @@ enum Endpoint {
     NodeUsage,
     NodesMetrics,
     NodeMetrics,
+    NodeSystem,
+    RestartNode,
+    UpdateNodeSystem,
+    NodeUpdateSettings,
+    GoBackNodeSystem,
+    ShutDownNode,
+    NodeServices,
+    RestartNodeService,
+    NodeLog,
+    NodeHardware,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -413,7 +429,7 @@ pub async fn build<S: Store + 'static>(
     }
     let limits = config.limits;
     let state = build_state_with_connector(ports, config, shutdown).await?;
-    let missing = || async { crate::ApiError(ErrorCode::NotFound) };
+    let missing = || async { crate::ApiError::from(ErrorCode::NotFound) };
     let bound = bind(canaveral_api::OPERATIONS, BINDINGS).map_err(|unbound| {
         tracing::error!(
             ?unbound,
@@ -423,13 +439,15 @@ pub async fn build<S: Store + 'static>(
     })?;
     let api = register(&bound)
         .fallback(missing)
-        .method_not_allowed_fallback(|| async { crate::ApiError(ErrorCode::MethodNotAllowed) })
+        .method_not_allowed_fallback(|| async {
+            crate::ApiError::from(ErrorCode::MethodNotAllowed)
+        })
         .layer(middleware::from_fn(move |request, next| {
             request_log(request, next, limits)
         }))
         .with_state(state);
     let missing_api = || async {
-        let mut response = crate::ApiError(ErrorCode::NotFound).into_response();
+        let mut response = crate::ApiError::from(ErrorCode::NotFound).into_response();
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -549,6 +567,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         dummy,
         sealer: Sealer::new().map_err(|e| e.0)?,
         rate: Arc::default(),
+        unknown_callers: UnknownCallers::default(),
         shutdown,
         sign_in_slots: Arc::new(Semaphore::new(auth::SIGN_IN_SLOTS)),
         setup_slots: Arc::new(Semaphore::new(auth::SETUP_SLOTS)),
@@ -566,7 +585,7 @@ async fn request_log(mut request: Request, next: Next, limits: Limits) -> Respon
     request.extensions_mut().insert(limits);
     let mut response = match tokio::time::timeout(limits.request_timeout, next.run(request)).await {
         Ok(response) => response,
-        Err(_) => crate::ApiError(ErrorCode::RequestTimeout).into_response(),
+        Err(_) => crate::ApiError::from(ErrorCode::RequestTimeout).into_response(),
     };
     if response.status() == StatusCode::REQUEST_TIMEOUT {
         response
@@ -651,6 +670,7 @@ impl Endpoint {
             },
             Self::Volume
             | Self::Volumes
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
@@ -695,6 +715,7 @@ impl Endpoint {
         let id = match self {
             Self::Database
             | Self::Volume
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
@@ -756,6 +777,23 @@ async fn dispatch<S: Store + 'static>(
     if protected && credentials.cookie {
         auth::origin(&parts.headers, &state.config.origin, true)?;
     }
+    // Sign-in and setup carry their credential in the body and have limits of
+    // their own. Everything else needs a caller before it reads anything.
+    if !matches!(endpoint, Endpoint::Login | Endpoint::Setup) {
+        let known = state
+            .unknown_callers
+            .require(&state, source(&parts.extensions), credentials.actor)
+            .await;
+        known.map_err(|error: crate::ApiError| {
+            let hidden =
+                endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
+            if hidden && matches!(error.0, ErrorCode::Unauthenticated | ErrorCode::RateLimited) {
+                ErrorCode::NotFound.into()
+            } else {
+                error
+            }
+        })?;
+    }
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await
         .map_err(|_| ErrorCode::InvalidRequest)?;
@@ -789,15 +827,36 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::ControlMembership) {
         cluster::require_membership_operator(&state, credentials.actor).await?;
     }
+    let machine = matches!(
+        endpoint,
+        Endpoint::RestartNode
+            | Endpoint::UpdateNodeSystem
+            | Endpoint::NodeUpdateSettings
+            | Endpoint::GoBackNodeSystem
+            | Endpoint::ShutDownNode
+            | Endpoint::RestartNodeService
+    );
+    if machine {
+        crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
+            .await?;
+    }
     let id = auth::single_header(&parts.headers, "operation-id", ErrorCode::InvalidRequest)?
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or(ErrorCode::InvalidRequest)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
     }
+    if machine {
+        let request = Request::from_parts(parts, body);
+        return cluster::system::change(&state, endpoint, credentials.actor, &ids, id, request)
+            .await;
+    }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::VolumeManagement
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -875,7 +934,7 @@ async fn dispatch<S: Store + 'static>(
     };
     match outcome {
         Applied::PermanentVersionConflict { version } => {
-            let mut response = crate::ApiError(ErrorCode::VersionConflict).into_response();
+            let mut response = crate::ApiError::from(ErrorCode::VersionConflict).into_response();
             set_etag(&mut response, version);
             Ok(response)
         }
@@ -893,8 +952,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::VolumeManagement
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -978,9 +1039,8 @@ fn version(headers: &axum::http::HeaderMap) -> ApiResult<Option<u64>> {
     Ok(Some(version))
 }
 
-fn source(request: &Request) -> IpAddr {
-    request
-        .extensions()
+pub(crate) fn source(extensions: &Extensions) -> IpAddr {
+    extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |info| {
             info.0.ip().to_canonical()
@@ -1077,11 +1137,15 @@ async fn get<S: Store>(
         Read::Query(kind)
     } else if let Some(read) = storage::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = compute::query(endpoint, ids)? {
+    } else if let Some(read) = compute::query(state, endpoint, ids, actor).await? {
         read
     } else if let Some(read) = container::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = environment::query(endpoint, ids)? {
+    } else if let Some(read) = environment::query(
+        endpoint,
+        ids,
+        state.diagnostics.as_ref().map(|local| &*local.offers),
+    )? {
         read
     } else if let Some(read) = apps::query(endpoint, ids)? {
         read
@@ -1142,6 +1206,9 @@ async fn get<S: Store>(
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
+        View::EphemeralChoices(items) => {
+            Ok(Json(serde_json::json!({ "items": items })).into_response())
+        }
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
         View::ProjectCanvas(canvas) => Ok(Json(canvas).into_response()),
         View::EphemeralQueue(summary) => Ok(Json(summary).into_response()),
@@ -1524,11 +1591,15 @@ mod tests {
                 "storage" => storage::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "compute" => compute::query(endpoint, &ids).map(|read| read.is_some()),
+                "compute" => compute::query(state, endpoint, &ids, actor)
+                    .await
+                    .map(|read| read.is_some()),
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "environment" => environment::query(endpoint, &ids).map(|read| read.is_some()),
+                "environment" => {
+                    environment::query(endpoint, &ids, None).map(|read| read.is_some())
+                }
                 "apps" => apps::query(endpoint, &ids).map(|read| read.is_some()),
                 _ => unreachable!(),
             };
@@ -1626,17 +1697,18 @@ mod tests {
                     "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
+                    "editVolume",
                     "getDatabase",
                     "getModel",
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
-                    "growVolume",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
                     "listVolumes",
                     "lookUpModel",
+                    "manageVolume",
                     "removeModel",
                     "replaceSecret",
                     "setModelNodes",
@@ -1645,7 +1717,13 @@ mod tests {
             (
                 compute::BINDINGS,
                 &[
-                    "createVm", "deleteVm", "editVm", "getVm", "listVms", "manageVm",
+                    "createVm",
+                    "deleteVm",
+                    "editVm",
+                    "getVm",
+                    "listSystemImages",
+                    "listVms",
+                    "manageVm",
                 ],
             ),
             (
@@ -1674,6 +1752,7 @@ mod tests {
                     "getOrganisationEphemeralPolicy",
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
+                    "listEphemeralChoices",
                     "releaseEphemeral",
                     "renewEphemeral",
                     "setOrganisationEphemeralCeiling",

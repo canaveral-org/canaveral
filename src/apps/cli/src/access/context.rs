@@ -1,7 +1,7 @@
 //! The organisation and project that commands use when none is named, which
 //! `canaveral use` remembers per profile, and finding either by its name.
 
-use super::{render, Api, Failure};
+use super::{completion, render, Api, Failure};
 use canaveral_sdk::{
     collect_pages,
     stored::{ProfileName, ProfileStore},
@@ -41,10 +41,10 @@ impl FromStr for Reference {
 #[derive(Args, Clone, Default)]
 pub struct Place {
     /// Organisation, by name or ID [default: the one set with `use`]
-    #[arg(long, short, value_name = "ORGANISATION")]
+    #[arg(long, short, value_name = "ORGANISATION", add = completion::organisations())]
     pub organisation: Option<Reference>,
     /// Project, by name or ID [default: the one set with `use`]
-    #[arg(long, short, value_name = "PROJECT")]
+    #[arg(long, short, value_name = "PROJECT", add = completion::projects())]
     pub project: Option<Reference>,
 }
 
@@ -65,6 +65,9 @@ pub struct Named {
 pub struct Context {
     /// The installation that the IDs belong to.
     origin: String,
+    /// The account that chose it. Another one starts without a choice.
+    #[serde(default)]
+    account: Option<Uuid>,
     pub organisation: Named,
     pub project: Option<Named>,
 }
@@ -108,21 +111,25 @@ impl Api {
 #[derive(Clone)]
 pub struct ContextFile {
     path: PathBuf,
+    /// The account that the profile is signed in to.
+    account: Option<Uuid>,
 }
 
 impl ContextFile {
     pub fn new(profiles: &ProfileStore, name: &ProfileName) -> Self {
         Self {
             path: profiles.root().join(name.as_str()).join("context.json"),
+            account: profiles.get(name).ok().flatten().and_then(|it| it.account),
         }
     }
 
-    /// The context for this installation, if there is a readable one.
+    /// What this account chose on this installation, if that is readable.
     fn load(&self, origin: &ApiOrigin) -> Option<Context> {
         let text = std::fs::read(&self.path).ok()?;
         serde_json::from_slice::<Context>(&text)
             .ok()
             .filter(|context| context.origin == origin.to_string())
+            .filter(|context| context.account == self.account)
     }
 
     fn save(&self, context: &Context) -> Result<(), Failure> {
@@ -159,8 +166,10 @@ impl ContextFile {
 #[derive(Args)]
 pub struct Use {
     /// Organisation, by name or ID. Without one, print the current choice.
+    #[arg(add = completion::organisations())]
     organisation: Option<Reference>,
     /// Project, by name or ID.
+    #[arg(add = completion::projects())]
     project: Option<Reference>,
     /// Forget the current choice.
     #[arg(long, conflicts_with = "organisation")]
@@ -177,11 +186,10 @@ impl Use {
             return Ok(json!({"organisation": null, "project": null}));
         }
         let Some(organisation) = self.organisation else {
-            let context = file.load(api.client.origin());
-            return Ok(json!({
-                "organisation": context.as_ref().map(|context| &context.organisation),
-                "project": context.as_ref().and_then(|context| context.project.as_ref()),
-            }));
+            let Some(context) = file.load(api.client.origin()) else {
+                return Ok(json!({"organisation": null, "project": null}));
+            };
+            return current(api, context).await;
         };
         let organisation = find_organisation(api, &organisation).await?;
         let project = match &self.project {
@@ -190,11 +198,42 @@ impl Use {
         };
         let context = Context {
             origin: api.client.origin().to_string(),
+            account: file.account,
             organisation,
             project,
         };
         file.save(&context)?;
         Ok(json!({"organisation": context.organisation, "project": context.project}))
+    }
+}
+
+/// The choice with the names of today. A command goes where the IDs lead, so
+/// after a rename the old name would point at the wrong thing. Without an
+/// answer, such as offline or signed out, it is the choice as it was made.
+async fn current(api: &Api, context: Context) -> Result<Value, Failure> {
+    let read = api.client.get_organisation(context.organisation.id);
+    let read = api.send(read).await;
+    let organisation = named_now(read, context.organisation, "organisation")?;
+    let project = match context.project {
+        Some(project) => {
+            let read = api.client.get_project(organisation.id, project.id);
+            Some(named_now(api.send(read).await, project, "project")?)
+        }
+        None => None,
+    };
+    Ok(json!({"organisation": organisation, "project": project}))
+}
+
+fn named_now(read: Result<Value, Failure>, chosen: Named, what: &str) -> Result<Named, Failure> {
+    match read {
+        Ok(value) => serde_json::from_value(value).map_err(|_| Failure::Network),
+        Err(Failure::Api(refusal)) if matches!(refusal.status, 403 | 404) => {
+            Err(Failure::Guide(format!(
+                "the chosen {what} is gone, or you can't see it any more. Choose again with: \
+                 canaveral use ORGANISATION PROJECT"
+            )))
+        }
+        Err(_) => Ok(chosen),
     }
 }
 
@@ -263,6 +302,25 @@ pub async fn organisation(api: &Api, named: Option<&Reference>) -> Result<Uuid, 
     Ok(id)
 }
 
+/// A project as a person knows it, with an ID for a name that cannot be read.
+pub async fn describe(api: &Api, organisation: Uuid, project: Uuid) -> String {
+    let (of, name) = tokio::join!(
+        api.send(api.client.get_organisation(organisation)),
+        api.send(api.client.get_project(organisation, project)),
+    );
+    let label = |read: Result<Value, Failure>, id: Uuid| {
+        let name = read
+            .ok()
+            .and_then(|item| Some(render::safe(item["name"].as_str()?)));
+        name.unwrap_or_else(|| id.to_string())
+    };
+    format!(
+        "project {} of organisation {}",
+        label(name, project),
+        label(of, organisation)
+    )
+}
+
 /// The ID of a project. An ID is not looked up, so it costs no request.
 pub async fn project_id(
     api: &Api,
@@ -278,7 +336,8 @@ pub async fn project_id(
     Ok(id)
 }
 
-async fn find_organisation(api: &Api, wanted: &Reference) -> Result<Named, Failure> {
+/// Every organisation that the account can see.
+pub async fn organisations(api: &Api) -> Result<Vec<Named>, Failure> {
     let client = api.client.with_credentials(api.session()?);
     let all = collect_pages(move |cursor| {
         client.list_organisations(ListOptions {
@@ -287,10 +346,11 @@ async fn find_organisation(api: &Api, wanted: &Reference) -> Result<Named, Failu
         })
     })
     .await?;
-    pick("organisation", "canaveral org list", all.items, wanted)
+    named(all.items)
 }
 
-async fn find_project(api: &Api, organisation: Uuid, wanted: &Reference) -> Result<Named, Failure> {
+/// Every project of an organisation that the account can see.
+pub async fn projects(api: &Api, organisation: Uuid) -> Result<Vec<Named>, Failure> {
     let client = api.client.with_credentials(api.session()?);
     let all = collect_pages(move |cursor| {
         client.list_projects(
@@ -302,17 +362,29 @@ async fn find_project(api: &Api, organisation: Uuid, wanted: &Reference) -> Resu
         )
     })
     .await?;
-    pick("project", "canaveral project list", all.items, wanted)
+    named(all.items)
+}
+
+fn named(items: Vec<Value>) -> Result<Vec<Named>, Failure> {
+    let items = items.into_iter().map(serde_json::from_value);
+    items
+        .collect::<Result<_, _>>()
+        .map_err(|_| Failure::Network)
+}
+
+async fn find_organisation(api: &Api, wanted: &Reference) -> Result<Named, Failure> {
+    let all = organisations(api).await?;
+    pick("organisation", "canaveral org list", &all, wanted)
+}
+
+async fn find_project(api: &Api, organisation: Uuid, wanted: &Reference) -> Result<Named, Failure> {
+    let all = projects(api, organisation).await?;
+    pick("project", "canaveral project list", &all, wanted)
 }
 
 /// The one item with this ID or name. An exact name wins over one that
 /// differs in upper and lower case only. Two that match are never guessed.
-fn pick(what: &str, list: &str, items: Vec<Value>, wanted: &Reference) -> Result<Named, Failure> {
-    let items: Vec<Named> = items
-        .into_iter()
-        .map(serde_json::from_value)
-        .collect::<Result<_, _>>()
-        .map_err(|_| Failure::Network)?;
+fn pick(what: &str, list: &str, items: &[Named], wanted: &Reference) -> Result<Named, Failure> {
     let matching = |test: &dyn Fn(&Named) -> bool| -> Vec<Named> {
         items.iter().filter(|item| test(item)).cloned().collect()
     };
@@ -388,6 +460,7 @@ mod tests {
         let mut api = super::super::fake_api(&fake, directory.path());
         let file = ContextFile {
             path: directory.path().join("context.json"),
+            account: Some(id(5)),
         };
         api.context = Some(file.clone());
 
@@ -425,6 +498,38 @@ mod tests {
         let elsewhere = ApiOrigin::new("https://canaveral.example".parse().unwrap()).unwrap();
         assert!(file.load(&elsewhere).is_none());
 
+        // Nor by another account that signs in to the same profile.
+        let another = ContextFile {
+            account: Some(id(6)),
+            ..file.clone()
+        };
+        assert!(another.load(api.client.origin()).is_none());
+
+        // `use` tells the names of today, because the IDs decide.
+        let show = || Use {
+            organisation: None,
+            project: None,
+            clear: false,
+        };
+        let item = |number, name| FakeResponse::new(200, json!({"id": id(number), "name": name}));
+        fake.reply("getOrganisation", item(1, "Acme"));
+        fake.reply("getProject", item(11, "Shop-old"));
+        let shown = show().run(&api).await.unwrap();
+        assert_eq!(shown["project"]["name"], "Shop-old");
+        fake.reply("getOrganisation", item(1, "Acme"));
+        fake.reply("getProject", FakeResponse::problem(404, "not_found"));
+        let failure = show().run(&api).await.unwrap_err();
+        assert!(failure.to_string().contains("the chosen project is gone"));
+        // Signed out, or without an answer, it still tells what was chosen.
+        fake.reply(
+            "getOrganisation",
+            FakeResponse::problem(401, "unauthenticated"),
+        );
+        fake.reply("getProject", FakeResponse::problem(503, "unavailable"));
+        let shown = show().run(&api).await.unwrap();
+        assert_eq!(shown["organisation"]["name"], "Acme");
+        assert_eq!(shown["project"]["name"], "Shop");
+
         // IDs work as before, without a request.
         let asked = fake.requests().len();
         let ids = place(Some(&other), Some(&id(9).to_string()));
@@ -448,6 +553,7 @@ mod tests {
         let mut api = super::super::fake_api(&fake, directory.path());
         api.context = Some(ContextFile {
             path: directory.path().join("context.json"),
+            account: None,
         });
         let delete = |project: &str| Project::Delete {
             id: project.parse().unwrap(),
@@ -509,19 +615,36 @@ mod tests {
         assert!(request.path.contains(&shop));
     }
 
+    #[tokio::test]
+    async fn a_project_is_described_by_name_or_else_by_id() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        fake.reply(
+            "getOrganisation",
+            FakeResponse::new(200, json!({"id": id(1), "name": "Acme"})),
+        );
+        fake.reply("getProject", FakeResponse::problem(403, "access_denied"));
+        assert_eq!(
+            describe(&api, id(1), id(11)).await,
+            format!("project {} of organisation Acme", id(11))
+        );
+    }
+
     #[test]
     fn a_name_that_fits_two_things_is_never_guessed() {
-        let items = |named: &[(u128, &str)]| -> Vec<Value> {
-            named
-                .iter()
-                .map(|(number, name)| json!({"id": id(*number), "name": name}))
-                .collect()
+        let items = |named: &[(u128, &str)]| -> Vec<Named> {
+            let named = named.iter().map(|(number, name)| Named {
+                id: id(*number),
+                name: (*name).into(),
+            });
+            named.collect()
         };
         let find = |named: &[(u128, &str)], wanted: &str| {
             pick(
                 "project",
                 "canaveral project list",
-                items(named),
+                &items(named),
                 &wanted.parse().unwrap(),
             )
         };

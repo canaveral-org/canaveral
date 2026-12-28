@@ -8,6 +8,8 @@ mod lifecycle;
 mod providers;
 #[path = "capability_routes/rfb.rs"]
 mod rfb;
+#[path = "capability_routes/simulator.rs"]
+mod simulator;
 #[path = "capability_routes/ssh.rs"]
 mod ssh;
 #[path = "capability_routes/ssh_fixture.rs"]

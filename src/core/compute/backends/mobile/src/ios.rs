@@ -18,6 +18,7 @@ use crate::store::{
     remove_empty_child, remove_file_at, root_directory, save_at, Binding, Directory, FileLock,
     Layout, Stored,
 };
+use crate::traces;
 use crate::{
     Arch, Assignment, Code, IosDevice, IsolationClass, MobileError, NativeHost, ProcessRunner,
     Result,
@@ -37,6 +38,8 @@ const COMPANION_SOCKET_BYTES: usize = 100;
 const SETTLE_SECONDS: f64 = 5.0;
 const SETTLE_SAMPLES: u64 = 3;
 const COMMAND: Duration = Duration::from_secs(60);
+/// A borrower waits for these.
+const CONTROL: Duration = Duration::from_secs(20);
 const BOOT_STATUS: Duration = Duration::from_secs(20);
 const MEMORY_STATUS: Duration = Duration::from_secs(5);
 
@@ -82,6 +85,32 @@ pub struct SimulatorTarget {
     pub udid: String,
     pub device_set: PathBuf,
     pub companion: PathBuf,
+}
+
+/// This Mac's own tools, for the borrower of one simulator.
+#[derive(Clone)]
+pub struct SimulatorTools {
+    pub commands: Arc<dyn CommandRunner>,
+    /// `simctl` with the lease's device set. The device and what to do come after it.
+    pub simctl: Command,
+    /// Where macOS keeps the reports about crashes.
+    pub home: Option<PathBuf>,
+    pub home_button: bool,
+}
+
+impl SimulatorTools {
+    pub fn simctl(&self, arguments: Vec<String>) -> Result<String> {
+        let mut command = self.simctl.clone();
+        command.argv.extend(arguments);
+        text_output(self.commands.run(&command))
+    }
+
+    /// What macOS reported about the crashed processes of this simulator, and of no other.
+    /// `None` when nobody knows where it keeps that.
+    pub fn crash_reports(&self, udid: &str) -> Option<Vec<Value>> {
+        let reports = traces::crash_reports(self.home.as_deref()?, udid);
+        Some(reports.into_iter().map(|(_, report)| report).collect())
+    }
 }
 
 pub struct IosDriver {
@@ -295,14 +324,17 @@ impl IosDriver {
         env
     }
 
-    fn run(&self, argv: Vec<String>, timeout: Duration) -> Result<String> {
-        let command = Command {
+    fn command(&self, argv: Vec<String>, timeout: Duration) -> Command {
+        Command {
             argv,
             env: self.environment(),
             input: Vec::new(),
             timeout,
-        };
-        text_output(self.commands.run(&command))
+        }
+    }
+
+    fn run(&self, argv: Vec<String>, timeout: Duration) -> Result<String> {
+        text_output(self.commands.run(&self.command(argv, timeout)))
     }
 
     /// `set` is absent only for the host-wide runtime and device type listings.
@@ -345,6 +377,46 @@ impl IosDriver {
         storage.join("idb.sock")
     }
 
+    /// One of the host-wide listings of `simctl`.
+    fn listed(&self, what: &str) -> Result<Vec<Value>> {
+        let value: Value =
+            serde_json::from_str(&self.simctl(None, &["list", what, "--json"], COMMAND)?)
+                .unwrap_or_default();
+        value[what].as_array().cloned().ok_or_else(|| {
+            MobileError::new(
+                Code::CommandUnknown,
+                "Malformed simulator runtime inventory.",
+            )
+        })
+    }
+
+    /// Every iPhone and iPad that the installed iOS versions support, whether or not the
+    /// operator has opted in to it.
+    pub fn installed(&self) -> Result<Vec<IosDevice>> {
+        let mut found = Vec::new();
+        for runtime in self.listed("runtimes")? {
+            if runtime["isAvailable"] != true {
+                continue;
+            }
+            for kind in runtime["supportedDeviceTypes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                let [runtime, device_type] = [&runtime, kind]
+                    .map(|item| item["identifier"].as_str().unwrap_or_default().to_owned());
+                let device = IosDevice {
+                    runtime,
+                    device_type,
+                };
+                if device.validate(Arch::Arm64).is_ok() {
+                    found.push(device);
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// Which opted-in images this host can run now.
     pub fn offers(&self) -> Result<Vec<Offer<IosDevice>>> {
         if !self.config.images.iter().any(|image| image.shared_host) {
@@ -375,18 +447,7 @@ impl IosDriver {
                 "The native supervisor cannot list a simulator's processes.",
             );
         }
-        let listed = |what: &str| -> Result<Vec<Value>> {
-            let value: Value =
-                serde_json::from_str(&self.simctl(None, &["list", what, "--json"], COMMAND)?)
-                    .unwrap_or_default();
-            value[what].as_array().cloned().ok_or_else(|| {
-                MobileError::new(
-                    Code::CommandUnknown,
-                    "Malformed simulator runtime inventory.",
-                )
-            })
-        };
-        let (runtimes, types) = (listed("runtimes")?, listed("devicetypes")?);
+        let (runtimes, types) = (self.listed("runtimes")?, self.listed("devicetypes")?);
         let opted_in = self.config.images.iter().filter(|image| image.shared_host);
         Ok(opted_in
             .map(|image| Offer {
@@ -431,6 +492,19 @@ impl IosDriver {
     }
 
     fn require_memory(&self, required_mib: u32) -> Result<()> {
+        let available = self.available_memory()?;
+        if available < u64::from(required_mib) {
+            return refuse(
+                Code::NoMemory,
+                format!("Simulator requires {required_mib} MiB; estimated available memory is {available} MiB."),
+            );
+        }
+        Ok(())
+    }
+
+    /// The memory in MiB that new simulators may take now. Refused as [`Code::NoMemory`]
+    /// while the Mac is short of memory, whatever the estimate says.
+    pub fn available_memory(&self) -> Result<u64> {
         let output = self.run(vec!["/usr/bin/vm_stat".into()], MEMORY_STATUS);
         let available = output
             .ok()
@@ -441,12 +515,6 @@ impl IosDriver {
                     "Cannot estimate available host memory.",
                 )
             })?;
-        if available < u64::from(required_mib) {
-            return refuse(
-                Code::NoMemory,
-                format!("Simulator requires {required_mib} MiB; estimated available memory is {available} MiB."),
-            );
-        }
         let pressure = self.run(
             vec![
                 "/usr/sbin/sysctl".into(),
@@ -457,7 +525,7 @@ impl IosDriver {
         );
         // The sysctl returns the dispatch memory-pressure bit values.
         match pressure.as_deref().map(str::trim) {
-            Ok("1") => Ok(()),
+            Ok("1") => Ok(available),
             Ok("2") => refuse(Code::NoMemory, "Host memory pressure is at warning level."),
             Ok("4") => refuse(Code::NoMemory, "Host memory pressure is at critical level."),
             _ => refuse(
@@ -971,6 +1039,9 @@ impl IosDriver {
     /// With the supervisor's receipt: it must itself state the proof, and a fresh look must
     /// agree. Without it: the companion must be gone, the tree must have been seen while it
     /// ran unless no boot was ever issued, and everything must stay quiet for a while.
+    ///
+    /// A restart of the host ended every process of the launch, whatever was recorded of
+    /// them, and their IDs can belong to others now. CoreSimulator's word is left to ask for.
     fn stop_evidence(
         &self,
         storage: &Directory,
@@ -994,7 +1065,16 @@ impl IosDriver {
                 && receipt.tree_absent
                 && matches!(receipt.device_state.as_deref(), Some("Shutdown" | "absent"))
         });
+        let restarted = record
+            .and_then(|record| record.boot_session_id.as_ref())
+            .is_some_and(|session| *session != status.clock.boot_session_id);
         let look = || -> Result<bool> {
+            if restarted {
+                if !self.is_shut_down(&Self::device_set(storage)?, &udid)? {
+                    return restart();
+                }
+                return settled(storage, observation, launch.boot_id, &status.clock);
+            }
             // The helper has to see an orphaned tree before it disappears, to tell a lost
             // running supervisor from an interrupted teardown.
             let recovering = match (record, receipt) {
@@ -1097,6 +1177,50 @@ impl IosDriver {
             device_set: Self::set(&storage.path),
             companion: Self::companion(&storage.path),
         })
+    }
+
+    /// What this Mac's own tools do for the borrower of a ready simulator, in the terms
+    /// of [`Self::target`].
+    pub fn tools(&self, machine: &Machine, target: &SimulatorTarget) -> Result<SimulatorTools> {
+        let mut argv = self.simctl_tool();
+        argv.extend(["--set".into(), target.device_set.to_string_lossy().into()]);
+        Ok(SimulatorTools {
+            commands: Arc::clone(&self.commands),
+            simctl: self.command(argv, CONTROL),
+            home: self.config.environment.get("HOME").map(PathBuf::from),
+            home_button: self.has_home_button(&machine.device)?,
+        })
+    }
+
+    /// Xcode describes each device type in a bundle. 2 is a device without the button.
+    fn has_home_button(&self, device: &IosDevice) -> Result<bool> {
+        let types = self.listed("devicetypes")?;
+        let mut own = types
+            .iter()
+            .filter(|kind| kind["identifier"] == *device.device_type);
+        let bundle = own.next().and_then(|kind| kind["bundlePath"].as_str());
+        let bundle = bundle.ok_or_else(|| {
+            MobileError::new(Code::CommandUnknown, "Xcode does not describe this device.")
+        })?;
+        let file = Path::new(bundle).join("Contents/Resources/capabilities.plist");
+        let argv = ["/usr/bin/plutil", "-extract", "capabilities.HomeButtonType"]
+            .into_iter()
+            .chain(["raw", "-o", "-"])
+            .map(str::to_owned)
+            .chain([file.to_string_lossy().into()]);
+        Ok(self.run(argv.collect(), CONTROL)? != "2")
+    }
+
+    /// Whether the lease still has its simulator. Unlike [`Self::target`] this does not
+    /// ask CoreSimulator again which device it is.
+    pub fn lent(&self, machine: &Machine) -> Result<()> {
+        self.require_offered(machine)?;
+        let binding = self.binding(machine);
+        let lease = self.lease(machine, &binding);
+        let Stored::Present(storage) = self.layout.find(&binding)? else {
+            return lease::ended("The simulator does not exist.");
+        };
+        lease.require_access(&storage, lease::launch(&storage)?.as_ref())
     }
 
     fn readiness(
@@ -1351,6 +1475,12 @@ impl IosDriver {
     /// Runs with the removal on record, and again when that one is resumed.
     fn empty_set(&self, machine: &Machine, binding: &Binding, storage: &Directory) -> Result<()> {
         let Some((udid, set)) = self.deletable(machine, binding, storage)? else {
+            // An earlier try deleted it, but may not have come to its traces.
+            let created: Option<Creation> = read_at(&storage.file, CREATED)?;
+            let udid = created.and_then(|created| created.udid);
+            if let Some(udid) = udid.filter(|udid| is_udid(udid)) {
+                self.remove_traces(&udid);
+            }
             return Ok(());
         };
         set.checked_path()?;
@@ -1359,9 +1489,17 @@ impl IosDriver {
         set.checked_path()?;
         let remaining = self.inventory(&set).map_err(unconfirmed)?;
         set.checked_path()?;
-        match remaining.len() {
-            0 => Ok(()),
-            _ => Err(unconfirmed(())),
+        if !remaining.is_empty() {
+            return Err(unconfirmed(()));
+        }
+        self.remove_traces(&udid);
+        Ok(())
+    }
+
+    /// CoreSimulator leaves the logs of a deleted simulator in the account's home.
+    fn remove_traces(&self, udid: &str) {
+        if let Some(home) = self.config.environment.get("HOME") {
+            traces::remove(Path::new(home), udid);
         }
     }
 
