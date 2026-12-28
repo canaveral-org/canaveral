@@ -8328,8 +8328,18 @@ coverage:
           - canaveral_console::model::route::tests::a_person_starts_where_they_left_off_if_they_may
           - canaveral_console::model::route::tests::the_last_place_is_found_again
           - canaveral_console::model::route::tests::only_an_operator_is_offered_what_only_an_operator_can_read
-          - start::a_signed_in_person_starts_at_their_projects
-          - start::signing_in_leads_to_the_projects_once
+          - start::a_signed_in_person_starts_at_home
+          - start::signing_in_leads_home_once
+          - home::home_names_what_needs_a_look_and_leads_there
+          - home::the_machines_and_the_projects_open_from_home
+          - home::someone_without_machines_sees_only_what_they_run
+          - home::home_never_calls_healthy_what_it_could_not_read
+          - canaveral_console::home::model::tests::what_needs_a_look_says_what_it_is_and_opens
+          - canaveral_console::home::model::tests::the_headline_claims_no_more_than_is_known
+          - canaveral_console::home::model::tests::an_address_counts_as_much_as_a_service
+          - canaveral_console::home::model::tests::what_is_hidden_is_counted_under_the_headline
+          - canaveral_console::home::model::tests::the_rings_say_of_how_many_machines_they_are
+          - canaveral_console::home::model::tests::the_last_project_comes_first
           - start::a_new_account_stays_where_its_id_is_shown
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
@@ -8346,6 +8356,7 @@ coverage:
           - window::the_side_bar_works_from_the_keyboard
           - window::the_tabs_work_from_the_keyboard
           - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
+          - canaveral_console::kit::arrows::tests::the_keys_go_to_the_card_that_is_next_to_it
           - window::tab_follows_the_reading_order
           - window::the_focus_survives_the_ends_of_the_history
           - window::keys_still_work_when_what_had_the_focus_is_gone
@@ -8632,6 +8643,9 @@ coverage:
           - cluster_map::a_machine_says_how_much_of_it_each_app_takes
           - cluster_map::without_access_to_its_use_an_app_has_only_what_it_reserves
           - cluster_map::a_failed_read_of_what_apps_use_can_be_repeated
+          - cluster_map::a_ring_on_its_way_already_says_the_new_number
+          - canaveral_console::kit::gauge::tests::a_ring_moves_from_where_it_was_to_where_it_is
+          - canaveral_console::kit::gauge::tests::a_ring_does_not_move_out_of_what_was_not_known
           - cluster_map::a_machine_that_was_out_of_sight_does_not_show_old_numbers
           - cluster_map::the_last_hour_of_a_machine_ends_where_it_went_silent
           - cluster_map::a_failed_read_of_the_last_hour_can_be_repeated
@@ -8644,6 +8658,7 @@ coverage:
           - cluster_map::a_machine_without_measurements_says_why
           - cluster_map::an_app_lights_up_on_every_machine_that_has_it
           - cluster_map::an_app_in_the_panel_lights_up_under_the_keyboard
+          - cluster_map::the_arrow_keys_go_from_machine_to_machine
           - cluster_map::an_app_that_was_opened_is_not_lit_up_any_more
           - cluster_map::an_app_that_is_gone_does_not_stay_lit_up
           - cluster_map::a_tile_that_goes_from_under_the_pointer_is_not_lit_up
@@ -8769,6 +8784,7 @@ coverage:
           - projects::a_project_opens_and_back_and_forward_work
           - projects::a_project_renamed_meanwhile_is_read_again
           - projects::a_project_that_is_not_empty_is_not_deleted
+          - projects::enter_twice_on_delete_deletes_nothing
           - projects::the_organisation_is_chosen_from_the_keyboard
           - projects::only_organisations_of_ones_own_are_offered
           - projects::the_other_screens_follow_the_project_that_was_opened
@@ -18131,6 +18147,7 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::executor::worker::ingress::tests::ingress_platform_retries_startup_after_a_local_failure
           - canaverald-bin::node_enrolment::executor::worker::ingress::tests::obsolete_ingress_cleanup_rotates_past_a_held_row
+          - canaverald-bin::node_enrolment::executor::worker::ingress::tests::packet_gate_closes_no_later_than_the_reactor
   - capabilities:
       - command:IssueIngressProjection
       - feature:ingress-exact-ready-backend-projection
@@ -18383,6 +18400,9 @@ coverage:
           - canaverald::ingress::http::tests::shared_http_bounds_headers_slow_reads_and_keep_alive
           - canaverald::ingress::http::tests::shared_http_refuses_fragments_in_the_raw_challenge_path
           - canaverald::ingress::http::tests::shared_http_acknowledges_only_after_all_binds_and_retries
+          - canaverald::ingress::http::tests::shared_http_holds_visitors_while_control_is_late_and_closes_with_the_lease
+          - canaverald::ingress::http::tests::shared_http_answers_a_late_request_after_the_next_answer
+          - canaverald::ingress::http::tests::shared_http_keeps_every_visitor_of_an_address_that_stays
           - canaverald::ingress::http::tests::shared_http_two_nodes_answer_and_fenced_node_closes
           - canaverald::ingress::http::tests::shared_http_admission_stays_inside_the_node_connection_budget
       - job: core/foundation-store
@@ -18885,6 +18905,7 @@ coverage:
           - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_block_that_does_not_offer_it
+          - canaveral_console::canvas::tests::view::a_line_starts_only_at_a_port_that_its_provider_accepts
           - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 

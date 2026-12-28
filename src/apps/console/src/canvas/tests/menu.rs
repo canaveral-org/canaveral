@@ -111,6 +111,17 @@ fn the_menu_of_a_block_has_what_its_provider_offers(cx: &mut TestAppContext) {
         keys(&["m"], window, cx);
         assert!(!stage.menu(cx).contains(&"Remove…".into()));
         assert_eq!(stage.menu(cx).len(), 5);
+
+        // A line needs a port that it can start at.
+        let line = |answer: Option<Result<(), Refusal>>, cx: &mut App| {
+            stage.counter.rule_override.replace(Some(answer));
+            stage.refresh(cx);
+            let mut entries = stage.menu(cx).into_iter();
+            entries.find(|entry| entry.starts_with("Draw a line"))
+        };
+        let refused = line(Some(Err(Refusal::new("Made elsewhere."))), cx);
+        assert_eq!(refused.as_deref(), Some("Draw a line: Made elsewhere."));
+        assert_eq!(line(None, cx), None);
     });
     let chosen: Vec<_> = events
         .into_iter()
