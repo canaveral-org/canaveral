@@ -32,15 +32,17 @@ fn known(without: &str) -> impl Iterator<Item = String> + '_ {
 async fn a_screen_that_an_older_installation_lacks_says_so(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
-    let (window, shell) = open(cx, fixture.connection()).await;
-    settle(cx);
-    let missing = || FakeResponse::problem(404, "not_found");
-    fixture.api.reply("listNodes", missing());
-    fixture.api.reply("getNodeDefaults", missing());
+    // This answer comes before the ones for the rest of the screen.
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::problem(404, "not_found"));
+    fixture.answer_nodes();
     let contract = contract(known("listNodes"));
     fixture
         .api
         .reply("getOpenApi", FakeResponse::new(200, contract));
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
     visit(cx, window, &shell, Route::Nodes);
     let said = spoken(cx, window);
     let [why, then] = &compatibility::missing_screen(Route::Nodes)[..] else {
@@ -65,20 +67,18 @@ async fn a_screen_that_an_older_installation_lacks_says_so(cx: &mut TestAppConte
 async fn an_answer_of_a_newer_installation_says_to_update_the_console(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
-    let (window, shell) = open(cx, fixture.connection()).await;
-    settle(cx);
     // A shape that this Console does not know.
     let answer = json!({ "items": [{ "future": true }], "nextCursor": null, "watchCursor": "c" });
     fixture
         .api
         .reply("listNodes", FakeResponse::new(200, answer));
-    fixture
-        .api
-        .reply("getNodeDefaults", FakeResponse::problem(503, "unavailable"));
+    fixture.answer_nodes();
     let contract = contract(known("").chain(["listFuture".to_owned()]));
     fixture
         .api
         .reply("getOpenApi", FakeResponse::new(200, contract));
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
     visit(cx, window, &shell, Route::Nodes);
     visit(cx, window, &shell, Route::Connection);
     let said = spoken(cx, window);
