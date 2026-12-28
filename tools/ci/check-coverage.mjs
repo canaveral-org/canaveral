@@ -363,7 +363,9 @@ export function runnerIssues(workflows, computed = computedRunners) {
       const matrix = job.strategy?.matrix;
       const listed = [matrix?.[key] ?? []].flat();
       // An entry without a label only extends one of the listed ones.
-      const included = [matrix?.include ?? []].flat().map(entry => entry?.[key]).filter(label => label !== undefined || !listed.length);
+      // A computed list could add any label, so it is kept and refused below.
+      const included = [matrix?.include ?? []].flat().map(entry => typeof entry === 'string' ? entry : entry?.[key])
+        .filter(label => label !== undefined || !listed.length);
       const labels = !key ? [job['runs-on']] : typeof matrix === 'string'
         ? (file === 'release-candidate.yaml' && computed[matrix]) || [] : [...listed, ...included];
       if (!labels.length || !labels.every(label => freeRunners.includes(label))) {
