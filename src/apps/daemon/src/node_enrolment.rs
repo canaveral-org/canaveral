@@ -34,6 +34,7 @@ pub(crate) use lab_proof10::{
 mod client_stream;
 mod member;
 pub(crate) mod mesh;
+pub(crate) mod metrics;
 mod output;
 pub(crate) mod placement;
 mod promise;
@@ -277,6 +278,11 @@ enum Request {
     /// Asks for the next client connection to a copy on this host. After an
     /// offer and a `Ready` answer this connection carries its bytes.
     ClientPollV1,
+    MetricsV1 {
+        part: canaverald::metrics::Part,
+        /// The machine's own clock, in Unix seconds.
+        now: u64,
+    },
 }
 
 impl Request {
@@ -292,7 +298,8 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
-            | Self::ClientPollV1 => Err(crypto_error()),
+            | Self::ClientPollV1
+            | Self::MetricsV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -365,6 +372,12 @@ enum Reply {
     },
     ClientOfferV1 {
         offer: Option<canaverald::client_stream::Offer>,
+    },
+    MetricsOfferV1 {
+        /// Send every measurement after this moment, now.
+        after: u64,
+        /// And call again after this long.
+        seconds: u64,
     },
 }
 

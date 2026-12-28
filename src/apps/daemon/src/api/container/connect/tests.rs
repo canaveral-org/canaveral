@@ -117,6 +117,7 @@ fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
         membership: None,
         output: None,
         images: None,
+        metrics: Arc::default(),
         clients: Some(Arc::clone(relay)),
         models: None,
     }

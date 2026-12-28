@@ -6,7 +6,7 @@
 
 Every operation of the API, from [the contract](../src/core/api/openapi.yaml), with the SDK entry point that calls it (see [the SDK](../src/sdk/rust/README.md)). Operations are sorted by operation ID. Types are in `canaveral_sdk::types`; the schema index at the end names the type of each schema. A request that changes something carries an `Operation-Id` header when the contract lists it, and a versioned one an `If-Match` header with the resource's version.
 
-There are 128 operations.
+There are 131 operations.
 
 ## Operations
 
@@ -2330,6 +2330,44 @@ Errors:
 
 Messages: to the API none, from the API none.
 
+### `getNodeMetrics`
+
+Read the measured use of one machine
+
+`GET /nodes/{nodeId}/metrics`
+
+SDK: `CanaveralClient::get_node_metrics`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `step` | integer 10 to 60 | no | Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values. |
+| `since` | `Timestamp` | no | With step, return only points that start at or after this moment. |
+
+Success: `200`: `NodeMetrics`.
+
+SDK response type: `canaveral_sdk::types::NodeMetrics`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
 ### `getNodeUsage`
 
 Read aggregate node budget usage
@@ -2782,6 +2820,48 @@ Errors:
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getServiceMetrics`
+
+Read the measured use of each copy of a service
+
+`GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics`
+
+SDK: `CanaveralClient::get_service_metrics`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `step` | integer 10 to 60 | no | Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values. |
+| `since` | `Timestamp` | no | With step, return only points that start at or after this moment. |
+
+Success: `200`: `ServiceMetrics`.
+
+SDK response type: `canaveral_sdk::types::ServiceMetrics`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3376,6 +3456,38 @@ Errors:
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listNodeMetrics`
+
+Read the measured use of every machine
+
+`GET /node-metrics`
+
+SDK: `CanaveralClient::list_node_metrics`.
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `step` | integer 10 to 60 | no | Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values. |
+| `since` | `Timestamp` | no | With step, return only points that start at or after this moment. |
+
+Success: `200`: `NodeMetricsList`.
+
+SDK response type: `canaveral_sdk::types::NodeMetricsList`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -5547,6 +5659,10 @@ Messages: to the API none, from the API none.
 | `LifecycleSnapshot` | `canaveral_sdk::types::LifecycleSnapshot` |
 | `LifecycleSnapshotId` | `canaveral_sdk::types::LifecycleSnapshotId` |
 | `Me` | `canaveral_sdk::types::Me` |
+| `MetricsPoints` | `canaveral_sdk::types::MetricsPoints` |
+| `MetricsReason` | `canaveral_sdk::types::MetricsReason` |
+| `MetricsSample` | `canaveral_sdk::types::MetricsSample` |
+| `MetricsState` | `canaveral_sdk::types::MetricsState` |
 | `ModelCommit` | `canaveral_sdk::types::ModelCommit` |
 | `ModelFile` | `canaveral_sdk::types::ModelFile` |
 | `ModelListing` | `canaveral_sdk::types::ModelListing` |
@@ -5566,6 +5682,8 @@ Messages: to the API none, from the API none.
 | `NodeDefaultsPatch` | `canaveral_sdk::types::NodeDefaultsPatch` |
 | `NodeIdentityPatch` | `canaveral_sdk::types::NodeIdentityPatch` |
 | `NodeInventory` | `canaveral_sdk::types::NodeInventory` |
+| `NodeMetrics` | `canaveral_sdk::types::NodeMetrics` |
+| `NodeMetricsList` | `canaveral_sdk::types::NodeMetricsList` |
 | `NodePage` | `canaveral_sdk::types::NodePage` |
 | `NodePatch` | `canaveral_sdk::types::NodePatch` |
 | `NodePlacementPut` | `canaveral_sdk::types::NodePlacementPut` |
@@ -5642,8 +5760,10 @@ Messages: to the API none, from the API none.
 | `RouteSpec` | `canaveral_sdk::types::RouteSpec` |
 | `RouteWrite` | `canaveral_sdk::types::RouteWrite` |
 | `SecretRef` | `canaveral_sdk::types::SecretRef` |
+| `ServiceCopyMetrics` | `canaveral_sdk::types::ServiceCopyMetrics` |
 | `ServiceImage` | `canaveral_sdk::types::ServiceImage` |
 | `ServiceMemberOutput` | `canaveral_sdk::types::ServiceMemberOutput` |
+| `ServiceMetrics` | `canaveral_sdk::types::ServiceMetrics` |
 | `ServicePage` | `canaveral_sdk::types::ServicePage` |
 | `ServiceReplicaOutput` | `canaveral_sdk::types::ServiceReplicaOutput` |
 | `ServiceReplicaSteps` | `canaveral_sdk::types::ServiceReplicaSteps` |
