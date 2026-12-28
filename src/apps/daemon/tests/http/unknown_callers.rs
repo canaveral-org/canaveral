@@ -111,10 +111,12 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
                 404,
             ),
             (
+                // This server's clock never moves, which a claim that is not
+                // limited finds first.
                 server
                     .send(Method::PUT, &claim, &unknown(n), body, None)
                     .await,
-                401,
+                ErrorCode::EphemeralClockUnavailable.status(),
             ),
             (server.watch_request(&watch, &unknown(n), None).await, 101),
             (server.connect_request(&connect, &unknown(n)).await, 401),
