@@ -840,27 +840,40 @@ pub fn databases() -> Value {
     json!({ "items": [orders(), cache()], "nextCursor": null, "watchCursor": "d1" })
 }
 
-/// A service of Example Website, as `listServices` lists it. The Databases
-/// screen reads only its state, ID and name, so the rest of its spec is left out.
+/// A service of Example Website, as `listServices` lists it. The Storage
+/// screen reads only its state, ID, name and volumes, so the rest of its spec is
+/// left out.
 pub fn service(id: &str, name: &str) -> Value {
     json!({ "id": id, "version": 1, "state": "desired", "spec": { "name": name, "schemaVersion": 1 } })
 }
 
-/// The services of Example Website, as `listServices` answers.
+/// The services of Example Website, as `listServices` answers. The API keeps
+/// its uploads on a volume.
 pub fn services() -> Value {
+    let mut api = service(SERVICE, "Example API");
+    api["spec"]["workload"] = json!({ "config": { "containers": [
+        { "name": "api", "volumes": [{ "id": UPLOADS, "destination": "/var/lib/uploads" }] },
+    ] } });
     json!({
-        "items": [service(SERVICE, "Example API"), service(WORKER, "Example Worker")],
+        "items": [api, service(WORKER, "Example Worker")],
         "nextCursor": null, "watchCursor": null,
     })
 }
 
 impl Fixture {
-    /// The projects of Example Lab, and the databases and services of
+    /// The volumes of Example Website, once.
+    pub fn answer_volumes(&self) {
+        self.api
+            .reply("listVolumes", FakeResponse::new(200, volumes()));
+    }
+
+    /// The projects of Example Lab, and the databases, volumes and services of
     /// Example Website, once each.
     pub fn answer_databases(&self) {
         self.answer_projects();
         self.api
             .reply("listDatabases", FakeResponse::new(200, databases()));
+        self.answer_volumes();
         self.api
             .reply("listServices", FakeResponse::new(200, services()));
     }
@@ -993,7 +1006,7 @@ fn volume_with(id: &str, bytes: u64, conditions: Value, observed: Value) -> Valu
     json!({
         "id": id, "version": 2, "generation": 1, "state": "desired", "conditions": conditions,
         "observed": observed, "project": scope(),
-        "spec": { "sizeBytes": bytes, "placement": { "kind": "scheduled" } },
+        "spec": { "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
     })
 }
 
@@ -1032,6 +1045,29 @@ pub fn healthy_service() -> Value {
         copies.collect(),
         Some(steps),
     ))
+}
+
+/// example-api after someone stopped it, with a copy on a node that does not
+/// answer.
+pub fn stopping_service() -> Value {
+    let mut service = healthy_service();
+    service["spec"]["workload"]["config"]["stopped"] = json!(true);
+    service.as_object_mut().unwrap().remove("replicaSteps");
+    service["observed"] = json!([copy_report(0, "ready", 0, 0)]);
+    service["conditions"] = json!([{ "type": "stopping", "reason": "host_unreachable",
+        "since": 1_765_756_800,
+        "message": "1 copy still has to stop. Waiting for contact with its node to confirm it." }]);
+    service
+}
+
+/// example-api after its last copy stopped.
+pub fn stopped_service() -> Value {
+    let mut service = stopping_service();
+    service["observed"] = json!([]);
+    service["conditions"] = json!([{ "type": "stopped", "reason": "stopped_on_request",
+        "since": 1_765_756_800,
+        "message": "Stopped on request. Its settings and volumes are kept." }]);
+    service
 }
 
 /// example-api just after it was created.
