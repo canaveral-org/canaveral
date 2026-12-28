@@ -64,6 +64,41 @@ fn a_grant_is_keyed_by_its_lease() {
     assert_eq!(grant.node(), NODE);
 }
 
+#[test]
+fn a_target_on_another_node_is_served_only_when_the_connector_reaches_it() {
+    struct Reaches(NodeActor);
+    impl TargetConnector for Reaches {
+        fn connect(&self, _: LeaseTarget) -> CapabilityFuture<'_, AgentConnection> {
+            Box::pin(pending())
+        }
+        fn reaches(&self, node: NodeActor) -> bool {
+            node == self.0
+        }
+    }
+    let on = |node_id, incarnation| LeaseTarget {
+        node: NodeActor {
+            node_id: Uuid::from_u128(node_id),
+            incarnation,
+        },
+        ..grant().target
+    };
+    let mut hop = hop(Arc::new(FakeTargetAuthority::refusing(
+        ErrorCode::CapabilityLeaseEnded,
+    )));
+    let remote = on(7, 3);
+    assert_eq!(hop.check_target(remote), Err(ErrorCode::CapabilityRemote));
+    hop.connector = Arc::new(Reaches(remote.node));
+    assert_eq!(hop.check_target(remote), Ok(()));
+    assert_eq!(hop.check_target(on(1, 1)), Ok(()));
+    for (target, refusal) in [
+        (on(7, 4), ErrorCode::CapabilityRemote),
+        (on(8, 3), ErrorCode::CapabilityRemote),
+        (on(1, 2), ErrorCode::CapabilityUnavailable),
+    ] {
+        assert_eq!(hop.check_target(target), Err(refusal));
+    }
+}
+
 #[tokio::test]
 async fn an_ended_lease_refuses_every_hop_call_before_a_session_opens() {
     let authority = Arc::new(FakeTargetAuthority::refusing(

@@ -516,7 +516,7 @@ pub(crate) struct Listener {
     local_placement_probe: Option<mesh::Probe>,
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
-    pub(crate) microvms: Arc<canaverald::ephemeral_scheduler::Offers>,
+    pub(crate) microvms: Arc<super::microvm_agents::MicroVms>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -1343,7 +1343,7 @@ struct Services<'a> {
     local_placement_probe: Option<&'a mesh::Probe>,
     output: &'a canaverald::container_output::Relay,
     metrics: &'a canaverald::metrics::Hub,
-    microvms: &'a canaverald::ephemeral_scheduler::Offers,
+    microvms: &'a super::microvm_agents::MicroVms,
     wrapping_key_file: &'a Path,
 }
 
@@ -1603,6 +1603,17 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, super::microvm::REPLY_BYTES).await;
     }
+    if let Request::MicroVmAgentV1 { ticket } = request {
+        let chain = peer.ok_or_else(crypto_error)?;
+        let node = microvm_node(services, captured, &chain).await?;
+        let Some(waiting) = services.microvms.waiting(node, ticket) else {
+            let code = ErrorCode::NotFound;
+            return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
+        };
+        write_frame(&mut stream, &Reply::MicroVmAgentV1 {}, REPLY_LIMIT).await?;
+        let _ = waiting.send(stream);
+        return Ok(());
+    }
     if let Request::IngressV1 { request } = request {
         let reply = match peer {
             Some(chain) => {
@@ -1784,13 +1795,30 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-/// Authenticate a node against current trust and answer its microVM poll.
 async fn microvm_reply(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
     poll: super::microvm::Poll,
 ) -> Result<super::microvm::Leases, Failure> {
+    let node = microvm_node(services, captured, chain).await?;
+    super::microvm::answer(
+        services.store,
+        services.signal,
+        services.microvms,
+        services.ca.node,
+        node,
+        poll,
+    )
+    .await
+}
+
+/// Authenticate a node that runs microVMs against current trust.
+async fn microvm_node(
+    services: Services<'_>,
+    captured: &Cluster,
+    chain: &[CertificateDer<'_>],
+) -> Result<NodeActor, Failure> {
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (accepted, _) = captured.authenticate(leaf)?;
     Admission::node_request(&services.limits.microvms, accepted.node_id)?;
@@ -1803,15 +1831,7 @@ async fn microvm_reply(
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
-    super::microvm::answer(
-        services.store,
-        services.signal,
-        services.microvms,
-        services.ca.node,
-        subject.actor(),
-        poll,
-    )
-    .await
+    Ok(subject.actor())
 }
 
 async fn placement_reply(

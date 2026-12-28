@@ -40,6 +40,8 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/run.rs"]
+mod run;
 #[path = "compute/service_image.rs"]
 mod service_image;
 #[path = "access/upgrade_preview.rs"]
@@ -362,6 +364,8 @@ pub enum Failure {
     Local(&'static str),
     /// The image can't run as asked. Says what to do about it.
     Image(String),
+    /// The command in a microVM ended with this code. It said the rest itself.
+    Command(u8),
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
@@ -378,6 +382,7 @@ impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Local(_) | Self::Image(_) => 2,
+            Self::Command(code) => *code,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
@@ -452,6 +457,7 @@ impl fmt::Display for Failure {
             ),
             Self::Local(message) => out.write_str(message),
             Self::Image(message) => out.write_str(message),
+            Self::Command(code) => write!(out, "the command ended with code {code}"),
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {
@@ -890,7 +896,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             project,
             command,
-        } => command.run(&api, organisation, project).await?,
+        } => match command.run(&api, organisation, project).await? {
+            Some(value) => value,
+            None => return Ok(None),
+        },
         Operation::UpgradePreview { organisation } => {
             upgrade_preview::run(&api, organisation).await?
         }
@@ -1159,6 +1168,54 @@ mod setup_tests {
         let requests = fake.requests();
         let sent: Vec<_> = requests.iter().map(|r| r.operation.as_str()).collect();
         assert_eq!(sent, ["signIn", "getRecoveryKey", "signOut"]);
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[tokio::test]
+    async fn a_run_that_cannot_start_fails_and_leaves_no_request_behind() {
+        let run = || {
+            let args = "canaveral environment --organisation 00000000-0000-0000-0000-000000000001 \
+                --project 00000000-0000-0000-0000-000000000002 run --image small -- true";
+            match Args::parse_from(args.split_whitespace()).command {
+                Operation::Environment { command, .. } => command,
+                _ => panic!("expected an environment command"),
+            }
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let state = |state: &str| FakeResponse::new(200, json!({"state": state, "generation": 4}));
+
+        let fake = FakeApi::new();
+        let api = fake_api(&fake, directory.path());
+        fake.reply("submitEphemeral", state("refused"));
+        fake.reply("getEphemeral", state("refused"));
+        fake.reply("getEphemeral", state("refused"));
+        let failure = run().run(&api, Uuid::nil(), Uuid::nil()).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 2);
+
+        // The API fails while the request waits. The request is withdrawn.
+        let fake = FakeApi::new();
+        let api = fake_api(&fake, directory.path());
+        fake.reply("submitEphemeral", state("waiting"));
+        fake.reply("getEphemeral", state("waiting"));
+        fake.reply(
+            "explainEphemeral",
+            FakeResponse::problem(503, "unavailable"),
+        );
+        fake.reply("getEphemeral", state("waiting"));
+        fake.reply("cancelEphemeral", state("cancelled"));
+        fake.reply("getEphemeral", state("cancelled"));
+        let failure = run().run(&api, Uuid::nil(), Uuid::nil()).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 7);
+        let requests = fake.requests();
+        let cancelled = requests
+            .iter()
+            .filter(|request| request.operation == "cancelEphemeral");
+        assert_eq!(cancelled.count(), 1);
     }
 }
 

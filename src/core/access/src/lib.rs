@@ -93,6 +93,12 @@ pub struct AgentConnection {
 pub trait TargetConnector: Send + Sync {
     fn connect(&self, target: LeaseTarget) -> CapabilityFuture<'_, AgentConnection>;
 
+    /// Whether `connect` reaches targets on `node`, which may be another
+    /// node than this one.
+    fn reaches(&self, _node: NodeActor) -> bool {
+        false
+    }
+
     /// The live private agent attachment for a platform-managed execution.
     /// The supervisor must provide an execution-private staging parent on
     /// the workspace filesystem before exposing this attachment.
@@ -240,6 +246,17 @@ impl LocalCapabilityHop {
             sessions: Arc::default(),
             advertisements: AdvertisementAdmission::default(),
         }
+    }
+}
+
+impl LocalCapabilityHop {
+    /// Whether this node serves `target`: it runs here, or the connector
+    /// reaches the node that runs it.
+    pub fn check_target(&self, target: LeaseTarget) -> CapabilityResult<()> {
+        if self.connector.reaches(target.node) {
+            return Ok(());
+        }
+        check_local(self.node, target)
     }
 }
 

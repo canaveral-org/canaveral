@@ -82,6 +82,17 @@ output. Changes to an existing resource take its `--version` or
 `--generation` from the latest `show`. Page lists with `--limit` and
 `--cursor`.
 
+Run one command in a microVM of its own on a worker that
+[runs microVMs](../daemon/README.md#microvms):
+
+```sh
+canaveral environment --organisation ID --project ID run --image small -- uname -a
+```
+
+The output and the exit code are those of the command. The microVM has no
+network and gets no input. It is removed when the command ends, on Ctrl-C and
+when `--seconds` are over.
+
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
@@ -117,6 +128,9 @@ viewers may already have lost the rights it lists.
 | 7 | Network or server failure |
 | 8 | Outcome unknown: the change may have been applied |
 | 9 | Upgrade preview incomplete |
+
+`environment run` exits with the code of its command, or 124 when the command
+ran out of time.
 
 On exit 8, repeat the same command with `--operation-id <id>` from the message
 within 24 hours. It is applied at most once. Setup, login and logout cannot be

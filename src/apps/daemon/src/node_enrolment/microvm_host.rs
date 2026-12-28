@@ -8,6 +8,7 @@ use super::{
         Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES, MAX_IMAGE_NAME, MAX_REPORTS,
         REPLY_BYTES,
     },
+    microvm_agents::AgentRequest,
     *,
 };
 use axum::body::Bytes;
@@ -261,6 +262,12 @@ fn engine_unavailable(error: impl std::fmt::Debug) -> Failure {
     local("microvm_host_engine_unavailable")
 }
 
+/// Usual when the lease ends while control asks for its agent.
+fn guest_unreachable(error: impl std::fmt::Debug) -> Failure {
+    tracing::debug!(?error, "microVM agent unreachable");
+    local("microvm_host_guest_unreachable")
+}
+
 /// Download a pinned file. The caller checks its digest.
 async fn download(address: &str) -> Result<File, Failure> {
     let failed = || local("microvm_host_engine_download_failed");
@@ -408,7 +415,8 @@ impl Worker {
                 .await
                 .unwrap_or(Err(Failure::Network))
             {
-                Ok(answer) => {
+                Ok(mut answer) => {
+                    self.join_agents(std::mem::take(&mut answer.agents));
                     if self.runtime.probe().is_ok() {
                         self.condition.working();
                     }
@@ -447,9 +455,46 @@ impl Worker {
         }
     }
 
+    /// Join connections that control asked for to the agents in the guests.
+    fn join_agents(&self, asked: Vec<AgentRequest>) {
+        for request in asked {
+            let runtime = Arc::clone(&self.runtime);
+            let state_dir = self.state_dir.clone();
+            let subject = self.subject;
+            tokio::spawn(async move {
+                let opened = async {
+                    let agent = tokio::task::spawn_blocking(move || {
+                        runtime.connect_agent(request.lease_id)
+                    })
+                    .await
+                    .map_err(engine_unavailable)?
+                    .map_err(guest_unreachable)?;
+                    agent.set_nonblocking(true).map_err(guest_unreachable)?;
+                    let agent =
+                        tokio::net::UnixStream::from_std(agent).map_err(guest_unreachable)?;
+                    let control = open_agent_channel(&state_dir, subject, request.ticket).await?;
+                    Ok::<_, Failure>((agent, control))
+                };
+                match tokio::time::timeout(DEADLINE, opened)
+                    .await
+                    .unwrap_or(Err(Failure::Network))
+                {
+                    // It ends when either side closes, at the latest with the
+                    // guest.
+                    Ok((mut agent, mut control)) => {
+                        let _ = tokio::io::copy_bidirectional(&mut agent, &mut control).await;
+                    }
+                    Err(error) => {
+                        tracing::warn!(condition = "microvm_host_agent_unreachable", lease = %request.lease_id, %error, "control could not reach a microVM");
+                    }
+                }
+            });
+        }
+    }
+
     fn start_steps(
         &self,
-        Leases { at, leases }: Leases,
+        Leases { at, leases, .. }: Leases,
         sampled: ContinuousInstant,
         steps: &mut tokio::task::JoinSet<Step>,
         busy: &mut BTreeSet<Uuid>,
@@ -520,6 +565,22 @@ fn step(
             tracing::warn!(condition = "microvm_host_step_failed", request = %request.id, ?error, "a microVM step failed and is retried");
             None
         }
+    }
+}
+
+async fn open_agent_channel(
+    state_dir: &Path,
+    expected: SubjectId,
+    ticket: Uuid,
+) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, Failure> {
+    let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
+    let mut stream = member::connect_as(&state, expected).await?;
+    let request = Request::MicroVmAgentV1 { ticket };
+    write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
+    match read_frame(&mut stream, REPLY_LIMIT).await? {
+        Reply::MicroVmAgentV1 {} => Ok(stream),
+        Reply::Rejected { code } => Err(Failure::Api(code)),
+        _ => Err(crypto_error()),
     }
 }
 

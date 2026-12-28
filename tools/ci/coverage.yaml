@@ -17085,6 +17085,17 @@ coverage:
       - job: core/microvm-native
         tests: [microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind]
   - capabilities:
+      - cli:environment run
+      - feature:linux-microvm-run-one-command
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::run_tests::a_run_that_cannot_start_fails_and_leaves_no_request_behind
+          - canaverald-bin::node_enrolment::microvm_agents::tests::only_the_asked_worker_answers_and_an_abandoned_wait_is_withdrawn
+          - canaveral_domain_access::target_tests::a_target_on_another_node_is_served_only_when_the_connector_reaches_it
+      - job: core/microvm-native
+        tests: [microvm_host::a_person_runs_one_command_in_a_microvm]
+  - capabilities:
       - feature:linux-microvm-never-sent-to-a-node-without-kvm
     checks:
       - job: core/foundation-store

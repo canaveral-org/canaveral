@@ -1798,6 +1798,7 @@ pub(super) async fn exchange(
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
             | Reply::MicroVmV1 { .. }
+            | Reply::MicroVmAgentV1 {}
             | Reply::OutputOfferV1 { .. }
             | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }

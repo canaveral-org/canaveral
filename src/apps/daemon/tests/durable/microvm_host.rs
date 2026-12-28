@@ -212,6 +212,28 @@ impl Cluster {
         id
     }
 
+    /// `environment run` as a person starts it, with small limits.
+    async fn run(&self, options: &[&str], command: &[&str]) -> std::process::Output {
+        let (organisation, project) = &self.project;
+        timeout(
+            Duration::from_secs(120),
+            Command::new(common::client_binary())
+                .args(["--api", &self.daemon.origin(), "--session-file"])
+                .arg(&self.control.session)
+                .args(["environment", "--organisation", organisation])
+                .args(["--project", project, "run", "--image", IMAGE])
+                .args(["--memory-mib", "256", "--disk-mib", "128"])
+                .args(options)
+                .arg("--")
+                .args(command)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+
     async fn until(&self, id: &str, state: &str) -> Value {
         let mut last = Value::Null;
         let reached = timeout(Duration::from_secs(90), async {
@@ -346,6 +368,37 @@ async fn a_worker_runs_queued_microvms_and_leaves_nothing_behind() {
     cluster.until(&first, "destroyed").await;
     // Nobody gives the second one back. It ends when its time is up.
     cluster.until(&second, "destroyed").await;
+    cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn a_person_runs_one_command_in_a_microvm() {
+    let cluster = Cluster::new().await;
+    let _host = cluster.host();
+    let ran = cluster
+        .run(
+            &[],
+            &["sh", "-c", "echo to-output; echo to-errors >&2; exit 7"],
+        )
+        .await;
+    let errors = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(7), "{errors}");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "to-output\n");
+    assert!(errors.ends_with("to-errors\n"), "{errors}");
+    // The command returned only after the microVM was gone.
+    cluster.assert_nothing_left().await;
+
+    // More than one page of output arrives whole.
+    let ran = cluster.run(&[], &["sh", "-c", "seq 1 20000"]).await;
+    let expected: String = (1..=20_000).map(|line| format!("{line}\n")).collect();
+    assert_eq!(ran.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), expected);
+
+    let started = Instant::now();
+    let ran = cluster.run(&["--seconds", "2"], &["sleep", "60"]).await;
+    assert_eq!(ran.status.code(), Some(124));
+    assert!(started.elapsed() < Duration::from_secs(50));
     cluster.assert_nothing_left().await;
 }
 

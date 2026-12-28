@@ -65,7 +65,7 @@ pub(crate) struct State<S> {
     pub capability_sockets: Arc<capabilities::SocketAdmission>,
     /// Every capability target check of the HTTP routes goes through here.
     pub access_authority: Arc<dyn crate::access::TargetAuthority>,
-    pub capability_node: Option<NodeActor>,
+    pub capability_local: Arc<crate::capability_channel::LocalCapabilityHop>,
     pub capability_remote_files: bool,
     pub archive_failure: std::sync::Mutex<Option<crate::control_membership::ArchiveFailure>>,
     pub config: ApiConfig,
@@ -501,11 +501,13 @@ async fn build_state_with_connector<S: Store + 'static>(
         ),
     };
     let access_authority = local.authority.clone();
-    let node = local.node;
     let capability_remote_files = remote
         .as_ref()
         .is_some_and(|client| client.has_data_route());
-    let capabilities = Arc::new(crate::access::remote::RoutingHop { local, remote });
+    let capabilities = Arc::new(crate::access::remote::RoutingHop {
+        local: local.clone(),
+        remote,
+    });
     let (node_id, resolver) = diagnostics.as_ref().map_or_else(
         || {
             (
@@ -522,7 +524,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         capabilities,
         capability_sockets: Arc::default(),
         access_authority,
-        capability_node: node,
+        capability_local: local.clone(),
         capability_remote_files,
         diagnostics,
         config,
