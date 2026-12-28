@@ -206,7 +206,9 @@ async fn a_card_says_when_what_it_shows_is_old(cx: &mut TestAppContext) {
         let is_read = website.status == 200;
         fixture.api.reply("listRoutes", website);
         if is_read {
-            fixture.api.reply("listServices", page(&[web.clone()]));
+            fixture
+                .api
+                .reply("listServices", page(std::slice::from_ref(&web)));
             fixture.api.reply("listVolumes", page(&[]));
         }
         // Example Docs.
