@@ -524,12 +524,15 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
             let call = api.pause_ephemeral(organisation, project, request, Body::raw(args.into()));
             let paused = client.environment(call, operation).await?;
             // Its key ended with the pause. After a resume it gets another.
-            client.forget(request, &paused).await;
+            client.forget_ended(request, &paused).await;
             Ok(paused)
         }
         "environment_resume" => {
             let call = api.resume_ephemeral(organisation, project, request, Body::raw(args.into()));
-            client.environment(call, operation).await
+            let resumed = client.environment(call, operation).await?;
+            // It can have paused by itself, which ended its key as well.
+            client.forget_ended(request, &resumed).await;
+            Ok(resumed)
         }
         "environment_release" | "environment_cancel" => {
             let call = if name == "environment_release" {
@@ -538,7 +541,7 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
                 api.cancel_ephemeral(organisation, project, request, Body::raw(args.into()))
             };
             let ended = client.environment(call, operation).await?;
-            client.forget(request, &ended).await;
+            client.forget_ended(request, &ended).await;
             Ok(ended)
         }
         _ => unreachable!("tool dispatch and schema are paired"),

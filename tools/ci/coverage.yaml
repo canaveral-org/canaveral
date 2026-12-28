@@ -1872,6 +1872,7 @@ coverage:
           - http::capability_routes::rfb::mcp::mcp_claim_sweeps_expired_leases_at_capacity
           - http::capability_routes::rfb::mcp::mcp_lifecycle_preemption_notice_keeps_cached_key
           - canaveral-bin::cli::mcp::client::tests::mcp_capability_lease_ended_evicts_except_during_lifecycle_notice
+          - canaveral-bin::cli::mcp::client::tests::mcp_drops_the_key_of_a_paused_lease_but_never_a_newer_one
   - capabilities:
       - feature:mcp-safe-api-errors
     checks:
