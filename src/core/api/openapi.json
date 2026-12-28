@@ -167,6 +167,7 @@
                     "code": {
                       "enum": [
                         "volume_size_invalid",
+                        "image_name_invalid",
                         "invalid_request",
                         "invalid_path",
                         "ingress_invalid",
@@ -263,6 +264,7 @@
                     "code": {
                       "enum": [
                         "not_found",
+                        "image_not_found",
                         "capability_not_found",
                         "model_not_found"
                       ]
@@ -342,8 +344,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "model_in_use",
-                        "model_removing",
+                        "image_access_denied",
+                        "image_unsupported",
                         "volume_shrink",
                         "volume_topology_unsupported",
                         "volume_quota",
@@ -762,6 +764,7 @@
                     "code": {
                       "enum": [
                         "unavailable",
+                        "image_registry_unavailable",
                         "ephemeral_clock_unavailable",
                         "service_clock_unavailable",
                         "capability_unavailable",
@@ -3583,6 +3586,11 @@
           "unsupported_media_type",
           "upgrade_required",
           "precondition_required",
+          "image_name_invalid",
+          "image_not_found",
+          "image_access_denied",
+          "image_unsupported",
+          "image_registry_unavailable",
           "receipt_quota_exceeded",
           "rate_limited",
           "certificate_change_forbidden",
@@ -3637,8 +3645,6 @@
           "ephemeral_unsatisfiable",
           "ephemeral_admission_changed",
           "internal",
-          "model_in_use",
-          "model_removing",
           "model_not_found",
           "model_publisher_unavailable",
           "unavailable",
@@ -4284,6 +4290,118 @@
       "Id": {
         "format": "uuid",
         "type": "string"
+      },
+      "ImageLookup": {
+        "properties": {
+          "image": {
+            "$ref": "#/components/schemas/RegistryImageRef",
+            "description": "The image pinned by its digest. Use it unchanged as a container's image."
+          },
+          "platforms": {
+            "description": "The image's versions that Canaveral can run.",
+            "items": {
+              "$ref": "#/components/schemas/ImagePlatform"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "image",
+          "platforms"
+        ],
+        "type": "object"
+      },
+      "ImagePlatform": {
+        "properties": {
+          "architecture": {
+            "enum": [
+              "aarch64",
+              "x86_64"
+            ]
+          },
+          "args": {
+            "description": "The arguments the image gives it, its Cmd.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "available": {
+            "description": "Whether a node of this architecture takes this project's services.",
+            "type": "boolean"
+          },
+          "command": {
+            "description": "What the image starts, its Entrypoint.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "downloadBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ports": {
+            "description": "The TCP ports the image names.",
+            "items": {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ImageProblem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "architecture",
+          "available",
+          "downloadBytes",
+          "command",
+          "args",
+          "ports",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "ImageProblem": {
+        "description": "Something the image needs that a service does not give it.",
+        "properties": {
+          "blocking": {
+            "description": "Whether the container cannot start as it is.",
+            "type": "boolean"
+          },
+          "code": {
+            "enum": [
+              "runs_as_root",
+              "privileged_port",
+              "working_directory",
+              "image_volumes",
+              "health_check",
+              "start_command",
+              "environment",
+              "too_large"
+            ]
+          },
+          "detail": {
+            "description": "The problem, and what helps, as a sentence for people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "blocking",
+          "detail"
+        ],
+        "type": "object"
       },
       "ImageRef": {
         "properties": {
@@ -4994,35 +5112,155 @@
         ],
         "type": "object"
       },
+      "MetricsPoints": {
+        "additionalProperties": false,
+        "description": "Parallel lists for a chart. Item n covers stepSeconds from start + n * stepSeconds. Null is a gap that was not measured.",
+        "properties": {
+          "cpuMillicores": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "diskBytes": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "memoryBytes": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "networkReceiveBytesPerSecond": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "networkSendBytesPerSecond": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "start": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "stepSeconds": {
+            "maximum": 60,
+            "minimum": 10,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "stepSeconds",
+          "cpuMillicores",
+          "memoryBytes",
+          "networkReceiveBytesPerSecond",
+          "networkSendBytesPerSecond"
+        ],
+        "type": "object"
+      },
+      "MetricsReason": {
+        "description": "Why the numbers are outdated or absent. More reasons can be added.",
+        "enum": [
+          "starting",
+          "not_measured",
+          "unsupported_platform",
+          "unreachable",
+          "not_received",
+          "not_running",
+          "wrong_clock",
+          "not_placed"
+        ]
+      },
+      "MetricsSample": {
+        "additionalProperties": false,
+        "description": "One measurement. A value that could not be measured is absent, never zero.",
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "cpuMillicores": {
+            "description": "Processor use averaged over the interval. 1000 is one core fully busy.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "diskBytes": {
+            "description": "Used space on the disk that holds Canaveral's data. Machines only.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memoryBytes": {
+            "description": "Memory in use, without cache that the system can drop.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "networkReceiveBytesPerSecond": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "networkSendBytesPerSecond": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at"
+        ],
+        "type": "object"
+      },
+      "MetricsState": {
+        "description": "current is at most 60 seconds old, outdated is older, and none has no newest value.",
+        "enum": [
+          "current",
+          "outdated",
+          "none"
+        ]
+      },
       "ModelCommit": {
         "description": "The full commit. A branch or tag can move to other files, so it is refused.",
         "pattern": "^[0-9a-f]{40}$",
         "type": "string"
-      },
-      "ModelCopy": {
-        "additionalProperties": false,
-        "properties": {
-          "inUse": {
-            "type": "boolean"
-          },
-          "nodeId": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "progress": {
-            "$ref": "#/components/schemas/ModelProgress"
-          },
-          "removing": {
-            "description": "The node has been told to delete its copy.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "nodeId",
-          "progress",
-          "inUse",
-          "removing"
-        ],
-        "type": "object"
       },
       "ModelFile": {
         "additionalProperties": false,
@@ -5077,12 +5315,6 @@
             "description": "Downloading needs an account that has accepted the publisher's terms.",
             "type": "boolean"
           },
-          "omittedFiles": {
-            "description": "How many more GGUF files with a checksum there are. They are left out because their name is not supported or the list is full.",
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
           "repository": {
             "$ref": "#/components/schemas/ModelRepository"
           },
@@ -5095,147 +5327,9 @@
           "revision",
           "license",
           "needsAccount",
-          "files",
-          "omittedFiles"
+          "files"
         ],
         "type": "object"
-      },
-      "ModelNodes": {
-        "additionalProperties": false,
-        "properties": {
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/Id"
-            },
-            "maxItems": 64,
-            "minItems": 1,
-            "type": "array",
-            "uniqueItems": true
-          }
-        },
-        "required": [
-          "nodes"
-        ],
-        "type": "object"
-      },
-      "ModelPage": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ModelResource"
-            },
-            "type": "array"
-          },
-          "nextCursor": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Cursor"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "watchCursor": {
-            "type": "null"
-          }
-        },
-        "required": [
-          "items",
-          "nextCursor",
-          "watchCursor"
-        ],
-        "type": "object"
-      },
-      "ModelProgress": {
-        "additionalProperties": false,
-        "description": "receivedBytes comes with downloading, and reason with refused.",
-        "properties": {
-          "reason": {
-            "$ref": "#/components/schemas/ModelRefusal"
-          },
-          "receivedBytes": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "status": {
-            "enum": [
-              "waiting",
-              "downloading",
-              "ready",
-              "refused"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "ModelPut": {
-        "additionalProperties": false,
-        "properties": {
-          "files": {
-            "description": "In path order, each path once.",
-            "items": {
-              "$ref": "#/components/schemas/ModelFile"
-            },
-            "maxItems": 32,
-            "minItems": 1,
-            "type": "array"
-          },
-          "license": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The licence as published, or null when the publisher states none. A licence of the publisher's own starts with \"other\"."
-          },
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/Id"
-            },
-            "maxItems": 64,
-            "minItems": 1,
-            "type": "array",
-            "uniqueItems": true
-          },
-          "repository": {
-            "$ref": "#/components/schemas/ModelRepository"
-          },
-          "revision": {
-            "$ref": "#/components/schemas/ModelCommit"
-          }
-        },
-        "required": [
-          "repository",
-          "revision",
-          "license",
-          "files",
-          "nodes"
-        ],
-        "type": "object"
-      },
-      "ModelRefusal": {
-        "enum": [
-          "not_enough_space",
-          "checksum_mismatch",
-          "needs_account",
-          "not_found",
-          "host_not_allowed",
-          "publisher_unavailable",
-          "storage_failed"
-        ],
-        "type": "string"
       },
       "ModelRepository": {
         "description": "The published name, as owner/name.",
@@ -5243,77 +5337,6 @@
         "minLength": 3,
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$",
         "type": "string"
-      },
-      "ModelResource": {
-        "additionalProperties": false,
-        "properties": {
-          "copies": {
-            "items": {
-              "$ref": "#/components/schemas/ModelCopy"
-            },
-            "type": "array"
-          },
-          "id": {
-            "$ref": "#/components/schemas/Id"
-          },
-          "removing": {
-            "type": "boolean"
-          },
-          "spec": {
-            "$ref": "#/components/schemas/ModelSpec"
-          },
-          "version": {
-            "$ref": "#/components/schemas/Version"
-          }
-        },
-        "required": [
-          "id",
-          "version",
-          "spec",
-          "removing",
-          "copies"
-        ],
-        "type": "object"
-      },
-      "ModelSpec": {
-        "additionalProperties": false,
-        "properties": {
-          "files": {
-            "description": "In path order, each path once.",
-            "items": {
-              "$ref": "#/components/schemas/ModelFile"
-            },
-            "maxItems": 32,
-            "minItems": 1,
-            "type": "array"
-          },
-          "license": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The licence as published, or null when the publisher states none."
-          },
-          "repository": {
-            "$ref": "#/components/schemas/ModelRepository"
-          },
-          "revision": {
-            "$ref": "#/components/schemas/ModelCommit"
-          }
-        },
-        "required": [
-          "repository",
-          "revision",
-          "license",
-          "files"
-        ],
-        "type": "object"
       },
       "Name": {
         "maxLength": 128,
@@ -5902,6 +5925,80 @@
         ],
         "type": "object"
       },
+      "NodeMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "capacity": {
+            "additionalProperties": false,
+            "properties": {
+              "cpuMillicores": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "diskBytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "memoryBytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cpuMillicores",
+              "memoryBytes"
+            ],
+            "type": "object"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/MetricsSample"
+          },
+          "message": {
+            "description": "What a person should know when state is not current.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "now": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "points": {
+            "$ref": "#/components/schemas/MetricsPoints"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/MetricsReason"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MetricsState"
+          }
+        },
+        "required": [
+          "nodeId",
+          "now",
+          "state",
+          "capacity"
+        ],
+        "type": "object"
+      },
+      "NodeMetricsList": {
+        "additionalProperties": false,
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeMetrics"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "type": "object"
+      },
       "NodePage": {
         "additionalProperties": false,
         "properties": {
@@ -6367,6 +6464,7 @@
         "writeOnly": true
       },
       "PermanentCondition": {
+        "description": "Only stopping and stopped carry since. It is when the stop was requested, or when the last replica was confirmed gone.",
         "properties": {
           "choices": {
             "items": {
@@ -6379,6 +6477,9 @@
           },
           "reason": {
             "type": "string"
+          },
+          "since": {
+            "$ref": "#/components/schemas/Timestamp"
           },
           "type": {
             "$ref": "#/components/schemas/PermanentConditionType"
@@ -6403,6 +6504,8 @@
           "management_drift",
           "deletion_pending",
           "scaling_down",
+          "stopping",
+          "stopped",
           "placement_blocked"
         ]
       },
@@ -6863,10 +6966,14 @@
             "type": "array"
           },
           "replicas": {
-            "description": "Desired count. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.",
+            "description": "Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.",
             "maximum": 32,
             "minimum": 1,
             "type": "integer"
+          },
+          "stopped": {
+            "description": "While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8126,6 +8233,40 @@
         ],
         "type": "object"
       },
+      "ServiceCopyMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "latest": {
+            "$ref": "#/components/schemas/MetricsSample"
+          },
+          "message": {
+            "description": "What a person should know when state is not current.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "points": {
+            "$ref": "#/components/schemas/MetricsPoints"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/MetricsReason"
+          },
+          "replica": {
+            "maximum": 31,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MetricsState"
+          }
+        },
+        "required": [
+          "replica",
+          "state"
+        ],
+        "type": "object"
+      },
       "ServiceImage": {
         "description": "The image a container runs. Name it by registry, repository and digest. An ID works only if the control node's operator bound it to a digest for this project.",
         "oneOf": [
@@ -8156,6 +8297,26 @@
           "member",
           "stdout",
           "stderr"
+        ],
+        "type": "object"
+      },
+      "ServiceMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceCopyMetrics"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "now": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "now",
+          "copies"
         ],
         "type": "object"
       },
@@ -8322,7 +8483,7 @@
             "type": "array"
           },
           "replicaSteps": {
-            "description": "Present on a single service read while the service is desired. Absent from pages, watch events and write responses.",
+            "description": "Present on a single service read while the service is desired and not stopped. Absent from pages, watch events and write responses.",
             "items": {
               "$ref": "#/components/schemas/ServiceReplicaSteps"
             },
@@ -11742,15 +11903,28 @@
         "x-domain-binding": "NodeLocal::ModelListing"
       }
     },
-    "/models": {
+    "/node-metrics": {
       "get": {
-        "operationId": "listModels",
+        "description": "The newest measured use of every machine in one answer, without pages. The answering control node keeps these numbers in memory only.",
+        "operationId": "listNodeMetrics",
         "parameters": [
           {
-            "$ref": "#/components/parameters/ListCursor"
+            "description": "Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.",
+            "in": "query",
+            "name": "step",
+            "schema": {
+              "maximum": 60,
+              "minimum": 10,
+              "type": "integer"
+            }
           },
           {
-            "$ref": "#/components/parameters/Limit"
+            "description": "With step, return only points that start at or after this moment.",
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "$ref": "#/components/schemas/Timestamp"
+            }
           }
         ],
         "responses": {
@@ -11758,7 +11932,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelPage"
+                  "$ref": "#/components/schemas/NodeMetricsList"
                 }
               }
             },
@@ -11767,12 +11941,6 @@
           "400": {
             "$ref": "#/components/responses/Problem400"
           },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
           "404": {
             "$ref": "#/components/responses/Problem404"
           },
@@ -11781,12 +11949,6 @@
           },
           "408": {
             "$ref": "#/components/responses/Problem408"
-          },
-          "410": {
-            "$ref": "#/components/responses/Problem410"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -11803,367 +11965,17 @@
             "sessionBearer": []
           }
         ],
-        "summary": "List the AI models of the installation",
+        "summary": "Read the measured use of every machine",
         "x-authorization": [
           {
             "action": "read_node",
             "actors": [
               "operator"
             ],
-            "scope": "installation"
+            "scope": "visible"
           }
         ],
-        "x-domain-binding": "QueryKind::List(Models)"
-      }
-    },
-    "/models/{modelId}": {
-      "delete": {
-        "description": "The model stays listed as removing until every node has deleted its copy. This is refused while a node uses the model.",
-        "operationId": "removeModel",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          },
-          {
-            "$ref": "#/components/parameters/IfMatch"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Completed"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "412": {
-            "$ref": "#/components/responses/Problem412"
-          },
-          "428": {
-            "$ref": "#/components/responses/Problem428"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Remove an AI model from every node",
-        "x-authorization": [
-          {
-            "action": "manage_cluster",
-            "actors": [
-              "operator"
-            ],
-            "scope": "installation"
-          }
-        ],
-        "x-domain-binding": "Mutation::RemoveModel"
-      },
-      "get": {
-        "operationId": "getModel",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelResource"
-                }
-              }
-            },
-            "description": "Success",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Read an AI model and the state of its copies",
-        "x-authorization": [
-          {
-            "action": "read_node",
-            "actors": [
-              "operator"
-            ],
-            "scope": "installation"
-          }
-        ],
-        "x-domain-binding": "QueryKind::Get(Models)"
-      },
-      "parameters": [
-        {
-          "in": "path",
-          "name": "modelId",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Id"
-          }
-        }
-      ],
-      "patch": {
-        "description": "A node that is left out deletes its copy. This is refused while that node uses the model.",
-        "operationId": "setModelNodes",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          },
-          {
-            "$ref": "#/components/parameters/IfMatch"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModelNodes"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelResource"
-                }
-              }
-            },
-            "description": "Success",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "412": {
-            "$ref": "#/components/responses/Problem412"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "428": {
-            "$ref": "#/components/responses/Problem428"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Choose the nodes that hold an AI model",
-        "x-authorization": [
-          {
-            "action": "manage_cluster",
-            "actors": [
-              "operator"
-            ],
-            "scope": "installation"
-          }
-        ],
-        "x-domain-binding": "Mutation::SetModelNodes"
-      },
-      "put": {
-        "description": "Send what the look-up showed, with only the wanted files. Each node checks every file against its checksum.",
-        "operationId": "addModel",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/OperationId"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModelPut"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelResource"
-                }
-              }
-            },
-            "description": "Success",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "pattern": "^\"[1-9][0-9]*\"$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "429": {
-            "$ref": "#/components/responses/Problem429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "sessionBearer": []
-          }
-        ],
-        "summary": "Add an AI model to chosen nodes",
-        "x-authorization": [
-          {
-            "action": "manage_cluster",
-            "actors": [
-              "operator"
-            ],
-            "scope": "installation"
-          }
-        ],
-        "x-domain-binding": "Mutation::AddModel"
+        "x-domain-binding": "NodeLocal::NodeMetrics"
       }
     },
     "/nodes": {
@@ -12754,6 +12566,86 @@
         ],
         "x-domain-binding": "Mutation::SetIngressAddresses"
       }
+    },
+    "/nodes/{nodeId}/metrics": {
+      "get": {
+        "description": "What the machine really uses now and used in the last hour. getNodeUsage reads what is reserved on it.",
+        "operationId": "getNodeMetrics",
+        "parameters": [
+          {
+            "description": "Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.",
+            "in": "query",
+            "name": "step",
+            "schema": {
+              "maximum": 60,
+              "minimum": 10,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "With step, return only points that start at or after this moment.",
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "$ref": "#/components/schemas/Timestamp"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeMetrics"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the measured use of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeMetrics"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
     },
     "/nodes/{nodeId}/placement": {
       "parameters": [
@@ -17010,6 +16902,109 @@
         "x-domain-binding": "Mutation::RenewEphemeral"
       }
     },
+    "/organisations/{organisationId}/projects/{projectId}/image-lookup": {
+      "get": {
+        "description": "Asks the image's registry for its digest and what it needs, without downloading it. Answers are kept for a minute. A project may ask about 20 times a minute; more get 429 with rate_limited and Retry-After in seconds, as does a registry that limits this installation.",
+        "operationId": "lookupImage",
+        "parameters": [
+          {
+            "description": "The name as people type it, such as nginx:1.29 or ghcr.io/acme/app:v2. Without a registry it is on docker.io. Without a tag or digest it is latest.",
+            "in": "query",
+            "name": "image",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageLookup"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Look up a public image by name",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ServiceArchitectures"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
     "/organisations/{organisationId}/projects/{projectId}/ingress-delegation": {
       "get": {
         "operationId": "getIngressDelegation",
@@ -20192,6 +20187,112 @@
         ],
         "x-domain-binding": "Mutation::ManagePermanent"
       }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics": {
+      "get": {
+        "description": "What every copy really uses now and used in the last hour. A change of the service starts new copies, whose numbers start again.",
+        "operationId": "getServiceMetrics",
+        "parameters": [
+          {
+            "description": "Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.",
+            "in": "query",
+            "name": "step",
+            "schema": {
+              "maximum": 60,
+              "minimum": 10,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "With step, return only points that start at or after this moment.",
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "$ref": "#/components/schemas/Timestamp"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceMetrics"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read the measured use of each copy of a service",
+        "x-authorization": [
+          {
+            "action": "read_service_output",
+            "actors": [
+              "project_admin",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ServiceOutput"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
     },
     "/organisations/{organisationId}/projects/{projectId}/vms": {
       "get": {

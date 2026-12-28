@@ -18,21 +18,6 @@ use serde::{Deserialize, Serialize};
 use crate::validate::{self, Check, Invalid, Num, Validate};
 use super::types::*;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AddModelParams {
-    pub model_id: Id,
-}
-
-impl Validate for AddModelParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.model_id.validate().map_err(|e| e.within("modelId"))?;
-        Ok(())
-    }
-}
-
-pub type AddModelRequest = ModelPut;
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum BindDatabaseOkBody {
@@ -1440,24 +1425,31 @@ impl Validate for GetMeParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GetModelParams {
-    pub model_id: Id,
+pub struct GetNodeDefaultsParams {
 }
 
-impl Validate for GetModelParams {
+impl Validate for GetNodeDefaultsParams {
     fn validate(&self) -> Result<(), Invalid> {
-        self.model_id.validate().map_err(|e| e.within("modelId"))?;
         Ok(())
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GetNodeDefaultsParams {
+pub struct GetNodeMetricsParams {
+    pub node_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u64>,
 }
 
-impl Validate for GetNodeDefaultsParams {
+impl Validate for GetNodeMetricsParams {
     fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.since.validate().map_err(|e| e.within("since"))?;
+        validate::field(&self.step, "step", &[Check::Minimum(Num::Int(10)), Check::Maximum(Num::Int(60))])?;
+        self.step.validate().map_err(|e| e.within("step"))?;
         Ok(())
     }
 }
@@ -1641,6 +1633,30 @@ impl Validate for GetRouteParams {
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
         self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetServiceMetricsParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u64>,
+}
+
+impl Validate for GetServiceMetricsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        self.since.validate().map_err(|e| e.within("since"))?;
+        validate::field(&self.step, "step", &[Check::Minimum(Num::Int(10)), Check::Maximum(Num::Int(60))])?;
+        self.step.validate().map_err(|e| e.within("step"))?;
         Ok(())
     }
 }
@@ -2118,18 +2134,18 @@ impl Validate for ListJoinTokensParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ListModelsParams {
+pub struct ListNodeMetricsParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<Cursor>,
+    pub since: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u64>,
+    pub step: Option<u64>,
 }
 
-impl Validate for ListModelsParams {
+impl Validate for ListNodeMetricsParams {
     fn validate(&self) -> Result<(), Invalid> {
-        self.cursor.validate().map_err(|e| e.within("cursor"))?;
-        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
-        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.since.validate().map_err(|e| e.within("since"))?;
+        validate::field(&self.step, "step", &[Check::Minimum(Num::Int(10)), Check::Maximum(Num::Int(60))])?;
+        self.step.validate().map_err(|e| e.within("step"))?;
         Ok(())
     }
 }
@@ -2401,6 +2417,24 @@ impl Validate for LookUpModelParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookupImageParams {
+    pub image: String,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for LookupImageParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.image, "image", &[Check::MinLength(1), Check::MaxLength(512)])?;
+        self.image.validate().map_err(|e| e.within("image"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManageControlMembershipParams {
 }
 
@@ -2532,19 +2566,6 @@ impl Validate for ReleaseEphemeralParams {
 }
 
 pub type ReleaseEphemeralRequest = EphemeralGeneration;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RemoveModelParams {
-    pub model_id: Id,
-}
-
-impl Validate for RemoveModelParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.model_id.validate().map_err(|e| e.within("modelId"))?;
-        Ok(())
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2698,21 +2719,6 @@ impl Validate for SetIngressPermissionParams {
 }
 
 pub type SetIngressPermissionRequest = IngressPermission;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SetModelNodesParams {
-    pub model_id: Id,
-}
-
-impl Validate for SetModelNodesParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.model_id.validate().map_err(|e| e.within("modelId"))?;
-        Ok(())
-    }
-}
-
-pub type SetModelNodesRequest = ModelNodes;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -3545,14 +3551,14 @@ impl LookUpModelResponse {
     }
 }
 
-/// The successes of `listModels`, one variant per status.
+/// The successes of `listNodeMetrics`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
-pub enum ListModelsResponse {
+pub enum ListNodeMetricsResponse {
     /// 200
-    Ok(ModelPage),
+    Ok(NodeMetricsList),
 }
 
-impl ListModelsResponse {
+impl ListNodeMetricsResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
@@ -3564,98 +3570,6 @@ impl ListModelsResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `removeModel`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum RemoveModelResponse {
-    /// 204
-    NoContent,
-}
-
-impl RemoveModelResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::NoContent => 204,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::NoContent => Ok(None),
-        }
-    }
-}
-
-/// The successes of `getModel`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum GetModelResponse {
-    /// 200
-    Ok(ModelResource),
-}
-
-impl GetModelResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Ok(_) => 200,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `setModelNodes`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SetModelNodesResponse {
-    /// 200
-    Ok(ModelResource),
-}
-
-impl SetModelNodesResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Ok(_) => 200,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `addModel`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum AddModelResponse {
-    /// 201
-    Created(ModelResource),
-}
-
-impl AddModelResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Created(_) => 201,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::Created(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }
@@ -3817,6 +3731,29 @@ impl SetIngressAddressesResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `getNodeMetrics`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetNodeMetricsResponse {
+    /// 200
+    Ok(NodeMetrics),
+}
+
+impl GetNodeMetricsResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }
@@ -4764,6 +4701,29 @@ impl RenewEphemeralResponse {
     }
 }
 
+/// The successes of `lookupImage`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LookupImageResponse {
+    /// 200
+    Ok(ImageLookup),
+}
+
+impl LookupImageResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `getIngressDelegation`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GetIngressDelegationResponse {
@@ -5508,6 +5468,29 @@ pub enum ManageServiceResponse {
 }
 
 impl ManageServiceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `getServiceMetrics`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetServiceMetricsResponse {
+    /// 200
+    Ok(ServiceMetrics),
+}
+
+impl GetServiceMetricsResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

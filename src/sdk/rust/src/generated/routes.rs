@@ -258,53 +258,13 @@ pub(crate) const LOOK_UP_MODEL: Route = Route {
     body: false,
 };
 
-/// `listModels`: `GET /models`
-pub(crate) const LIST_MODELS: Route = Route {
-    operation_id: "listModels",
+/// `listNodeMetrics`: `GET /node-metrics`
+pub(crate) const LIST_NODE_METRICS: Route = Route {
+    operation_id: "listNodeMetrics",
     method: "GET",
-    path: "/models",
-    query: &["cursor", "limit"],
+    path: "/node-metrics",
+    query: &["step", "since"],
     versioned: false,
-    body: false,
-};
-
-/// `getModel`: `GET /models/{modelId}`
-pub(crate) const GET_MODEL: Route = Route {
-    operation_id: "getModel",
-    method: "GET",
-    path: "/models/{modelId}",
-    query: &[],
-    versioned: false,
-    body: false,
-};
-
-/// `addModel`: `PUT /models/{modelId}`
-pub(crate) const ADD_MODEL: Route = Route {
-    operation_id: "addModel",
-    method: "PUT",
-    path: "/models/{modelId}",
-    query: &[],
-    versioned: false,
-    body: true,
-};
-
-/// `setModelNodes`: `PATCH /models/{modelId}`
-pub(crate) const SET_MODEL_NODES: Route = Route {
-    operation_id: "setModelNodes",
-    method: "PATCH",
-    path: "/models/{modelId}",
-    query: &[],
-    versioned: true,
-    body: true,
-};
-
-/// `removeModel`: `DELETE /models/{modelId}`
-pub(crate) const REMOVE_MODEL: Route = Route {
-    operation_id: "removeModel",
-    method: "DELETE",
-    path: "/models/{modelId}",
-    query: &[],
-    versioned: true,
     body: false,
 };
 
@@ -376,6 +336,16 @@ pub(crate) const SET_INGRESS_ADDRESSES: Route = Route {
     query: &[],
     versioned: false,
     body: true,
+};
+
+/// `getNodeMetrics`: `GET /nodes/{nodeId}/metrics`
+pub(crate) const GET_NODE_METRICS: Route = Route {
+    operation_id: "getNodeMetrics",
+    method: "GET",
+    path: "/nodes/{nodeId}/metrics",
+    query: &["step", "since"],
+    versioned: false,
+    body: false,
 };
 
 /// `setNodePlacement`: `PUT /nodes/{nodeId}/placement`
@@ -788,6 +758,16 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
     body: true,
 };
 
+/// `lookupImage`: `GET /organisations/{organisationId}/projects/{projectId}/image-lookup`
+pub(crate) const LOOKUP_IMAGE: Route = Route {
+    operation_id: "lookupImage",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/image-lookup",
+    query: &["image"],
+    versioned: false,
+    body: false,
+};
+
 /// `getIngressDelegation`: `GET /organisations/{organisationId}/projects/{projectId}/ingress-delegation`
 pub(crate) const GET_INGRESS_DELEGATION: Route = Route {
     operation_id: "getIngressDelegation",
@@ -1118,6 +1098,16 @@ pub(crate) const MANAGE_SERVICE: Route = Route {
     body: true,
 };
 
+/// `getServiceMetrics`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics`
+pub(crate) const GET_SERVICE_METRICS: Route = Route {
+    operation_id: "getServiceMetrics",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics",
+    query: &["step", "since"],
+    versioned: false,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1345,11 +1335,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_ME,
     EDIT_ME,
     LOOK_UP_MODEL,
-    LIST_MODELS,
-    GET_MODEL,
-    ADD_MODEL,
-    SET_MODEL_NODES,
-    REMOVE_MODEL,
+    LIST_NODE_METRICS,
     LIST_NODES,
     GET_NODE,
     EDIT_NODE,
@@ -1357,6 +1343,7 @@ pub(crate) const ROUTES: &[Route] = &[
     ROTATE_NODE_IDENTITY,
     GET_INGRESS_ADDRESSES,
     SET_INGRESS_ADDRESSES,
+    GET_NODE_METRICS,
     SET_NODE_PLACEMENT,
     GET_SHARED_WEB_LISTENERS,
     SET_SHARED_WEB_LISTENERS,
@@ -1398,6 +1385,7 @@ pub(crate) const ROUTES: &[Route] = &[
     EXPLAIN_EPHEMERAL,
     RELEASE_EPHEMERAL,
     RENEW_EPHEMERAL,
+    LOOKUP_IMAGE,
     GET_INGRESS_DELEGATION,
     SET_INGRESS_DELEGATION,
     LIST_PROJECT_KEYS,
@@ -1431,6 +1419,7 @@ pub(crate) const ROUTES: &[Route] = &[
     EDIT_SERVICE,
     DELETE_SERVICE,
     MANAGE_SERVICE,
+    GET_SERVICE_METRICS,
     LIST_VMS,
     GET_VM,
     CREATE_VM,
