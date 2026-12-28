@@ -391,6 +391,18 @@ fn samples() -> Golden {
             object: remote_service,
             replica: 0,
         }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Cover { home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Vacate { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Retire { slot: 31 },
+        }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
             node: remote_node,
@@ -1462,9 +1474,20 @@ fn samples() -> Golden {
     ]
     .map(|mutation| (Actor::Node(node), mutation));
     let volume = volume_object(project, id);
+    // As logged before volumes had names.
     let volume_spec = VolumeSpec {
+        name: String::new(),
         size_bytes: 4096,
         placement: VolumePlacement::Scheduled,
+    };
+    let named_volume_spec = VolumeSpec {
+        name: "fixture-volume".into(),
+        ..volume_spec
+    };
+    let volume_usage = VolumeUsage {
+        total_bytes: 4096,
+        used_bytes: 1024,
+        available_bytes: 3072,
     };
     let dispatch = VolumeDispatch {
         operation_id: 1,
@@ -1585,6 +1608,7 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object: volume,
                 spec: volume_spec,
             },
@@ -1594,6 +1618,39 @@ fn samples() -> Golden {
             Mutation::GrowVolume {
                 object: volume,
                 size_bytes: 8192,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateVolume {
+                object: volume,
+                spec: named_volume_spec.clone(),
+                manager: PermanentManager::Stack { id },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::EditVolume {
+                object: volume,
+                name: Some("orders".into()),
+                size_bytes: Some(8192),
+                manager: PermanentManager::Direct,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ManageVolume {
+                object: volume,
+                manager: PermanentManager::Direct,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeUsage {
+                object: volume,
+                copy_id: id,
+                epoch: 2,
+                usage: volume_usage,
             },
         ),
         (
@@ -1779,11 +1836,14 @@ fn samples() -> Golden {
             service_id: Some(id),
         })),
         Resource::Volume(Box::new(Volume {
+            managed_by: PermanentManager::Stack { id },
+            drift: Some(PermanentManager::Direct),
+            usage: Some(volume_usage),
             id,
             project,
             version,
             generation: 2,
-            spec: volume_spec,
+            spec: named_volume_spec,
             state: VolumeState::Desired,
             observed: Some(VolumeObservation {
                 copy_id: id,
@@ -2033,7 +2093,8 @@ fn command_roundtrip() {
                 matches!(
                     action["step"].as_str(),
                     Some(
-                        "release"
+                        "move"
+                            | "release"
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"

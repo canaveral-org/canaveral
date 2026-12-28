@@ -261,8 +261,10 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     put_node(&mut tx, node.clone());
     let object = volume_object(project, id(1403));
     let create = Mutation::CreateVolume {
+        manager: Default::default(),
         object,
         spec: VolumeSpec {
+            name: String::new(),
             size_bytes: 4096,
             placement: VolumePlacement::Local {
                 node_id: HOST.node_id,
@@ -504,8 +506,10 @@ fn provision_service_volume(
                 seq,
                 None,
                 Mutation::CreateVolume {
+                    manager: Default::default(),
                     object: volume,
                     spec: VolumeSpec {
+                        name: String::new(),
                         size_bytes: 4096,
                         placement: VolumePlacement::Local {
                             node_id: SECOND.node_id
@@ -1388,12 +1392,8 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
         Record::ExecutionRevision(work.permit.id),
     )
     .unwrap();
-    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(vec![id]));
-    tx.put(
-        RecordKey::PermanentDrain(HOST),
-        Record::ExecutionRevision(0),
-    )
-    .unwrap();
+    // A drain alone stops no service.
+    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(Vec::new()));
 
     let old = permanent::row(&tx, object).ok().unwrap();
     let mut newer = old.clone();
@@ -5177,6 +5177,8 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
 
+#[path = "remote_service_tests/moves.rs"]
+mod moves;
 #[path = "remote_service_tests/work_queue.rs"]
 mod work_queue;
 

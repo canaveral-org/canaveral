@@ -38,6 +38,8 @@ const COMPANION_SOCKET_BYTES: usize = 100;
 const SETTLE_SECONDS: f64 = 5.0;
 const SETTLE_SAMPLES: u64 = 3;
 const COMMAND: Duration = Duration::from_secs(60);
+/// A borrower waits for these.
+const CONTROL: Duration = Duration::from_secs(20);
 const BOOT_STATUS: Duration = Duration::from_secs(20);
 const MEMORY_STATUS: Duration = Duration::from_secs(5);
 
@@ -83,6 +85,32 @@ pub struct SimulatorTarget {
     pub udid: String,
     pub device_set: PathBuf,
     pub companion: PathBuf,
+}
+
+/// This Mac's own tools, for the borrower of one simulator.
+#[derive(Clone)]
+pub struct SimulatorTools {
+    pub commands: Arc<dyn CommandRunner>,
+    /// `simctl` with the lease's device set. The device and what to do come after it.
+    pub simctl: Command,
+    /// Where macOS keeps the reports about crashes.
+    pub home: Option<PathBuf>,
+    pub home_button: bool,
+}
+
+impl SimulatorTools {
+    pub fn simctl(&self, arguments: Vec<String>) -> Result<String> {
+        let mut command = self.simctl.clone();
+        command.argv.extend(arguments);
+        text_output(self.commands.run(&command))
+    }
+
+    /// What macOS reported about the crashed processes of this simulator, and of no other.
+    /// `None` when nobody knows where it keeps that.
+    pub fn crash_reports(&self, udid: &str) -> Option<Vec<Value>> {
+        let reports = traces::crash_reports(self.home.as_deref()?, udid);
+        Some(reports.into_iter().map(|(_, report)| report).collect())
+    }
 }
 
 pub struct IosDriver {
@@ -296,14 +324,17 @@ impl IosDriver {
         env
     }
 
-    fn run(&self, argv: Vec<String>, timeout: Duration) -> Result<String> {
-        let command = Command {
+    fn command(&self, argv: Vec<String>, timeout: Duration) -> Command {
+        Command {
             argv,
             env: self.environment(),
             input: Vec::new(),
             timeout,
-        };
-        text_output(self.commands.run(&command))
+        }
+    }
+
+    fn run(&self, argv: Vec<String>, timeout: Duration) -> Result<String> {
+        text_output(self.commands.run(&self.command(argv, timeout)))
     }
 
     /// `set` is absent only for the host-wide runtime and device type listings.
@@ -1146,6 +1177,38 @@ impl IosDriver {
             device_set: Self::set(&storage.path),
             companion: Self::companion(&storage.path),
         })
+    }
+
+    /// What this Mac's own tools do for the borrower of a ready simulator, in the terms
+    /// of [`Self::target`].
+    pub fn tools(&self, machine: &Machine, target: &SimulatorTarget) -> Result<SimulatorTools> {
+        let mut argv = self.simctl_tool();
+        argv.extend(["--set".into(), target.device_set.to_string_lossy().into()]);
+        Ok(SimulatorTools {
+            commands: Arc::clone(&self.commands),
+            simctl: self.command(argv, CONTROL),
+            home: self.config.environment.get("HOME").map(PathBuf::from),
+            home_button: self.has_home_button(&machine.device)?,
+        })
+    }
+
+    /// Xcode describes each device type in a bundle. 2 is a device without the button.
+    fn has_home_button(&self, device: &IosDevice) -> Result<bool> {
+        let types = self.listed("devicetypes")?;
+        let mut own = types
+            .iter()
+            .filter(|kind| kind["identifier"] == *device.device_type);
+        let bundle = own.next().and_then(|kind| kind["bundlePath"].as_str());
+        let bundle = bundle.ok_or_else(|| {
+            MobileError::new(Code::CommandUnknown, "Xcode does not describe this device.")
+        })?;
+        let file = Path::new(bundle).join("Contents/Resources/capabilities.plist");
+        let argv = ["/usr/bin/plutil", "-extract", "capabilities.HomeButtonType"]
+            .into_iter()
+            .chain(["raw", "-o", "-"])
+            .map(str::to_owned)
+            .chain([file.to_string_lossy().into()]);
+        Ok(self.run(argv.collect(), CONTROL)? != "2")
     }
 
     /// Whether the lease still has its simulator. Unlike [`Self::target`] this does not

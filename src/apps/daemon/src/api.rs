@@ -80,6 +80,8 @@ pub(crate) struct State<S> {
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
     image_lookups: container::ImageLookups,
+    /// Restarts run one at a time, so that two cannot count on the same room.
+    restarts: Arc<tokio::sync::Mutex<()>>,
     pub rate: Arc<Mutex<RateLimit>>,
     pub unknown_callers: UnknownCallers,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
@@ -137,11 +139,26 @@ impl<S: Store> State<S> {
     /// The committed outcome of `command`'s operation, without proposing it.
     /// `None` means the operation has not committed and would be new work.
     pub(crate) async fn replay(&self, command: CommandV2) -> ApiResult<Option<Applied>> {
-        let View::Replay(outcome) = self
-            .read(command.actor, QueryKind::Replay(Box::new(command)))
-            .await?
-            .value
-        else {
+        let actor = command.actor;
+        self.outcome(actor, QueryKind::Replay(Box::new(command)))
+            .await
+    }
+
+    /// As [`Self::replay`], but new work is refused unless the caller has room
+    /// for this many receipts.
+    pub(crate) async fn replay_with_room(
+        &self,
+        command: CommandV2,
+        receipts: u16,
+    ) -> ApiResult<Option<Applied>> {
+        let actor = command.actor;
+        let command = Box::new(command);
+        self.outcome(actor, QueryKind::ReplayWithRoom { command, receipts })
+            .await
+    }
+
+    async fn outcome(&self, actor: Actor, kind: QueryKind) -> ApiResult<Option<Applied>> {
+        let View::Replay(outcome) = self.read(actor, kind).await?.value else {
             return Err(ErrorCode::Internal.into());
         };
         match outcome {
@@ -183,6 +200,7 @@ enum Endpoint {
     Database,
     Volumes,
     Volume,
+    VolumeManagement,
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
@@ -196,6 +214,7 @@ enum Endpoint {
     ServiceLogs,
     ServiceConnection,
     ServiceMetrics,
+    ServiceRestart,
     ImageLookup,
     SystemImages,
     ControlSet,
@@ -567,6 +586,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         watch_limits: watch::Admission::new(limits),
         client_connections: Arc::default(),
         proposals: Arc::new(Semaphore::new(limits.connections)),
+        restarts: Arc::default(),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
         image_lookups: container::ImageLookups::new(images),
@@ -663,6 +683,7 @@ impl Endpoint {
             },
             Self::Volume
             | Self::Volumes
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
@@ -707,6 +728,7 @@ impl Endpoint {
         let id = match self {
             Self::Database
             | Self::Volume
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
@@ -837,6 +859,10 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
     }
+    if matches!(endpoint, Endpoint::ServiceRestart) {
+        let service = Endpoint::PermanentItem(PermanentKind::Service).object(&ids)?;
+        return container::restart(&state, credentials.actor, service, id).await;
+    }
     if machine {
         let request = Request::from_parts(parts, body);
         return cluster::system::change(&state, endpoint, credentials.actor, &ids, id, request)
@@ -844,7 +870,10 @@ async fn dispatch<S: Store + 'static>(
     }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::VolumeManagement
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -940,8 +969,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::VolumeManagement
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -1673,17 +1704,18 @@ mod tests {
                     "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
+                    "editVolume",
                     "getDatabase",
                     "getModel",
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
-                    "growVolume",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
                     "listVolumes",
                     "lookUpModel",
+                    "manageVolume",
                     "removeModel",
                     "replaceSecret",
                     "setModelNodes",
@@ -1714,6 +1746,7 @@ mod tests {
                     "listServices",
                     "lookupImage",
                     "manageService",
+                    "restartService",
                 ],
             ),
             (

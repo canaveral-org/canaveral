@@ -19,7 +19,7 @@ mod write;
 mod yaml;
 
 pub use file::{read, File};
-pub use live::{resource_id, stack_id, Kind, Live, Manager, Resource, ATTEMPTS};
+pub use live::{made_as, resource_id, stack_id, Kind, Live, Manager, Resource, ATTEMPTS};
 pub use model::{
     Architecture, Audience, Bytes, Container, Cpu, Health, Image, Listener, Restart, Route,
     Service, Stack, Volume,
