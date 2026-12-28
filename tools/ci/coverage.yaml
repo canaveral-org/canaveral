@@ -8113,6 +8113,10 @@ coverage:
           - text_size::the_choice_is_kept_for_the_next_start
           - canaveral_console::kit::theme::tests::the_size_of_the_text_stays_when_the_appearance_changes
           - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
+          - accessibility::the_canvas_of_a_project_works_with_larger_text
+          - accessibility::the_canvas_of_a_project_works_with_the_largest_text
+          - canaveral_console::canvas::tests::find::what_was_found_grows_with_the_text_and_stays_in_sight
+          - canaveral_console::canvas::tests::view::a_reason_grows_with_the_text_and_stays_on_the_canvas
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - announcements::a_failed_read_is_said_with_what_to_do

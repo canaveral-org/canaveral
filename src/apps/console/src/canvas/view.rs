@@ -978,8 +978,8 @@ pub(super) fn surface(palette: &Palette, appearance: Appearance) -> Div {
                 inset: false,
             }])
         })
-        .text_size(px(12.))
-        .line_height(px(17.))
+        .text_size(kit::points(12.))
+        .line_height(kit::points(17.))
         .text_color(rgb(palette.ink.0))
 }
 
@@ -1008,6 +1008,8 @@ impl Render for CanvasView {
         };
         let reason = |refusal: &Refusal| {
             surface(palette, appearance)
+                .id("reason")
+                .test_support()
                 .absolute()
                 .gap_0p5()
                 .px_2p5()
@@ -1020,15 +1022,21 @@ impl Render for CanvasView {
                 }))
         };
         let viewport = self.viewport();
+        let scale = kit::text_size::scale(cx);
         let hint = self.hint().map(|(refusal, at)| {
-            // Beside the pointer, on the side that has room.
-            let hint = reason(refusal).max_w(px(260.));
-            let hint = if at.x > viewport.x - 280. {
+            // Beside the pointer, on the side that has room. Large text may
+            // find enough on neither side, and then takes the better one.
+            let (before, after) = (at.x - 18., viewport.x - at.x - 20.);
+            let (width, height) = (260. * scale, 90. * scale);
+            let left_of_it = after < width && before > after;
+            let room = if left_of_it { before } else { after };
+            let hint = reason(refusal).max_w(px(width.min(room)));
+            let hint = if left_of_it {
                 hint.right(px(viewport.x - at.x + 14.))
             } else {
                 hint.left(px(at.x + 16.))
             };
-            if at.y > viewport.y - 90. {
+            if at.y > viewport.y - height && at.y > viewport.y / 2. {
                 hint.bottom(px(viewport.y - at.y + 14.))
             } else {
                 hint.top(px(at.y + 18.))
@@ -1041,7 +1049,11 @@ impl Render for CanvasView {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(reason(refusal).relative().max_w(px(420.)))
+                .child(
+                    reason(refusal)
+                        .relative()
+                        .max_w(px((420. * scale).min(viewport.x - 32.))),
+                )
         });
 
         div()

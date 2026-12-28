@@ -375,6 +375,21 @@ fn walk_new_service(
 /// uses what the walk of the screen leaves alone.
 #[gpui_kit::test]
 async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    walk_canvas(100, cx).await;
+}
+
+/// The first size at which the bars leave little room for the rest.
+#[gpui_kit::test]
+async fn the_canvas_of_a_project_works_with_larger_text(cx: &mut TestAppContext) {
+    walk_canvas(125, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_canvas_of_a_project_works_with_the_largest_text(cx: &mut TestAppContext) {
+    walk_canvas(200, cx).await;
+}
+
+async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     // An address, the service behind it and the volume of that service.
@@ -388,6 +403,8 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     smallest(cx, window);
+    cx.update(|cx| kit::text_size::set(text, cx));
+    settle(cx);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, &shell, Route::ProjectCanvas(lab, project));
 
@@ -420,7 +437,8 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
         if !on_canvas(cx, window, &canvas) {
             problems.push(format!("{block}: selecting it takes the focus away"));
         }
-        let found = walk::problems(cx, window);
+        let mut found = walk::problems(cx, window);
+        found.extend(walk::too_low(cx, window));
         problems.extend(found.iter().map(|it| format!("{block}: {it}")));
         assert!(walk::go_to(cx, window, &canvas), "{block}: no way back");
         press(cx, window, &["m"]);

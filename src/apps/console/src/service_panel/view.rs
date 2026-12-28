@@ -867,7 +867,7 @@ impl ServicePanel {
             .into_any_element()
     }
 
-    fn beside(&self, content: Loaded, cx: &Context<Self>) -> AnyElement {
+    fn beside(&self, content: Loaded, low: bool, cx: &Context<Self>) -> AnyElement {
         let colors = colors(cx);
         let mut name = SharedString::from(list_words::PANEL);
         let (head, body, foot) = match content {
@@ -913,15 +913,21 @@ impl ServicePanel {
             .bg(colors.grouped)
             .text_color(colors.ink)
             .text_size(kit::points(14.))
-            .child(head)
-            .child(kit::scrolling(
-                "panel-body",
-                div()
+            .map(|panel| {
+                let body = div()
                     .px(kit::points(16.))
                     .pb(kit::points(24.))
-                    .child(div().flex().flex_col().gap(kit::points(24.)).children(body)),
-            ))
-            .children(foot)
+                    .child(div().flex().flex_col().gap(kit::points(24.)).children(body));
+                if low {
+                    // There is no room for anything that stays in its place.
+                    let whole = div().child(head).child(body).children(foot);
+                    return panel.child(kit::scrolling("panel-body", whole));
+                }
+                panel
+                    .child(head)
+                    .child(kit::scrolling("panel-body", body))
+                    .children(foot)
+            })
             .into_any_element()
     }
 
@@ -1045,7 +1051,7 @@ fn ended(
 }
 
 impl Render for ServicePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some((_, usage, _)) = &self.usage {
             usage.update(cx, |live, cx| live.seen(cx));
             // Its observer does not run for a read that starts while this is
@@ -1056,7 +1062,7 @@ impl Render for ServicePanel {
         }
         let content = self.content(cx);
         if self.beside.is_some() {
-            self.beside(content, cx)
+            self.beside(content, kit::is_low(window, cx), cx)
         } else {
             self.screen(content, cx)
         }

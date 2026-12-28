@@ -69,7 +69,8 @@ pub fn percent(cx: &App) -> u16 {
     cx.try_global::<TextSize>().map_or(100, |size| size.percent)
 }
 
-pub(super) fn scale(cx: &App) -> f32 {
+/// How many times larger than usual the text is.
+pub fn scale(cx: &App) -> f32 {
     f32::from(percent(cx)) / 100.
 }
 
