@@ -2326,6 +2326,7 @@ coverage:
       - job: core/foundation
         tests:
           - connect::connect_reaches_the_open_port_until_access_ends
+          - connect::connect_reaches_an_app_that_is_shown_to_a_member
           - connect::connect_says_which_service_or_port_it_needs
           - connect::connect_works_with_a_key_that_may_only_connect
       - job: core/sdk
