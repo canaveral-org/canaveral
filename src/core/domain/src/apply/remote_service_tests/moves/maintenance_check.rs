@@ -174,7 +174,11 @@ fn the_report_names_an_app_without_room_and_one_that_is_not_ready() {
     let waiting = cluster.of(NOW, HOST);
     assert_eq!(
         reasons(&waiting),
-        [(MaintenanceBlockReason::AppNotReady, Some(SECOND.node_id))]
+        [
+            (MaintenanceBlockReason::AppNotReady, Some(SECOND.node_id)),
+            // A host whose place in the network is not confirmed takes nothing.
+            (MaintenanceBlockReason::NoRoom, None),
+        ]
     );
     assert_eq!(waiting.starting.len(), 1, "its own copy went silent too");
     cluster.settle(0);

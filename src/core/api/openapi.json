@@ -5330,6 +5330,7 @@
       },
       "LeavingWork": {
         "additionalProperties": false,
+        "description": "Borrowed work ends at the latest at the time in until, unless it is renewed.",
         "properties": {
           "how": {
             "$ref": "#/components/schemas/LeavingHow"
@@ -5339,12 +5340,7 @@
             "type": "boolean"
           },
           "until": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              }
-            ],
-            "description": "When borrowed work ends at the latest, unless it is renewed."
+            "$ref": "#/components/schemas/Timestamp"
           },
           "work": {
             "$ref": "#/components/schemas/WorkRef"
@@ -9179,6 +9175,7 @@
       },
       "RunningProgram": {
         "additionalProperties": false,
+        "description": "The start time is by the node's own clock and changes with every start.",
         "properties": {
           "build": {
             "description": "The first 16 hexadecimal digits of the SHA-256 of the program file.",
@@ -9186,12 +9183,7 @@
             "type": "string"
           },
           "startedAt": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              }
-            ],
-            "description": "When it started, by the node's own clock. It changes with every start."
+            "$ref": "#/components/schemas/Timestamp"
           },
           "stateFormat": {
             "description": "The version of the stored state this program reads and writes. Nodes with the control role and different versions cannot copy it to each other.",

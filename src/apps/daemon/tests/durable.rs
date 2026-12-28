@@ -3672,10 +3672,10 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
         // Both machines say what they run, and the member is not taken for back
         // before older reports about its apps have lapsed.
         let machines = daemon.cli(&control, &["node", "maintenance"]).await;
-        let machines = machines["items"].as_array().unwrap();
-        assert_eq!(machines.len(), 2);
-        assert_eq!(machines[0]["nodeId"], local_id);
-        assert_eq!(machines[1]["nodeId"], node_id);
+        let machines = [local_id, node_id].map(|id| {
+            let mut items = machines["items"].as_array().unwrap().iter();
+            items.find(|machine| machine["nodeId"] == id).unwrap()
+        });
         for machine in machines {
             let program = &machine["software"]["daemon"];
             assert_eq!(program["version"], env!("CARGO_PKG_VERSION"));

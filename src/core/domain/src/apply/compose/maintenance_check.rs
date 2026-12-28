@@ -110,7 +110,8 @@ fn presence(reader: &impl Reader, node: &Node, software: &NodeSoftware) -> Decis
 }
 
 /// Every wanted copy of an app that does not serve. A copy that ended for
-/// good is left out, and so is one that was told to leave its machine.
+/// good is left out, and so is one that was told to leave its machine or
+/// waits until the machine with its data takes work again.
 fn not_ready<R: Reader>(reader: &R, sight: &mut Sight<'_, R>) -> Decision<Vec<NotReady>> {
     let clock = maintenance::clock(reader)?.at;
     let mut found = Vec::new();
@@ -136,6 +137,7 @@ fn not_ready<R: Reader>(reader: &R, sight: &mut Sight<'_, R>) -> Decision<Vec<No
                 if permanent::restart_suppressed(reader, object, replica, value.generation)?
                     || moves::slot(reader, object, &value, replica)?.withdrawn
                     || readiness::ready(reader, object, replica, clock)?.is_some()
+                    || placement::waits_for_drained_host(reader, object, &value, replica)?
                 {
                     continue;
                 }

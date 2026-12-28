@@ -4176,7 +4176,7 @@ pub struct LeavingWork {
     #[serde(rename = "onlyCopy")]
     pub only_copy: bool,
     #[serde(rename = "until", default, skip_serializing_if = "Option::is_none")]
-    pub until: Option<LeavingWorkUntil>,
+    pub until: Option<Timestamp>,
     #[serde(rename = "work")]
     pub work: WorkRef,
 }
@@ -4188,16 +4188,6 @@ impl Fits for LeavingWork {
             && self.only_copy.fits()
             && self.until.fits()
             && self.work.fits()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LeavingWorkUntil {
-}
-
-impl Fits for LeavingWorkUntil {
-    fn fits(&self) -> bool {
-        true
     }
 }
 
@@ -7285,7 +7275,7 @@ pub struct RunningProgram {
     #[serde(rename = "build", default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
     #[serde(rename = "startedAt")]
-    pub started_at: RunningProgramStartedAt,
+    pub started_at: Timestamp,
     #[serde(rename = "stateFormat", default, skip_serializing_if = "Option::is_none")]
     pub state_format: Option<u64>,
     #[serde(rename = "version")]
@@ -7299,16 +7289,6 @@ impl Fits for RunningProgram {
             && self.started_at.fits()
             && self.state_format.fits()
             && self.version.fits()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RunningProgramStartedAt {
-}
-
-impl Fits for RunningProgramStartedAt {
-    fn fits(&self) -> bool {
-        true
     }
 }
 
@@ -9333,7 +9313,6 @@ pub fn round_trip(
         "KeyAction" => again::<KeyAction>(value),
         "LeavingHow" => again::<LeavingHow>(value),
         "LeavingWork" => again::<LeavingWork>(value),
-        "LeavingWorkUntil" => again::<LeavingWorkUntil>(value),
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
         "MaintenanceBlockReason" => again::<MaintenanceBlockReason>(value),
@@ -9510,7 +9489,6 @@ pub fn round_trip(
         "RouteSpecWorkload" => again::<RouteSpecWorkload>(value),
         "RouteWrite" => again::<RouteWrite>(value),
         "RunningProgram" => again::<RunningProgram>(value),
-        "RunningProgramStartedAt" => again::<RunningProgramStartedAt>(value),
         "RunningWork" => again::<RunningWork>(value),
         "RunningWorkUntil" => again::<RunningWorkUntil>(value),
         "SecretName" => again::<SecretName>(value),

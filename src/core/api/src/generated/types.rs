@@ -6655,7 +6655,7 @@ pub struct LeavingWork {
     pub how: LeavingHow,
     pub only_copy: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub until: Option<LeavingWorkUntil>,
+    pub until: Option<Timestamp>,
     pub work: WorkRef,
 }
 
@@ -6665,17 +6665,6 @@ impl Validate for LeavingWork {
         self.only_copy.validate().map_err(|e| e.within("onlyCopy"))?;
         self.until.validate().map_err(|e| e.within("until"))?;
         self.work.validate().map_err(|e| e.within("work"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LeavingWorkUntil {
-}
-
-impl Validate for LeavingWorkUntil {
-    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -10980,7 +10969,7 @@ impl Validate for RouteWrite {
 pub struct RunningProgram {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
-    pub started_at: RunningProgramStartedAt,
+    pub started_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_format: Option<u64>,
     pub version: String,
@@ -10994,17 +10983,6 @@ impl Validate for RunningProgram {
         validate::field(&self.state_format, "stateFormat", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(4294967295))])?;
         self.state_format.validate().map_err(|e| e.within("stateFormat"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RunningProgramStartedAt {
-}
-
-impl Validate for RunningProgramStartedAt {
-    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

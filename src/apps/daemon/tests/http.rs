@@ -5362,7 +5362,7 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         .all(|item| item["how"] == "ends" && item["work"].get("id").is_none()));
     maintenance(f.auth("project_key").clone())
         .await
-        .assert_status(403);
+        .assert_status(404);
     let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
     assert_eq!(seen.len(), 4);
     for item in seen {

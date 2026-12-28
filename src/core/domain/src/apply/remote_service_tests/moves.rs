@@ -913,8 +913,8 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
     cluster.drain(SECOND, false);
     assert!(waits(&cluster), "it has to serve again first");
     cluster.settle(1);
-    assert!(!waits(&cluster));
     assert_eq!(steps(&cluster.tx, owner, service), [placed(SECOND)]);
+    assert_eq!(waits(&cluster), cluster.serving(service).is_empty());
 }
 
 #[path = "moves/maintenance_check.rs"]

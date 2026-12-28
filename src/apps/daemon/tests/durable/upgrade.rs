@@ -160,7 +160,19 @@ async fn three_machines_are_updated_one_at_a_time_and_a_missing_one_pauses_it() 
     };
 
     // The second worker is down, so nothing else may go down either.
+    // It joined and then never reported, so its joining counts for a while.
     let mut first = start_worker(old, &workers[0]);
+    timeout(STEP, async {
+        loop {
+            let worker = machine(&leader, ids[1].clone()).await.unwrap();
+            if worker["notBack"] == json!(["no_contact"]) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await
+    .expect("the silent worker was never missed");
     let mut update = Update::start(&leader.origin(), &control, &new);
     update.says("\"worker-1\" does not report").await;
     assert!(update.said.last().unwrap().starts_with("Paused: "));

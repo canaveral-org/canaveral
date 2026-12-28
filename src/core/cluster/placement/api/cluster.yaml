@@ -1531,6 +1531,7 @@ components:
         replica: {type: integer, minimum: 0, maximum: 65535, description: The copy of an app. Zero for everything else.}
         resources: {$ref: '#/components/schemas/ResourceAmounts'}
     RunningProgram:
+      description: The start time is by the node's own clock and changes with every start.
       type: object
       additionalProperties: false
       required: [version, startedAt]
@@ -1538,9 +1539,7 @@ components:
         version: {type: string}
         build: {type: string, pattern: '^[0-9a-f]{16}$', description: The first 16 hexadecimal digits of the SHA-256 of the program file.}
         stateFormat: {type: integer, minimum: 1, maximum: 4294967295, description: The version of the stored state this program reads and writes. Nodes with the control role and different versions cannot copy it to each other.}
-        startedAt:
-          description: When it started, by the node's own clock. It changes with every start.
-          allOf: [{$ref: '#/components/schemas/Timestamp'}]
+        startedAt: {$ref: '#/components/schemas/Timestamp'}
     NodeSoftware:
       description: What runs on a node. A node from before these reports has neither program.
       type: object
@@ -1565,6 +1564,7 @@ components:
       type: string
       enum: [moves, waits_with_data, stops, ends]
     LeavingWork:
+      description: Borrowed work ends at the latest at the time in until, unless it is renewed.
       type: object
       additionalProperties: false
       required: [work, how, onlyCopy]
@@ -1572,9 +1572,7 @@ components:
         work: {$ref: '#/components/schemas/WorkRef'}
         how: {$ref: '#/components/schemas/LeavingHow'}
         onlyCopy: {type: boolean, description: The app has no other copy.}
-        until:
-          description: When borrowed work ends at the latest, unless it is renewed.
-          allOf: [{$ref: '#/components/schemas/Timestamp'}]
+        until: {$ref: '#/components/schemas/Timestamp'}
     NotBackReason:
       description: 'fenced: the cluster took it for lost and shut it out. no_contact: it has not reported for 45 seconds. unhealthy: it reports a fault, such as a full disk. just_started: it started less than 20 seconds ago, so what is known about its apps can still be from before that.'
       type: string
