@@ -2842,6 +2842,7 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
         service.containers[0].ports.push(ServicePort {
             name: "extra".into(),
             port: 9091,
+            clients: None,
         });
         let edited = resource_reply(run(
             &mut tx,
