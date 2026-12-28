@@ -181,6 +181,17 @@ impl IdentityFile {
     }
 
     pub(crate) fn rotate(directory: &Path) -> Result<(), Failure> {
+        Self::replace_key(directory, false)
+    }
+
+    /// A new key for a node restored from a backup. The mesh worker finds no
+    /// journal of peer plans on the new machine, and starts one only for the
+    /// first use of a key.
+    pub(crate) fn rotate_restored(directory: &Path) -> Result<(), Failure> {
+        Self::replace_key(directory, true)
+    }
+
+    fn replace_key(directory: &Path, restored: bool) -> Result<(), Failure> {
         let _lock = member::lock_state(directory)?;
         let path = directory.join(KEY_FILE);
         let mut record = load::<Self>(&path)?.ok_or_else(|| local("no local mesh identity"))?;
@@ -188,7 +199,7 @@ impl IdentityFile {
             return Err(local("the current mesh key is still pending publication"));
         }
         let mut next = LocalKey::generate()?;
-        next.first_use = record.key.first_use;
+        next.first_use = restored || record.key.first_use;
         next.previous_public = Some(record.key.public());
         record.key = next;
         save(&path, &record, true)
