@@ -847,6 +847,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Remove what it contains first.",
         ),
         LastAdmin => LAST_PROJECT_ADMIN,
+        LastOperator => w(
+            "An installation needs at least one operator.",
+            "Invite another operator first.",
+        ),
         LastOwner => w(
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",

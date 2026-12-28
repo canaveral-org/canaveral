@@ -2,9 +2,10 @@
 
 use canaveral_sdk::types::{PermanentState, ServiceResource};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, ClickEvent, Context, ElementId,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window,
 };
 
 use super::{
@@ -475,8 +476,9 @@ impl ServicePanel {
 
     fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
         let enabled = service.state != PermanentState::Deleting;
-        let toggle: Act = |this, _, cx| {
+        let toggle: Act = |this, window, cx| {
             this.changing = !this.changing;
+            this.change_button = window.focused(cx);
             cx.notify();
         };
         let remove: Act = |this, window, cx| {
@@ -499,6 +501,15 @@ impl ServicePanel {
         kit::row("actions", actions).into_any_element()
     }
 
+    /// Hides what can be changed. The dialog that opens now gives the focus
+    /// back to what has it, so that has to be something that stays.
+    fn chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.changing = false;
+        if let Some(button) = self.change_button.take() {
+            window.focus(&button, cx);
+        }
+    }
+
     /// What can be changed, with how it is now.
     fn changes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.changing || service.state == PermanentState::Deleting {
@@ -507,48 +518,47 @@ impl ServicePanel {
         let colors = colors(cx);
         let config = &service.spec.workload.config;
         let several = config.containers.len() > 1;
-        let change = |id: String, what: String, now: String| {
-            div()
-                .id(ElementId::Name(id.into()))
-                .test_support()
-                .role(Role::Button)
-                .aria_label(SharedString::from(format!("{what}. {now}")))
-                .tab_index(0)
+        let change = |what: String, now: String| {
+            let name = format!("{what}. {now}");
+            let surface = div()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
                 .px(px(12.))
                 .py(px(8.))
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
                 .rounded(px(8.))
                 .hover(|this| this.bg(colors.tile))
-                .focus_visible(|this| this.bg(colors.tile))
                 .child(what)
-                .child(div().text_size(px(12.)).text_color(colors.quiet).child(now))
+                .child(div().text_size(px(12.)).text_color(colors.quiet).child(now));
+            (name, surface)
         };
-        let copies = change(
-            "change-copies".into(),
+        let (name, surface) = change(
             words::COPIES_CHANGE.into(),
             words::copies_now(config.replicas),
-        )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.changing = false;
+        );
+        let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            this.chosen(window, cx);
             this.service
                 .update(cx, |service, cx| service.change_copies(window, cx));
             cx.notify();
-        }));
+        });
+        let copies = kit::pressable("change-copies", name, surface, press);
         let containers = config.containers.iter().enumerate().map(|(index, one)| {
-            change(
-                format!("change-container-{index}"),
+            let (name, surface) = change(
                 words::container_change(&one.name, several),
                 list_words::container_row(one),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.changing = false;
+            );
+            let press = cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+                this.chosen(window, cx);
                 this.service.update(cx, |service, cx| {
                     service.change_container(index, window, cx);
                 });
                 cx.notify();
-            }))
+            });
+            let id = ElementId::Name(format!("change-container-{index}").into());
+            kit::pressable(id, name, surface, press)
         });
         let choices = look::surface("change-choices", self.ground(cx))
             .p(px(4.))
@@ -669,9 +679,11 @@ impl ServicePanel {
 
     fn beside(&self, content: Loaded, cx: &Context<Self>) -> AnyElement {
         let colors = colors(cx);
+        let mut name = SharedString::from(list_words::PANEL);
         let (head, body, foot) = match content {
             Loaded::Not(state) => (self.head(None, cx), vec![state], None),
             Loaded::Service(service, copies) => {
+                name = service.spec.name.clone().into();
                 let mut body = vec![];
                 body.extend(self.conditions(&service, &copies, cx));
                 body.push(self.limits(&service, cx));
@@ -697,7 +709,7 @@ impl ServicePanel {
             .id("service-panel")
             .test_support()
             .role(Role::Complementary)
-            .aria_label(list_words::PANEL)
+            .aria_label(name)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
@@ -712,19 +724,13 @@ impl ServicePanel {
             .text_color(colors.ink)
             .text_size(px(14.))
             .child(head)
-            .child(
+            .child(kit::scrolling(
+                "panel-body",
                 div()
-                    .id("panel-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
                     .px(px(16.))
                     .pb(px(24.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(24.))
-                    .children(body),
-            )
+                    .child(div().flex().flex_col().gap(px(24.)).children(body)),
+            ))
             .children(foot)
             .into_any_element()
     }
