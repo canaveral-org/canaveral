@@ -217,7 +217,8 @@ pub(in crate::apply) fn endpoints(
     let mut more = false;
     // Lazy, so the page stops reading replicas once it is full and never
     // pays for host eligibility, which endpoints do not carry.
-    'replicas: for ready in ready_replicas(reader, object, &value, service.replicas, now) {
+    'replicas: for ready in ready_replicas(reader, object, &value, service.desired_replicas(), now)
+    {
         let (replica, work, valid_until) = ready?;
         for port in &ports {
             let cursor = ServiceEndpointCursor {
@@ -259,6 +260,13 @@ fn ready_replica(
     value: &PermanentResource,
     now: Timestamp,
 ) -> Decision<Option<(PermanentWork, Timestamp)>> {
+    if replica
+        >= slot_resource(reader, object, value, replica)?
+            .spec
+            .replica_count()
+    {
+        return Ok(None);
+    }
     let Some(permit) = report_permit(reader, object, replica)? else {
         return Ok(None);
     };
@@ -324,7 +332,7 @@ pub(in crate::apply) fn ready_set(
     let PermanentConfig::Service(service) = &value.spec.workload else {
         return Err(StoreError::Corrupt.into());
     };
-    ready_replicas(reader, object, value, service.replicas, now)
+    ready_replicas(reader, object, value, service.desired_replicas(), now)
         .map(|ready| {
             let (replica, work, valid_until) = ready?;
             with_host(reader, object, replica, work, valid_until)

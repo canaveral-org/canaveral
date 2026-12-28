@@ -433,6 +433,7 @@ mod tests {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
+                        stopped: false,
                     }),
                 },
                 replica_steps: vec![ReplicaSteps {
@@ -466,6 +467,7 @@ mod tests {
                 control_set: None,
                 membership: None,
                 output: Some(relay.clone()),
+                images: None,
                 models: None,
             }),
         )
