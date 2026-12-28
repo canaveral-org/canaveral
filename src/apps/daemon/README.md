@@ -94,6 +94,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
 | `acme_accept_terms` | Enables certificate orders (`false`) |
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
+| `service_secrets_key_file` | Key that seals project secrets, created with the first one (`service-secrets-wrapping-key` in state) |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
 | `max_connections_per_prefix` | 64 per IPv4 /24 or IPv6 /64, loopback exempt |
@@ -139,6 +140,20 @@ the installation. A marker without its matching database stops startup.
 credentials. To copy it yourself, stop the daemon, copy the whole directory and
 encrypt the copy.
 
+The key that seals project secrets, `service-secrets-wrapping-key`, is in it
+too, so a copy opens every secret. To keep the two apart, leave that file out
+of the copy and back it up separately. When you restore, put it back with the
+daemon's account as its owner and mode 0600. Only the control node that created
+the key has it. **Without the key no secret can be read again, and no new one
+can be stored, even after you delete them all.**
+
+A daemon that you start yourself can keep the key outside the state directory.
+Create the first secret, stop the daemon, move the file, set
+`service_secrets_key_file` to its new path and start the daemon. From then on
+the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
+is cleared. The installed service does not support this setting yet: its
+configuration belongs to the installer, which refuses to upgrade a changed one.
+
 A control node with `replication_bind` backs up its cluster's state while it
 runs: every `backup_minutes`, at each start, and when a control node's
 certificate or keys change. Each backup is one file in `backups/` under the
@@ -150,7 +165,8 @@ folders keep the newest four backups and the last of each day for a week.
 `status --local` shows the last backup and any problem.
 
 Backups cover a cluster with one control node. They hold services, settings,
-accounts and certificates, not the data in volumes.
+accounts, certificates and secrets, with the keys that open them, not the data
+in volumes.
 
 ### Restore a lost control node
 
@@ -168,8 +184,9 @@ and **never start the old machine again**.
 4. Start the service. Services start after about two minutes, when everything
    the lost node allowed to run has stopped.
 
-If the lost node's configuration set `acme_wrapping_key_file`, move the file
-that the restore names as `wrappingKeyFile` there before step 4.
+If the lost node's configuration set `acme_wrapping_key_file` or
+`service_secrets_key_file`, move the files that the restore names in
+`wrappingKeyFiles` there before step 4.
 
 Other machines reconnect by themselves. Upgrade one that runs an older release:
 until then, a service with a volume can stay down there. **Everything changed

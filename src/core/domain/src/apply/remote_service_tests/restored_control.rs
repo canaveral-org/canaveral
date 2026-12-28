@@ -93,6 +93,9 @@ fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermi
                 node,
             },
             VisitAction::Done => return None,
+            VisitAction::AwaitReport => {
+                panic!("the controller waits for an execution that no host knows")
+            }
             VisitAction::ReadPlacement => panic!("the planner asks twice"),
         };
         match remote(tx, CONTROL, action.clone()) {

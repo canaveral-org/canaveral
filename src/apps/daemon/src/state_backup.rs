@@ -51,8 +51,10 @@ const IDENTITY: [&str; 3] = [
 ];
 /// Files a control node has only with a local host role or a mesh.
 const OPTIONAL: [&str; 2] = [crate::node_enrolment::MEMBER_FILE, mesh::KEY_FILE];
-/// Its path is a setting. A restore puts it at the default one.
-const WRAPPING_KEY: &str = "hostname-wrapping-key";
+/// The keys that seal the certificates of hostnames and the secrets of
+/// projects. Without its key, what the state holds of them can't be read.
+/// Their paths are settings. A restore puts them at the default ones.
+const WRAPPING_KEYS: [&str; 2] = ["hostname-wrapping-key", "service-secrets-wrapping-key"];
 
 /// The first part of the encrypted content: what follows, in order.
 #[derive(Serialize, Deserialize)]
@@ -71,7 +73,8 @@ struct Part {
 
 pub(crate) struct Settings {
     pub(crate) state: PathBuf,
-    pub(crate) wrapping_key: PathBuf,
+    /// In the order of [`WRAPPING_KEYS`].
+    pub(crate) wrapping_keys: [PathBuf; 2],
     /// A second place for every backup, such as a mounted disk.
     pub(crate) folder: Option<PathBuf>,
     pub(crate) every: Duration,
@@ -105,7 +108,11 @@ fn node_files(settings: &Settings) -> io::Result<Files> {
     let optional = OPTIONAL
         .into_iter()
         .map(|name| (name, settings.state.join(name)))
-        .chain([(WRAPPING_KEY, settings.wrapping_key.clone())]);
+        .chain(
+            WRAPPING_KEYS
+                .into_iter()
+                .zip(settings.wrapping_keys.clone()),
+        );
     for (name, path) in optional {
         match read(name, &path) {
             Ok(file) => files.push(file),

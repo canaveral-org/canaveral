@@ -175,7 +175,12 @@ fn every_operation_has_one_method_unless_the_sdk_builds_it_by_hand() {
     by_hand.sort();
     assert_eq!(
         by_hand,
-        ["invokeCapability", "streamCapabilities", "watchResources"]
+        [
+            "connectService",
+            "invokeCapability",
+            "streamCapabilities",
+            "watchResources"
+        ]
     );
 }
 

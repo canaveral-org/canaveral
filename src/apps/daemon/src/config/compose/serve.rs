@@ -36,6 +36,7 @@ pub(super) struct ResolvedServe {
     acme_directory: canaverald::acme::Directory,
     acme_enabled: bool,
     acme_wrapping_key_file: PathBuf,
+    service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
     protected_host_failover: Option<bool>,
@@ -205,6 +206,10 @@ impl ResolvedServe {
         {
             return Err(local("backup_dir must be an absolute path"));
         }
+        let service_secrets_key_file = flags
+            .service_secrets_key_file
+            .or(file.service_secrets_key_file)
+            .unwrap_or_else(|| state.join("service-secrets-wrapping-key"));
         let installation_name = flags
             .installation_name
             .or(file.installation_name)
@@ -250,6 +255,7 @@ impl ResolvedServe {
             acme_directory,
             acme_enabled,
             acme_wrapping_key_file,
+            service_secrets_key_file,
             control,
             ordinary_renewal,
             protected_host_failover,
@@ -375,6 +381,7 @@ pub(super) struct Control {
     acme_directory: canaverald::acme::Directory,
     acme_enabled: bool,
     acme_wrapping_key_file: PathBuf,
+    service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
     protected_host_failover: Option<bool>,
@@ -411,6 +418,7 @@ pub(super) async fn compose(
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -595,7 +603,10 @@ pub(super) async fn compose(
     };
     let backup = replication.is_some().then(|| state_backup::Settings {
         state: state.clone(),
-        wrapping_key: acme_wrapping_key_file.clone(),
+        wrapping_keys: [
+            acme_wrapping_key_file.clone(),
+            service_secrets_key_file.clone(),
+        ],
         folder: backup_dir,
         every: Duration::from_secs(backup_minutes * 60),
     });
@@ -606,6 +617,7 @@ pub(super) async fn compose(
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -696,6 +708,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -813,6 +826,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let held = state_backup::hold(&state).shared();
         let stop = stop_receiver.clone();
         let output_relay = Arc::clone(&enrolment.output);
+        let client_relay = Arc::clone(&enrolment.clients);
         let hub = Arc::clone(&enrolment.metrics);
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
@@ -869,9 +883,14 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     Diagnostics::sqlite(&store, host, started, bootstrap.node.actor().incarnation);
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
+                diagnostics.clients = Some(client_relay);
                 diagnostics.metrics = Arc::clone(&hub);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
+                diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
+                    Arc::clone(&store),
+                    service_secrets_key_file,
+                )));
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
                         tracing::warn!("models cannot be looked up: no usable TLS client");
@@ -1118,6 +1137,10 @@ mod tests {
         assert_eq!(
             resolved.acme_wrapping_key_file,
             PathBuf::from("/nonexistent/state/hostname-wrapping-key")
+        );
+        assert_eq!(
+            resolved.service_secrets_key_file,
+            PathBuf::from("/nonexistent/state/service-secrets-wrapping-key")
         );
         assert!(!resolved.ordinary_renewal.enabled());
         assert_eq!(resolved.protected_host_failover, None);

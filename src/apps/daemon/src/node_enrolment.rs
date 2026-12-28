@@ -31,6 +31,7 @@ pub(crate) use lab_proof10::{
     controller as planned_trial_controller, daemon_user_guard, lab_guest, C1_HOST, C1_VALUE,
     CLEARED_FILE, RELAY_PORT, STOPPED_FILE, STOP_TAIL, TRIGGER_WAIT,
 };
+mod client_stream;
 mod member;
 pub(crate) mod mesh;
 pub(crate) mod metrics;
@@ -76,6 +77,10 @@ const EXPORTER: &[u8] = b"EXPORTER-Canaveral-Node-Enrolment-v1";
 const REQUEST_LIMIT: usize = 16 * 1024;
 const REPLY_LIMIT: usize = 128 * 1024;
 const DEADLINE: Duration = Duration::from_secs(8);
+/// Fixtures wait for an event, however long a busy machine takes to produce it.
+/// This only ends a wait for one that never comes.
+#[cfg(test)]
+const SETTLE_LIMIT: Duration = Duration::from_secs(60);
 const REPORT_INTERVAL: Duration = Duration::from_secs(15);
 const MIN_HEARTBEAT: Duration = Duration::from_secs(5);
 const CLOCK_SKEW_SECONDS: u64 = 60;
@@ -274,6 +279,9 @@ enum Request {
     OutputPollV1 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    /// Asks for the next client connection to a copy on this host. After an
+    /// offer and a `Ready` answer this connection carries its bytes.
+    ClientPollV1,
     MetricsV1 {
         part: canaverald::metrics::Part,
         /// The machine's own clock, in Unix seconds.
@@ -294,6 +302,7 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
+            | Self::ClientPollV1
             | Self::MetricsV1 { .. } => Err(crypto_error()),
         }
     }
@@ -364,6 +373,9 @@ enum Reply {
     OutputOfferV1 {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
+    },
+    ClientOfferV1 {
+        offer: Option<canaverald::client_stream::Offer>,
     },
     MetricsOfferV1 {
         /// Send every measurement after this moment, now.

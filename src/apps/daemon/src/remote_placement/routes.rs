@@ -1,10 +1,13 @@
-//! Removal of deleted routes on the control scan.
+//! Removal of deleted routes, and of deleted virtual machines that never got
+//! a place, on the control scan.
 //!
 //! Network owns the route rule: a route that was deleted is removed once
 //! Network has withdrawn it. The control scan only carries that rule, so a
 //! deleted route does not stay `Deleting` on a control node that places
-//! services remotely and never runs the local reconciler. Virtual machines
-//! are not touched here; the local reconciler confirms their removal.
+//! services remotely and never runs the local reconciler.
+//!
+//! The local reconciler confirms the removal of a virtual machine that it ran.
+//! One without a place has no node that would, so the control scan does it.
 
 use super::PlacementReconciler;
 use crate::local_cli::Failure;
@@ -50,6 +53,16 @@ fn confirmation(controller: NodeActor, object: Object) -> Command {
     })
 }
 
+/// Whether a deleted virtual machine has no place and no permission to run,
+/// so there is nothing left of it on any node. One that moves between nodes
+/// has its own path.
+fn never_ran(view: &PermanentExecution) -> bool {
+    is_deleting(view)
+        && view.protection == PermanentProtection::Local
+        && view.reservation.is_none()
+        && view.permit.is_none()
+}
+
 impl PlacementReconciler {
     /// Confirm the removal of a route that is `Deleting`. A route that is
     /// not deleting, still busy or still claimed by Network is left for a
@@ -65,31 +78,53 @@ impl PlacementReconciler {
         signal: Option<&ChangeSignal>,
         object: Object,
     ) -> Result<(), Failure> {
+        self.confirm_removal(store, signal, object, is_deleting)
+            .await?;
+        Ok(())
+    }
+
+    /// Confirm the removal of a deleted virtual machine that never got a
+    /// place, and say whether it is gone.
+    pub(super) async fn confirm_vm_removal(
+        &self,
+        store: &SqliteStore,
+        signal: Option<&ChangeSignal>,
+        object: Object,
+    ) -> Result<bool, Failure> {
+        self.confirm_removal(store, signal, object, never_ran).await
+    }
+
+    async fn confirm_removal(
+        &self,
+        store: &SqliteStore,
+        signal: Option<&ChangeSignal>,
+        object: Object,
+        ready: fn(&PermanentExecution) -> bool,
+    ) -> Result<bool, Failure> {
         let View::PermanentExecution(view) = self
             .read(store, QueryKind::PermanentExecution { object, replica: 0 })
             .await?
         else {
-            return Err(crate::local("unexpected route execution state"));
+            return Err(crate::local("unexpected execution state"));
         };
-        if !is_deleting(&view) {
-            return Ok(());
+        if !ready(&view) {
+            return Ok(false);
         }
         let command = confirmation(self.controller, object);
         let Outcome::V1(applied) = store
             .propose(command)
             .await
             .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
-        if settle(applied)? {
-            if let Some(signal) = signal {
-                signal.notify();
-            }
+        let removed = settle(applied)?;
+        if let Some(signal) = signal.filter(|_| removed) {
+            signal.notify();
         }
-        Ok(())
+        Ok(removed)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use canaveral_store::replication::{
         MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock,
@@ -172,7 +207,9 @@ mod tests {
     }
 
     /// A control node, an operator session and a route in a project.
-    async fn fixture(directory: &std::path::Path) -> (SqliteStore, Actor, NodeActor, Object) {
+    pub(in crate::remote_placement) async fn fixture(
+        directory: &std::path::Path,
+    ) -> (SqliteStore, Actor, NodeActor, Object) {
         let store = SqliteStore::create(
             &directory.join("store"),
             canaveral_store::OpenOptions::default(),
@@ -184,7 +221,7 @@ mod tests {
 
     /// The same fixture on a one-voter replicated store with ordinary
     /// renewal enabled, as a control-only node runs it.
-    async fn replicated_fixture(
+    pub(in crate::remote_placement) async fn replicated_fixture(
         directory: &std::path::Path,
     ) -> (SqliteStore, Actor, NodeActor, Object) {
         let identity = PeerIdentity {
@@ -444,6 +481,89 @@ mod tests {
             .unwrap()
         {}
         assert!(route_row(&store, operator, route).await.is_none());
+        store.shutdown().await.unwrap();
+    }
+
+    /// A project with a virtual machine that no node has room for could not be
+    /// deleted, because its virtual machine never went away.
+    #[tokio::test]
+    async fn a_deleted_vm_that_never_got_a_place_is_removed_by_the_control_scan() {
+        let directory = tempfile::tempdir().unwrap();
+        let (store, operator, controller, route) = replicated_fixture(directory.path()).await;
+        let Collection::Permanent { project, .. } = route.collection else {
+            unreachable!()
+        };
+        let vm = Object {
+            collection: Collection::Permanent {
+                project,
+                resource_kind: PermanentKind::Vm,
+            },
+            id: Uuid::from_u128(7),
+        };
+        let created = propose(
+            &store,
+            operator,
+            Mutation::CreatePermanent {
+                object: vm,
+                manager: PermanentManager::Direct,
+                spec: Box::new(
+                    serde_json::from_value(serde_json::json!({
+                        "schemaVersion": 1,
+                        "name": "fixture-vm",
+                        "workload": { "kind": "vm", "config": {
+                            "architecture": "aarch64",
+                            "boot": { "platform": "macos", "image": { "id": Uuid::from_u128(8) } },
+                            "resources": { "cpuMillicores": 1000, "memoryBytes": 1_u64 << 30,
+                                           "diskBytes": 1_u64 << 30, "gpuMemoryBytes": 0 },
+                            "secrets": [], "volumes": [],
+                        } },
+                    }))
+                    .unwrap(),
+                ),
+            },
+        )
+        .await;
+        assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+        let mut reconciler = PlacementReconciler::new(controller);
+        // One that is wanted is left alone.
+        assert!(!reconciler
+            .confirm_vm_removal(&store, None, vm)
+            .await
+            .unwrap());
+        delete(&store, operator, vm).await;
+
+        // So is one with a permission to run: a node may still have it.
+        let View::PermanentExecution(mut view) = reconciler
+            .read(
+                &store,
+                QueryKind::PermanentExecution {
+                    object: vm,
+                    replica: 0,
+                },
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("no execution state")
+        };
+        assert!(never_ran(&view));
+        view.permit = Some(ReportPermit {
+            id: 1,
+            node: controller,
+            generation: 1,
+            reservation_revision: None,
+            protection: PermanentProtection::Local,
+        });
+        assert!(!never_ran(&view));
+
+        while reconciler
+            .step_with_resolver(&store, true, None, |_, _| {
+                None::<std::future::Ready<super::super::ImageLookup>>
+            })
+            .await
+            .unwrap()
+        {}
+        assert!(route_row(&store, operator, vm).await.is_none());
         store.shutdown().await.unwrap();
     }
 }
