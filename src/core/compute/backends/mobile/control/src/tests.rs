@@ -12,7 +12,6 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Duration;
 use tokio::net::UnixListener;
 
 /// A portrait screen of 390 by 844 points, shown in a view of 1280 by 1024.
@@ -215,6 +214,13 @@ impl Fake {
         let calls = self.sent::<w::Event>("hid");
         calls.iter().flatten().map(told).collect()
     }
+}
+
+/// Lets a call begin and drops it before it can end, which takes the companion's task.
+async fn cut_off(call: impl std::future::Future) {
+    let mut call = std::pin::pin!(call);
+    let ended = std::future::poll_fn(|context| Poll::Ready(call.as_mut().poll(context)));
+    assert!(ended.await.is_pending());
 }
 
 fn picture() -> w::Picture {
@@ -699,8 +705,7 @@ async fn a_press_that_is_cut_off_is_let_go_with_its_channel() {
             vec!["key 4 up", "key 225 up"],
         ),
     ] {
-        let press = fake.call(operation, 1, arguments.clone());
-        assert!(tokio::time::timeout(Duration::ZERO, press).await.is_err());
+        cut_off(fake.call(operation, 1, arguments.clone())).await;
         fake.control.release(CHANNEL).await;
         let calls: Vec<Vec<w::Event>> = fake.sent("hid");
         let last: Vec<_> = calls.last().unwrap().iter().map(told).collect();
@@ -998,8 +1003,7 @@ async fn a_recording_is_read_after_it_was_stopped() {
     );
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     // A stop that is cut off leaves the video to the next one.
-    let cut = tokio::time::timeout(Duration::ZERO, record(7, stop(2)));
-    assert!(cut.await.is_err());
+    cut_off(record(7, stop(2))).await;
     record(8, stop(2)).await.unwrap();
     assert_eq!(record(0, read(1, 0)).await, Err(Error::NotFound));
     lock(&fake.answers).insert("record", Answer::Status(12));
