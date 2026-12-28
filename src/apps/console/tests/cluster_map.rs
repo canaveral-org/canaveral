@@ -107,7 +107,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
         &tree,
         &[
             "Away for 2 hours. 4 CPUs",
-            words::LAST_KNOWN,
+            "Last heard from on 14 December 2025, 21:55 UTC.",
             words::REMOVE_AWAY,
         ],
     );
@@ -199,6 +199,43 @@ async fn a_failed_read_of_what_apps_use_can_be_repeated(cx: &mut TestAppContext)
         ],
     );
     assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn the_last_hour_of_a_machine_ends_where_it_went_silent(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(6);
+    let (window, _) = on_map(cx, &fixture).await;
+    let opened = |cx: &mut TestAppContext, index: usize| {
+        fixture.answer_machine(6, &machine_id(index));
+        click(cx, window, format!("open-{}", machine_id(index)));
+        spoken(cx, window)
+    };
+    let tree = opened(cx, 1);
+    assert_spoken(&tree, &["Memory in the last hour: at most "]);
+    assert!(!tree.contains("nothing for the last"), "{tree}");
+    let tree = opened(cx, 3);
+    let silent = "Memory in the last hour: at most 97%, nothing for the last 12 minutes";
+    assert_spoken(&tree, &["Away for 12 minutes", silent]);
+    // Nothing is measured on a Mac.
+    let tree = opened(cx, 4);
+    assert!(!tree.contains("in the last hour"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_the_last_hour_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let failed = FakeResponse::problem(500, "internal");
+    fixture.api.reply("getNodeMetrics", failed);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    assert_spoken(&spoken(cx, window), &[words::HOUR_FAILED]);
+    click(cx, window, "retry-hour");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Memory in the last hour: at most "]);
+    assert!(!tree.contains(words::HOUR_FAILED), "{tree}");
 }
 
 #[gpui_kit::test]

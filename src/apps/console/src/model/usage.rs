@@ -4,13 +4,17 @@
 use std::collections::BTreeMap;
 
 use canaveral_sdk::types::{
-    MetricsPoints, MetricsReason, MetricsSample, MetricsState, ServiceMetrics,
+    MetricsPoints, MetricsReason, MetricsSample, MetricsState, NodeMetrics, ServiceMetrics,
 };
+
+use super::map::Share;
 
 /// How far back a chart goes, in seconds.
 pub const WINDOW: u64 = 3600;
 /// The seconds between two points.
 pub const STEP: u16 = 10;
+/// Numbers that are older than this did not come in as they should.
+const LATE: u64 = 120;
 /// From this share of its limit, something is close to it.
 pub const CLOSE: f64 = 0.8;
 
@@ -123,6 +127,65 @@ impl History {
             before = Some(*at);
         }
         runs
+    }
+}
+
+/// What a machine used during the last hour, as parts of all that it has.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MachineHour {
+    history: History,
+    processor: u64,
+    memory: u64,
+}
+
+impl MachineHour {
+    /// From when to read again.
+    pub fn since(&self) -> Option<u64> {
+        self.history.since()
+    }
+
+    /// Takes in the answer to a read from [`MachineHour::since`].
+    pub fn add(&mut self, answer: NodeMetrics) {
+        self.processor = answer.capacity.cpu_millicores;
+        self.memory = answer.capacity.memory_bytes;
+        self.history
+            .add(answer.now, answer.state, answer.latest, answer.points);
+    }
+
+    /// Whether nothing was measured in the hour.
+    pub fn is_empty(&self) -> bool {
+        let of = |measure| self.peak(measure);
+        of(Measure::Processor).is_none() && of(Measure::Memory).is_none()
+    }
+
+    fn whole(&self, measure: Measure) -> u64 {
+        match measure {
+            Measure::Processor => self.processor,
+            Measure::Memory => self.memory,
+        }
+    }
+
+    /// The most that was used at one moment.
+    pub fn peak(&self, measure: Measure) -> Option<Share> {
+        Share::new(self.history.peak(measure)?, self.whole(measure))
+    }
+
+    /// The lines of a chart as high as the whole machine.
+    pub fn lines(&self, measure: Measure) -> Vec<Vec<(f32, f32)>> {
+        let whole = self.whole(measure).max(1) as f32;
+        let runs = self.history.runs(measure).into_iter();
+        runs.map(|run| {
+            let places = run.into_iter();
+            places.map(|(at, used)| (at, used as f32 / whole)).collect()
+        })
+        .collect()
+    }
+
+    /// For how many seconds nothing has come in, where that is longer than
+    /// numbers take to arrive.
+    pub fn silent(&self) -> Option<u64> {
+        let silent = self.history.now.saturating_sub(self.since()?);
+        (silent > LATE).then_some(silent)
     }
 }
 
@@ -268,6 +331,42 @@ mod tests {
                         "networkReceiveBytesPerSecond": vec![0; count],
                         "networkSendBytesPerSecond": vec![0; count] },
         })
+    }
+
+    #[test]
+    fn the_hour_of_a_machine_ends_where_it_went_silent() {
+        let answer = |now: u64, start: u64, memory: Value| -> NodeMetrics {
+            let processor = vec![500; memory.as_array().unwrap().len()];
+            serde_json::from_value(json!({
+                "nodeId": "4d000000-0000-4000-8000-000000000001", "now": now, "state": "current",
+                "capacity": { "cpuMillicores": 1000, "memoryBytes": 100 },
+                "points": { "start": start, "stepSeconds": 10, "cpuMillicores": processor,
+                            "memoryBytes": memory,
+                            "networkReceiveBytesPerSecond": vec![0; processor.len()],
+                            "networkSendBytesPerSecond": vec![0; processor.len()] },
+            }))
+            .unwrap()
+        };
+        let mut hour = MachineHour::default();
+        assert!(hour.is_empty());
+        hour.add(answer(3630, 3600, json!([40, null, 90])));
+        assert_eq!(hour.peak(Memory), Share::new(90, 100));
+        assert_eq!(hour.peak(Processor), Share::new(500, 1000));
+        assert_eq!(hour.silent(), None);
+        // A moment that was not measured is a gap, and not a line to zero.
+        let lines = hour.lines(Memory);
+        assert_eq!(lines.len(), 2);
+        assert_eq!((lines[0][0].1, lines[1][0].1), (0.4, 0.9));
+        // Nothing newer came in, so the line ends before the chart does.
+        hour.add(answer(4220, 3620, json!([90])));
+        assert_eq!(hour.silent(), Some(600));
+        let end = hour.lines(Memory).last().unwrap().last().unwrap().0;
+        assert!((end - 3000. / 3600.).abs() < 0.001, "{end}");
+        // After an hour nothing is left of it.
+        let mut none = answer(7230, 0, json!([]));
+        none.points = None;
+        hour.add(none);
+        assert!(hour.is_empty() && hour.silent().is_none());
     }
 
     #[test]
