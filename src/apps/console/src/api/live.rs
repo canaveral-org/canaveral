@@ -108,6 +108,9 @@ pub struct Live<T> {
     /// Every installation of this version has it, so "not found" means that
     /// the installation is older.
     always_there: bool,
+    /// Set when another version of the installation could be why the last read
+    /// failed: [`Session::changes`] at that time.
+    suspected: Option<u64>,
     _session: Subscription,
 }
 
@@ -127,6 +130,7 @@ impl<T: Send + 'static> Live<T> {
             reading: None,
             refresh: Refresh::default(),
             always_there: false,
+            suspected: None,
             _session: observing,
         };
         this.session_changed(cx);
@@ -176,8 +180,13 @@ impl<T: Send + 'static> Live<T> {
     }
 
     fn session_changed(&mut self, cx: &mut Context<Self>) {
-        let epoch = self.session.read(cx).epoch();
+        let session = self.session.read(cx);
+        let (epoch, changes) = (session.epoch(), session.changes());
         if epoch == self.epoch {
+            if self.suspected.is_some_and(|before| before != changes) {
+                self.suspected = None;
+                self.reload(cx);
+            }
             return;
         }
         self.epoch = epoch;
@@ -214,11 +223,11 @@ impl<T: Send + 'static> Live<T> {
                         .update(cx, |session, cx| session.report(error, cx));
                     return None;
                 }
-                if let Err(error) = &answer {
-                    let listed = this.always_there;
+                let listed = this.always_there;
+                this.suspected = answer.as_ref().err().and_then(|error| {
                     this.session
-                        .update(cx, |session, cx| session.suspect(error, listed, cx));
-                }
+                        .update(cx, |session, cx| session.suspect(error, listed, cx))
+                });
                 let delay = this.refresh.next(&answer);
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
@@ -313,6 +322,7 @@ pub fn installation(cx: &mut App) -> Entity<Live<Installation>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -326,6 +336,7 @@ pub fn diagnostics(cx: &mut App) -> Entity<Live<InstallationDiagnostics>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -409,6 +420,7 @@ pub fn node_defaults(cx: &mut App) -> Entity<Live<NodeDefaults>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -437,6 +449,7 @@ pub fn join_material(cx: &mut App) -> Entity<Live<JoinMaterial>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -450,6 +463,7 @@ pub fn control_set(cx: &mut App) -> Entity<Live<ControlSetReport>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 

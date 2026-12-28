@@ -45,10 +45,12 @@ async fn a_screen_that_an_older_installation_lacks_says_so(cx: &mut TestAppConte
     settle(cx);
     visit(cx, window, &shell, Route::Nodes);
     let said = spoken(cx, window);
-    let [why, then] = &compatibility::missing_screen(Route::Nodes)[..] else {
-        panic!("two paragraphs");
-    };
-    assert!(said.contains(why) && said.contains(then), "{said}");
+    let texts = cx.update(|cx| {
+        let session = Session::global(cx).read(cx);
+        compatibility::missing_screen(Route::Nodes, session.compatibility().unwrap())
+    });
+    assert!(texts[0].contains("is older than the Console"));
+    assert!(texts.iter().all(|text| said.contains(text)), "{said}");
     // The Connection screen names it, and the other screens are as they were.
     visit(cx, window, &shell, Route::Connection);
     let said = spoken(cx, window);
@@ -104,4 +106,76 @@ async fn an_installation_that_answers_as_expected_is_not_compared(cx: &mut TestA
     let (_window, _shell) = open(cx, fixture.connection()).await;
     settle(cx);
     assert!(!operations(&fixture).contains(&"getOpenApi".to_owned()));
+}
+
+/// Everything that a minute on the Cluster screen reads again.
+fn answer_a_minute(fixture: &Fixture) {
+    for _ in 0..4 {
+        fixture.answer_operator();
+        fixture.answer_nodes();
+    }
+}
+
+fn offers(fixture: &Fixture, without: &str) {
+    let contract = contract(known(without));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
+}
+
+fn compared(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| Session::global(cx).read(cx).compatibility().is_some())
+}
+
+#[gpui_kit::test]
+async fn a_screen_comes_back_once_the_installation_is_updated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::problem(404, "not_found"));
+    answer_a_minute(&fixture);
+    // The first read of the contract finds the installation restarting.
+    fixture.api.disconnect("getOpenApi");
+    offers(&fixture, "listNodes");
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, Route::Nodes);
+    assert!(!compared(cx));
+    let minute = std::time::Duration::from_secs(60);
+    cx.executor().advance_clock(minute);
+    settle(cx);
+    assert!(compared(cx));
+    assert!(spoken(cx, window).contains("does not have Cluster yet."));
+
+    offers(&fixture, "");
+    cx.executor().advance_clock(minute);
+    settle(cx);
+    assert!(!compared(cx));
+    // Nobody had to ask for the screen again.
+    let said = spoken(cx, window);
+    assert!(said.contains("Node One"), "{said}");
+}
+
+#[gpui_kit::test]
+async fn another_profile_does_not_get_the_difference_of_the_last_one(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.save_profile("work", "http://127.0.0.1:9");
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::problem(404, "not_found"));
+    answer_a_minute(&fixture);
+    offers(&fixture, "listNodes");
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, Route::Nodes);
+    assert!(compared(cx));
+    // Nobody is signed in there.
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx));
+    });
+    settle(cx);
+    assert!(!compared(cx));
+    visit(cx, window, &shell, Route::Connection);
+    let said = spoken(cx, window);
+    assert!(!said.contains("older than the Console"), "{said}");
 }

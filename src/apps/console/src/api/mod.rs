@@ -404,8 +404,10 @@ pub struct Session {
     poll: Option<Task<()>>,
     /// How the installation differs from this Console, once it was compared.
     compatibility: Option<Compatibility>,
-    /// The sign-in for which it was compared.
-    compared: Option<u64>,
+    /// Whether it was compared since the person signed in.
+    compared: bool,
+    /// How often a difference went away or became another one.
+    changes: u64,
     comparing: Option<Task<()>>,
 }
 
@@ -437,7 +439,8 @@ pub fn init(connection: Connection, cx: &mut App) {
             connecting: None,
             poll: None,
             compatibility: None,
-            compared: None,
+            compared: false,
+            changes: 0,
             comparing: None,
         };
         session.connect(cx);
@@ -572,7 +575,7 @@ impl Session {
         if self.client.is_some() && expired(error) {
             self.failed(error, cx);
         } else {
-            self.suspect(error, false, cx);
+            let _ = self.suspect(error, false, cx);
         }
     }
 
@@ -627,9 +630,6 @@ impl Session {
                         let state = model::Session::SignedIn(me);
                         if this.state.me().is_none() {
                             this.epoch += 1;
-                            // The installation may have been updated meanwhile.
-                            this.compatibility = None;
-                            this.comparing = None;
                         }
                         if this.state != state {
                             this.set(state, cx);
@@ -665,6 +665,10 @@ impl Session {
     fn set(&mut self, state: model::Session, cx: &mut Context<Self>) {
         if state != model::Session::Connecting {
             self.connecting = None;
+        }
+        if state.me().is_none() {
+            // The next sign-in can be to another installation.
+            self.forget_comparison();
         }
         self.state = state;
         cx.notify();

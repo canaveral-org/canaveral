@@ -31,7 +31,18 @@ impl Compatibility {
         }
     }
 
+    pub fn differs(&self) -> bool {
+        self.newer || !self.missing.is_empty()
+    }
+
+    /// Whether the installation is older. One that lacks something and has
+    /// something new is only another version.
     pub fn older(&self) -> bool {
+        !self.newer && !self.missing.is_empty()
+    }
+
+    /// Whether something that the Console knows does not work.
+    pub fn lacks_something(&self) -> bool {
         !self.missing.is_empty()
     }
 
@@ -97,6 +108,9 @@ mod tests {
         let newer = Compatibility::compare(["getMe"], &set(&["getMe", "listFuture"]));
         assert!(newer.newer && !newer.older());
         assert_eq!(newer.missing_screens().count(), 0);
+        // Something new and something gone: neither side is simply older.
+        let other = Compatibility::compare(["getMe", "listVms"], &set(&["getMe", "listFuture"]));
+        assert!(other.newer && !other.older() && other.lacks(Route::VirtualMachines));
     }
 
     #[test]

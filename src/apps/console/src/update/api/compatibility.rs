@@ -1,8 +1,9 @@
 //! Finds out why an installation answers in a way the Console does not expect:
 //! whether it is older or newer. It reads the contract that the installation
-//! publishes, `getOpenApi`, only after such an answer, and once per sign-in.
+//! publishes, `getOpenApi`, only after such an answer. While there is a
+//! difference it looks again, because either side can be updated meanwhile.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use canaveral_sdk::{Error, ErrorCode};
 use gpui_kit::Context;
@@ -10,6 +11,9 @@ use serde_json::Value;
 
 use super::Session;
 use crate::{bridge, model::compatibility::Compatibility};
+
+/// How long a difference is believed before the contract is read again.
+const AGAIN: Duration = Duration::from_secs(60);
 
 /// Whether another version could be the reason. `listed` is a read that every
 /// installation of this version answers, so it cannot be about a missing thing.
@@ -34,6 +38,20 @@ fn operations(contract: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+/// What the installation offers, or `None` when that is not known.
+fn offered(contract: Result<Value, Error>) -> Option<BTreeSet<String>> {
+    let offered = match contract {
+        Ok(contract) => operations(&contract),
+        // Older than the contract itself: only that much is certain.
+        Err(error) if error.status() == Some(404) => canaveral_sdk::routes()
+            .map(|route| route.operation_id.to_owned())
+            .filter(|operation| operation != "getOpenApi")
+            .collect(),
+        Err(_) => return None,
+    };
+    (!offered.is_empty()).then_some(offered)
+}
+
 impl Session {
     /// How the installation differs from this Console, once an answer gave a
     /// reason to look.
@@ -41,39 +59,67 @@ impl Session {
         self.compatibility.as_ref()
     }
 
+    /// How often a difference went away or became another one. A read that
+    /// failed because of a difference is worth another try after that.
+    pub(super) fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    pub(super) fn forget_comparison(&mut self) {
+        self.compatibility = None;
+        self.compared = false;
+        self.comparing = None;
+    }
+
     /// Looks at the installation's contract when `error` could come from
-    /// another version of it.
-    pub(super) fn suspect(&mut self, error: &Error, listed: bool, cx: &mut Context<Self>) {
-        if self.compared == Some(self.epoch) || !suspicious(error, listed) {
-            return;
+    /// another version of it, and then returns [`Self::changes`].
+    pub(super) fn suspect(
+        &mut self,
+        error: &Error,
+        listed: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        if !suspicious(error, listed) || self.state.me().is_none() {
+            return None;
         }
-        let Some(client) = self.client.clone() else {
-            return;
-        };
-        self.compared = Some(self.epoch);
-        let epoch = self.epoch;
-        let contract = bridge::run(cx, async move {
-            Ok::<_, Error>(client.get_open_api().await?.data)
-        });
-        self.comparing = Some(cx.spawn(async move |this, cx| {
-            let offered = match contract.await {
-                Ok(contract) => operations(&contract),
-                // Older than the contract itself: only that much is certain.
-                Err(error) if error.status() == Some(404) => canaveral_sdk::routes()
-                    .map(|route| route.operation_id.to_owned())
-                    .filter(|operation| operation != "getOpenApi")
-                    .collect(),
-                Err(_) => return,
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch || offered.is_empty() {
+        if let Some(client) = self.client.clone().filter(|_| !self.compared) {
+            self.compared = true;
+            self.comparing = Some(cx.spawn(async move |this, cx| loop {
+                let client = client.clone();
+                let contract = this.update(cx, |_, cx| {
+                    bridge::run(cx, async move {
+                        Ok::<_, Error>(client.get_open_api().await?.data)
+                    })
+                });
+                let Ok(contract) = contract else { return };
+                let again = match offered(contract.await) {
+                    Some(offered) => this.update(cx, |this, cx| this.compare(&offered, cx)),
+                    // It may be restarting, which says nothing about its version.
+                    None => Ok(true),
+                };
+                if !again.unwrap_or(false) {
                     return;
                 }
-                let known = canaveral_sdk::routes().map(|route| route.operation_id);
-                this.compatibility = Some(Compatibility::compare(known, &offered));
-                cx.notify();
-            });
-        }));
+                cx.background_executor().timer(AGAIN).await;
+            }));
+        }
+        Some(self.changes)
+    }
+
+    /// Whether the installation differs, and so has to be looked at again.
+    fn compare(&mut self, offered: &BTreeSet<String>, cx: &mut Context<Self>) -> bool {
+        let known = canaveral_sdk::routes().map(|route| route.operation_id);
+        let found = Some(Compatibility::compare(known, offered)).filter(Compatibility::differs);
+        let differs = found.is_some();
+        if self.compatibility != found {
+            if self.compatibility.is_some() {
+                self.changes += 1;
+                self.compared = differs;
+            }
+            self.compatibility = found;
+            cx.notify();
+        }
+        differs
     }
 }
 

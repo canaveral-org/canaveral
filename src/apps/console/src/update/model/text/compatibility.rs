@@ -5,34 +5,53 @@ use crate::model::{compatibility::Compatibility, route::Route};
 /// What the Connection screen says, one paragraph each. Nothing when the
 /// installation and the Console know the same operations.
 pub fn difference(compatibility: &Compatibility) -> Vec<String> {
-    let mut texts = Vec::new();
-    if compatibility.older() {
-        texts.push("This installation is older than the Console.".into());
-        let screens: Vec<_> = compatibility.missing_screens().map(Route::title).collect();
-        texts.push(if screens.is_empty() {
+    if !compatibility.differs() {
+        return Vec::new();
+    }
+    if !compatibility.lacks_something() {
+        return vec![
+            "This installation can do more than the Console knows.".into(),
+            "Update the Console to see all of it.".into(),
+        ];
+    }
+    let screens: Vec<_> = compatibility.missing_screens().map(Route::title).collect();
+    vec![
+        if compatibility.older() {
+            "This installation is older than the Console.".into()
+        } else {
+            "This installation is another version than the Console.".into()
+        },
+        if screens.is_empty() {
             "Some actions do not work with it.".into()
         } else {
             format!(
                 "These screens do not work with it: {}. Some other actions may not work either.",
                 screens.join(", ")
             )
-        });
-        texts.push("Ask the operator to update the installation.".into());
-    }
-    if compatibility.newer {
-        texts.push("This installation can do more than the Console knows.".into());
-        texts.push("Update the Console to see all of it.".into());
-    }
-    texts
+        },
+        advice(compatibility).into(),
+    ]
 }
 
 /// What a screen says instead of its content when the installation lacks it.
-pub fn missing_screen(route: Route) -> Vec<String> {
+pub fn missing_screen(route: Route, compatibility: &Compatibility) -> Vec<String> {
+    let title = route.parent().title();
     vec![
-        format!(
-            "This installation is older than the Console and does not have {} yet.",
-            route.parent().title()
-        ),
-        "Ask the operator to update the installation. The other screens keep working.".into(),
+        if compatibility.older() {
+            format!("This installation is older than the Console and does not have {title} yet.")
+        } else {
+            format!(
+                "This installation is another version than the Console and does not have {title}."
+            )
+        },
+        format!("{} The other screens keep working.", advice(compatibility)),
     ]
+}
+
+fn advice(compatibility: &Compatibility) -> &'static str {
+    if compatibility.older() {
+        "Ask the operator to update the installation."
+    } else {
+        "Update the Console, or ask the operator which version to use."
+    }
 }
