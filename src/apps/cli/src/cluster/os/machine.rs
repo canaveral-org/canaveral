@@ -4,7 +4,7 @@
 use super::{
     link::{find, networks, Link, PORT},
     medium::Record,
-    problem, recovery, Failure,
+    problem, recovery, Failure, Track,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -46,15 +46,6 @@ enum PlanData<'a> {
     },
     #[serde(rename_all = "camelCase")]
     Keep { recovery_keys: Vec<String> },
-}
-
-/// Which releases a machine installs.
-#[derive(Clone, Copy, Serialize, clap::ValueEnum)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum Track {
-    Dev,
-    Nightly,
-    Stable,
 }
 
 #[derive(Serialize)]
@@ -546,10 +537,11 @@ mod tests {
         let (key, _) = recovery::create(keys.path(), "1", "node-1", "SN1").unwrap();
         recovery::create(keys.path(), "2", "node-2", "SN2").unwrap();
         let mut seen = about("start-1", false);
+        let approval = approval_of(&seen);
         let keep = |recovery_key| Order {
             data: Data::Keep { recovery_key },
             recovery_keys: keys.path().to_owned(),
-            ..order(&approval_of(&seen), false)
+            ..order(&approval, false)
         };
         let (from_here, given) = (keep(None), keep(Some("given".to_owned())));
 

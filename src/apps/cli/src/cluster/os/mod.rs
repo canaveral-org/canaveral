@@ -66,7 +66,7 @@ pub(super) enum Os {
         join_code_file: Option<PathBuf>,
         /// The releases that the machine gets its updates from.
         #[arg(long, value_enum, default_value = "stable")]
-        track: machine::Track,
+        track: Track,
         /// Replace only the system on that disk. The machine keeps its name,
         /// its place in the cluster and all its data.
         #[arg(long, conflicts_with_all = ["name", "erase", "join_code_file", "track"])]
@@ -78,6 +78,15 @@ pub(super) enum Os {
         #[arg(long)]
         address: Option<IpAddr>,
     },
+}
+
+/// Which releases a machine installs.
+#[derive(Clone, Copy, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Track {
+    Dev,
+    Nightly,
+    Stable,
 }
 
 impl Os {
