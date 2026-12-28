@@ -80,9 +80,9 @@ impl RenderOnce for Card {
             let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
             focus.read(cx).clone()
         });
-        let hover = hsla(palette(cx).tile);
-        let ring = cx.theme().ring;
-        div()
+        let (hover, ring) = (cx.theme().input, cx.theme().ring);
+        // The same surface as a machine on the map of the cluster.
+        super::card::card(cx)
             .id(self.id)
             .test_support()
             .role(if self.on_open.is_some() {
@@ -96,16 +96,11 @@ impl RenderOnce for Card {
             .gap_4()
             .w_full()
             .min_w_0()
-            // The edge is there all the time, so the focus moves nothing.
-            .p(px(14.))
-            .border_2()
-            .border_color(gpui_kit::transparent_black())
-            .rounded(px(16.))
-            .bg(hsla(palette(cx).card))
+            .p_4()
             .when_some(focus, |card, focus| card.track_focus(&focus.tab_stop(true)))
             .when_some(self.on_open, |card, on_open| {
                 card.cursor_pointer()
-                    .hover(|style| style.bg(hover))
+                    .hover(|style| style.border_color(hover))
                     .focus_visible(|style| style.border_color(ring))
                     .on_click(move |_, window, cx| on_open(window, cx))
             })
