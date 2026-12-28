@@ -16,6 +16,8 @@ pub mod installation;
 pub mod map;
 #[path = "../../access/model/text/members.rs"]
 pub mod members;
+#[path = "../../compute/model/text/new_service.rs"]
+pub mod new_service;
 #[path = "../../cluster/model/text/nodes.rs"]
 pub mod nodes;
 #[path = "../../access/model/text/organisations.rs"]
@@ -260,6 +262,11 @@ pub fn remove_profile(name: &str) -> String {
     format!("Remove profile {name}")
 }
 
+/// The second button, which does it. The first one is still beside it.
+pub fn remove_profile_now(name: &str) -> String {
+    format!("Remove profile {name} now")
+}
+
 /// The question before a profile is removed, one paragraph each.
 pub fn confirm_removal(row: &ProfileRow) -> Vec<String> {
     let mut text = vec![format!("Remove the profile {}?", row.name)];
@@ -347,6 +354,7 @@ mod tests {
                 version: 4,
             },
             memberships: Vec::new(),
+            password_change: None,
         })
     }
 

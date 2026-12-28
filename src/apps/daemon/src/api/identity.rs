@@ -61,6 +61,10 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetSetupAudit, Endpoint::SetupCredential),
     (OperationId::IssueSetupCredential, Endpoint::SetupCredential),
     (OperationId::IssueFirstOwnerSetup, Endpoint::FirstOwnerSetup),
+    (OperationId::ListOperators, Endpoint::Operators),
+    (OperationId::GetOperator, Endpoint::Operator),
+    (OperationId::InviteOperator, Endpoint::Operator),
+    (OperationId::RemoveOperator, Endpoint::Operator),
     (OperationId::ListProjects, Endpoint::Projects),
     (OperationId::GetProject, Endpoint::Project),
     (OperationId::CreateProject, Endpoint::Project),
@@ -84,6 +88,7 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ListGrantCandidates, Endpoint::GrantCandidates),
     (OperationId::GetMe, Endpoint::Me),
     (OperationId::EditMe, Endpoint::Me),
+    (OperationId::ChangePassword, Endpoint::Password),
     (OperationId::RedeemSetup, Endpoint::Setup),
     (OperationId::SignIn, Endpoint::Login),
     (OperationId::SignOut, Endpoint::Logout),
@@ -93,11 +98,16 @@ pub(super) const BINDINGS: &[Binding] = &[
 /// cannot learn that the project exists.
 pub(super) const HIDES_AUTHENTICATION_FAILURE: &[Endpoint] = &[Endpoint::GrantCandidates];
 
-/// Endpoints served outside `query` and `mutation`: sign-in, setup
-/// redemption and the lease key claim, each called from its own point in
+/// Endpoints served outside `query` and `mutation`: sign-in, the password
+/// change, setup redemption and the lease key claim, each called from its own point in
 /// the shared dispatch.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::Login, Endpoint::Setup, Endpoint::LeaseKey];
+pub(super) const SPECIAL: &[Endpoint] = &[
+    Endpoint::Login,
+    Endpoint::Password,
+    Endpoint::Setup,
+    Endpoint::LeaseKey,
+];
 
 const MAX_LEASE_CLAIM_ATTEMPTS: usize = 3;
 
@@ -121,10 +131,12 @@ pub(super) async fn query<S: Store>(
         | Endpoint::ProjectRoleChanges
         | Endpoint::ProjectMembers
         | Endpoint::Keys
+        | Endpoint::Operators
         | Endpoint::SetupCredentials => Read::List,
         Endpoint::Organisation
         | Endpoint::OrganisationMember
         | Endpoint::SetupCredential
+        | Endpoint::Operator
         | Endpoint::Project
         | Endpoint::ProjectMember
         | Endpoint::Key => Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?))),
@@ -281,6 +293,11 @@ input!(FirstOwnerSetupPut {
     ttl_seconds: Option<u32>,
     note: Option<String>
 });
+input!(OperatorPut {
+    token: String,
+    ttl_seconds: Option<u32>,
+    note: Option<String>
+});
 input!(ProjectPut {
     name: String,
     first_owner_id: Uuid
@@ -316,12 +333,13 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (Logout, &Method::DELETE)
-        | (OrganisationMember | Project | ProjectMember | Key, &Method::DELETE)
+        | (OrganisationMember | Operator | Project | ProjectMember | Key, &Method::DELETE)
         | (Me, &Method::PATCH)
         | (Organisation, &Method::PUT | &Method::PATCH)
         | (OrganisationMember, &Method::PUT | &Method::PATCH)
         | (SetupCredential, &Method::PUT)
         | (FirstOwnerSetup, &Method::PUT)
+        | (Operator, &Method::PUT)
         | (Project, &Method::PUT | &Method::PATCH)
         | (ProjectCanvas, &Method::PUT)
         | (ProjectMember, &Method::PUT | &Method::PATCH)
@@ -339,6 +357,9 @@ async fn decode(
     use Endpoint::*;
     Ok(match (endpoint, method) {
         (Logout, &Method::DELETE) => Mutation::SignOut,
+        (Operator, &Method::DELETE) => Mutation::RemoveOperator {
+            operator_id: required(ids.operator_id)?,
+        },
         (_, &Method::DELETE) => Mutation::Delete {
             object: endpoint.object(ids)?,
         },
@@ -392,7 +413,7 @@ async fn decode(
                 note,
             } = body(request).await?;
             if let Some(note) = note.as_deref() {
-                validate_setup_note(note)?;
+                setup_note(note)?;
             }
             let setup = Grant {
                 id: required(ids.setup_id)?,
@@ -418,7 +439,7 @@ async fn decode(
                 note,
             } = body(request).await?;
             if let Some(note) = note.as_deref() {
-                validate_setup_note(note)?;
+                setup_note(note)?;
             }
             timed(
                 ttl_seconds,
@@ -426,6 +447,30 @@ async fn decode(
                     organisation_id: ids.organisation()?,
                     setup: Grant {
                         id,
+                        token,
+                        ttl_seconds,
+                    }
+                    .prepare()?,
+                    note,
+                },
+            )
+        }
+        (Operator, &Method::PUT) => {
+            let OperatorPut {
+                token,
+                ttl_seconds,
+                note,
+            } = body(request).await?;
+            if let Some(note) = note.as_deref() {
+                setup_note(note)?;
+            }
+            let operator_id = required(ids.operator_id)?;
+            timed(
+                ttl_seconds,
+                Mutation::InviteOperator {
+                    operator_id,
+                    setup: Grant {
+                        id: operator_id,
                         token,
                         ttl_seconds,
                     }
@@ -494,6 +539,16 @@ async fn decode(
     })
 }
 
+/// Apply keeps the token kinds it has always refused in a note, so that every
+/// control node decides a logged command alike. A lease key is refused here.
+fn setup_note(note: &str) -> ApiResult<()> {
+    validate_setup_note(note)?;
+    if note.contains(CredentialKind::LeaseKey.prefix()) {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(())
+}
+
 /// signIn, after the shared Origin and authentication checks.
 pub(super) async fn sign_in<S: Store + 'static>(
     state: &Arc<State<S>>,
@@ -509,6 +564,17 @@ pub(super) async fn sign_in<S: Store + 'static>(
     }
     let ip = source(&request);
     auth::sign_in(state, request, ip, required(ids.session_id)?, operation_id).await
+}
+
+/// changePassword, after the shared Origin and authentication checks.
+pub(super) async fn change_password<S: Store + 'static>(
+    state: &Arc<State<S>>,
+    actor: Actor,
+    request: Request,
+    operation_id: Uuid,
+) -> ApiResult<Response> {
+    let ip = source(&request);
+    auth::change_password(state, actor, request, ip, operation_id).await
 }
 
 /// redeemSetup: the command and the actor it runs as.
@@ -549,9 +615,7 @@ pub(super) async fn redeem<S: Store>(
         }
     };
     let verifier = token_verifier(CredentialKind::Setup, &token, ErrorCode::InvalidCredentials)?;
-    if !(12..=MAX_PASSWORD_BYTES).contains(&password.len()) {
-        return Err(ErrorCode::InvalidRequest.into());
-    }
+    auth::new_password(&password)?;
     let display_name = name(display_name)?;
     let setup_actor = Actor::Setup(verifier);
     if !matches!(

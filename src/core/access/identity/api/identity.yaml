@@ -1318,12 +1318,199 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /operators:
+    get:
+      operationId: listOperators
+      x-domain-binding: "QueryKind::List(Operators)"
+      summary: List the installation's operators
+      description: Open invitations, operators and those removed, with who made and ended each.
+      x-authorization:
+        - action: manage_operators
+          actors:
+            - operator
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/ListCursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperatorPage'}
+          headers:
+            Canaveral-Logical-Time: {$ref: '#/components/headers/LogicalTime'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "410": {$ref: '#/components/responses/Problem410'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /operators/{operatorId}:
+    parameters:
+      - {$ref: '#/components/parameters/operatorId'}
+    get:
+      operationId: getOperator
+      x-domain-binding: "QueryKind::Get(Operators)"
+      summary: Read an operator or an invitation
+      x-authorization:
+        - action: manage_operators
+          actors:
+            - operator
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Operator'}
+          headers:
+            ETag:
+              description: Strong, quoted resource version.
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    put:
+      operationId: inviteOperator
+      x-domain-binding: "Mutation::InviteOperator"
+      summary: Invite an operator with a setup credential
+      description: The credential works once. A new person redeems it for an account; a signed-in one accepts it for theirs.
+      x-authorization:
+        - action: manage_operators
+          actors:
+            - operator
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OperatorPut'}
+      responses:
+        "201":
+          description: Resource created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Operator'}
+          headers:
+            Canaveral-Logical-Time: {$ref: '#/components/headers/LogicalTime'}
+            Canaveral-Expires-At: {$ref: '#/components/headers/LogicalExpiry'}
+            Canaveral-Remaining-Seconds: {$ref: '#/components/headers/RemainingSeconds'}
+            ETag:
+              description: Strong, quoted resource version.
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    delete:
+      operationId: removeOperator
+      x-domain-binding: "Mutation::RemoveOperator"
+      summary: Take the operator role away or cancel an invitation
+      description: The account keeps its organisation memberships. Open invitations it made end too. The last operator cannot be removed and answers last_operator.
+      x-authorization:
+        - action: manage_operators
+          actors:
+            - operator
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        "204":
+          description: Operation completed
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "412": {$ref: '#/components/responses/Problem412'}
+        "428": {$ref: '#/components/responses/Problem428'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /me/password:
+    put:
+      operationId: changePassword
+      x-domain-binding: "Mutation::ChangePassword"
+      summary: Change the signed-in account's password
+      description: Needs the current password, under the same limits as signing in. Every other session of the account ends. The calling session stays.
+      x-authorization:
+        - action: edit_me
+          actors:
+            - operator
+            - organisation_owner
+            - project_admin
+            - member
+            - foreign_organisation_owner
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordPut'}
+      responses:
+        "204":
+          description: Operation completed
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /auth/setup:
     put:
       operationId: redeemSetup
       x-domain-binding: "Mutation::RedeemSetup | Mutation::AcceptSetup"
       summary: Redeem an unexpired setup credential
-      description: New accounts supply a display name and password. Signed-in accounts submit only the token to accept an organisation invitation. Bootstrap requires a new account. Used, expired and unknown tokens have the same error. A request exceeding the per-source setup limit gets 429 with rate_limited and Retry-After in seconds.
+      description: New accounts supply a display name and password. Signed-in accounts submit only the token to accept an organisation or operator invitation. Bootstrap requires a new account. Used, expired and unknown tokens have the same error. A request exceeding the per-source setup limit gets 429 with rate_limited and Retry-After in seconds.
       x-authorization:
         - action: redeem_setup
           actors:
@@ -1504,6 +1691,11 @@ components:
       schema: {$ref: '#/components/schemas/Id'}
     setupId:
       name: setupId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    operatorId:
+      name: operatorId
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Id'}
@@ -1751,6 +1943,72 @@ components:
           $ref: '#/components/schemas/Name'
           readOnly: true
           description: The issuer's label, when supplied at issuance.
+    OperatorState:
+      type: string
+      enum:
+        - invited
+        - active
+        - removed
+    Operator:
+      type: object
+      additionalProperties: false
+      required: [id, createdAt, version, state, accountId, displayName, createdBy, expiresAt, joinedAt, removedBy, removedAt]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        createdAt: {$ref: '#/components/schemas/Timestamp'}
+        version: {$ref: '#/components/schemas/Version'}
+        state: {$ref: '#/components/schemas/OperatorState'}
+        accountId:
+          anyOf:
+            - {$ref: '#/components/schemas/Id'}
+            - type: "null"
+        displayName:
+          description: The account's display name, or null while nobody used the invitation.
+          readOnly: true
+          anyOf:
+            - {$ref: '#/components/schemas/Name'}
+            - type: "null"
+        createdBy: {$ref: '#/components/schemas/Id', description: Account of the operator who made the invitation.}
+        expiresAt:
+          description: When the invitation ends, or null for the operator from the installation's setup.
+          anyOf:
+            - {$ref: '#/components/schemas/Timestamp'}
+            - type: "null"
+        joinedAt:
+          anyOf:
+            - {$ref: '#/components/schemas/Timestamp'}
+            - type: "null"
+        removedBy:
+          anyOf:
+            - {$ref: '#/components/schemas/Id'}
+            - type: "null"
+        removedAt:
+          anyOf:
+            - {$ref: '#/components/schemas/Timestamp'}
+            - type: "null"
+        note:
+          $ref: '#/components/schemas/Name'
+          readOnly: true
+          description: The inviter's label, when supplied.
+    OperatorPut:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: {$ref: '#/components/schemas/SetupToken'}
+        ttlSeconds: {type: integer, minimum: 1, maximum: 86400, default: 86400}
+        note:
+          description: Optional label that operators see. Canaveral credential prefixes are reserved.
+          anyOf:
+            - {$ref: '#/components/schemas/Name'}
+            - type: "null"
+    PasswordPut:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: {$ref: '#/components/schemas/Password'}
+        newPassword: {$ref: '#/components/schemas/Password', description: Minimum 12 UTF-8 bytes.}
     Me:
       type: object
       additionalProperties: false
@@ -1760,6 +2018,15 @@ components:
         memberships:
           type: array
           items: {$ref: "#/components/schemas/OrganisationMember"}
+        passwordChange: {$ref: "#/components/schemas/PasswordChange"}
+    PasswordChange:
+      type: object
+      description: The last change of the account's password. Absent while it has its first one.
+      additionalProperties: false
+      required: [changedAt, sessionId]
+      properties:
+        changedAt: {$ref: "#/components/schemas/Timestamp"}
+        sessionId: {$ref: "#/components/schemas/Id", description: The session that changed it.}
     Account:
       type: object
       additionalProperties: false
@@ -2159,6 +2426,25 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/ProjectKey'}
+        nextCursor:
+          anyOf:
+            - {$ref: '#/components/schemas/Cursor'}
+            - type: "null"
+        watchCursor:
+          anyOf:
+            - {$ref: '#/components/schemas/Cursor'}
+            - type: "null"
+    OperatorPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+        - watchCursor
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Operator'}
         nextCursor:
           anyOf:
             - {$ref: '#/components/schemas/Cursor'}

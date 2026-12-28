@@ -65,21 +65,48 @@ pub struct LinuxConfig {
     pub scope: Scope,
     pub node: NodeId,
     pub wireguard: String,
-    /// Two owned, reciprocal veth devices in this network namespace.
-    pub inside: String,
-    pub outside: String,
-    /// L3 device on the inside segment. Relay socket, address and routing are
-    /// confined to this segment by provisioning.
-    pub underlay: String,
+    pub transport: Transport,
     /// Private, pre-provisioned bpffs root. Pins are scoped by installation/node.
     pub bpffs: PathBuf,
     /// Private, pre-provisioned regular directory for the adapter lock.
     pub runtime: PathBuf,
 }
 
+/// How WireGuard's encrypted packets reach the network.
+pub enum Transport {
+    /// Through a guarded veth pair between two bridges in this network
+    /// namespace. The adapter creates the WireGuard link here.
+    Bridged {
+        /// Two owned, reciprocal veth devices in this network namespace.
+        inside: String,
+        outside: String,
+        /// L3 device on the inside segment. Relay socket, address and routing are
+        /// confined to this segment by provisioning.
+        underlay: String,
+    },
+    /// Straight from the host's network namespace. [`super::prepare_host_link`]
+    /// created the link from there, and WireGuard keeps its UDP sockets in the
+    /// namespace a link was created from. This namespace then has no way out
+    /// but the tunnel.
+    HostSocket,
+}
+
+/// The kernel devices around a bridged transport.
+struct Boundary {
+    inside: u32,
+    outside: u32,
+    outside_bridge: u32,
+    uplink: u32,
+}
+
+/// The mark on every link of this installation and node.
+pub fn ownership_marker(installation: Uuid, node: NodeId) -> String {
+    format!("canaveral/{installation}/{node}")
+}
+
 impl LinuxConfig {
     pub fn ownership_marker(&self) -> String {
-        format!("canaveral/{}/{}", self.scope.installation, self.node)
+        ownership_marker(self.scope.installation, self.node)
     }
 
     pub fn owner_directory(&self) -> String {
@@ -105,10 +132,7 @@ pub struct LinuxAdapter {
     grant: Option<Gate>,
     expected: Option<Enforcement>,
     needs_flush: bool,
-    inside: u32,
-    outside: u32,
-    outside_bridge: u32,
-    uplink: u32,
+    boundary: Option<Boundary>,
     relay_sockets: BTreeMap<SocketAddr, RelaySocket>,
     mark_sequence: u32,
     /// Bumped on every close; a fresh admission always closes first.
@@ -116,7 +140,7 @@ pub struct LinuxAdapter {
     /// Runs after an install has rewritten peers and routes and before it
     /// publishes the stamp, so the fixture can probe the wire meanwhile.
     #[cfg(all(test, feature = "linux-wire-tests"))]
-    before_stamp: Option<Box<dyn FnMut()>>,
+    before_stamp: Option<Box<dyn FnMut() + Send>>,
 }
 
 impl<S: RevisionStore> Mesh<LinuxAdapter, LinuxClock, S> {
@@ -141,18 +165,47 @@ impl<S: RevisionStore> Mesh<LinuxAdapter, LinuxClock, S> {
                 )
             })
     }
+
+    /// Discard what WireGuard still holds once the grant has expired. The
+    /// kernel gate stops new packets by itself; see [`LinuxAdapter::discard_queued`].
+    pub fn discard_expired(&mut self) -> io::Result<()> {
+        let now = self.clock.now();
+        if self
+            .adapter
+            .grant
+            .is_some_and(|grant| now >= grant.deadline)
+        {
+            self.adapter.discard_queued()?;
+        }
+        Ok(())
+    }
+
+    /// Whether the host replaced the link this mesh was opened on. Only
+    /// opening the mesh again takes the new one into use.
+    pub fn link_replaced(&self) -> bool {
+        let adapter = &self.adapter;
+        adapter.boundary.is_none()
+            && adapter.wireguard.is_some_and(|opened| {
+                super::host_link::prepared(&adapter.config.wireguard, &adapter.owner)
+                    .is_ok_and(|index| index != opened)
+            })
+    }
 }
 
 impl LinuxAdapter {
     /// Open inside the dedicated mesh network namespace. The underlay topology
     /// is provisioned before this call and has no path around the veth pair.
     pub fn open(config: LinuxConfig) -> io::Result<Self> {
-        for name in [
-            &config.wireguard,
-            &config.inside,
-            &config.outside,
-            &config.underlay,
-        ] {
+        let mut names = vec![&config.wireguard];
+        if let Transport::Bridged {
+            inside,
+            outside,
+            underlay,
+        } = &config.transport
+        {
+            names.extend([inside, outside, underlay]);
+        }
+        for name in names {
             if name.is_empty()
                 || name.len() >= 16
                 || !name
@@ -162,9 +215,54 @@ impl LinuxAdapter {
                 return Err(invalid("invalid Linux mesh interface name"));
             }
         }
+        match config.transport {
+            Transport::Bridged { .. } => Self::open_bridged(config),
+            Transport::HostSocket => Self::open_host_socket(config),
+        }
+    }
+
+    fn open_host_socket(config: LinuxConfig) -> io::Result<Self> {
         let owner = config.ownership_marker();
-        let inside = owned_link(&config.inside, &owner, "veth")?;
-        let outside = owned_link(&config.outside, &owner, "veth")?;
+        let index = super::host_link::prepared(&config.wireguard, &owner)?;
+        let family = wireguard_family()?;
+        let clock = LinuxClock::open()?;
+        KernelGate::preflight(&config.bpffs, index)?;
+        let lock = lock_runtime(&config)?;
+        // Also drops anything a previous worker left queued.
+        set_link_state(index, false)?;
+        let pin_dir = config.bpffs.join(config.owner_directory());
+        let mut gate = context(
+            KernelGate::open(&pin_dir),
+            format_args!("open mesh gate bpffs directory {}", pin_dir.display()),
+        )?;
+        context(gate.close(), "close mesh TCX admission")?;
+        // The host may have replaced the link since these pins were made.
+        gate.forget_removed_overlay()?;
+        protect_overlay(&mut gate, index)?;
+        Ok(Self::opened(
+            config,
+            lock,
+            gate,
+            Some(index),
+            family,
+            clock,
+            None,
+        ))
+    }
+
+    fn open_bridged(config: LinuxConfig) -> io::Result<Self> {
+        let Transport::Bridged {
+            inside,
+            outside,
+            underlay: underlay_name,
+        } = &config.transport
+        else {
+            return Err(invalid("mesh transport has no bridges"));
+        };
+        let owner = config.ownership_marker();
+        super::host_link::refuse_prepared(&config.wireguard, &owner)?;
+        let inside = owned_link(inside, &owner, "veth")?;
+        let outside = owned_link(outside, &owner, "veth")?;
         if inside.index == outside.index
             || inside.peer != Some(outside.index)
             || outside.peer != Some(inside.index)
@@ -175,10 +273,10 @@ impl LinuxAdapter {
                 "mesh boundary requires a same-namespace reciprocal veth pair",
             ));
         }
-        let underlay = owned_link(&config.underlay, &owner, "bridge")?;
+        let underlay = owned_link(underlay_name, &owner, "bridge")?;
         let (outside_bridge, uplink) = context(
             check_bridge(&inside, &outside, &underlay),
-            format_args!("inspect Linux mesh bridge topology for {}", config.underlay),
+            format_args!("inspect Linux mesh bridge topology for {underlay_name}"),
         )?;
         let family = wireguard_family()?;
         let clock = LinuxClock::open()?;
@@ -245,9 +343,35 @@ impl LinuxAdapter {
         for index in [outside.index, inside.index] {
             links.command(wire::NEW_LINK, 0, &wire::link_request(index, Some(true)))?;
         }
-        Ok(Self {
+        let boundary = Boundary {
+            inside: inside.index,
+            outside: outside.index,
+            outside_bridge,
+            uplink,
+        };
+        Ok(Self::opened(
             config,
-            owner,
+            lock,
+            gate,
+            wireguard,
+            family,
+            clock,
+            Some(boundary),
+        ))
+    }
+
+    fn opened(
+        config: LinuxConfig,
+        lock: FileLock,
+        gate: KernelGate,
+        wireguard: Option<u32>,
+        family: u16,
+        clock: LinuxClock,
+        boundary: Option<Boundary>,
+    ) -> Self {
+        Self {
+            owner: config.ownership_marker(),
+            config,
             _lock: lock,
             gate,
             wireguard,
@@ -260,14 +384,11 @@ impl LinuxAdapter {
             needs_flush: false,
             #[cfg(all(test, feature = "linux-wire-tests"))]
             before_stamp: None,
-            inside: inside.index,
-            outside: outside.index,
-            outside_bridge,
-            uplink,
+            boundary,
             relay_sockets: BTreeMap::new(),
             mark_sequence: 0,
             admissions: 0,
-        })
+        }
     }
 
     /// Caller supplies the listener tuple assigned by the authenticated
@@ -279,7 +400,13 @@ impl LinuxAdapter {
         if self.relay_sockets.len() >= MAX_REGISTRATIONS || listener.ip().is_unspecified() {
             return Err(invalid("invalid or excessive Linux mesh relay listener"));
         }
-        let socket = bind_relay(listener, &self.config.underlay)?;
+        let Transport::Bridged { underlay, .. } = &self.config.transport else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a mesh with its socket on the host has no relay",
+            ));
+        };
+        let socket = bind_relay(listener, underlay)?;
         self.relay_sockets.insert(
             listener,
             RelaySocket {
@@ -332,18 +459,30 @@ impl LinuxAdapter {
             netlink::route()?.command(wire::DEL_LINK, 0, &wire::link_request(index, None))?;
         }
         self.wireguard = None;
-        match (
-            netlink::link(&self.config.inside)?,
-            netlink::link(&self.config.outside)?,
-        ) {
+        self.remove_boundary()?;
+        self.gate.remove()?;
+        remove_intent(&self.config)
+    }
+
+    fn remove_boundary(&self) -> io::Result<()> {
+        let (
+            Transport::Bridged {
+                inside, outside, ..
+            },
+            Some(boundary),
+        ) = (&self.config.transport, &self.boundary)
+        else {
+            return Ok(());
+        };
+        match (netlink::link(inside)?, netlink::link(outside)?) {
             (None, None) => {}
             (Some(inside), Some(outside))
                 if inside.owner == self.owner
                     && outside.owner == self.owner
                     && inside.kind == "veth"
                     && outside.kind == "veth"
-                    && inside.index == self.inside
-                    && outside.index == self.outside
+                    && inside.index == boundary.inside
+                    && outside.index == boundary.outside
                     && inside.peer == Some(outside.index)
                     && outside.peer == Some(inside.index)
                     && inside.namespace.is_none()
@@ -352,7 +491,7 @@ impl LinuxAdapter {
                 netlink::route()?.command(
                     wire::DEL_LINK,
                     0,
-                    &wire::link_request(self.inside, None),
+                    &wire::link_request(boundary.inside, None),
                 )?;
             }
             _ => {
@@ -361,14 +500,20 @@ impl LinuxAdapter {
                 ))
             }
         }
-        self.gate.remove()?;
-        remove_intent(&self.config)
+        Ok(())
     }
 
     /// Retry clearing leftover pins if a prior uninstall removed the devices.
     pub fn resume_uninstall(config: &LinuxConfig) -> io::Result<()> {
         let _lock = lock_runtime(config)?;
-        for name in [&config.wireguard, &config.inside, &config.outside] {
+        let mut names = vec![&config.wireguard];
+        if let Transport::Bridged {
+            inside, outside, ..
+        } = &config.transport
+        {
+            names.extend([inside, outside]);
+        }
+        for name in names {
             if netlink::link(name)?.is_some() {
                 return Err(invalid(
                     "cannot clear mesh pins while a configured interface name exists",
@@ -382,10 +527,40 @@ impl LinuxAdapter {
     }
 
     fn check_transport(&self) -> io::Result<()> {
-        let inside = owned_link(&self.config.inside, &self.owner, "veth")?;
-        let outside = owned_link(&self.config.outside, &self.owner, "veth")?;
-        if inside.index != self.inside
-            || outside.index != self.outside
+        let underlay = match (&self.config.transport, &self.boundary) {
+            (
+                Transport::Bridged {
+                    inside,
+                    outside,
+                    underlay,
+                },
+                Some(boundary),
+            ) => Some(self.check_boundary(inside, outside, underlay, boundary)?),
+            _ => None,
+        };
+        if self.wireguard.is_some() {
+            let link = owned_link(&self.config.wireguard, &self.owner, "wireguard")?;
+            if link.qdisc != "noqueue" || link.mtu != Some(u32::from(crate::MESH_MTU)) {
+                return Err(invalid(
+                    "mesh WireGuard link requires noqueue and the mesh MTU",
+                ));
+            }
+        }
+        check_routes(underlay, self.wireguard)
+    }
+
+    /// The underlay's index, once the veth pair and both bridges are as opened.
+    fn check_boundary(
+        &self,
+        inside: &str,
+        outside: &str,
+        underlay: &str,
+        boundary: &Boundary,
+    ) -> io::Result<u32> {
+        let inside = owned_link(inside, &self.owner, "veth")?;
+        let outside = owned_link(outside, &self.owner, "veth")?;
+        if inside.index != boundary.inside
+            || outside.index != boundary.outside
             || !inside.up
             || !outside.up
             || inside.peer != Some(outside.index)
@@ -395,19 +570,12 @@ impl LinuxAdapter {
         {
             return Err(invalid("mesh transport boundary changed"));
         }
-        let underlay = owned_link(&self.config.underlay, &self.owner, "bridge")?;
-        if check_bridge(&inside, &outside, &underlay)? != (self.outside_bridge, self.uplink) {
+        let underlay = owned_link(underlay, &self.owner, "bridge")?;
+        if check_bridge(&inside, &outside, &underlay)? != (boundary.outside_bridge, boundary.uplink)
+        {
             return Err(invalid("mesh outside bridge changed"));
         }
-        if self.wireguard.is_some() {
-            let link = owned_link(&self.config.wireguard, &self.owner, "wireguard")?;
-            if link.qdisc != "noqueue" || link.mtu != Some(u32::from(crate::MESH_MTU)) {
-                return Err(invalid(
-                    "mesh WireGuard link requires noqueue and the mesh MTU",
-                ));
-            }
-        }
-        check_routes(underlay.index, self.wireguard)
+        Ok(underlay.index)
     }
 
     fn index(&self) -> io::Result<u32> {
@@ -522,10 +690,27 @@ impl LinuxAdapter {
                 self.gate.revoke_relay(mark)?;
             }
         }
-        Ok(())
+        self.discard_queued()
     }
 
-    fn flush_local(&mut self) -> io::Result<()> {
+    /// WireGuard holds packets for a peer it has no session with and sends them
+    /// once a handshake succeeds. Behind a bridged transport the outer gate
+    /// drops those; with the socket on the host nothing does, so they have to
+    /// go as soon as the grant that admitted them ends.
+    fn discard_queued(&mut self) -> io::Result<()> {
+        if self.boundary.is_some() {
+            return Ok(());
+        }
+        let result = self.flush_peers();
+        if result.is_err() {
+            if let Some(index) = self.wireguard {
+                set_link_state(index, false)?;
+            }
+        }
+        result
+    }
+
+    fn flush_peers(&mut self) -> io::Result<()> {
         if self.needs_flush {
             // Removing peers drains WireGuard crypto and NAPI queues and
             // revokes session keys. Transit qdiscs retain their old tags.
@@ -544,12 +729,17 @@ impl LinuxAdapter {
                 }),
             )?;
         }
+        self.needs_flush = false;
+        Ok(())
+    }
+
+    fn flush_local(&mut self) -> io::Result<()> {
+        self.flush_peers()?;
         let listeners: Vec<_> = self.relay_sockets.keys().copied().collect();
         self.relay_sockets.clear();
         for listener in listeners {
             self.bind_relay(listener)?;
         }
-        self.needs_flush = false;
         Ok(())
     }
 
@@ -668,7 +858,9 @@ impl Adapter for LinuxAdapter {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities {
             receive_only_key_overlap: false,
-            deadline_in_kernel: true,
+            // On a host socket the kernel stops new packets at the deadline,
+            // but WireGuard may still hold earlier ones.
+            deadline_in_kernel: self.boundary.is_some(),
         }
     }
 
@@ -703,16 +895,20 @@ impl Adapter for LinuxAdapter {
                 "Linux mesh adapter belongs to another node or epoch",
             ));
         }
-        let underlay = owned_link(&self.config.underlay, &self.owner, "bridge")?;
-        if config.listen.port() == 0
-            || (!config.listen.ip().is_unspecified()
-                && !addresses(underlay.index)?.contains(&config.listen.ip()))
-        {
+        let listen_here = match &self.config.transport {
+            Transport::Bridged { underlay, .. } => {
+                let underlay = owned_link(underlay, &self.owner, "bridge")?;
+                config.listen.ip().is_unspecified()
+                    || addresses(underlay.index)?.contains(&config.listen.ip())
+            }
+            Transport::HostSocket => config.listen.ip().is_unspecified(),
+        };
+        if config.listen.port() == 0 || !listen_here {
             return Err(invalid(
                 "WireGuard listen address is outside the configured underlay",
             ));
         }
-        let created = self.wireguard.is_none();
+        let created = self.wireguard.is_none() && self.boundary.is_some();
         let index = if created {
             let index = self.create_wireguard()?;
             self.wireguard = Some(index);
@@ -787,9 +983,13 @@ impl Adapter for LinuxAdapter {
                 if let Ok(index) = self.index() {
                     set_link_state(index, false)?;
                 }
-                let inside = owned_link(&self.config.inside, &self.owner, "veth")?;
-                if inside.index == self.inside {
-                    set_link_state(inside.index, false)?;
+                if let (Transport::Bridged { inside, .. }, Some(boundary)) =
+                    (&self.config.transport, &self.boundary)
+                {
+                    let inside = owned_link(inside, &self.owner, "veth")?;
+                    if inside.index == boundary.inside {
+                        set_link_state(inside.index, false)?;
+                    }
                 }
             }
             close?;
@@ -1298,10 +1498,10 @@ pub fn check_namespace_routes(underlay: &str, overlay: Option<&str>) -> io::Resu
             .map(|link| link.index)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no link {name}")))
     };
-    check_routes(index(underlay)?, overlay.map(index).transpose()?)
+    check_routes(Some(index(underlay)?), overlay.map(index).transpose()?)
 }
 
-fn check_routes(underlay: u32, overlay: Option<u32>) -> io::Result<()> {
+fn check_routes(underlay: Option<u32>, overlay: Option<u32>) -> io::Result<()> {
     let loopback = netlink::link("lo")?.ok_or_else(wire::malformed)?.index;
     let links =
         netlink::route()?.request(wire::GET_LINK, wire::DUMP, &wire::link_request(0, None))?;
@@ -1343,8 +1543,7 @@ fn check_routes(underlay: u32, overlay: Option<u32>) -> io::Result<()> {
             match kind {
                 4 => {
                     let index = wire::u32_at(value, 0)?;
-                    if ![underlay, loopback].contains(&index)
-                        && Some(index) != overlay
+                    if ![underlay, Some(loopback), overlay].contains(&Some(index))
                         && !(bridges.contains(&index) && wire::project_bridge_route(data)?)
                         && !(Some(index) == internet && wire::internet_route(data)?)
                     {

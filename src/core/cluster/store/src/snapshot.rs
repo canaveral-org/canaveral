@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP49` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP52` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -711,6 +711,9 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP47"
             | b"CNVSNP48"
             | b"CNVSNP49"
+            | b"CNVSNP50"
+            | b"CNVSNP51"
+            | b"CNVSNP52"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1082,6 +1085,9 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP47",
         b"CNVSNP48",
         b"CNVSNP49",
+        b"CNVSNP50",
+        b"CNVSNP51",
+        b"CNVSNP52",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1400,6 +1406,9 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP47",
         b"CNVSNP48",
         b"CNVSNP49",
+        b"CNVSNP50",
+        b"CNVSNP51",
+        b"CNVSNP52",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -2950,6 +2959,159 @@ pub(crate) fn reseal_test_image(image: &[u8]) -> File {
 }
 
 #[tokio::test]
+async fn models_and_their_copies_survive_restart_and_snapshot() {
+    use crate::tests::{bootstrap, command, copy_snapshot, create, operator};
+    use canaveral_domain::*;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("store.db");
+    let store = create(&path).await;
+    bootstrap(&store).await;
+    let marker = store.marker();
+    let view = store
+        .read(Query {
+            actor: operator(),
+            at: 0,
+            kind: QueryKind::List {
+                collection: Collection::Nodes,
+                after: None,
+                limit: 1,
+            },
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let View::Page(page) = view.value else {
+        panic!("expected the nodes")
+    };
+    let Resource::Node(node) = &page.items[0] else {
+        panic!("expected a node")
+    };
+    let actor = NodeActor {
+        node_id: node.id,
+        incarnation: node.cluster.incarnation,
+    };
+    let [kept, removed] = [720, 721].map(Uuid::from_u128);
+    let spec = ModelSpec {
+        repository: "example/tiny".into(),
+        revision: "0123456789abcdef0123456789abcdef01234567".into(),
+        license: None,
+        files: vec![ModelFile {
+            path: "tiny.gguf".into(),
+            size_bytes: 40,
+            sha256: "ab".repeat(32),
+        }],
+    };
+    let report = |id, report| {
+        Command::V2(CommandV2 {
+            actor: Actor::Node(actor),
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::ReportModel {
+                node: actor,
+                id,
+                report,
+            },
+        })
+    };
+    let progress = ModelProgress::Downloading { received_bytes: 7 };
+    let mut commands = Vec::new();
+    for (sequence, id) in [(7100, kept), (7101, removed)] {
+        commands.push(command(
+            operator(),
+            sequence,
+            None,
+            Mutation::AddModel {
+                id,
+                spec: Box::new(spec.clone()),
+                nodes: vec![node.id],
+            },
+        ));
+    }
+    commands.push(report(
+        kept,
+        ModelReport::Held {
+            progress,
+            in_use: false,
+        },
+    ));
+    commands.push(command(
+        operator(),
+        7102,
+        Some(1),
+        Mutation::RemoveModel { id: removed },
+    ));
+    commands.push(report(removed, ModelReport::Gone));
+    for command in commands {
+        let outcome = store.propose(command.clone()).await.unwrap();
+        assert!(
+            !matches!(outcome, Outcome::V1(Applied::Rejected(_))),
+            "{command:?}: {outcome:?}"
+        );
+    }
+    store.shutdown().await.unwrap();
+
+    let store = crate::SqliteStore::open(&path, marker).await.unwrap();
+    let mut image = build(&store.database).await.unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    let receiver = crate::SqliteStore::create_empty_member(
+        destination.path().join("receiver.db"),
+        StoreMarker {
+            node_id: Uuid::new_v4(),
+            ..marker
+        },
+    )
+    .await
+    .unwrap();
+    install(
+        &receiver.database,
+        image.meta.clone(),
+        copy_snapshot(&mut image.snapshot),
+    )
+    .await
+    .unwrap();
+    for database in [store, receiver] {
+        for (id, expected) in [
+            (
+                kept,
+                Some(ModelCopy {
+                    progress,
+                    ..ModelCopy::waiting(node.id)
+                }),
+            ),
+            (removed, None),
+        ] {
+            let query = Query {
+                actor: operator(),
+                at: 0,
+                kind: QueryKind::Get(Subject::Object(Object {
+                    collection: Collection::Models,
+                    id,
+                })),
+            };
+            let found = database
+                .database
+                .snapshot(move |rows| read_view(rows, query))
+                .await
+                .unwrap();
+            let copy = match found {
+                Ok(snapshot) => match snapshot.value {
+                    View::Resource(Resource::Model(model)) => Some(model.copies[0]),
+                    other => panic!("expected a model, got {other:?}"),
+                },
+                Err(code) => {
+                    assert_eq!(code, ErrorCode::NotFound);
+                    None
+                }
+            };
+            assert_eq!(copy, expected);
+        }
+        database.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn database_binding_and_receipts_survive_restart_and_snapshot() {
     use crate::tests::{bootstrap, command, copy_snapshot, create, operator, seed_ephemeral_queue};
     use canaveral_domain::*;
@@ -2993,6 +3155,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
                 args: None,
                 environment: None,
             }],
+            stopped: false,
         }),
     };
     let create_service = Mutation::CreatePermanent {

@@ -26,6 +26,14 @@ crate::operations::options! {
         repository: String => "repository",
         revision: String => "revision",
     }
+    /// The query parameters of [`CanaveralClient::list_node_metrics`](crate::CanaveralClient::list_node_metrics).
+    #[derive(Default)]
+    ListNodeMetricsOptions {
+        /// Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.
+        step: Option<u16> => "step",
+        /// With step, return only points that start at or after this moment.
+        since: Option<u64> => "since",
+    }
     /// The query parameters of [`CanaveralClient::remove_node`](crate::CanaveralClient::remove_node).
     #[derive(Default)]
     RemoveNodeOptions {
@@ -33,11 +41,33 @@ crate::operations::options! {
         /// The API defaults to `false`.
         force: Option<bool> => "force",
     }
+    /// The query parameters of [`CanaveralClient::get_node_metrics`](crate::CanaveralClient::get_node_metrics).
+    #[derive(Default)]
+    GetNodeMetricsOptions {
+        /// Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.
+        step: Option<u16> => "step",
+        /// With step, return only points that start at or after this moment.
+        since: Option<u64> => "since",
+    }
+    /// The query parameters of [`CanaveralClient::lookup_image`](crate::CanaveralClient::lookup_image).
+    #[derive(Default)]
+    LookupImageOptions {
+        /// The name as people type it, such as nginx:1.29 or ghcr.io/acme/app:v2. Without a registry it is on docker.io. Without a tag or digest it is latest.
+        image: String => "image",
+    }
     /// The query parameters of [`CanaveralClient::get_service`](crate::CanaveralClient::get_service).
     #[derive(Default)]
     GetServiceOptions {
         /// Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
         output: Option<GetServiceOutput> => "output",
+    }
+    /// The query parameters of [`CanaveralClient::get_service_metrics`](crate::CanaveralClient::get_service_metrics).
+    #[derive(Default)]
+    GetServiceMetricsOptions {
+        /// Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.
+        step: Option<u16> => "step",
+        /// With step, return only points that start at or after this moment.
+        since: Option<u64> => "since",
     }
     /// The query parameters of [`CanaveralClient::explain_placement`](crate::CanaveralClient::explain_placement).
     ExplainPlacementOptions {

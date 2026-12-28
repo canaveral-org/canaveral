@@ -204,10 +204,8 @@ fn new_profile(
         None
     };
     Ok(Profile {
-        name,
-        origin,
-        account: None,
         ca_certificate,
+        ..Profile::new(name, origin)
     })
 }
 

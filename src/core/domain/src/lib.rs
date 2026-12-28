@@ -60,11 +60,11 @@ pub use canaveral_domain_environment::{
 };
 pub use canaveral_domain_identity::{
     authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
-    CredentialKind, KeyAction, Organisation, OrganisationMember, OrganisationProjection,
-    OrganisationRole, OrganisationState, OwnerSetup, PasswordHash, Principal, Project,
-    ProjectCanvas, ProjectKey, ProjectMember, ProjectRole, ProjectRules, Session, SetupAudit,
-    SetupGrant, Verifier, Visibility, CANVAS_EDGE, MAX_CANVAS_PLACES, MAX_PASSWORD_BYTES,
-    MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
+    CredentialKind, KeyAction, Operator, OperatorState, Organisation, OrganisationMember,
+    OrganisationProjection, OrganisationRole, OrganisationState, OwnerSetup, PasswordHash,
+    Principal, Project, ProjectCanvas, ProjectKey, ProjectMember, ProjectRole, ProjectRules,
+    Session, SetupAudit, SetupGrant, Verifier, Visibility, CANVAS_EDGE, MAX_CANVAS_PLACES,
+    MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
 };
 pub use canaveral_domain_network::{
     canonical_hostname, projected_hostname, replay_canonical_hostname, AcmeEnvironment,
@@ -86,10 +86,11 @@ pub use canaveral_domain_network::{
 };
 pub use canaveral_domain_storage::{
     database_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
-    Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
+    Database, DatabaseEngine, DatabaseSpec, Model, ModelCopy, ModelFile, ModelProgress,
+    ModelRefusal, ModelReport, ModelSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
     VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
     VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -100,13 +101,13 @@ pub use cluster_records::{
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
     plan_visit, process_arguments_valid, process_items_valid, service_volume_destination_valid,
-    slot_withdrawing, EnvironmentVariable, HealthCheck, RegistryBlob, RegistryImageDescriptor,
-    RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer,
-    ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage, ServiceImages,
-    ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
-    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
-    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
-    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    slot_withdrawing, EnvironmentVariable, HealthCheck, ImageName, RegistryBlob,
+    RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
+    ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage,
+    ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction,
+    VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS,
+    MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
@@ -140,9 +141,9 @@ pub use remote_service::{
 pub use store::LocalVolumeCursor;
 pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
-    EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, Query, QueryKind, ReadResult, Scope,
-    StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant, WatchScope,
-    DEFAULT_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
+    EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, PasswordChange, Query, QueryKind,
+    ReadResult, Scope, StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant,
+    WatchScope, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
 };
 
 #[cfg(any(test, feature = "testing"))]
