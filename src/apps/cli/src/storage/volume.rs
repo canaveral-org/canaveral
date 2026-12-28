@@ -210,7 +210,13 @@ fn cost(preview: &Value) -> Option<String> {
     let mebibytes = mebibytes("neededBytes")?;
     let seconds = preview["copySeconds"].as_u64()?;
     let waits = match preview["pauseSeconds"].as_u64() {
-        Some(pause) => format!("Writes to the volume can wait for {pause} s."),
+        Some(pause) => match preview["maxPauseSeconds"].as_u64() {
+            Some(most) if pause > most => format!(
+                "Writes to the volume would wait for {pause} s, and after {most} s the snapshot \
+                 gives up. Stop the service first, then nothing has to wait."
+            ),
+            _ => format!("Writes to the volume can wait for {pause} s."),
+        },
         None => "Nothing uses the volume.".into(),
     };
     Some(format!(
@@ -371,13 +377,16 @@ mod tests {
     fn a_snapshot_says_its_cost_before_it_is_made() {
         let mut preview = json!({
             "block": null, "neededBytes": 3_000_000, "reservedBytes": 8 << 20, "copySeconds": 41,
-            "pauseSeconds": 3, "measured": false,
+            "pauseSeconds": 3, "maxPauseSeconds": 30, "measured": false,
         });
         assert_eq!(
             cost(&preview).unwrap(),
             "The snapshot can take 3 MiB and 41 s. Writes to the volume can wait for 3 s. \
              Until it is ready it counts for 8 MiB."
         );
+        preview["pauseSeconds"] = json!(31);
+        let long = cost(&preview).unwrap();
+        assert!(long.contains("after 30 s the snapshot gives up. Stop the service first"));
         preview["pauseSeconds"] = Value::Null;
         assert!(cost(&preview).unwrap().contains("Nothing uses the volume."));
         preview["block"] = json!("node_full");

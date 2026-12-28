@@ -113,6 +113,7 @@ mod tests {
             | "authorize_hostname_serving"
             | "set_certificate_clock"
             | "check_hostname_wrapping_key"
+            | "register_secrets_key"
             | "update_hostname_acme_account"
             | "begin_hostname_order"
             | "update_hostname_order"
@@ -172,6 +173,11 @@ mod tests {
             | "remove_model"
             | "create_database"
             | "bind_database"
+            | "set_database_running"
+            | "delete_database"
+            | "create_secret"
+            | "replace_secret"
+            | "delete_secret"
             | "create_volume"
             | "create_volume_snapshot"
             | "delete_volume_snapshot"
@@ -512,7 +518,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 125, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 131, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

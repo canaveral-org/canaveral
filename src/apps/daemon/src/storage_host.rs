@@ -105,6 +105,8 @@ pub enum VolumeHold {
     Floor,
     /// The driver could not answer. The dispatch stays outstanding.
     Fault(VolumeFault),
+    /// The volume starts as a copy of a snapshot, which this host cannot make.
+    Restore,
 }
 
 /// What one step did.
@@ -400,6 +402,11 @@ impl<D: VolumeDriver> StorageHost<D> {
             Ok(job) => job,
             Err(step) => return Ok(step),
         };
+        if job.dispatch.restore.is_some() {
+            // Only a host with its own snapshots can fill it, and an empty
+            // volume must never pass for the restored one.
+            return Ok(StorageStep::Held(VolumeHold::Restore));
+        }
         let event = match self.driver.call(job.call, job.floor) {
             Ok(event) => event,
             Err(fault) => {

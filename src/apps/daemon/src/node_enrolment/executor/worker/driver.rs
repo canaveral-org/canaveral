@@ -62,11 +62,17 @@ impl ContainerDriver {
         }
     }
 
-    pub(super) fn fence(&self) {
+    /// Stops taking exits as natural ones, before the task is asked to end.
+    /// It can write its last, so no snapshot holds back its volume from here.
+    pub(super) fn ending(&self) {
         if let Some(writers) = &self.writers {
             writers.let_go(self.work);
         }
         self.forced.store(true, Ordering::Release);
+    }
+
+    pub(super) fn fence(&self) {
+        self.ending();
         self.armed_until.store(0, Ordering::Release);
         if let Ok(guard) = self.watchdog.lock() {
             if let Some(guard) = guard.as_ref() {
@@ -134,6 +140,57 @@ impl ContainerDriver {
             }
         }
         Ok(())
+    }
+
+    /// Lets a running server end by itself, for at most a minute and never
+    /// up to its deadline. What follows stops it in any case, so a refusal
+    /// or a timeout costs the clean end and nothing else.
+    pub(super) fn stop_cleanly(&self, signal: u32, permit: u64) {
+        const LIMIT: u64 = 60_000_000_000;
+        const MARGIN: u64 = 2_000_000_000;
+        let now = || self.clock.sample_non_decreasing().map(|(_, now)| now.0);
+        let Some(began) = now() else { return };
+        let until = self
+            .armed_until
+            .load(Ordering::Acquire)
+            .saturating_sub(MARGIN)
+            .min(began.saturating_add(LIMIT));
+        if began >= until
+            || self.forced.load(Ordering::Acquire)
+            || !self.exit.lock().is_ok_and(|exit| exit.is_none())
+        {
+            return;
+        }
+        if let Some(writers) = &self.writers {
+            // A server that ends writes its last data first.
+            writers.let_go(self.work);
+        }
+        let requested = self
+            .runtime
+            .lock()
+            .is_ok_and(|mut runtime| runtime.request_stop(self.execution, signal).is_ok());
+        let mut ended = false;
+        while requested && !ended && now().is_some_and(|now| now < until) {
+            std::thread::sleep(Duration::from_millis(100));
+            ended = self.runtime.lock().is_ok_and(|mut runtime| {
+                runtime
+                    .observe_current(self.execution, &container_floors())
+                    .is_ok_and(|seen| {
+                        matches!(
+                            seen.replica,
+                            Lifecycle::Exited { .. } | Lifecycle::Absent { .. }
+                        )
+                    })
+            });
+        }
+        tracing::info!(
+            condition = "host_executor_clean_stop",
+            permit,
+            requested,
+            ended,
+            millis = now().map(|now| now.saturating_sub(began) / 1_000_000),
+            "asked a database server to stop"
+        );
     }
 
     pub(super) fn fence_natural_end(&self) -> canaveral_vm::Result<()> {

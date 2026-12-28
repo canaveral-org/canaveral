@@ -292,7 +292,12 @@ impl VolumeHealth {
             Self::Unavailable
         } else if has(&[DetachUnconfirmed, StaleCopy]) {
             Self::Held
-        } else if has(&[AllocationPending, ProvisionPending, AttachmentPending]) {
+        } else if has(&[
+            AllocationPending,
+            ProvisionPending,
+            RestorePending,
+            AttachmentPending,
+        ]) {
             Self::Preparing
         } else if has(&[GrowthPending]) {
             Self::Growing
@@ -558,6 +563,8 @@ mod tests {
         assert_eq!(health("desired", &[], Some(false)), Unattached);
         assert_eq!(health("desired", &[], None), Preparing);
         assert_eq!(health("desired", &["growth_pending"], Some(true)), Growing);
+        let filled = health("desired", &["restore_pending"], Some(false));
+        assert_eq!(filled, Preparing);
         let both = ["attachment_pending", "detach_unconfirmed"];
         assert_eq!(health("desired", &both, Some(false)), Held);
         assert_eq!(health("desired", &["unavailable"], Some(true)), Unavailable);

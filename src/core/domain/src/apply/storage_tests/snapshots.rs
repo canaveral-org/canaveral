@@ -289,16 +289,31 @@ fn a_volume_that_is_not_filled_yet_cannot_grow_or_be_used() {
     known(&mut f, true);
     f.allocate(restored, id(401), HOST);
     assert_eq!(larger(&mut f), not_ready);
-    known(&mut f, false);
-    assert_eq!(f.begin(restored, VolumeOperation::Provision), not_ready);
-    known(&mut f, true);
-
-    f.begin(restored, VolumeOperation::Provision);
-    // It asks for the same work again, after it went back to older software.
-    known(&mut f, false);
-    assert_eq!(f.begin(restored, VolumeOperation::Provision), not_ready);
-    known(&mut f, true);
-    f.begin(restored, VolumeOperation::Provision);
+    // What the node looks at, one volume after the other.
+    let seen = |f: &Volumes| {
+        let (mut seen, mut after) = (Vec::new(), None);
+        loop {
+            let kind = QueryKind::VolumeScan { after };
+            let found = read_as(&f.tx, Actor::Node(HOST), kind).unwrap();
+            let View::VolumeScan { object, next_after } = found else {
+                panic!("no scan: {found:?}");
+            };
+            seen.extend(object);
+            after = next_after;
+            if after.is_none() {
+                return seen;
+            }
+        }
+    };
+    for asked in [false, true] {
+        assert_eq!(seen(&f).len(), 2);
+        // It asks for the same work again, after it went back to older software.
+        known(&mut f, false);
+        assert_eq!(f.begin(restored, VolumeOperation::Provision), not_ready);
+        assert_eq!(seen(&f), [volume], "already asked: {asked}");
+        known(&mut f, true);
+        f.begin(restored, VolumeOperation::Provision);
+    }
     f.complete(restored, VolumeEvent::Provisioned { size_bytes: 4096 });
     assert!(matches!(larger(&mut f), Applied::Resource(_)));
     assert_eq!(f.volume(restored).spec.size_bytes, 8192);

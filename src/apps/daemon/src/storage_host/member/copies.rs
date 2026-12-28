@@ -4,7 +4,8 @@ use super::super::local::{snapshots, LocalVolumeDriver};
 use super::super::VolumeCall;
 use super::{snapshots::before, Reply, Request, SnapshotTask, SnapshotWork};
 use canaveral_domain::{
-    ErrorCode, VolumeEngineFloor, VolumeSnapshotFailure, VolumeSnapshotReport, VolumeSnapshotResult,
+    ErrorCode, VolumeEngineFloor, VolumeSnapshotFailure, VolumeSnapshotReport,
+    VolumeSnapshotResult, MAX_SNAPSHOT_PAUSE_SECONDS,
 };
 use canaveral_volume::{
     snapshot::{Freeze, Snapshot, SnapshotError, SnapshotId},
@@ -23,7 +24,7 @@ use uuid::Uuid;
 
 const HELD: ErrorCode = ErrorCode::VolumeNotReady;
 /// The longest that a service may wait for its volume.
-const MAX_PAUSE: Duration = Duration::from_secs(30);
+const MAX_PAUSE: Duration = Duration::from_secs(MAX_SNAPSHOT_PAUSE_SECONDS);
 /// How often a snapshot starts again after its service had to stop.
 const ATTEMPTS: u32 = 3;
 /// Before a restore that failed is tried again.

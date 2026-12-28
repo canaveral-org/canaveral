@@ -45,6 +45,9 @@ pub enum Collection {
     Databases {
         project: ProjectScope,
     },
+    Secrets {
+        project: ProjectScope,
+    },
     LiveVolumes {
         project: ProjectScope,
     },
@@ -157,6 +160,7 @@ impl Collection {
             | Self::Databases { project }
             | Self::VolumeSnapshots { project }
             | Self::LiveVolumeSnapshots { project }
+            | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project.organisation_id),
@@ -174,6 +178,7 @@ impl Collection {
             | Self::Databases { project }
             | Self::VolumeSnapshots { project }
             | Self::LiveVolumeSnapshots { project }
+            | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
@@ -212,6 +217,11 @@ errors! {
     VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
+    SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
+    SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
+    SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
+    SecretsSingleControl => ("secrets_single_control", 409, "Secrets need a cluster with one control node for now"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "This control node cannot use the secrets key"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
@@ -287,6 +297,12 @@ errors! {
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
+    ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
+    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),
+    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine running the service did not answer"),
+    ClientCopyLost => ("client_copy_lost", 503, "The connection to the service was lost"),
+    ClientConnectionRefused => ("client_connection_refused", 502, "The service did not accept the connection"),
+    ClientConnectionLimit => ("client_connection_limit", 429, "Too many open client connections"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),

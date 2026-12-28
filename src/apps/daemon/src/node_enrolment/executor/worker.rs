@@ -13,6 +13,7 @@ use std::{
     sync::Mutex,
 };
 
+mod clients;
 mod driver;
 mod ingress;
 mod routed;
@@ -276,6 +277,8 @@ struct Publication {
     network: network::Network,
     work: PermanentWork,
     handle: network::AttachmentHandle,
+    /// How a client connection gets to this copy.
+    entrance: clients::Entrance,
     local_until: Option<Instant>,
     consumer_refused: bool,
     /// Whether the resolver has answered for this replica yet, and why it
@@ -553,6 +556,7 @@ pub(crate) struct FixtureControl {
     pub(crate) parked: std::sync::atomic::AtomicBool,
     pub(crate) first_cutoff_ms: std::sync::atomic::AtomicU64,
     pub(crate) extended_leases: Mutex<BTreeMap<u64, u64>>,
+    pub(crate) writers: std::sync::OnceLock<Arc<canaverald::member_volumes::ServiceWriters>>,
 }
 
 impl Worker {
@@ -616,6 +620,9 @@ impl Worker {
             .transpose()?;
         host.registry_ca = Some(ca);
         host.fixture_control = Some(control.clone());
+        if let Some(writers) = &host.writers {
+            let _ = control.writers.set(writers.clone());
+        }
         control
             .opened
             .store(true, std::sync::atomic::Ordering::Release);
@@ -807,6 +814,12 @@ impl Host {
         let output = Arc::clone(&self.output);
         let identity = self.identity.clone();
         let subject = self.queue.subject;
+        let _clients = Background(self.io.spawn(clients::serve(
+            self.identity.clone(),
+            self.queue.subject,
+            Arc::clone(&self.publications),
+            self.queue.clone(),
+        )));
         let _metrics = Background(self.io.spawn(super::usage::run(
             self.identity.clone(),
             subject,
@@ -1597,6 +1610,13 @@ impl Host {
                 &mut binding,
                 &launch,
             );
+            // The lease and its watchdog stay in force while a database
+            // server writes its last pages.
+            if cut.start_confirmed {
+                if let Some(signal) = engine_stop_signal(&intent) {
+                    driver.stop_cleanly(signal, work.permit.id);
+                }
+            }
             drop(binding);
             if driver.fence_natural_end().is_err() {
                 driver.fence();
@@ -1802,6 +1822,8 @@ impl Host {
         {
             return Err(local("host_executor_assignment_fenced"));
         }
+        let probe_namespace = Arc::new(probe_namespace);
+        let entrance = clients::Entrance::of(intent, Arc::clone(&probe_namespace), address);
         let mut probes =
             super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         let started = cut.issue(
@@ -1828,6 +1850,7 @@ impl Host {
                 network: network_id,
                 work,
                 handle,
+                entrance,
                 local_until: None,
                 consumer_refused: false,
                 local_name: None,
@@ -1846,6 +1869,14 @@ impl Host {
         // The supervisor boot, lease due and last observation of the task.
         let mut lease: Option<(Uuid, Instant, Instant)> = None;
         let mut last_renewal = None;
+        let ending = Ending {
+            driver,
+            intent,
+            network_id,
+            assignment,
+            private,
+            cut_file,
+        };
         loop {
             #[cfg(all(test, feature = "native-host-fixture"))]
             if let Some(control) = &self.fixture_control {
@@ -1945,6 +1976,7 @@ impl Host {
                     match liveness::after_unconfirmed_renewal(fenced_here, transient, cutoff, now) {
                         liveness::DeadlineRenewal::Retry => {}
                         liveness::DeadlineRenewal::Fenced => {
+                            self.end_cleanly(&ending, due);
                             self.queue.record_authority_loss(
                                 intent,
                                 liveness::AuthorityLoss::AssignmentFenced,
@@ -2022,6 +2054,7 @@ impl Host {
                     .fenced_assignments
                     .contains(&assignment);
                 if fenced_here {
+                    self.end_cleanly(&ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2051,6 +2084,7 @@ impl Host {
                     let network = self.networks().ok()?;
                     Some(network.floors.fenced_assignments.contains(&assignment))
                 }) {
+                    self.end_cleanly(&ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2337,6 +2371,85 @@ impl Host {
         }
     }
 
+    /// Gives a task that control ends on purpose the time to end by itself:
+    /// SIGTERM, then a wait of at most [`liveness::CLEAN_END_NS`] while its
+    /// lease still runs. It decides nothing. Whatever happens here, the caller
+    /// goes on to contain and remove the task, and its supervisor still stops
+    /// it when the lease runs out.
+    ///
+    /// Its network goes first. Until this endpoint is fenced, the controller
+    /// refuses the work of every other execution on this host.
+    fn end_cleanly(&self, ending: &Ending<'_>, lease_due: Instant) {
+        let driver = ending.driver;
+        let mut cleanup = Cleanup {
+            host: self,
+            intent: ending.intent,
+            execution: driver.execution,
+            network_id: ending.network_id,
+            assignment: ending.assignment,
+            private: ending.private,
+            cut_file: ending.cut_file,
+            retain_output: false,
+        };
+        if recovery::Cleanup::withdraw_endpoints(&mut cleanup).is_err()
+            || recovery::Cleanup::fence_network(&mut cleanup).is_err()
+        {
+            return;
+        }
+        // From here an exit is the answer to the request, not one of its own.
+        driver.ending();
+        let asked = match self.runtime.lock() {
+            Ok(mut runtime) => runtime.request_exit(driver.execution).unwrap_or_default(),
+            Err(_) => return,
+        };
+        // Another execution can have held the runtime, so count from the request.
+        let Some((_, began)) = self.queue.sample() else {
+            return;
+        };
+        let mut left = asked.len();
+        while left != 0 {
+            let Some((_, now)) = self.queue.sample() else {
+                break;
+            };
+            if !liveness::may_end_cleanly(began, now, lease_due) {
+                break;
+            }
+            // Another execution can hold the runtime. The next look follows.
+            let seen = self.runtime.try_lock().ok().and_then(|mut runtime| {
+                runtime
+                    .observe_current(driver.execution, &container_floors())
+                    .ok()
+            });
+            if let Some(seen) = seen {
+                left = seen
+                    .members
+                    .iter()
+                    .filter(|member| {
+                        asked.contains(&member.member)
+                            && !matches!(
+                                member.lifecycle,
+                                containers::Lifecycle::Exited { .. }
+                                    | containers::Lifecycle::Absent { .. }
+                            )
+                    })
+                    .count();
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let waited_ms = self
+            .queue
+            .sample()
+            .map(|(_, now)| now.0.saturating_sub(began.0) / 1_000_000);
+        tracing::info!(
+            condition = "host_executor_ended_on_request",
+            permit = ending.intent.dispatch.work.permit.id,
+            asked = asked.len(),
+            left,
+            waited_ms,
+            "asked the containers to end before removing them"
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn cleanup(
         &mut self,
@@ -2422,6 +2535,16 @@ impl Host {
             .find(|endpoint| endpoint.spec.assignment == assignment)
             .map(|endpoint| endpoint.handle))
     }
+}
+
+/// What ending a running task on request needs.
+struct Ending<'a> {
+    driver: &'a ContainerDriver,
+    intent: &'a Intent,
+    network_id: network::Network,
+    assignment: network::AssignmentId,
+    private: &'a Path,
+    cut_file: &'a Path,
 }
 
 struct Cleanup<'a> {
@@ -2575,6 +2698,19 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             private_file::remove_durable(&namespace).map_err(engine_unavailable)?;
         }
         Ok(())
+    }
+}
+
+/// How the engine of a service is asked to end by itself. Everything else
+/// is stopped at once, as before.
+fn engine_stop_signal(intent: &Intent) -> Option<u32> {
+    const SIGINT: u32 = 2;
+    match &intent.dispatch.spec.workload {
+        // PostgreSQL's fast shutdown: end the sessions, then write everything.
+        PermanentConfig::Service(service) => service.engine.map(|engine| match engine {
+            ServiceEngine::Postgresql => SIGINT,
+        }),
+        _ => None,
     }
 }
 

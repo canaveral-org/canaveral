@@ -85,6 +85,7 @@ fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, &'static str)> {
         ProvisionPending => (1, Tone::Busy, "Being made"),
         AttachmentPending => (1, Tone::Busy, "Being attached"),
         GrowthPending => (2, Tone::Busy, "Growing"),
+        RestorePending => (2, Tone::Busy, "Being filled from a snapshot"),
         DeletionPending => (3, Tone::Busy, REMOVING),
         DetachUnconfirmed => (4, Tone::Warning, "Its old node still holds it"),
         StaleCopy => (4, Tone::Warning, "An old copy is left on a node"),

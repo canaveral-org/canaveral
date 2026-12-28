@@ -240,6 +240,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
         | Mutation::SetCertificateClock { .. }
+        | Mutation::RegisterSecretsKey { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -344,6 +345,11 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::ManagePermanent { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::SetDatabaseRunning { .. }
+        | Mutation::DeleteDatabase { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::CreateVolumeSnapshot { .. }
         | Mutation::DeleteVolumeSnapshot { .. }

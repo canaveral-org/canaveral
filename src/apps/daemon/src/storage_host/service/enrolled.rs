@@ -1,7 +1,7 @@
 //! Keep the executor's live writers across independent control exchanges.
 //! The launch path receives attachment identities, never a worker-supplied path.
 use super::{
-    bindings::destinations, pause::Pause, ServiceVolumeAction, ServiceVolumeSlot, WriterJob,
+    bindings::destinations, pause::Pauses, ServiceVolumeAction, ServiceVolumeSlot, WriterJob,
     WriterState,
 };
 use crate::storage_host::{
@@ -17,7 +17,7 @@ use canaveral_domain::{
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, Arc, Mutex, PoisonError, Weak},
+    sync::{atomic::AtomicBool, Arc, Mutex, PoisonError},
 };
 use uuid::Uuid;
 
@@ -28,8 +28,7 @@ pub struct ServiceWriters {
     mount: ServiceMount,
     slots: Mutex<BTreeMap<Uuid, ServiceVolumeSlot<ServiceVolume>>>,
     held: Mutex<BTreeMap<Uuid, VolumeHold>>,
-    /// Of the one snapshot that is being made, if a service uses its volume.
-    pause: Mutex<Weak<Pause>>,
+    pauses: Mutex<Pauses>,
 }
 
 impl ServiceWriters {
@@ -53,7 +52,7 @@ impl ServiceWriters {
             mount: ServiceMount { root, mkfs },
             slots: Mutex::default(),
             held: Mutex::default(),
-            pause: Mutex::default(),
+            pauses: Mutex::default(),
         })
     }
 
@@ -64,6 +63,8 @@ impl ServiceWriters {
 
     /// Lets a snapshot hold back the writes of the service that has the
     /// volume mounted now. `stop` is set when the service has to go first.
+    /// None for a service that is ending: the snapshot then finds its volume
+    /// in use and waits.
     pub(crate) fn pause(
         &self,
         floor: &VolumeEngineFloor,
@@ -75,18 +76,29 @@ impl ServiceWriters {
             writer.state == WriterState::Mounted && writer.copy.0 == floor.copy_id
         })?;
         let mounted = writer.holder.mounted_at()?;
-        let pause = Arc::new(Pause::new(slot.work, mounted, Arc::clone(stop)));
-        *self.pause.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&pause);
+        let mut pauses = self.pauses.lock().unwrap_or_else(PoisonError::into_inner);
+        pauses.keep(|work| slots.values().any(|slot| slot.work == *work));
+        let pause = pauses.start(slot.work, mounted, stop)?;
+        Some(pause)
+    }
+
+    /// Holds back the writes to a volume, as a snapshot does, until the result
+    /// is dropped.
+    #[cfg(feature = "native-host-fixture")]
+    pub fn pause_for_fixture(
+        &self,
+        floor: &VolumeEngineFloor,
+        stop: &Arc<AtomicBool>,
+    ) -> Option<impl Sized> {
+        let pause = self.pause(floor, stop)?;
+        pause.freeze().ok()?;
         Some(pause)
     }
 
     /// Call this before anything that waits for the service to end.
     pub fn let_go(&self, work: PermanentWork) {
-        let pause = self.pause.lock().unwrap_or_else(PoisonError::into_inner);
-        let pause = pause.upgrade().filter(|pause| pause.work == work);
-        if let Some(pause) = pause {
-            pause.end();
-        }
+        let mut pauses = self.pauses.lock().unwrap_or_else(PoisonError::into_inner);
+        pauses.end(work);
     }
 
     /// Control only learns that the volume is held. Say why here, once for

@@ -151,6 +151,10 @@ pub struct VolumeSnapshotData {
     pub restores: BTreeSet<Uuid>,
 }
 
+/// The longest that a snapshot may hold back the writes of a service. A
+/// larger volume on a slow disk needs its service stopped for one.
+pub const MAX_SNAPSHOT_PAUSE_SECONDS: u64 = 30;
+
 /// What a snapshot takes, before anyone asks for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,6 +166,8 @@ pub struct VolumeSnapshotPreview {
     pub copy_seconds: u64,
     /// How long writes would wait. None when nothing uses the volume.
     pub pause_seconds: Option<u64>,
+    /// After this long the snapshot gives up, so that the service continues.
+    pub max_pause_seconds: u64,
     /// The times come from an earlier snapshot on that node, not from a
     /// careful assumption.
     pub measured: bool,
