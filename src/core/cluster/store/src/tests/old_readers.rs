@@ -170,7 +170,7 @@ async fn service_edits_replay(
     assert_eq!(service, wanted);
 }
 
-/// The same for the redirect choice that schema 64 added.
+/// The same for the redirect choice that schema 66 added.
 #[tokio::test]
 async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
     use canaveral_domain::{
