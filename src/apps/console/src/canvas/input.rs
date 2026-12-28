@@ -12,6 +12,8 @@
 //! | Key | |
 //! | -- | -- |
 //! | Arrows | Select the next block that way |
+//! | Shift with arrows | Select that one as well |
+//! | Space | Take the block out of the selection, or back in |
 //! | Option or Alt with arrows, and Shift for further | Move the selection |
 //! | C | Draw a line, again for the next port of the block |
 //! | then arrows, and Shift for ports that do not fit | Choose where to |
@@ -36,7 +38,6 @@ use super::{
 
 /// How far a pressed pointer moves before it is a drag.
 const SLOP: f32 = 4.;
-const PORT_REACH: f32 = 11.;
 /// The distance of a wheel that scrolls by lines.
 const LINE: f32 = 40.;
 
@@ -73,7 +74,7 @@ impl CanvasView {
             self.finish_line(cx);
             return;
         }
-        if let Some(tip) = self.port_at(at, PORT_REACH) {
+        if let Some(tip) = self.port_at(at) {
             self.connect(tip, Some(at), cx);
             return;
         }
@@ -86,6 +87,7 @@ impl CanvasView {
             }
             let had_line = self.selected_line.take().is_some();
             let selected = self.selection.contains(&block);
+            self.current = Some(block);
             if event.modifiers.shift {
                 if !self.selection.remove(&block) {
                     self.selection.insert(block);
@@ -103,6 +105,7 @@ impl CanvasView {
             };
             return;
         }
+        self.current = None;
         if event.modifiers.shift {
             self.gesture = Gesture::Band {
                 from: place,
@@ -197,6 +200,9 @@ impl CanvasView {
                 self.selection.extend(within.map(|node| node.id));
             }
             Gesture::Connect(connect) => {
+                if connect.pointer.is_none() && apart(*connect.rest.get_or_insert(at), at) < SLOP {
+                    return;
+                }
                 connect.pointer = Some(place);
                 self.aim(None);
             }
@@ -244,7 +250,7 @@ impl CanvasView {
     }
 
     fn hover(&mut self, at: Place, cx: &mut Context<Self>) {
-        let port = self.port_at(at, PORT_REACH);
+        let port = self.port_at(at);
         let block = self
             .block_at(self.camera.to_canvas(at))
             .map(|index| self.scene.nodes[index].id);
@@ -309,7 +315,12 @@ impl CanvasView {
                 let far = if shift { GRID * 5. } else { GRID };
                 self.move_selection(point(way.x * far, way.y * far), cx);
             }
-            (_, Some(way)) if !command => self.walk(way, cx),
+            (_, Some(way)) if !command => self.walk(way, shift, cx),
+            ("space", _) if !connecting && !command => {
+                if let Some(id) = self.current.or_else(|| self.only_selected()) {
+                    self.choose(id, !self.selection.contains(&id), cx);
+                }
+            }
             ("escape", _) => {
                 if matches!(self.gesture, Gesture::Idle) && notice.is_none() {
                     self.select(None, cx);
@@ -363,13 +374,13 @@ impl CanvasView {
         self.glide_to(self.camera.zoomed(zoom, middle), cx);
     }
 
-    /// Selects the nearest block that way, or the one nearest the middle.
-    fn walk(&mut self, way: Place, cx: &mut Context<Self>) {
+    /// Selects the nearest block that way, or the one nearest the middle, and
+    /// keeps the others selected if asked.
+    fn walk(&mut self, way: Place, extend: bool, cx: &mut Context<Self>) {
         let from = self
-            .selection
-            .iter()
-            .next_back()
-            .and_then(|&id| self.scene.node(id))
+            .current
+            .or_else(|| self.selection.last().copied())
+            .and_then(|id| self.scene.node(id))
             .map(|node| (node.id, node.area.center()));
         let away = |center: Place| match from {
             Some((_, from)) => {
@@ -390,8 +401,10 @@ impl CanvasView {
             .filter(|node| from.is_none_or(|(id, _)| id != node.id))
             .filter_map(|node| Some((node.id, away(node.area.center())?)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((id, _)) = next {
-            self.select(Some(id), cx);
+        match next {
+            Some((id, _)) if extend => self.choose(id, true, cx),
+            Some((id, _)) => self.select(Some(id), cx),
+            None => {}
         }
     }
 
@@ -431,28 +444,26 @@ impl CanvasView {
         }
     }
 
-    /// Goes through the ports that show, in reading order.
+    /// Goes through the ports, the nearest first, and shows each.
     fn next_target(&mut self, forward: bool, all: bool, cx: &mut Context<Self>) {
-        self.ask();
+        self.ask_where(|_| true);
         let Gesture::Connect(connect) = &self.gesture else {
             return;
         };
-        let shown = self.camera.shown(self.viewport());
         let mut tips: Vec<_> = self
             .scene
             .nodes
             .iter()
             .enumerate()
             .flat_map(|(node, content)| (0..content.dots.len()).map(move |dot| Tip { node, dot }))
-            .filter(|&tip| tip != connect.from && shown.contains(self.scene.dot(tip).at))
+            .filter(|&tip| tip != connect.from)
             .filter(|&tip| all || connect.fits(tip))
             .collect();
-        tips.sort_by(|&a, &b| {
-            let (a, b) = (self.scene.dot(a).at, self.scene.dot(b).at);
-            a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))
-        });
+        let from = self.scene.dot(connect.from).at;
+        let away = |tip: Tip| apart(self.scene.dot(tip).at, from);
+        tips.sort_by(|&a, &b| away(a).total_cmp(&away(b)));
         if tips.is_empty() {
-            self.refuse(Refusal::new("No connection point in view fits this one."));
+            self.refuse(Refusal::new("No connection point fits this one."));
             return;
         }
         let current = connect
@@ -461,14 +472,14 @@ impl CanvasView {
         let next = match (current, forward) {
             (Some(index), true) => (index + 1) % tips.len(),
             (Some(index), false) => (index + tips.len() - 1) % tips.len(),
-            (None, true) => 0,
-            (None, false) => tips.len() - 1,
+            (None, _) => 0,
         };
         let tip = tips[next];
         if let Gesture::Connect(connect) = &mut self.gesture {
-            connect.pointer = None;
+            (connect.pointer, connect.rest) = (None, None);
         }
         self.aim(Some(tip));
+        self.reveal(self.scene.nodes[tip.node].area, cx);
         let node = &self.scene.nodes[tip.node];
         let mut words = format!("{}, {}", node.visual.label, self.scene.dot(tip).port.name);
         if let Some(refusal) = self.refusal_of_target() {

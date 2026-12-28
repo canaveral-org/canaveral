@@ -309,9 +309,11 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
     };
     let unknown = BlockId(9);
     assert!(canvas.move_block(unknown, destination).is_err());
-    assert!(canvas
-        .observe_block_at(unknown, "unknown", invalid)
-        .is_err());
+    let far = BlockPosition { x: 0.0, y: -1e12 };
+    for place in [invalid, far] {
+        assert!(canvas.observe_block_at(unknown, "unknown", place).is_err());
+        assert!(canvas.move_block(COUNTER, place).is_err());
+    }
     assert_eq!(canvas.block_position(unknown), None);
     canvas.observe_block(unknown, "unknown").unwrap();
     assert!(canvas.move_block(unknown, destination).is_err());
