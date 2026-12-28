@@ -153,12 +153,19 @@ impl NodesScreen {
         // Its own read is the first to know of a new name.
         let read = node.read(cx).name(cx);
         let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
-        node.update(cx, |node, _| node.machine = machine);
+        let lit = reads.map.downgrade();
+        node.update(cx, |node, _| {
+            node.machine = machine;
+            node.point = Some(Rc::new(move |app, on, cx| {
+                let _ = lit.update(cx, |map, cx| map.point(app, on, cx));
+            }));
+        });
         let name = SharedString::from(name.unwrap_or_else(|| Route::Node(id).title().into()));
         let map = reads.map.clone();
         let navigate = self.navigate.clone();
         let close = Rc::new(move |window: &mut Window, cx: &mut gpui_kit::App| {
             navigate(Route::Nodes, window, cx);
+            map.update(cx, |map, cx| map.unpoint(cx));
             // Back to where the panel was opened from.
             if let Some(card) = map.read(cx).card_focus(id) {
                 window.focus(&card, cx);

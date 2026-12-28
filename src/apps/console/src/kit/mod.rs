@@ -19,7 +19,7 @@ pub mod ring;
 pub mod theme;
 pub mod tile;
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     base::{actions::Cancel, A11yDisabledExt as _},
@@ -337,10 +337,20 @@ pub struct Pressable {
     surface: Div,
     expanded: Option<bool>,
     focus: Option<FocusHandle>,
+    on_point: Option<OnPoint>,
     on_press: OnPress,
 }
 
+/// Hears whether the pointer or the keyboard is on something.
+type OnPoint = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 impl Pressable {
+    /// Hears when the pointer or the keyboard comes to the button or leaves it.
+    pub fn on_point(mut self, on_point: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_point = Some(Rc::new(on_point));
+        self
+    }
+
     /// Says whether what the button shows and hides is there now.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -360,9 +370,22 @@ impl RenderOnce for Pressable {
         let focus = self.focus.unwrap_or_else(|| own.read(cx).clone());
         let focus = focus.tab_index(0).tab_stop(true);
         let ring = cx.theme().ring;
+        if let Some(on_point) = self.on_point.clone() {
+            // The window draws again whenever the focus moves.
+            let id = ElementId::NamedChild(Arc::new(self.id.clone()), "pointed".into());
+            let was = window.use_keyed_state(id, cx, |_, _| false);
+            let is = focus.is_focused(window);
+            if *was.read(cx) != is {
+                was.update(cx, |was, _| *was = is);
+                window.defer(cx, move |window, cx| on_point(is, window, cx));
+            }
+        }
         self.surface
             .id(self.id)
             .test_support()
+            .when_some(self.on_point, |this, on_point| {
+                this.on_hover(move |over, window, cx| on_point(*over, window, cx))
+            })
             .role(Role::Button)
             .aria_label(self.name)
             .when_some(self.expanded, |this, open| this.aria_expanded(open))

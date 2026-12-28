@@ -2,6 +2,8 @@
 //! runs there, a few facts, and the changes an operator can make to it. What
 //! is technical stays closed until it is asked for.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
@@ -32,6 +34,9 @@ struct Reads {
     _observing: [Subscription; 2],
 }
 
+/// Says that an app is pointed at, or no longer.
+pub(super) type Point = Rc<dyn Fn(Id, bool, &mut App)>;
+
 pub struct NodeScreen {
     session: Entity<Session>,
     id: Id,
@@ -39,6 +44,8 @@ pub struct NodeScreen {
     navigate: Navigate,
     /// What the map has of it. The Nodes screen sets it before this is drawn.
     pub(super) machine: Option<Machine>,
+    /// Hears which app is under the pointer or the keyboard.
+    pub(super) point: Option<Point>,
     dialog: Option<WeakEntity<ChangeDialog>>,
     _session: Subscription,
 }
@@ -65,6 +72,7 @@ impl NodeScreen {
             reads: None,
             navigate,
             machine: None,
+            point: None,
             dialog: None,
             _session: observing,
         };
@@ -431,11 +439,17 @@ impl NodeScreen {
             return surface.into_any_element();
         };
         let navigate = self.navigate.clone();
+        let (point, app) = (self.point.clone(), item.app);
         let strong = kit::colors(cx).strong;
         let id = ElementId::Name(format!("open-tile-{index}").into());
         let surface = surface.hover(move |style| style.border_color(strong));
         kit::pressable(id, map::open_tile(item), surface, move |_, window, cx| {
             navigate(route, window, cx);
+        })
+        .on_point(move |on, _, cx| {
+            if let Some(point) = &point {
+                point(app, on, cx);
+            }
         })
         .into_any_element()
     }

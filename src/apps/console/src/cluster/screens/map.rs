@@ -4,14 +4,15 @@
 use std::{
     collections::HashMap,
     rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use canaveral_sdk::types::{Id, Node, NodeMetrics, NodeUsage};
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
-    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    canvas, div, ease_in_out, prelude::FluentBuilder as _, px, transparent_black, Animation,
+    AnimationExt as _, AnyElement, App, Context, ElementId, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -55,6 +56,44 @@ struct Usage {
     _observing: Subscription,
 }
 
+/// Which app is lit up on every machine, while the others fade.
+#[derive(Default)]
+struct Light {
+    /// Under the pointer, or under the keyboard in the panel.
+    pointed: Option<Id>,
+    /// Kept by its button.
+    kept: Option<Id>,
+    /// The one before, which the change starts from.
+    before: Option<Id>,
+    /// How often it changed. Nothing moves before the first time.
+    changes: usize,
+}
+
+impl Light {
+    fn on(&self) -> Option<Id> {
+        self.pointed.or(self.kept)
+    }
+
+    fn change(&mut self, to: impl FnOnce(&mut Self)) -> bool {
+        let before = self.on();
+        to(self);
+        let changed = self.on() != before;
+        if changed {
+            self.before = before;
+            self.changes += 1;
+        }
+        changed
+    }
+}
+
+/// How much of a tile of `app` is left while `lit` is lit up.
+fn strength(app: Id, lit: Option<Id>) -> f32 {
+    match lit {
+        Some(lit) if lit != app => 0.25,
+        _ => 1.,
+    }
+}
+
 pub struct MapView {
     navigate: Navigate,
     add: Add,
@@ -65,6 +104,7 @@ pub struct MapView {
     work: Entity<Live<Work>>,
     /// The machine whose panel is open.
     pub(super) selected: Option<Id>,
+    light: Light,
     /// Of the card of each machine that was drawn.
     cards: HashMap<Id, FocusHandle>,
     /// The width that the map was drawn in last.
@@ -97,6 +137,7 @@ impl MapView {
             metrics,
             work,
             selected: None,
+            light: Light::default(),
             cards: HashMap::new(),
             width: None,
         };
@@ -121,6 +162,58 @@ impl MapView {
             _observing: cx.observe(&live, |_, _, cx| cx.notify()),
             live,
         });
+    }
+
+    /// Lights up `app` while the pointer or the keyboard is on it.
+    pub(super) fn point(&mut self, app: Id, on: bool, cx: &mut Context<Self>) {
+        let changed = self.light.change(|light| {
+            if on {
+                light.pointed = Some(app);
+            } else if light.pointed == Some(app) {
+                light.pointed = None;
+            }
+        });
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Nothing is under the pointer any more, as when the panel closes.
+    pub(super) fn unpoint(&mut self, cx: &mut Context<Self>) {
+        if self.light.change(|light| light.pointed = None) {
+            cx.notify();
+        }
+    }
+
+    fn keep(&mut self, app: Id, cx: &mut Context<Self>) {
+        self.light.change(|light| {
+            // The pointer or the keyboard is still on the button.
+            light.pointed = None;
+            light.kept = (light.kept != Some(app)).then_some(app);
+        });
+        cx.notify();
+    }
+
+    /// `tile` of `app`, faded while another app is lit up. `place` is of
+    /// this tile alone.
+    fn lit(&self, place: String, app: Id, tile: AnyElement, cx: &Context<Self>) -> AnyElement {
+        let id = SharedString::from(place);
+        let tile = div()
+            .id(ElementId::Name(id.clone()))
+            .max_w_full()
+            .on_hover(cx.listener(move |this, over, _, cx| this.point(app, *over, cx)))
+            .child(tile);
+        let from = strength(app, self.light.before);
+        let to = strength(app, self.light.on());
+        if self.light.changes == 0 || from == to || cx.reduce_motion() {
+            return tile.opacity(to).into_any_element();
+        }
+        let id = ElementId::NamedInteger(id, self.light.changes as u64);
+        let change = Animation::new(Duration::from_millis(140)).with_easing(ease_in_out);
+        tile.with_animation(id, change, move |tile, done| {
+            tile.opacity(from + (to - from) * done)
+        })
+        .into_any_element()
     }
 
     /// What the map knows of one machine.
@@ -183,6 +276,13 @@ impl MapView {
         let work = self.work.read(cx).state();
         let known = work.loaded().is_some_and(|work| work.hidden == 0);
         let (tone, text) = words::summary(map, known);
+        // An app that is lit up says where it is, in the place of the key.
+        let lit = self.light.on().and_then(|app| map.spread(app));
+        let key = lit.map_or_else(
+            || words::RINGS.into(),
+            |(tile, machines)| words::spread(tile, machines),
+        );
+        let key = SharedString::from(key);
         div()
             .flex()
             .flex_wrap()
@@ -207,7 +307,10 @@ impl MapView {
                 div()
                     .text_size(px(12.))
                     .text_color(kit::colors(cx).quiet)
-                    .child(words::RINGS),
+                    .id("ring-key")
+                    .role(Role::Status)
+                    .aria_label(key.clone())
+                    .child(key),
             )
     }
 
@@ -430,7 +533,10 @@ impl MapView {
             .min_h(px(24.))
             .items_center()
             .when(gone, |this| this.opacity(0.75))
-            .children(tiles.iter().take(shown).map(|tile| tile_of(tile, cx)))
+            .children(tiles.iter().take(shown).enumerate().map(|(index, item)| {
+                let place = format!("tile-{}-{index}", machine.id);
+                self.lit(place, item.app, tile_of(item, cx), cx)
+            }))
             .when(more > 0, |this| {
                 this.child(
                     div()
@@ -502,12 +608,11 @@ impl MapView {
                     .gap(px(4.))
                     .h(px(12.))
                     .when(gone, |this| this.opacity(0.75))
-                    .children(
-                        tiles
-                            .iter()
-                            .take(shown)
-                            .map(|item| square(hue::hue(item.colour, cx), item.tone)),
-                    )
+                    .children(tiles.iter().take(shown).enumerate().map(|(index, item)| {
+                        let place = format!("tile-{}-{index}", machine.id);
+                        let square = square(hue::hue(item.colour, cx), item.tone);
+                        self.lit(place, item.app, square.into_any_element(), cx)
+                    }))
                     .when(more > 0, |this| {
                         this.child(
                             div()
@@ -556,20 +661,43 @@ impl MapView {
             .aria_label(words::APPS)
             .flex()
             .flex_wrap()
-            .gap_x(px(14.))
-            .gap_y(px(6.))
+            // The edge of each button, so that the first is where the cards are.
+            .ml(px(-7.))
+            .gap_x(px(2.))
+            .gap_y(px(2.))
             .children(apps.into_iter().enumerate().map(|(index, item)| {
                 let name = words::tile(item);
-                div()
-                    .id(index)
-                    .role(Role::ListItem)
-                    .aria_label(SharedString::from(name.clone()))
+                let app = item.app;
+                let kept = self.light.kept == Some(app);
+                let surface = div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(if kept {
+                        kit::colors(cx).strong
+                    } else {
+                        transparent_black()
+                    })
                     .text_size(px(12.))
                     .child(square(hue::hue(item.colour, cx), Tone::Good))
-                    .child(name)
+                    .child(name);
+                let (keep, point) = (cx.weak_entity(), cx.weak_entity());
+                let button = kit::pressable(
+                    ElementId::Name(format!("light-{app}").into()),
+                    words::light(item, kept),
+                    surface,
+                    move |_, _, cx| {
+                        let _ = keep.update(cx, |this, cx| this.keep(app, cx));
+                    },
+                )
+                .on_point(move |on, _, cx| {
+                    let _ = point.update(cx, |this, cx| this.point(app, on, cx));
+                });
+                div().id(index).role(Role::ListItem).child(button)
             }))
             .into_any_element()
     }
@@ -585,7 +713,12 @@ impl MapView {
                 .flex_col()
                 .items_start()
                 .gap(px(4.))
-                .child(tile_of(&item.tile, cx))
+                .child(self.lit(
+                    format!("waiting-{index}"),
+                    item.tile.app,
+                    tile_of(&item.tile, cx),
+                    cx,
+                ))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -605,7 +738,12 @@ impl MapView {
                 .role(Role::ListItem)
                 .aria_label(SharedString::from(words::tile_name(item)))
                 .max_w_full()
-                .child(tile_of(item, cx))
+                .child(self.lit(
+                    format!("elsewhere-{index}"),
+                    item.app,
+                    tile_of(item, cx),
+                    cx,
+                ))
         });
         self.aside("elsewhere", words::ELSEWHERE, cx)
             .child(

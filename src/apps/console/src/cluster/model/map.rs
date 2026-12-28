@@ -207,6 +207,19 @@ pub struct ClusterMap {
     pub elsewhere: Vec<Tile>,
 }
 
+impl ClusterMap {
+    /// On how many machines the app is, with its name.
+    pub fn spread(&self, app: Id) -> Option<(&Tile, usize)> {
+        let of = |tile: &&Tile| tile.app == app && tile.kind != Kind::Volume;
+        let machines = self.machines.iter();
+        let here = machines.filter_map(|machine| machine.tiles.iter().find(of));
+        let machines = here.clone().count();
+        let nowhere = self.waiting.iter().map(|waiting| &waiting.tile);
+        let tile = here.chain(nowhere).chain(&self.elsewhere).find(of)?;
+        Some((tile, machines))
+    }
+}
+
 /// How many colours the apps share.
 pub const COLOURS: usize = 7;
 
