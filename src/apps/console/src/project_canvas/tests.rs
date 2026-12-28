@@ -169,7 +169,7 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     assert_eq!(value(&map, route, "Port"), Some("http"));
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
     let detail = map.blocks[&volume].detail.as_deref();
-    assert_eq!(detail, Some("Volume, 10 GiB"));
+    assert_eq!(detail, Some("Volume, 10 GB"));
     assert_eq!(map.blocks[&volume].label, "/data-1");
 }
 
@@ -283,14 +283,14 @@ fn a_hostname_does_as_its_claim_says() {
             "ready",
             1,
             Tone::Warning,
-            "1 of 2 nodes take its traffic",
+            "1 of 2 machines take its traffic",
         ),
         (
             "active",
             "ready",
             0,
             Tone::Danger,
-            "No node takes its traffic",
+            "No machine takes its traffic",
         ),
         ("verified", "ready", 0, Tone::Busy, "Being opened"),
         (
@@ -342,6 +342,40 @@ fn a_hostname_does_as_its_claim_says() {
 }
 
 #[test]
+fn an_address_of_a_stopped_service_is_not_shown_as_broken() {
+    let stopped = json!([{ "type": "stopped", "reason": "stopped_on_request", "since": 9 }]);
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.stopped = Some(true);
+    web.observed = Vec::new();
+    web.conditions = serde_json::from_value(stopped).unwrap();
+    let waits = json!([{ "routeId": id(1, 1), "state": "pending", "reason": "no_ready_replica",
+                         "port": 5432, "claimGeneration": 1 }]);
+    web.ingress_routes = serde_json::from_value(waits).unwrap();
+    project.route("shop.example", 1, "http");
+    let status = json!({
+        "routeId": id(1, 1), "hostname": "shop.example", "generation": 1, "state": "active",
+        "verification": null, "txtName": "_canaveral.shop.example", "txtValue": "proof",
+        "nodes": [NODE], "readyNodes": [NODE],
+        "certificate": { "state": "ready", "expiresAt": null, "failureReason": null,
+                         "lastAttemptAt": null, "wrappingKeyIssue": null },
+    });
+    project.hostnames = Some(vec![serde_json::from_value(status).unwrap()]);
+    let thing = Thing::Route(id(1, 1));
+    let rests = (Tone::Idle, "Its service is stopped");
+    assert_eq!(state(&project.map(), thing), rests);
+
+    let listener = json!({ "kind": "tcp", "port": 5432 });
+    project.routes[0].spec.workload.config.listener = serde_json::from_value(listener).unwrap();
+    assert_eq!(state(&project.map(), thing), rests);
+
+    // One that runs again has something wrong when no copy is healthy.
+    project.services[0].spec.workload.config.stopped = None;
+    let waits = (Tone::Warning, "No healthy copy to send to");
+    assert_eq!(state(&project.map(), thing), waits);
+}
+
+#[test]
 fn the_worst_copy_decides_how_a_service_does() {
     let mut project = Project::default();
     let web = project.service("web", &[]);
@@ -362,7 +396,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&map, thing),
         (Tone::Danger, "1 of 3 healthy. Keeps stopping")
     );
-    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 nodes"));
+    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 machines"));
     assert_eq!(
         map.blocks[&thing].copies,
         [Tone::Active, Tone::Danger, Tone::Warning]
@@ -378,6 +412,24 @@ fn the_worst_copy_decides_how_a_service_does() {
             "2 of 3 healthy. No node has enough of its budget free"
         )
     );
+}
+
+#[test]
+fn a_service_that_someone_stopped_is_not_shown_as_broken() {
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.stopped = Some(true);
+    web.replica_steps = None;
+    let thing = Thing::Service(id(2, 1));
+    assert_eq!(state(&project.map(), thing), (Tone::Busy, "Stopping"));
+
+    let web = &mut project.services[0];
+    web.observed = Vec::new();
+    let stopped = json!([{ "type": "stopped", "reason": "stopped_on_request", "since": 9 }]);
+    web.conditions = serde_json::from_value(stopped).unwrap();
+    let map = project.map();
+    assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
+    assert!(map.blocks[&thing].copies.is_empty());
 }
 
 #[test]
@@ -651,18 +703,18 @@ fn a_thing_is_described_in_one_line_without_repeating_it() {
     let (service, volume) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
     let about = [
         text::about(Thing::Route(id(1, 1)), Some("TCP port 5432")),
-        text::about(service, Some("On 2 nodes")),
+        text::about(service, Some("On 2 machines")),
         text::about(service, Some("Service")),
-        text::about(volume, Some("Volume, 10 GiB")),
+        text::about(volume, Some("Volume, 10 GB")),
         text::about(volume, None),
     ];
     assert_eq!(
         about,
         [
             "Address, TCP port 5432",
-            "Service, on 2 nodes",
+            "Service, on 2 machines",
             "Service",
-            "Volume, 10 GiB",
+            "Volume, 10 GB",
             "Volume"
         ]
     );

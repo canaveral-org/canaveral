@@ -13,7 +13,7 @@ use canaveral_sdk::types::{
 use super::text;
 use crate::{
     canvas::{BlockRow, BlockState, BlockVisual, Tone},
-    model::services,
+    model::services::{self, Rest},
 };
 
 /// One thing of a project, by what it is and its ID.
@@ -200,6 +200,7 @@ impl Map {
         let mut rows = Vec::new();
         let mut facts = vec![(text::AUDIENCE, text::audience(&config.audience))];
         let mut gone = None;
+        let mut stopped = false;
         let mut published: Option<&[IngressStatus]> = None;
         match &config.backend {
             PermanentRouteConfigBackend::Service(backend) => {
@@ -212,6 +213,7 @@ impl Map {
                             from: thing,
                             to: Thing::Service(service.id),
                         });
+                        stopped = matches!(services::rest(service), Some(Rest::Stopped(_)));
                         // A service without published ports answers without a list.
                         published = Some(service.ingress_routes.as_deref().unwrap_or_default());
                     }
@@ -236,10 +238,12 @@ impl Map {
             // Only a TCP port is published. How a hostname does is in its claim.
             _ => match &config.listener {
                 PermanentRouteConfigListener::Tcp(_) => published.map(|published| {
-                    text::port_state(published.iter().find(|status| status.route_id == route.id))
+                    let status = published.iter().find(|status| status.route_id == route.id);
+                    text::port_state(status, stopped)
                 }),
                 PermanentRouteConfigListener::Https(_) => answers.hostnames.map(|claims| {
-                    text::hostname_state(claims.iter().find(|claim| claim.route_id == route.id))
+                    let claim = claims.iter().find(|claim| claim.route_id == route.id);
+                    text::hostname_state(claim, stopped)
                 }),
             },
         };
