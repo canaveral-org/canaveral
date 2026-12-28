@@ -105,7 +105,7 @@ impl Run {
             } => ran.map_err(|failure| match failure {
                 // The advice to repeat a change by its ID does not fit here.
                 Failure::Uncertain { refusal, .. } => {
-                    refusal.map_or(Failure::Network, Failure::Api)
+                    refusal.map_or(Failure::Network, |refusal| Failure::Api(*refusal))
                 }
                 failure => failure,
             }),
