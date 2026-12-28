@@ -227,7 +227,7 @@ async fn a_new_token_says_why_no_machine_can_join(cx: &mut TestAppContext) {
     );
 
     // The next attempt has what it needs.
-    let refusal = FakeResponse::problem(503, "unavailable");
+    let refusal = FakeResponse::problem(403, "forbidden");
     fixture.api.reply("createJoinToken", refusal);
     click(cx, window, "submit");
     assert_eq!(reads(&fixture, "createJoinToken"), 1);
