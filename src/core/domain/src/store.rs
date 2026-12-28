@@ -140,6 +140,11 @@ pub enum QueryKind {
         replica: u16,
         time: crate::PlacementTime,
     },
+    /// The next step that moves this service off a draining host.
+    ServiceMove {
+        object: Object,
+        time: crate::PlacementTime,
+    },
     RemoteDispatch {
         after: Option<Uuid>,
         enrolment_key: String,
@@ -181,10 +186,20 @@ pub enum QueryKind {
     VolumeEngineFloor {
         volume_id: Uuid,
     },
+    VolumeSnapshotPreview {
+        object: Object,
+    },
+    /// The next snapshot that the calling node has to make or remove.
+    VolumeSnapshotWork {
+        after: Option<Uuid>,
+    },
     VolumeEngineFloors {
         after: Option<Uuid>,
         limit: u16,
     },
+    /// The key every secret of this installation is sealed with, if one was
+    /// ever used. Internal callers only.
+    SecretsKey,
     Get(Subject),
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
@@ -227,6 +242,12 @@ pub enum QueryKind {
     },
     ProjectEndpoints {
         consumer: crate::PermanentWork,
+    },
+    /// What the caller may reach on one named port of a service from outside
+    /// the cluster.
+    ClientTarget {
+        object: Object,
+        port: String,
     },
     PermanentRunScan {
         after: Option<Uuid>,
@@ -281,6 +302,12 @@ pub enum QueryKind {
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
     ProjectWorkQueue(crate::ProjectScope),
+    PriorityLevels,
+    ProjectPriority(crate::ProjectScope),
+    /// The copies that wait for room, when they differ from what is noted.
+    WaitingToNote {
+        observed_at: crate::Timestamp,
+    },
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -382,6 +409,7 @@ pub enum View {
         /// Seconds from the service clock to the time of day, once known.
         ahead: Option<i64>,
     },
+    SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
     Settings(crate::settings::SettingList),
     HostnameIngressCertificate {
@@ -401,6 +429,7 @@ pub enum View {
         registry_allowed: bool,
         decision: crate::PlacementDecision,
     },
+    ServiceMove(Option<crate::ServiceMove>),
     RemoteDispatch {
         dispatch: Option<Box<crate::RemoteDispatch>>,
         next_after: Option<Uuid>,
@@ -420,6 +449,11 @@ pub enum View {
     },
     VolumeRecovery(crate::VolumeRecovery),
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
+    VolumeSnapshotPreview(crate::VolumeSnapshotPreview),
+    VolumeSnapshotWork {
+        job: Option<crate::VolumeSnapshotJob>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
         volume: Box<crate::Volume>,
@@ -446,6 +480,7 @@ pub enum View {
     PermanentScanAfter(Option<Uuid>),
     ServiceEndpoints(crate::ServiceEndpointPage),
     ProjectEndpoints(crate::network::ProjectEndpointSnapshot),
+    ClientTarget(crate::ClientTarget),
     PermanentRunScan {
         work: Option<crate::PermanentWork>,
         next_after: Option<Uuid>,
@@ -469,6 +504,8 @@ pub enum View {
     EphemeralExpiry(EphemeralExpiryPage),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
+    ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),
+    WaitingToNote(Option<Vec<(crate::Object, u16)>>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {

@@ -593,7 +593,7 @@ async fn foreign_or_newer_store_refused() {
             }
         );
         assert_eq!(error.to_string(), format!(
-            "store has schema {schema} and Raft format {found}, expected schema 50 through 67 and Raft format 47. Recreate the store in a fresh state directory."
+            "store has schema {schema} and Raft format {found}, expected schema 50 through {} and Raft format 47. Recreate the store in a fresh state directory.", database::SCHEMA_VERSION
         ));
         if [(22, 19), (23, 20)].contains(&(schema, found)) {
             use crate::replication::{MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock};
@@ -1733,6 +1733,7 @@ pub(super) async fn seed_ephemeral_queue(
         duration_seconds: 10,
         access: Default::default(),
         priority: 1,
+        level: None,
         preemptible: true,
         queue_deadline: AT + 50,
     };
@@ -2050,7 +2051,7 @@ async fn ephemeral_cleanup_sweep_resumes_after_sqlite_restart() {
 }
 
 /// The admission the scheduler would make next, read as `node`.
-async fn next_admission(
+pub(super) async fn next_admission(
     store: &SqliteStore,
     node: canaveral_domain::NodeActor,
 ) -> Option<canaveral_domain::EphemeralAdmission> {
@@ -2775,7 +2776,10 @@ async fn current_layout_can_snapshot_and_restore() {
         database::require_supported_schema(version, 2)
             .unwrap_err()
             .to_string(),
-        "store schema 67 is newer than supported schema 2"
+        format!(
+            "store schema {} is newer than supported schema 2",
+            database::SCHEMA_VERSION
+        )
     );
     drop(newer);
     let built = snapshot::build(&reopened.database).await.unwrap();
@@ -4305,7 +4309,7 @@ async fn fresh_store_reaches_the_scheduler_format_with_earlier_state() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!((version, database::SCHEMA_VERSION), (67, 67));
+    assert_eq!(version, database::SCHEMA_VERSION);
     // Schema 3 adds the epoch and schema 4 the bootstrap flag.
     let (epoch, bootstrap_pending, raft_format): (i64, bool, u32) = db
         .query_row(
@@ -4525,7 +4529,7 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
     image.snapshot.rewind().unwrap();
     let mut magic = [0; 8];
     image.snapshot.read_exact(&mut magic).unwrap();
-    assert_eq!(&magic, b"CNVSNP55");
+    assert_eq!(magic, crate::format::SNAPSHOT_FORMAT.as_bytes());
     let dir = tempdir().unwrap();
     let restored = SqliteStore::create_empty_member(dir.path().join("restored.db"), marker)
         .await

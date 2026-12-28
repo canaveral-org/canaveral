@@ -55,6 +55,10 @@ fn collections_keep_their_tagged_shape() {
             format!(r#"{{"kind":"live_volumes",{project}}}"#),
         ),
         (
+            Collection::LiveVolumeSnapshots { project: SCOPE },
+            format!(r#"{{"kind":"live_volume_snapshots",{project}}}"#),
+        ),
+        (
             Collection::VolumeReferences {
                 project: SCOPE,
                 volume_id: PROJECT,

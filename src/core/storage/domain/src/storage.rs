@@ -1,5 +1,5 @@
-use crate::{NodeActor, Object, PermanentWork, ProjectScope, Version};
-use serde::{Deserialize, Serialize};
+use crate::{NodeActor, Object, PermanentManager, PermanentWork, ProjectScope, Version};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
 /// The engine Canaveral is asked to provision for a project.
@@ -15,6 +15,94 @@ pub enum DatabaseEngine {
 pub struct DatabaseSpec {
     pub name: String,
     pub engine: DatabaseEngine,
+    /// What the database's server may use. Absent on a database that was only
+    /// declared: before schema 60, or for an engine without a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<DatabaseServer>,
+}
+
+/// What the server of one database may use, and where it may run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseServer {
+    pub size_bytes: u64,
+    pub cpu_millicores: u64,
+    pub memory_bytes: u64,
+    /// The only node that may hold the data. Absent lets Canaveral choose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Uuid>,
+}
+
+impl Default for DatabaseServer {
+    fn default() -> Self {
+        Self {
+            size_bytes: 10 << 30,
+            cpu_millicores: 500,
+            memory_bytes: 512 << 20,
+            node_id: None,
+        }
+    }
+}
+
+pub const MIN_DATABASE_BYTES: u64 = 512 << 20;
+pub const MIN_DATABASE_MEMORY_BYTES: u64 = 256 << 20;
+pub const MIN_DATABASE_CPU_MILLICORES: u64 = 100;
+/// The managed service is called `<database>-db`, which must stay a label.
+pub const MAX_SERVED_DATABASE_NAME: usize = 60;
+
+impl DatabaseServer {
+    pub fn valid(&self) -> bool {
+        (MIN_DATABASE_BYTES..=MAX_VOLUME_BYTES).contains(&self.size_bytes)
+            && self.size_bytes.is_multiple_of(4096)
+            && self.memory_bytes >= MIN_DATABASE_MEMORY_BYTES
+            && self.cpu_millicores >= MIN_DATABASE_CPU_MILLICORES
+            && self.node_id.is_none_or(|id| !id.is_nil())
+    }
+}
+
+/// What an owner asked of a database that has a server.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseState {
+    Running,
+    Stopped,
+    Deleting,
+}
+
+/// The server of a database: a volume with the database's own ID, and one
+/// service, which is stopped while the database is.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseRuntime {
+    pub state: DatabaseState,
+    pub node_id: Uuid,
+    pub service_id: Uuid,
+    pub engine_version: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabasePhase {
+    Declared,
+    Starting,
+    Running,
+    NotReady,
+    Stopping,
+    Stopped,
+    Deleting,
+}
+
+/// What a database does now, derived from its service when it is read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseStatus {
+    pub phase: DatabasePhase,
+    /// Why the phase lasts, in the terms of the service or volume behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Where services of the same project reach the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 /// A committed database declaration and its requested service binding.
@@ -26,6 +114,23 @@ pub struct Database {
     pub version: Version,
     pub spec: DatabaseSpec,
     pub service_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<DatabaseRuntime>,
+    /// Derived when a database is read. Never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<DatabaseStatus>,
+}
+
+/// The service that runs a database.
+pub fn database_service_id(object: Object) -> Uuid {
+    let bytes =
+        serde_json::to_vec(&("database-service-v1", object)).expect("database service identity");
+    uuid::Builder::from_random_bytes(
+        crate::Fingerprint::of(&bytes).bytes()[..16]
+            .try_into()
+            .expect("fixed length"),
+    )
+    .into_uuid()
 }
 
 pub const fn database_object(project: ProjectScope, id: Uuid) -> Object {
@@ -65,9 +170,13 @@ pub enum VolumePlacement {
     Replicated { copies: u16 },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSpec {
+    /// Empty only in rows and log entries from before volumes had names. A
+    /// volume that is read always has one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub size_bytes: u64,
     pub placement: VolumePlacement,
 }
@@ -91,6 +200,9 @@ pub enum VolumeCondition {
     Unavailable,
     EngineRefused,
     StaleCopy,
+    ManagementDrift,
+    NearlyFull,
+    RestorePending,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -101,8 +213,17 @@ pub struct VolumeObservation {
     pub attached: bool,
 }
 
+/// What the filesystem in a volume last reported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeUsage {
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Volume {
     pub id: Uuid,
     pub project: ProjectScope,
@@ -110,8 +231,56 @@ pub struct Volume {
     pub generation: Version,
     pub version: Version,
     pub state: VolumeState,
+    #[serde(default)]
+    pub managed_by: PermanentManager,
+    #[serde(default)]
+    pub drift: Option<PermanentManager>,
     pub observed: Option<VolumeObservation>,
+    #[serde(default)]
+    pub usage: Option<VolumeUsage>,
+    /// The snapshot that the volume was filled from when it was made.
+    #[serde(default)]
+    pub restored_from: Option<Uuid>,
     pub conditions: Vec<VolumeCondition>,
+}
+
+impl Serialize for Volume {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Volume {
+    /// A row from before volumes had names gets the name its ID gives it.
+    /// Every voter derives the same one, whenever it upgrades.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut volume = Self::deserialize(deserializer)?;
+        if volume.spec.name.is_empty() {
+            volume.spec.name = default_volume_name(volume.id);
+        }
+        Ok(volume)
+    }
+}
+
+const DEFAULT_NAME: &str = "volume-";
+const ID_LENGTH: usize = 32;
+
+/// The name of a volume that was not given one. The whole ID, because a part
+/// of it can be the same for the IDs that one machine makes.
+pub fn default_volume_name(id: Uuid) -> String {
+    format!("{DEFAULT_NAME}{}", id.simple())
+}
+
+/// Whether `name` has the form of a default name of another volume. Volumes
+/// from before names have no name row, so only this keeps theirs free.
+pub fn reserved_volume_name(name: &str, id: Uuid) -> bool {
+    name != default_volume_name(id)
+        && name.strip_prefix(DEFAULT_NAME).is_some_and(|rest| {
+            rest.len() == ID_LENGTH
+                && rest
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -269,6 +438,10 @@ pub struct VolumeDispatch {
     pub consumer: Option<PermanentWork>,
     pub operation: VolumeOperation,
     pub proof_id: Option<Uuid>,
+    /// The engine's name of the snapshot that a new volume is filled from
+    /// before its provision is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<Uuid>,
     /// The committed target size for Provision and Grow.
     pub size_bytes: Option<u64>,
 }
@@ -349,7 +522,7 @@ pub fn volume_consumer_id(work: PermanentWork) -> Uuid {
     engine_uuid(&work)
 }
 
-fn engine_uuid(identity: &impl Serialize) -> Uuid {
+pub(crate) fn engine_uuid(identity: &impl Serialize) -> Uuid {
     let identity = serde_json::to_vec(identity).expect("serializable engine identity");
     let hash = crate::Fingerprint::of(&identity);
     Uuid::from_bytes(hash.bytes()[..16].try_into().expect("fixed length"))
