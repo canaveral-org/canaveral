@@ -1583,15 +1583,19 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 89 recognizes the environment variable of a secret in raw service
+    // Schema 72 recognizes the environment variable of a secret in raw service
     // patches.
     SecretVariables {
         secret_variables: RuleCommand,
     },
-    // Schema 79 places a service that names a secret only on a host that
+    // Schema 71 places a service that names a secret only on a host that
     // delivers it. An entry from before was answered without asking for that.
     SecretFiles {
         secret_files: RuleCommand,
+    },
+    // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
+    VmSettings {
+        vm_settings: RuleCommand,
     },
     // Schema 68 checks the secrets a service names. An entry from before may
     // have been answered without that check.
@@ -1683,6 +1687,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(secret_variables.command),
                 forwarded_by: secret_variables.forwarded_by,
                 rules: CommandRules::SecretVariables,
+            },
+            EncodedCommand::VmSettings { vm_settings } => Self::Command {
+                command: Box::new(vm_settings.command),
+                forwarded_by: vm_settings.forwarded_by,
+                rules: CommandRules::VmSettings,
             },
             EncodedCommand::SecretFiles { secret_files } => Self::Command {
                 command: Box::new(secret_files.command),
@@ -1798,6 +1807,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::SecretVariables,
             } => Self::SecretVariables {
                 secret_variables: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::VmSettings,
+            } => Self::VmSettings {
+                vm_settings: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

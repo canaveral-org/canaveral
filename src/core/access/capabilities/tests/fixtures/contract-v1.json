@@ -20,6 +20,7 @@
     "display.open",
     "display.frames",
     "display.close",
+    "display.record",
     "input.pointer",
     "input.keys",
     "input.text",
@@ -31,13 +32,22 @@
     "apps.launch",
     "apps.terminate",
     "apps.list",
+    "apps.remove",
+    "apps.open",
+    "apps.notify",
+    "apps.log",
+    "apps.crashes",
+    "apps.crash",
     "network.tunnel",
     "network.forward",
     "lifecycle.start",
     "lifecycle.stop",
     "lifecycle.restart",
     "lifecycle.snapshot",
-    "lifecycle.restore"
+    "lifecycle.restore",
+    "device.controls",
+    "device.press",
+    "device.set"
   ],
   "capabilities": [
     "files",
@@ -48,7 +58,8 @@
     "accessibility",
     "apps",
     "network",
-    "lifecycle"
+    "lifecycle",
+    "device"
   ],
   "errors": [
     "capability_unsupported",

@@ -453,6 +453,7 @@ impl MemberState {
 pub(crate) fn lock_state(directory: &Path) -> Result<std::fs::File, Failure> {
     let lock = lock_directory(directory)?;
     crate::state_backup::refuse_unfinished(directory)?;
+    superseded::refuse(directory)?;
     Ok(lock)
 }
 
@@ -701,6 +702,19 @@ impl MemberState {
         self.endpoints = endpoints;
         self.checkpoint = Some(checkpoint);
         Ok(changed)
+    }
+
+    /// The control node that answered is behind the one this machine follows.
+    /// Show it why, so that it stops if a restored one took its place.
+    async fn show_newer(&self) {
+        let newest = self
+            .renewal_handoff
+            .as_ref()
+            .and_then(|path| path.steps.last())
+            .filter(|step| self.checkpoint.as_ref() == Some(&step.checkpoint));
+        if let Some(proof) = newest.cloned() {
+            let _ = superseded::show(&self.endpoints, &self.authorities, proof).await;
+        }
     }
 
     fn remember_renewal_path(
@@ -1047,6 +1061,9 @@ async fn contact_with(
         let latest = trust
             .checkpoint
             .ok_or_else(|| local("control checkpoint is missing"))?;
+        if latest.position.term < anchor.position.term {
+            state.show_newer().await;
+        }
         let steps = tokio::time::timeout(
             DEADLINE,
             verify_update(
@@ -1141,6 +1158,7 @@ pub(crate) async fn run_member(
     let (cut_off, report_soon) = tokio::sync::watch::channel(());
     let cut_off = &cut_off;
     let mesh_latest = latest.clone();
+    let backup_latest = latest.clone();
     let vm_latest = latest.clone();
     let vm_probe = mesh.probe.clone();
     let placement_latest = latest.clone();
@@ -1154,12 +1172,15 @@ pub(crate) async fn run_member(
     let executor = None;
     let key = &key;
     let executor_volumes = services.executor_volumes;
-    tokio::select! {
+    let ended = tokio::select! {
         _ = shutdown => Ok(()),
         _ = report_inventory(&mut state, directory, key, renew_before, executor_volumes, observed, report_soon) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { noticed(cut_off, contact_mesh(&state?, key, request).await) }
+        }) => Ok(()),
+        _ = copies::follow(directory, subject.installation_id, async |request| {
+            contact_backup(&pinned_state(&backup_latest, epoch)?, key, request).await
         }) => Ok(()),
         _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
@@ -1188,7 +1209,9 @@ pub(crate) async fn run_member(
                 std::future::pending::<()>().await;
             }
         } => Ok(()),
-    }
+    };
+    super::simulators::recordings_ended().await;
+    ended
 }
 
 pub(super) async fn contact_mesh(
@@ -1222,6 +1245,48 @@ pub(super) async fn contact_mesh(
         Err(Failure::Network) => exchange(Request::MeshV1 { request }).await,
         result => result,
     }
+}
+
+async fn contact_backup(
+    state: &MemberState,
+    key: &KeyPair,
+    request: copies::Request,
+) -> Result<Option<(copies::Part, Vec<u8>)>, Failure> {
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    let mut stream = connect(
+        &state.endpoints,
+        &state.authorities,
+        Some((key, certificate)),
+    )
+    .await?;
+    placement_voter(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    tokio::time::timeout(DEADLINE, async {
+        write_frame(&mut stream, &Request::BackupV1 { request }, REQUEST_LIMIT).await?;
+        let part = match read_frame(&mut stream, REPLY_LIMIT).await? {
+            Reply::BackupV1 { part } => part,
+            Reply::Rejected { code } => return Err(Failure::Api(code)),
+            _ => return Err(crypto_error()),
+        };
+        let Some(part) = part else { return Ok(None) };
+        if part.length > copies::PART_BYTES {
+            return Err(crypto_error());
+        }
+        let mut bytes = vec![0; part.length as usize];
+        stream
+            .read_exact(&mut bytes)
+            .await
+            .map_err(|_| Failure::Network)?;
+        Ok(Some((part, bytes)))
+    })
+    .await
+    .map_err(|_| Failure::Network)?
 }
 
 /// Asks for an early report when no voter would answer this host. Its request
@@ -1293,7 +1358,7 @@ impl ReportTurns {
     }
 }
 
-async fn report_inventory(
+pub(super) async fn report_inventory(
     state: &mut MemberState,
     directory: &Path,
     key: &KeyPair,
@@ -2100,6 +2165,7 @@ pub(super) async fn exchange(
             | Reply::SimulatorsV1 { .. }
             | Reply::SimulatorLineV1
             | Reply::OutputOfferV1 { .. }
+            | Reply::BackupV1 { .. }
             | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }

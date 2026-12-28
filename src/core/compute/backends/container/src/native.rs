@@ -279,6 +279,36 @@ impl Engine for Native {
         StopWatchdog::arm(group, target.root, target.execution, deadline)
     }
 
+    fn resume_stop_watchdog(
+        &mut self,
+        target: &Target<'_>,
+        group: u64,
+        deadline: u64,
+    ) -> Result<StopWatchdog, Error> {
+        let group = self.cgroups.running(target.root, target.execution, group)?;
+        StopWatchdog::resume(group, target.root, target.execution, deadline)
+    }
+
+    fn resume_output(&mut self, target: &Target<'_>) -> Result<(), Error> {
+        let Some(output) = self.output.get() else {
+            // Nobody would empty the pipes these containers write to.
+            return Err(Error::EngineUnavailable);
+        };
+        target.spec.containers.iter().try_for_each(|member| {
+            output.resume_member(
+                target.execution,
+                member.name.as_str(),
+                &target.object(&member.name),
+            )
+        })
+    }
+
+    fn discard_output_left(&mut self) {
+        if let Some(output) = self.output.get() {
+            output.discard_left();
+        }
+    }
+
     fn containment_confirmed(&self, target: &Target<'_>) -> Result<bool, Error> {
         self.cgroups
             .containment_confirmed(target.root, target.execution)

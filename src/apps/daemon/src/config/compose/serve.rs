@@ -855,8 +855,24 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             let _ = local_volumes;
             std::future::ready(())
         };
+        let copies = Arc::new(state_backup::copies::Copies::new(
+            &state,
+            store.identity(),
+        ));
+        if backup.is_some() {
+            enrolment.offer_backups(Arc::clone(&copies));
+        }
+        let fence = Arc::new(node_enrolment::Fence::new(&state, enrolment.bound_address()));
+        enrolment.fence_with(Arc::clone(&fence));
         // After a restore, anything that lets work run waits. The API answers.
-        let held = state_backup::hold(&state).shared();
+        // It also waits until this node knows that it was not replaced itself.
+        let held = async {
+            if replication.is_some() {
+                fence.clear(&store).await;
+            }
+            state_backup::hold(&state).await;
+        }
+        .shared();
         let stop = stop_receiver.clone();
         let output_relay = Arc::clone(&enrolment.output);
         let client_relay = Arc::clone(&enrolment.clients);
@@ -906,7 +922,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let (backup_sender, backup_status) = tokio::sync::watch::channel(Default::default());
         let backups = async {
             match backup {
-                Some(settings) => state_backup::run(&store, settings, backup_sender).await,
+                Some(settings) => state_backup::run(&store, settings, &copies, backup_sender).await,
                 None => std::future::pending().await,
             }
         };
@@ -1089,6 +1105,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 result = mesh_and_host => result,
                 () = backups => Err(local("state backups stopped")),
                 () = secrets_key => Err(local("sharing the secrets key stopped")),
+                error = fence.stopped() => Err(error),
+                () = fence.watch(&store), if control && replication.is_some() => Err(local("replacement check stopped")),
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
                     if control && replication.is_some() && acme_enabled => Err(local("hostname order worker stopped")),

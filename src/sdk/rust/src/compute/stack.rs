@@ -44,12 +44,22 @@ pub struct Done {
 pub struct ApplyError {
     pub item: Item,
     pub cause: ApplyFailure,
-    /// The stack may have let go of the resource without deleting it. The next
-    /// run removes it only when it is in [`Choices::remove`].
-    pub released: bool,
+    /// The stack may have let go of the resource without deleting it.
+    pub released: Option<Finish>,
     /// The service may be stopped now, by this run or by one before it. The
     /// next run that gets through starts it.
     pub stopped: bool,
+}
+
+/// How to finish a removal after the stack let go of the resource.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Finish {
+    /// The next run does it when the name is in [`Choices::remove`] or
+    /// [`Choices::delete_volumes`].
+    ByName,
+    /// The stack had adopted it, so the next run does not know it. Delete it
+    /// by this ID.
+    ById(Uuid),
 }
 
 /// What a step that failed can leave behind.
@@ -206,7 +216,7 @@ impl StackProject {
                     name: blocker.map_or(plan.stack.clone(), |blocker| blocker.name.clone()),
                 },
                 cause: ApplyFailure::Refused,
-                released: false,
+                released: None,
                 stopped: false,
             });
         }
@@ -217,10 +227,19 @@ impl StackProject {
                 Action::Update => run.update(step, &mut left).await,
                 Action::Remove => run.remove(step, &mut left.released).await,
             };
+            let finish = || {
+                let id = step.id?;
+                let known = made_as(plan.stack_id, step.kind, &step.name, id);
+                Some(if known {
+                    Finish::ByName
+                } else {
+                    Finish::ById(id)
+                })
+            };
             let change = result.map_err(|cause| ApplyError {
                 item: item(step),
                 cause,
-                released: left.released,
+                released: left.released.then(finish).flatten(),
                 stopped: left.stopped,
             })?;
             done(&change);
@@ -380,7 +399,7 @@ impl Run<'_> {
             of_kind!(
                 run,
                 kind,
-                grow_volume,
+                edit_volume,
                 edit_service,
                 edit_route,
                 (held.id, held.version, Body::raw(body.clone()))
@@ -474,30 +493,17 @@ impl Run<'_> {
             Manager::Stack(id) => json!({"kind": "stack", "id": id}),
             _ => json!({"kind": "direct"}),
         };
-        // The API has no manager for volumes yet. `Support::volumes` says so, and
-        // a plan that needs one is blocked.
-        if kind == Kind::Volume {
-            return Err(ApplyFailure::Refused);
-        }
+        let body = json!({"manager": manager_body});
         let response = self
             .write(kind, held, |run, held| {
-                let StackProject {
-                    client,
-                    organisation,
-                    project,
-                    ..
-                } = run.on;
-                let (id, version) = (held.id, held.version);
-                let body = Body::raw(json!({"manager": manager_body}));
-                if kind == Kind::Service {
-                    client
-                        .manage_service(*organisation, *project, id, version, body)
-                        .untyped()
-                } else {
-                    client
-                        .manage_route(*organisation, *project, id, version, body)
-                        .untyped()
-                }
+                of_kind!(
+                    run,
+                    kind,
+                    manage_volume,
+                    manage_service,
+                    manage_route,
+                    (held.id, held.version, Body::raw(body.clone()))
+                )
             })
             .await?;
         (held.manager, held.drift) = (manager, None);

@@ -3636,6 +3636,13 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
         let line = format!("\n{step}={} host-keeper {action}\n", host.layout.binary);
         assert!(keeper.contains(&line), "{keeper}");
     }
+    // An upgrade stops both of these, and the containers need what they left.
+    for unit in ["containerd", "executor"] {
+        assert!(
+            text(&format!("/etc/systemd/system/canaveral-{unit}.service"))
+                .contains("\nRuntimeDirectoryPreserve=yes\n")
+        );
+    }
     assert!(text("/etc/systemd/system/canaveral-executor.service").contains(
         "\nRequires=canaveral-network.service canaveral-keeper.service canaveral-containerd.service\n"
     ));

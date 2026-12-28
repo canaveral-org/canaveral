@@ -2,7 +2,8 @@
 //! `ramfs` of its own under the execution's private directory, with one
 //! directory for each container. It is never swapped, it is gone after a
 //! reboot, and cleanup removes it once the containers are gone. A restarted
-//! executor only cleans up, so it never asks for a value again.
+//! executor ends a replica that has secrets, so it never asks for a value
+//! again.
 //!
 //! A container that takes a secret as an environment variable also gets the
 //! launcher, which sets it from the file. So the variable is never part of a

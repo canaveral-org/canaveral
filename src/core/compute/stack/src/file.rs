@@ -381,7 +381,7 @@ impl Check {
             }
             Ok(size)
         })?;
-        Some(Volume { size })
+        Some(Volume { size, fixed: false })
     }
 
     fn service(&mut self, named: &Named<'_>) -> Option<Service> {

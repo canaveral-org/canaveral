@@ -21,7 +21,10 @@ use tokio::{
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use x509_parser::{extensions::GeneralName, parse_x509_certificate};
 
-use crate::format::{ALPN, QUESTIONS_ALPN, VM_DISPATCH_ALPN};
+use crate::format::{ALPN, VM_DISPATCH_ALPN};
+/// One question to another control node and its answer. Nothing of the log
+/// travels over it, so it does not change with the stored-state number.
+const QUESTIONS_ALPN: &[u8] = b"canaveral-control-questions/1";
 const IDENTITY_PREFIX: &str = "urn:canaveral:store:";
 
 /// Mutual TLS 1.3. In addition to trust chains and key possession, the lane

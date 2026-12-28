@@ -309,10 +309,10 @@ impl CanvasView {
         let stopped = match &self.gesture {
             Gesture::Connect(connect) => match self.scene.tip(&connect.start) {
                 None => Some(Refusal::new("This block is no longer shown.")),
-                Some(_) => self
-                    .canvas
-                    .action(connect.start.block, Action::ConnectFrom)
-                    .err(),
+                Some(tip) => {
+                    let dot = self.scene.dot(tip);
+                    self.canvas.may_start(dot.block, &dot.port).err()
+                }
             },
             Gesture::Drag(drag) if self.scene.node(drag.block).is_none() => {
                 Some(Refusal::new("This block is no longer shown."))
@@ -686,6 +686,15 @@ impl CanvasView {
         }
     }
 
+    /// Why no line can start at any port of this, if its provider says why.
+    pub(super) fn refusal_to_start(&self, node: &Node) -> Option<Refusal> {
+        node.dots.iter().find_map(|dot| {
+            let block = self.canvas.offered(dot.block, Action::ConnectFrom)?;
+            let port = || self.canvas.starts_at(dot.block, &dot.port)?.err();
+            block.err().or_else(port)
+        })
+    }
+
     /// Why no line may start at this port.
     pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
         let dot = self.scene.dot(port);
@@ -693,14 +702,15 @@ impl CanvasView {
         if !dot.starts {
             return None;
         }
-        self.canvas.action(dot.block, Action::ConnectFrom).err()
+        self.canvas.may_start(dot.block, &dot.port).err()
     }
 
     /// Starts a line at a port, or says why not.
     pub(super) fn connect(&mut self, from: Tip, pointer: Option<Place>, cx: &mut Context<Self>) {
         let start = self.scene.endpoint(from);
         cx.notify();
-        if let Err(refusal) = self.canvas.action(start.block, Action::ConnectFrom) {
+        let port = &self.scene.dot(from).port;
+        if let Err(refusal) = self.canvas.may_start(start.block, port) {
             match pointer {
                 Some(at) => self.gesture = Gesture::Refused { refusal, at },
                 None => self.refuse(refusal),
