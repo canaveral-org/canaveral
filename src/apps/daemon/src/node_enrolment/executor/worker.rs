@@ -13,6 +13,7 @@ use std::{
     sync::Mutex,
 };
 
+mod clients;
 mod driver;
 mod ingress;
 mod routed;
@@ -281,6 +282,8 @@ struct Publication {
     network: network::Network,
     work: PermanentWork,
     handle: network::AttachmentHandle,
+    /// How a client connection gets to this copy.
+    entrance: clients::Entrance,
     local_until: Option<Instant>,
     consumer_refused: bool,
     /// Whether the resolver has answered for this replica yet, and why it
@@ -815,6 +818,12 @@ impl Host {
         let output = Arc::clone(&self.output);
         let identity = self.identity.clone();
         let subject = self.queue.subject;
+        let _clients = Background(self.io.spawn(clients::serve(
+            self.identity.clone(),
+            self.queue.subject,
+            Arc::clone(&self.publications),
+            self.queue.clone(),
+        )));
         let _metrics = Background(self.io.spawn(super::usage::run(
             self.identity.clone(),
             subject,
@@ -1603,6 +1612,13 @@ impl Host {
                 &mut binding,
                 &launch,
             );
+            // The lease and its watchdog stay in force while a database
+            // server writes its last pages.
+            if cut.start_confirmed {
+                if let Some(signal) = engine_stop_signal(&intent) {
+                    driver.stop_cleanly(signal, work.permit.id);
+                }
+            }
             drop(binding);
             if driver.fence_natural_end().is_err() {
                 driver.fence();
@@ -1808,6 +1824,8 @@ impl Host {
         {
             return Err(local("host_executor_assignment_fenced"));
         }
+        let probe_namespace = Arc::new(probe_namespace);
+        let entrance = clients::Entrance::of(intent, Arc::clone(&probe_namespace), address);
         let mut probes =
             super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         let started = cut.issue(
@@ -1834,6 +1852,7 @@ impl Host {
                 network: network_id,
                 work,
                 handle,
+                entrance,
                 local_until: None,
                 consumer_refused: false,
                 local_name: None,
@@ -2578,6 +2597,19 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             private_file::remove_durable(&namespace).map_err(engine_unavailable)?;
         }
         Ok(())
+    }
+}
+
+/// How the engine of a service is asked to end by itself. Everything else
+/// is stopped at once, as before.
+fn engine_stop_signal(intent: &Intent) -> Option<u32> {
+    const SIGINT: u32 = 2;
+    match &intent.dispatch.spec.workload {
+        // PostgreSQL's fast shutdown: end the sessions, then write everything.
+        PermanentConfig::Service(service) => service.engine.map(|engine| match engine {
+            ServiceEngine::Postgresql => SIGINT,
+        }),
+        _ => None,
     }
 }
 

@@ -37,10 +37,15 @@ pub(super) fn holds_writer(reader: &impl Reader, object: Object) -> StorageResul
 
 /// Refuse a change that a move in progress could not follow.
 pub(super) fn ensure_settled(reader: &impl Reader, object: Object) -> Decision<()> {
-    match of(reader, object)? {
-        Some(record) if record.status.phase.is_open() => Err(ErrorCode::VolumeMoving.into()),
-        _ => Ok(()),
+    if is_open(reader, object)? {
+        return Err(ErrorCode::VolumeMoving.into());
     }
+    Ok(())
+}
+
+/// Whether the volume is still to switch.
+pub(super) fn is_open(reader: &impl Reader, object: Object) -> StorageResult<bool> {
+    Ok(of(reader, object)?.is_some_and(|record| record.status.phase.is_open()))
 }
 
 /// Refuse to lose track of a second copy.
@@ -61,6 +66,8 @@ pub(super) fn other_row(
 ) -> Decision<Volume> {
     let mut row = row.clone();
     row.spec.size_bytes = copy.reserved_bytes;
+    // This copy is filled by the move, not from the snapshot.
+    row.restored_from = None;
     row.spec.placement = VolumePlacement::Local {
         node_id: copy.node.node_id,
     };
@@ -241,7 +248,7 @@ pub(in crate::apply) fn preview(
     object: Object,
     target: Uuid,
 ) -> Decision<View> {
-    let action = route(OperationId::GrowVolume).action();
+    let action = route(OperationId::EditVolume).action();
     check(reader, identity, action, Target::Object(object))?;
     let value = row(reader, object)?;
     let current = copy(reader, object)?;
@@ -271,6 +278,13 @@ fn start_obstacle(
 ) -> Decision<Option<VolumeMoveBlock>> {
     if other(reader, object)?.is_some() {
         return Ok(Some(VolumeMoveBlock::MoveInProgress));
+    }
+    // Its record names the node that its server runs on.
+    if database::of_data(reader, value.project, value.id)?.is_some() {
+        return Ok(Some(VolumeMoveBlock::PlacementUnsupported));
+    }
+    if snapshots::in_progress(reader, object)? {
+        return Ok(Some(VolumeMoveBlock::SnapshotInProgress));
     }
     if let Some(block) = obstacle(reader, value, current, target)? {
         return Ok(Some(block));
@@ -314,6 +328,9 @@ pub(super) fn start(
     match start_obstacle(reader, object, &value, current, target)? {
         None => {}
         Some(VolumeMoveBlock::MoveInProgress) => return Err(ErrorCode::VolumeMoving.into()),
+        Some(VolumeMoveBlock::SnapshotInProgress) => {
+            return Err(ErrorCode::VolumeSnapshotInProgress.into())
+        }
         Some(_) => return Err(ErrorCode::VolumeMoveRefused.into()),
     }
     let from = current.ok_or(StoreError::Corrupt)?.node;

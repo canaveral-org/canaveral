@@ -37,8 +37,11 @@ impl Pair {
             &f.s,
             session_actor(f.auth("project_admin")),
             Mutation::CreateVolume {
+                manager: PermanentManager::Direct,
+                snapshot_id: None,
                 object,
                 spec: VolumeSpec {
+                    name: "moving".into(),
                     size_bytes: SIZE,
                     placement: VolumePlacement::Local {
                         node_id: pair.from.node_id,

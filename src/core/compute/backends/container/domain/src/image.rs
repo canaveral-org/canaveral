@@ -1,6 +1,6 @@
 //! What a service container runs: its image and its environment variables.
 
-use crate::{RegistryImageDescriptor, ServiceSpec};
+use crate::{RegistryImageDescriptor, ServiceEngine, ServiceSpec, SERVICE_FOLDERS_FEATURE};
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -21,8 +21,15 @@ pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
 pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 /// A host with this feature passes a service's own environment variables.
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
+/// A host with this feature runs the server of a PostgreSQL database.
+pub const POSTGRESQL_FEATURE: &str = "postgresql";
 /// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 2] = [SERVICE_ENVIRONMENT_FEATURE, SERVICE_IMAGE_FEATURE];
+pub const SERVICE_FEATURES: [&str; 4] = [
+    POSTGRESQL_FEATURE,
+    SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_FOLDERS_FEATURE,
+    SERVICE_IMAGE_FEATURE,
+];
 
 /// The image of one service container.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -306,9 +313,13 @@ impl ServiceSpec {
                         .environment
                         .is_some()
                         .then_some(SERVICE_ENVIRONMENT_FEATURE),
+                    container.needs_folders().then_some(SERVICE_FOLDERS_FEATURE),
                 ]
             })
             .flatten()
+            .chain(self.engine.map(|engine| match engine {
+                ServiceEngine::Postgresql => POSTGRESQL_FEATURE,
+            }))
             .collect()
     }
 
@@ -323,12 +334,14 @@ impl ServiceSpec {
     /// and launches nothing from this spec.
     pub fn for_earlier_host(&self) -> Self {
         let mut service = self.clone();
+        service.engine = None;
         for container in &mut service.containers {
             container.image = ImageRef {
                 id: container.image.key(),
             }
             .into();
             container.environment = None;
+            container.without_folders();
         }
         service
     }

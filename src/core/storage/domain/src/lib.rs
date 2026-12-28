@@ -16,10 +16,14 @@ use canaveral_domain_foundation::*;
 
 mod models;
 mod moving;
+mod secrets;
+mod snapshots;
 mod storage;
 
 pub use models::*;
 pub use moving::*;
+pub use secrets::*;
+pub use snapshots::*;
 pub use storage::*;
 
 #[cfg(test)]

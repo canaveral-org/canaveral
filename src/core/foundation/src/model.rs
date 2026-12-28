@@ -45,6 +45,9 @@ pub enum Collection {
     Databases {
         project: ProjectScope,
     },
+    Secrets {
+        project: ProjectScope,
+    },
     LiveVolumes {
         project: ProjectScope,
     },
@@ -57,6 +60,17 @@ pub enum Collection {
     },
     /// Moves that still hold a second copy, by the volume's engine ID.
     VolumeMoves,
+    VolumeSnapshots {
+        project: ProjectScope,
+    },
+    /// The snapshots of a project that are not deleted yet.
+    LiveVolumeSnapshots {
+        project: ProjectScope,
+    },
+    /// The snapshots that a node still has to make or remove.
+    VolumeSnapshotWork {
+        node_id: Uuid,
+    },
     PermanentReconcile,
     HostnameReconcile,
     PermanentRuns {
@@ -84,7 +98,7 @@ pub enum Collection {
     },
     EphemeralPriority {
         project: ProjectScope,
-        priority: u8,
+        priority: u16,
     },
     /// The accounts that run the installation, one row per invitation.
     Operators,
@@ -122,6 +136,7 @@ impl Collection {
             Self::Nodes
             | Self::VolumeEngineFloors { .. }
             | Self::VolumeMoves
+            | Self::VolumeSnapshotWork { .. }
             | Self::PermanentReconcile
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
@@ -146,6 +161,9 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
+            | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project.organisation_id),
@@ -161,6 +179,9 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
+            | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
@@ -186,6 +207,7 @@ errors! {
     VolumeSizeInvalid => ("volume_size_invalid", 400, "Invalid logical volume size"),
     VolumeShrink => ("volume_shrink", 409, "A volume cannot shrink"),
     VolumeTopologyUnsupported => ("volume_topology_unsupported", 409, "Volume placement class is unsupported"),
+    VolumeNameTaken => ("volume_name_taken", 409, "Volume name is in use or reserved"),
     VolumeQuota => ("volume_quota", 409, "Volume logical quota exceeded"),
     VolumeContribution => ("volume_contribution", 409, "Node volume contribution exceeded"),
     VolumeReferenced => ("volume_referenced", 409, "Volume is referenced by a workload"),
@@ -195,8 +217,17 @@ errors! {
     VolumeMoving => ("volume_moving", 409, "The volume still has a second copy from a move"),
     VolumeMoveRefused => ("volume_move_refused", 409, "The volume cannot move to this node now"),
     VolumeMoveFinished => ("volume_move_finished", 409, "The volume has already moved"),
+    VolumeSnapshotInProgress => ("volume_snapshot_in_progress", 409, "A snapshot of the volume is being made"),
+    VolumeSnapshotNotReady => ("volume_snapshot_not_ready", 409, "The snapshot is not complete"),
+    VolumeSnapshotInUse => ("volume_snapshot_in_use", 409, "Volumes are being filled from the snapshot"),
+    VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
+    SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
+    SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
+    SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
+    SecretsSingleControl => ("secrets_single_control", 409, "Secrets need a cluster with one control node for now"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "This control node cannot use the secrets key"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
@@ -272,10 +303,17 @@ errors! {
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
+    ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
+    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),
+    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine running the service did not answer"),
+    ClientCopyLost => ("client_copy_lost", 503, "The connection to the service was lost"),
+    ClientConnectionRefused => ("client_connection_refused", 502, "The service did not accept the connection"),
+    ClientConnectionLimit => ("client_connection_limit", 429, "Too many open client connections"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),
     EphemeralClockUnavailable => ("ephemeral_clock_unavailable", 503, "Ephemeral clock unavailable"),
+    PriorityLevelNotAllowed => ("priority_level_not_allowed", 403, "Project may not choose this priority level"),
     EphemeralPolicyDenied => ("ephemeral_policy_denied", 409, "Request is outside ephemeral policy"),
     EphemeralUnsatisfiable => ("ephemeral_unsatisfiable", 409, "No configured node can fit an empty placement"),
     EphemeralAdmissionChanged => ("ephemeral_admission_changed", 409, "Fair admission candidate or revision changed"),

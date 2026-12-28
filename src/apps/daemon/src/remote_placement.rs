@@ -9,7 +9,7 @@ use canaverald::ChangeSignal;
 pub(crate) use images::ImageResolver;
 use images::{bounded_image_lookup, ImageLookup, ImageResolutions, ImageWork, Unresolved};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
     time::Duration,
 };
@@ -39,6 +39,10 @@ pub(crate) const RESTART_POLICY_RELEASED: &str = "control_restart_policy_release
 /// after a restart back-off or a containment report.
 pub(crate) const REPLACEMENT_RESERVED: &str = "control_replacement_reserved";
 pub(crate) const REPLACEMENT_OFFERED: &str = "control_replacement_offered";
+/// A step of moving a service off a draining host: an extra copy for a
+/// replica (`cover`), the replica told to stop (`vacate`), or the extra copy
+/// told to stop once the replica serves elsewhere (`retire`).
+pub(crate) const SERVICE_MOVED: &str = "control_service_move";
 /// Bounds the reservations remembered for the offer milestone. Forgetting
 /// one only labels a later offer `reservation=kept`.
 const RESERVED_REMEMBERED: usize = 4096;
@@ -259,7 +263,8 @@ pub(crate) async fn submit_at(
 pub(crate) struct PlacementReconciler {
     controller: NodeActor,
     after: Option<Uuid>,
-    current: Option<(Object, u16, u16, Option<u16>)>,
+    /// The service being visited and its slots still to visit in this pass.
+    current: Option<(Object, VecDeque<u16>)>,
     images: ImageResolutions,
     #[cfg(test)]
     test_time: Option<PlacementTime>,
@@ -372,11 +377,12 @@ impl PlacementReconciler {
     }
 
     fn next_slot(&mut self) -> Option<(Object, u16)> {
-        let (object, next, count, retiring) = self.current?;
-        let replica = retiring.unwrap_or(next);
-        let next = next + u16::from(retiring.is_none());
-        self.current = (next < count).then_some((object, next, count, None));
-        Some((object, replica))
+        let (object, slots) = self.current.as_mut()?;
+        let next = slots.pop_front().map(|replica| (*object, replica));
+        if slots.is_empty() {
+            self.current = None;
+        }
+        next
     }
 
     async fn read(&self, store: &SqliteStore, kind: QueryKind) -> Result<View, Failure> {
@@ -515,18 +521,27 @@ impl PlacementReconciler {
                         .await?;
                 }
             }
-            self.current = items.first().and_then(|item| {
+            if let Some(item) = items.first().filter(|item| {
                 matches!(
                     item.object.collection,
                     Collection::Permanent {
-                        resource_kind: PermanentKind::Service,
+                        resource_kind: PermanentKind::Service | PermanentKind::Vm,
                         ..
                     }
                 )
-                .then_some((item.object, 0, item.replicas, item.retiring))
-            });
+            }) {
+                let mut slots: VecDeque<u16> = item.retiring.into_iter().collect();
+                slots.extend(0..item.replicas);
+                slots.extend(&item.standins);
+                if item.moving {
+                    self.move_service(store, replicated, signal, item.object)
+                        .await?;
+                }
+                self.current = Some((item.object, slots));
+            }
             if items.is_empty() {
                 self.images.end_scan();
+                self.note_waiting(store, replicated).await?;
                 return Ok(false);
             }
         }
@@ -548,6 +563,103 @@ impl PlacementReconciler {
             }
         }
         Ok(true)
+    }
+
+    /// Records which copies wait for room, so what waits longest stays first
+    /// in line whichever control node leads.
+    async fn note_waiting(&self, store: &SqliteStore, replicated: bool) -> Result<(), Failure> {
+        let observed_at = crate::node_enrolment::now();
+        let View::WaitingToNote(slots) = self
+            .read(store, QueryKind::WaitingToNote { observed_at })
+            .await?
+        else {
+            return Err(local("unexpected waiting work"));
+        };
+        let Some(slots) = slots else {
+            return Ok(());
+        };
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Node(self.controller),
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::NoteWaiting {
+                node: self.controller,
+                slots,
+            },
+        });
+        // The leader alone schedules. Its own proposal needs no proof of
+        // leadership: a list that is out of date is replaced after the next
+        // scan.
+        let outcome = if !replicated {
+            store
+                .propose(command)
+                .await
+                .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
+        } else if store.leader_command_authority().await.is_ok() {
+            let written = store.propose_local_with_index(command).await;
+            written.map_err(|_| Failure::Api(ErrorCode::Unavailable))?.1
+        } else {
+            return Ok(());
+        };
+        match outcome {
+            Outcome::V1(Applied::Rejected(code)) => Err(Failure::Api(code)),
+            Outcome::V1(_) => Ok(()),
+        }
+    }
+
+    /// Take the next step that moves this service off a draining host. The
+    /// slots it changes are visited as any other slot, in this pass or, for
+    /// a new extra copy, in the next one.
+    async fn move_service(
+        &self,
+        store: &SqliteStore,
+        replicated: bool,
+        signal: Option<&ChangeSignal>,
+        object: Object,
+    ) -> Result<(), Failure> {
+        let View::ServiceMove(next) = self
+            .read(
+                store,
+                QueryKind::ServiceMove {
+                    object,
+                    time: self.placement_time()?,
+                },
+            )
+            .await?
+        else {
+            return Err(local("unexpected service move state"));
+        };
+        let Some(next) = next else {
+            return Ok(());
+        };
+        match self
+            .submit(
+                store,
+                replicated,
+                RemotePlacement::Move { object, next },
+                signal,
+            )
+            .await
+        {
+            Ok(_) => {}
+            // The state moved on since the read; the next pass looks again.
+            Err(Failure::Api(ErrorCode::PermanentReportStale)) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        let (step, replica) = match next {
+            ServiceMove::Cover { home } => ("cover", home),
+            ServiceMove::Vacate { replica } => ("vacate", replica),
+            ServiceMove::Retire { slot } => ("retire", slot),
+        };
+        tracing::info!(
+            condition = SERVICE_MOVED,
+            service = %object.id,
+            replica,
+            step,
+            "moving a service off a draining host"
+        );
+        Ok(())
     }
 
     async fn reconcile_cluster_vm(
@@ -764,6 +876,14 @@ impl PlacementReconciler {
             return Err(local("unexpected service execution state"));
         };
         let resource = &view.resource;
+        // Only a Linux guest that stays on its host goes to an executor.
+        if let PermanentConfig::Vm(vm) = &resource.spec.workload {
+            if !matches!(vm.boot, VmBoot::Linux { .. })
+                || view.protection != PermanentProtection::Local
+            {
+                return Ok(Visit::Done);
+            }
+        }
         if resource.state != PermanentState::Desired {
             self.images.forget(object);
         }
@@ -1145,10 +1265,11 @@ mod tests {
             id: Uuid::from_u128(4),
         };
         let mut reconciler = PlacementReconciler::new(controller);
-        reconciler.current = Some((object, 0, 2, Some(4)));
+        reconciler.current = Some((object, [4, 0, 1, 31].into()));
         assert_eq!(reconciler.next_slot(), Some((object, 4)));
         assert_eq!(reconciler.next_slot(), Some((object, 0)));
         assert_eq!(reconciler.next_slot(), Some((object, 1)));
+        assert_eq!(reconciler.next_slot(), Some((object, 31)));
         assert_eq!(reconciler.next_slot(), None);
     }
     fn image_work(id: u128) -> ImageWork {
@@ -1289,6 +1410,7 @@ mod tests {
         let spec = ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 1,
+            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: imported,
@@ -1301,6 +1423,7 @@ mod tests {
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             }],
             stopped: false,
         };

@@ -114,7 +114,7 @@ async fn expired(
                     && view.reservation_revision == Some(slot.reservation_revision)
                     && view.resource.state == PermanentState::Desired
                     && view.resource.generation == slot.generation
-                    && slot.replica < view.resource.spec.replica_count()),
+                    && (view.standin || slot.replica < view.resource.spec.replica_count())),
             Ok(Err(ErrorCode::NotFound)) => false,
             _ => true, // A failed control read is not deletion evidence.
         };

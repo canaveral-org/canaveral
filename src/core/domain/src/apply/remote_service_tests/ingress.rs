@@ -44,10 +44,12 @@ fn ingress_projection_pins_named_ready_backends_and_waits_for_share_expiry() {
         ServicePort {
             name: "primary".into(),
             port: 8080,
+            clients: None,
         },
         ServicePort {
             name: "sibling".into(),
             port: 8081,
+            clients: None,
         },
     ];
     spec.containers[0].health_check = Some(HealthCheck {
@@ -619,7 +621,7 @@ fn committed_clock_releases_fenced_ingress_claims_only_after_each_grant() {
 fn authenticated_ineligible_ingress_node_receives_and_acknowledges_withdrawal() {
     let (mut tx, route, owner) = held_ingress_claim();
     let mut node = fixture_node(&tx, HOST);
-    node.cluster.placement.draining = true;
+    node.cluster.roles.host.remove(&HostRole::Ingress);
     put_node(&mut tx, node);
 
     let withdrawal = IngressRetirement {
@@ -631,7 +633,7 @@ fn authenticated_ineligible_ingress_node_receives_and_acknowledges_withdrawal() 
     assert_eq!(projection.withdrawals, [withdrawal]);
 
     let mut node = fixture_node(&tx, HOST);
-    node.cluster.placement.draining = false;
+    node.cluster.roles.host.insert(HostRole::Ingress);
     let identity_revision = node.cluster.identity.revision;
     put_node(&mut tx, node);
     let restored = projected(&mut tx, HOST, IngressObservations::default());

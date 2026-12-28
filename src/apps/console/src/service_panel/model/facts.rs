@@ -292,7 +292,12 @@ impl VolumeHealth {
             Self::Unavailable
         } else if has(&[DetachUnconfirmed, StaleCopy]) {
             Self::Held
-        } else if has(&[AllocationPending, ProvisionPending, AttachmentPending]) {
+        } else if has(&[
+            AllocationPending,
+            ProvisionPending,
+            RestorePending,
+            AttachmentPending,
+        ]) {
             Self::Preparing
         } else if has(&[GrowthPending]) {
             Self::Growing
@@ -545,7 +550,8 @@ mod tests {
                 "id": ONE, "version": 1, "generation": 1, "state": state,
                 "conditions": conditions, "observed": observed,
                 "project": { "organisationId": ONE, "projectId": ONE },
-                "spec": { "sizeBytes": 1024, "placement": { "kind": "scheduled" } },
+                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+                "spec": { "name": "data", "sizeBytes": 1024, "placement": { "kind": "scheduled" } },
             }))
             .unwrap()
         };
@@ -557,6 +563,8 @@ mod tests {
         assert_eq!(health("desired", &[], Some(false)), Unattached);
         assert_eq!(health("desired", &[], None), Preparing);
         assert_eq!(health("desired", &["growth_pending"], Some(true)), Growing);
+        let filled = health("desired", &["restore_pending"], Some(false));
+        assert_eq!(filled, Preparing);
         let both = ["attachment_pending", "detach_unconfirmed"];
         assert_eq!(health("desired", &both, Some(false)), Held);
         assert_eq!(health("desired", &["unavailable"], Some(true)), Unavailable);

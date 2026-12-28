@@ -94,6 +94,8 @@ fn vm_spec(entry: &VmEntry) -> VmSpec {
                     gpu_memory_bytes: resources.gpu_memory_bytes,
                 },
                 secrets: entry.secrets.iter().map(|&id| SecretRef { id }).collect(),
+                ssh_keys: None,
+                stopped: None,
                 volumes: entry.volumes.iter().map(|&id| VolumeRef { id }).collect(),
             },
         },
@@ -198,6 +200,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     let port = |(name, port): &(String, u64)| PermanentServicePort {
         name: name.clone(),
         port: *port,
+        clients: None,
     };
     let container = PermanentContainer {
         name: entry.name.clone(),
@@ -215,6 +218,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
         health_check: entry.check.as_ref().map(|one| Some(check(one))),
         restart_policy: PermanentRestartPolicy::Always,
         volumes: Vec::new(),
+        temporary_folders: None,
         secrets: Vec::new(),
     };
     ServiceSpec {
@@ -227,6 +231,8 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
+                // Only Canaveral itself runs an engine as a service.
+                engine: None,
             },
         },
     }
@@ -666,6 +672,7 @@ mod tests {
                 "resources": { "cpuMillicores": 1000, "memoryBytes": 1, "diskBytes": 1,
                                "gpuMemoryBytes": 0, "burst": 2 },
                 "secrets": [ { "id": SECRET, "mount": "/run/secret" } ],
+                "sshKeys": ["ssh-ed25519 AAAA example"], "stopped": true,
                 "volumes": [],
             } },
         })

@@ -403,6 +403,7 @@ fn replica() -> ReplicaSpec {
             .try_into()
             .unwrap(),
         working_directory: None,
+        temporary_folders: Vec::new(),
         command: vec!["/bin/process".into()],
         environment: BTreeMap::new(),
         limits: Limits {
@@ -416,6 +417,7 @@ fn replica() -> ReplicaSpec {
         }],
         volumes: Vec::new(),
         secrets: Vec::new(),
+        profile: crate::Profile::Standard,
     };
     ReplicaSpec {
         containers: vec![member("web"), member("sidecar")],

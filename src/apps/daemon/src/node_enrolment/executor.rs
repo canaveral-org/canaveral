@@ -1855,6 +1855,7 @@ pub(super) mod tests {
                         architecture: "aarch64".into(),
                         containers: vec![],
                         replicas: 1,
+                        engine: None,
                         stopped: false,
                     }),
                 },
@@ -1977,6 +1978,7 @@ pub(super) mod tests {
             secrets: vec![],
             command: None,
             args: None,
+            temporary_folders: None,
             environment: Some(vec![EnvironmentVariable {
                 name: "GREETING".into(),
                 value: "hello".into(),
@@ -2129,6 +2131,7 @@ pub(super) mod tests {
             command: Some(vec!["/bin/sh".into()]),
             args: None,
             environment: None,
+            temporary_folders: None,
         });
         assert!(queue.intent(&substituted).is_err());
     }
