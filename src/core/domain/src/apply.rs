@@ -836,7 +836,8 @@ pub enum CommandRules {
     ServiceInputs,
     /// Also recognizes a stopped service in an edit.
     ServiceStop,
-    /// Also recognizes a stopped VM and its SSH keys in an edit.
+    /// Also recognizes a stopped VM and its SSH keys in an edit, and lets a
+    /// host that only runs VMs join a project's network.
     VmSettings,
 }
 

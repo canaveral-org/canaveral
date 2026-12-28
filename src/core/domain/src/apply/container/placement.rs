@@ -1134,6 +1134,7 @@ pub(in crate::apply) fn prepare(
     holds: &impl PlacementHolds,
     identity: Identity,
     command: &CommandV2,
+    rules: CommandRules,
     controller: NodeActor,
     time: PlacementTime,
     action: &RemotePlacement,
@@ -1436,7 +1437,8 @@ pub(in crate::apply) fn prepare(
                 &mut plan,
                 reader,
                 &host,
-                eligible(&host, project),
+                eligible(&host, project)
+                    || rules.vm_settings() && eligible_as(&host, project, HostRole::Vm),
                 project,
                 node,
                 generation,

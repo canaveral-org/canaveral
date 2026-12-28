@@ -303,7 +303,7 @@ components:
           description: While true the machine is off and uses no CPU or memory. Its disk and every setting stay. Omitted or false means it runs, also after its node restarts. Linux guests only.
         sshKeys:
           type: array
-          description: Public keys in OpenSSH form that may sign in to a Linux guest. A change applies when the machine starts again.
+          description: Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. A change of any setting restarts a running machine.
           items: { type: string, minLength: 1, maxLength: 2048 }
           minItems: 0
           maxItems: 16

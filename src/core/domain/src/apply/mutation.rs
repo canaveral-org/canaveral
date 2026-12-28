@@ -646,6 +646,7 @@ pub(super) fn prepare_under(
             &environment::Holds,
             identity,
             command,
+            rules,
             *controller,
             *time,
             action,
