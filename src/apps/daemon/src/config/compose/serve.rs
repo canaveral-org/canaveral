@@ -969,8 +969,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     result.and(close)
 }
 
-const STORE_STOPPED: &str = "control ended because its store could not read or save its data. \
-     It has to start again. Check that the disk has room and works";
+const STORE_STOPPED: &str = "control ended because its store could not read or save its data, \
+     or refused a change. It has to start again. The log lines before this one name the cause, \
+     often a disk that is full or broken";
 
 /// How long control may take to stop after its store did.
 const STORE_STOPPED_DEADLINE: Duration = Duration::from_secs(20);
