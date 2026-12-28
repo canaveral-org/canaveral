@@ -37,6 +37,7 @@ canaveral-domain = { path = "../../core/domain" }
 canaveral-domain-access = { path = "../../core/access" }
 canaveral-mesh = { path = "../../core/cluster/mesh" }
 canaveral-mobile = { path = "../../core/compute/backends/mobile" }
+canaveral-mobile-native = { path = "../../core/compute/backends/mobile/native" }
 canaveral-store = { path = "../../core/cluster/store" }
 curve25519-dalek = { version = "5.1.0", default-features = false }
 futures-util = "0.3"
@@ -54,7 +55,7 @@ ring = "0.17"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem", "x509-parser"] }
 time = "0.3"
 x509-parser = "0.18"
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs", "process", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_urlencoded = "0.7"

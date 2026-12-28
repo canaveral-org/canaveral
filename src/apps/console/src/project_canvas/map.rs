@@ -22,6 +22,9 @@ pub enum Thing {
     Route(Id),
     Service(Id),
     Volume(Id),
+    /// The service that the form beside the canvas is about to make. It is not
+    /// in the project yet.
+    New,
 }
 
 /// A line that exists: what is at its start uses what is at its end.

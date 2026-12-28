@@ -14,7 +14,7 @@ use crate::{
     model::{
         format,
         services::Copy,
-        text::{services, volumes},
+        text::{permanent, services, volumes},
     },
 };
 
@@ -31,6 +31,8 @@ pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
+/// Why the next service waits for the last one.
+pub const ARRIVING: &str = "The service you just created is not on the canvas yet. Try again soon.";
 /// Why a line stays that leads from an address.
 pub const LINE_OF_ADDRESS: &str =
     "An address always leads somewhere. Open the address to send it somewhere else.";
@@ -122,6 +124,11 @@ pub fn not_made(copies: usize) -> BlockState {
     state(Tone::Idle, text)
 }
 
+/// A service that was made a moment ago, and was not read since.
+pub fn just_made() -> BlockState {
+    state(Tone::Idle, permanent::NOT_REPORTED)
+}
+
 /// How a service does, and each of its copies.
 pub fn service_state(service: &ServiceResource, copies: Vec<Copy>) -> (BlockState, Vec<Tone>) {
     let (tone, text, copies) = services::standing_with(service, copies);
@@ -190,6 +197,7 @@ pub const SHOW_AS: &str = "Show the project as";
 pub const CANVAS: &str = "Canvas";
 pub const LIST: &str = "List";
 pub const SHOW_ALL: &str = "Show all";
+pub const NEW_SERVICE: &str = "New service";
 pub const SETTINGS: &str = "Settings";
 pub const LOADING: &str = "Loading the project…";
 /// The start of why a move is not saved.
@@ -277,7 +285,7 @@ pub fn copy_address(address: &str) -> String {
 pub fn what(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => "Address",
-        Thing::Service(_) => SERVICE,
+        Thing::Service(_) | Thing::New => SERVICE,
         Thing::Volume(_) => VOLUME,
     }
 }
