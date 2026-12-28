@@ -1480,12 +1480,15 @@ impl Fixture {
             self.answer_project();
             self.answer_vms();
             self.answer_queue(true);
-            self.answer_routes();
+            self.answer_projects();
             for (operation, body) in [
+                ("listRoutes", routes()),
                 ("getOrganisation", organisation()),
                 ("getSetupAudit", setup_audit()["items"][0].clone()),
                 ("getProjectKey", project_keys()["items"][0].clone()),
                 ("listDatabases", databases()),
+                // Whole, as the API sends them: several screens read them.
+                ("listServices", service_resources()),
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
