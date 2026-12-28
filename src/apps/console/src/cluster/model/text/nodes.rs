@@ -416,12 +416,16 @@ pub const EMPTY: &str = "Empty this machine";
 pub const EMPTY_INTRO: &str =
     "Nothing new starts here. An app moves once another machine has room for it.";
 pub const MOVES: &str = "Moves without stopping";
-/// An app that is not well has nothing to keep up while it moves.
-pub const MOVES_UNWELL: &str = "Moves, but is not healthy now";
+/// Its copy here does not wait until one on another machine is healthy.
+pub const MOVES_UNWELL: &str = "May stop, because it is not healthy now";
 pub const STOPS: &str = "Stops, because its data is here";
 pub const VMS_STOP: &str =
     "Virtual machines here stop at once. To start again, they need room on another machine.";
 pub const VMS_WITH_DISKS_STOP: &str = "Virtual machines here stop at once. One with a disk here starts again only when this machine is used again. Others need room on another machine.";
+/// Taking an address away is final and emptying a machine is not, so it keeps
+/// those it has.
+pub const ADDRESSES_STAY: &str =
+    "Public addresses on this machine keep working until you turn it off.";
 pub const USE_AGAIN: &str = "Use this machine again";
 pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped here starts again.";
 /// The installation did not say that it empties the machine. It never does

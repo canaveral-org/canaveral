@@ -1264,6 +1264,8 @@ pub fn machines(count: usize) -> Value {
                 // It runs apps, and nobody gave it a budget for them.
                 node["cluster"]["budgets"]["permanent"] = amounts(0, 0, 0);
                 node["cluster"]["overCommitted"] = json!(true);
+                // It has public addresses too.
+                node["cluster"]["roles"]["host"] = json!(["vm", "container", "ingress"]);
             }
             node
         })

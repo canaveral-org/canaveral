@@ -293,13 +293,15 @@ async fn emptying_a_machine_says_what_moves_and_what_stops(cx: &mut TestAppConte
     let tree = spoken(cx, window);
     assert_spoken(&tree, &[nodes_words::EMPTY_INTRO, nodes_words::VMS_STOP]);
     assert!(!tree.contains(nodes_words::STOPS), "{tree}");
+    assert!(!tree.contains(nodes_words::ADDRESSES_STAY), "{tree}");
     assert_eq!(listed(&tree, nodes_words::MOVES), ["web"]);
     // Nothing promises that an app that is down keeps running.
     assert_eq!(listed(&tree, nodes_words::MOVES_UNWELL), ["api"]);
     click(cx, window, "cancel");
     cx.executor().advance_clock(Duration::from_secs(1));
 
-    // The data of one app is on this one, so that app cannot go.
+    // The data of one app is on this one, so that app cannot go. This one has
+    // public addresses too.
     fixture.answer_machine(5, &machine_id(2));
     click(cx, window, format!("open-{}", machine_id(2)));
     spoken(cx, window);
@@ -307,6 +309,7 @@ async fn emptying_a_machine_says_what_moves_and_what_stops(cx: &mut TestAppConte
     let tree = spoken(cx, window);
     assert_eq!(listed(&tree, nodes_words::MOVES), ["mailer"]);
     assert_eq!(listed(&tree, nodes_words::STOPS), ["orders"]);
+    assert_spoken(&tree, &[nodes_words::ADDRESSES_STAY]);
 }
 
 #[gpui_kit::test]

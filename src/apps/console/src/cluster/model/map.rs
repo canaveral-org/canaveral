@@ -209,6 +209,8 @@ pub struct Machine {
     pub vms: bool,
     /// Whether one that can be here can have a disk, which stays here too.
     pub vm_disks: bool,
+    /// Whether it can have public addresses.
+    pub public: bool,
     /// Whether it is certain that nothing runs here. Without tiles that is so
     /// only when nothing is reserved either, and nothing is out of sight.
     pub empty: bool,
@@ -219,7 +221,7 @@ pub struct Machine {
 pub struct Leaving<'a> {
     /// Another machine takes over before they stop here.
     pub moves: Vec<&'a Tile>,
-    /// These move too, but are not well now.
+    /// These are not well now, so nothing keeps them up while they move.
     pub unwell: Vec<&'a Tile>,
     /// These stop until the machine is used again, because their data is here.
     pub stops: Vec<&'a Tile>,
@@ -472,6 +474,7 @@ fn machine(
         unseen: true,
         vms: roles.host.contains(&HostRoleV1::Vm),
         vm_disks: true,
+        public: roles.host.contains(&HostRoleV1::Ingress),
         empty: false,
     }
 }

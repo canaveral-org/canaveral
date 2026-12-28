@@ -467,6 +467,9 @@ fn leaving(machine: &Machine, cx: &App) -> AnyElement {
             };
             this.child(quiet(text, cx))
         })
+        .when(machine.public, |this| {
+            this.child(quiet(words::ADDRESSES_STAY, cx))
+        })
         .when(machine.unseen, |this| {
             this.child(quiet(map::NOT_KNOWN_HERE, cx))
         })
