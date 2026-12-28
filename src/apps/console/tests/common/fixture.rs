@@ -114,6 +114,11 @@ impl Fixture {
     /// The API knows Ada Example, a member of two organisations.
     pub fn answer_me(&self) {
         self.api.reply("getMe", FakeResponse::new(200, me()));
+        self.answer_organisations();
+    }
+
+    /// The organisations, once.
+    pub fn answer_organisations(&self) {
         self.api
             .reply("listOrganisations", FakeResponse::new(200, organisations()));
     }
@@ -549,6 +554,17 @@ impl Fixture {
     pub fn answer_projects(&self) {
         self.api
             .reply("listProjects", FakeResponse::new(200, projects()));
+    }
+
+    /// Nothing is in the projects of [`projects`], as their cards read it once.
+    pub fn answer_empty_projects(&self) {
+        let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
+        for list in ["listRoutes", "listServices", "listVolumes"] {
+            for _ in 0..2 {
+                self.api
+                    .reply(list, FakeResponse::new(200, nothing.clone()));
+            }
+        }
     }
 
     /// What the screen of Example Website reads, once each.
@@ -1446,6 +1462,10 @@ impl Fixture {
                 (
                     "explainEphemeral",
                     json!({ "fits": false, "reason": "ephemeral_quota" }),
+                ),
+                (
+                    "explainPlacement",
+                    json!({ "kind": "blocked", "reason": "insufficient_budget" }),
                 ),
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));
