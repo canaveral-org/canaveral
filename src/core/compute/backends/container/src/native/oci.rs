@@ -665,7 +665,7 @@ mod tests {
             ),
             (
                 Rendering::TcpAndUdp,
-                "dabf6bb6be69d4a0249b118c92c5336716dd30129688ebc9917a913ca29d1c63",
+                "ce8d2804f7b1a89b482fe6db545aa87c02bacbe9906548717ed4790a326615a4",
             ),
             (
                 Rendering::LowPorts,

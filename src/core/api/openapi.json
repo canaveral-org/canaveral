@@ -4382,7 +4382,6 @@
           "code": {
             "enum": [
               "runs_as_root",
-              "privileged_port",
               "working_directory",
               "image_volumes",
               "health_check",
