@@ -264,7 +264,7 @@ mod linux {
                 },
                 "ctr": pinned("ctr")?,
                 "shim": pinned("containerd-shim-runc-v2")?,
-                "runc": pinned("runc")?,
+                "runc": self.runc(runtime)?,
                 "ip": own("ip")?,
                 "nft": own("nft")?,
                 "nsenter": own("nsenter")?,
@@ -272,11 +272,23 @@ mod linux {
             }))
         }
 
+        /// A container records the path of its runc, and the executor takes a
+        /// container with another path for one of somebody else, for good.
+        /// So this release's runc goes to a path that no release changes.
+        fn runc(&self, runtime: &PinnedRuntime) -> io::Result<Value> {
+            let (pinned, digest) = runtime
+                .program("runc")
+                .ok_or_else(|| io::Error::other("the container runtime lacks runc"))?;
+            let path = self.root.join("bin/runc");
+            place(&pinned, digest, &path)?;
+            Ok(json!({"path": path, "sha256": digest}))
+        }
+
         fn release(&self) -> io::Result<()> {
             // The kernel stops every process in the containers at once.
             absent(std::fs::write(Path::new(CGROUP).join("cgroup.kill"), "1"))?;
             // What is left of the runtime, such as the shims of containers.
-            let programs = self.root.join("runtime");
+            let programs = [self.root.join("runtime"), self.root.join("bin")];
             for entry in std::fs::read_dir("/proc")? {
                 let entry = entry?;
                 let Some(pid) = entry
@@ -288,7 +300,7 @@ mod linux {
                     continue;
                 };
                 if std::fs::read_link(entry.path().join("exe"))
-                    .is_ok_and(|program| program.starts_with(&programs))
+                    .is_ok_and(|program| programs.iter().any(|own| program.starts_with(own)))
                 {
                     let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
                 }
@@ -534,6 +546,18 @@ mod linux {
         absent(remove(Path::new(CGROUP)))
     }
 
+    /// Put a program with this digest at `path`, in one step.
+    fn place(program: &Path, digest: &str, path: &Path) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(directory) = path.parent() {
+            private_state_dir(directory)?;
+        }
+        if !sha256(path).is_ok_and(|present| present == digest) {
+            replace(path, &std::fs::read(program)?)?;
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+    }
+
     fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         crate::private_file::write_durable(path, bytes, true)
     }
@@ -615,6 +639,22 @@ mod linux {
             assert_eq!(memory(256 * GIB), 252 * GIB);
             // As an 8 GB machine reports it.
             assert_eq!(memory(8_123_456 * 1024) % (1 << 20), 0);
+        }
+
+        #[test]
+        fn another_release_puts_its_runc_at_the_same_path() {
+            use std::os::unix::fs::PermissionsExt;
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("bin/runc");
+            // An upgrade, the same release again, and the way back.
+            for release in ["old", "new", "new", "old"] {
+                let set = root.path().join(release);
+                std::fs::write(&set, release).unwrap();
+                place(&set, &sha256(&set).unwrap(), &path).unwrap();
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), release);
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o755);
+            }
         }
 
         #[test]
