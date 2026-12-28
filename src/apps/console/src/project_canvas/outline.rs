@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::{
     layout::{arrange, height, STEP},
     map::{Answers, Map, Thing},
+    places,
 };
 use crate::{
     api::ProjectLists,
@@ -37,7 +38,7 @@ impl Outline {
             hostnames: None,
             nodes: &[],
         });
-        let places = arrange(&map, &BTreeMap::new());
+        let places = arrange(&map, &places::kept(&things.places));
         let mut outline = Self::default();
         let mut order = BTreeMap::new();
         for (thing, block) in &map.blocks {

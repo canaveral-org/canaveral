@@ -275,7 +275,7 @@ pub fn revoke(token: &JoinToken) -> String {
 pub const SETTINGS: &str = "Cluster settings";
 pub const HIDE_SETTINGS: &str = "Hide cluster settings";
 pub const EXPLAIN_PLACEMENT: &str = "Explain placement";
-pub const ARCHITECTURE: &str = "Architecture";
+pub const ARCHITECTURE: &str = "Processor";
 pub const ROLE: &str = "What it is";
 pub const BUCKET: &str = "How long it runs";
 pub const CPU: &str = "CPU, in thousandths of a core";
@@ -334,7 +334,7 @@ pub fn decision(decision: &PlacementDecision) -> String {
                 > 0
             {
                 text.push_str(&format!(
-                    ", borrowing {} from the room for permanent work",
+                    ", borrowing {} from the room kept for failover",
                     room(borrowed)
                 ));
             }

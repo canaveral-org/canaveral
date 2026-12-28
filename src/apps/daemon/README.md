@@ -58,6 +58,7 @@ during setup. Move it offline and keep it secret.
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
 | `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
 | `microvm-host` | Run [microVMs](#microvms) on this enrolled worker (Linux, as root). |
+| `simulators` | Lend this Mac's iPhone and iPad [simulators](#simulators), or stop it (macOS). |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
 
 `--output json` works with every command. `--version` prints the version,
@@ -154,6 +155,32 @@ joins again. Running microVMs stay when the node is still the same.
 
 A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
 Control hands out requests only while it has one voter.
+
+## Simulators
+
+A Mac that joined as a worker can lend iPhone and iPad simulators. It needs
+Xcode with an iOS version, and `idb` with `idb_companion`. Its daemon has to run
+in the account that uses Xcode, not as the system service, and the Mac may not
+be a control node.
+
+An app in a simulator is an ordinary program of that account: it can reach the
+Mac's files and network. So this is off until someone in that account runs:
+
+```sh
+canaverald simulators enable
+```
+
+The command first shows the risk and changes nothing. With `--accept-risk` it
+lends every device the Mac has; `--only iPhone-17e@iOS-27-3` lends one, and
+`canaverald simulators status` lists the names. `canaverald simulators disable`
+stops it and removes what is borrowed, also while the daemon or the control
+node is down. A Mac that lends does not start as a control node. An operator gives the node the role
+`mobile-device`, an ephemeral budget and one organisation of its own.
+
+A simulator starts only while the Mac has 6 GiB free for it and that is left in
+the node's ephemeral budget; other requests wait. It is removed with its apps
+and data when it is given back or its time is up. Simulators that Canaveral did
+not make are left alone.
 
 ## State and backups
 

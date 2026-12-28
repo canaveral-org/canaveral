@@ -2306,6 +2306,29 @@ pub fn register_list_ephemeral<R: Registrar + ?Sized>(registrar: &mut R, handler
     registrar.add(operation(OperationId::ListEphemeral), call);
 }
 
+/// `listEphemeralChoices`: GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices.
+pub trait ListEphemeralChoices: Send + Sync {
+    fn list_ephemeral_choices(&self, cx: &Context, params: ListEphemeralChoicesParams) -> impl Future<Output = Result<ListEphemeralChoicesResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listEphemeralChoices`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_ephemeral_choices<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListEphemeralChoices + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_ephemeral_choices(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListEphemeralChoices), call);
+}
+
 /// `listGrantCandidates`: GET /projects/{projectId}/grant-candidates.
 pub trait ListGrantCandidates: Send + Sync {
     fn list_grant_candidates(&self, cx: &Context, params: ListGrantCandidatesParams) -> impl Future<Output = Result<ListGrantCandidatesResponse, Problem>> + Send;
@@ -3786,9 +3809,9 @@ pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(regi
 
 /// Every `environment` operation the API registers: implement each trait and
 /// pass the handler to [`register_environment`].
-pub trait EnvironmentApi: CancelEphemeral + ExplainEphemeral + GetEphemeral + GetEphemeralQueue + GetOrganisationEphemeralCeiling + GetOrganisationEphemeralPolicy + GetProjectEphemeralPolicy + ListEphemeral + ReleaseEphemeral + RenewEphemeral + SetOrganisationEphemeralCeiling + SetOrganisationEphemeralPolicy + SetProjectEphemeralPolicy + SubmitEphemeral {}
+pub trait EnvironmentApi: CancelEphemeral + ExplainEphemeral + GetEphemeral + GetEphemeralQueue + GetOrganisationEphemeralCeiling + GetOrganisationEphemeralPolicy + GetProjectEphemeralPolicy + ListEphemeral + ListEphemeralChoices + ReleaseEphemeral + RenewEphemeral + SetOrganisationEphemeralCeiling + SetOrganisationEphemeralPolicy + SetProjectEphemeralPolicy + SubmitEphemeral {}
 
-impl<T: ?Sized + CancelEphemeral + ExplainEphemeral + GetEphemeral + GetEphemeralQueue + GetOrganisationEphemeralCeiling + GetOrganisationEphemeralPolicy + GetProjectEphemeralPolicy + ListEphemeral + ReleaseEphemeral + RenewEphemeral + SetOrganisationEphemeralCeiling + SetOrganisationEphemeralPolicy + SetProjectEphemeralPolicy + SubmitEphemeral> EnvironmentApi for T {}
+impl<T: ?Sized + CancelEphemeral + ExplainEphemeral + GetEphemeral + GetEphemeralQueue + GetOrganisationEphemeralCeiling + GetOrganisationEphemeralPolicy + GetProjectEphemeralPolicy + ListEphemeral + ListEphemeralChoices + ReleaseEphemeral + RenewEphemeral + SetOrganisationEphemeralCeiling + SetOrganisationEphemeralPolicy + SetProjectEphemeralPolicy + SubmitEphemeral> EnvironmentApi for T {}
 
 /// Registers every `environment` operation of `handler`.
 pub fn register_environment<R: Registrar + ?Sized, H: EnvironmentApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3800,6 +3823,7 @@ pub fn register_environment<R: Registrar + ?Sized, H: EnvironmentApi + 'static>(
     register_get_organisation_ephemeral_policy(registrar, Arc::clone(&handler));
     register_get_project_ephemeral_policy(registrar, Arc::clone(&handler));
     register_list_ephemeral(registrar, Arc::clone(&handler));
+    register_list_ephemeral_choices(registrar, Arc::clone(&handler));
     register_release_ephemeral(registrar, Arc::clone(&handler));
     register_renew_ephemeral(registrar, Arc::clone(&handler));
     register_set_organisation_ephemeral_ceiling(registrar, Arc::clone(&handler));

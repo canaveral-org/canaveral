@@ -69,6 +69,15 @@ pub fn is_kept(thing: Thing) -> bool {
     place(thing, BlockPosition { x: 0., y: 0. }).is_some()
 }
 
+/// Where the project keeps its blocks, for a picture of its canvas.
+pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
+    let places = places.iter().filter_map(|place| {
+        let (x, y) = (place.x as f32, place.y as f32);
+        Some((thing(place)?, BlockPosition { x, y }))
+    });
+    places.collect()
+}
+
 /// None for what the project keeps no place of, so that is never saved.
 fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
     let (kind, id) = match thing {

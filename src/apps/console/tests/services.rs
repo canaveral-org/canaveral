@@ -213,6 +213,7 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let answers = vec![ok(common::api_service()), ok(common::api_service_output())];
     let (window, _) = on_service(cx, &fixture, answers).await;
+    assert_eq!(common::screen_title(cx, window), "example-api");
     let tree = spoken(cx, window);
     expect(
         &tree,
