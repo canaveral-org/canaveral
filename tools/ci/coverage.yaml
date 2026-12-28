@@ -16446,6 +16446,31 @@ coverage:
           - canaveral_console::canvas::tests::collapsed_group_preserves_crossing_line_without_calling_member_visual
 
   - capabilities:
+      - feature:console-canvas-view
+    checks:
+      - job: core/console
+        # The harnessless snapshot program also draws the canvas in both appearances.
+        tests:
+          - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
+          - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits
+          - canaveral_console::canvas::tests::geometry::a_moved_block_settles_in_line_with_others_before_the_grid
+          - canaveral_console::canvas::tests::geometry::the_camera_moves_no_further_than_needed_to_show_a_block
+          - canaveral_console::canvas::tests::view::scrolling_moves_around_and_pinching_zooms_around_the_pointer
+          - canaveral_console::canvas::tests::view::clicks_select_blocks_and_an_empty_spot_selects_none
+          - canaveral_console::canvas::tests::view::blocks_dragged_together_settle_and_come_back_in_one_step
+          - canaveral_console::canvas::tests::view::a_block_that_may_not_move_stays_and_says_why
+          - canaveral_console::canvas::tests::view::a_drawn_line_lights_what_fits_and_becomes_a_draft_on_the_drop
+          - canaveral_console::canvas::tests::view::answers_that_change_while_drawing_take_effect_at_once
+          - canaveral_console::canvas::tests::view::everything_works_with_only_the_keyboard
+          - canaveral_console::canvas::tests::view::from_far_away_a_press_beside_a_port_is_for_the_block
+          - canaveral_console::canvas::tests::view::a_block_that_is_hidden_while_selecting_stays_out_of_it
+          - canaveral_console::canvas::tests::view::keys_select_any_of_the_blocks_and_move_them_together
+          - canaveral_console::canvas::tests::view::keys_reach_ports_out_of_view_and_a_nudge_keeps_the_choice
+          - canaveral_console::canvas::tests::view::a_block_that_breaks_or_is_unknown_leaves_the_rest_working
+          - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
+          - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
+
+  - capabilities:
       - query:RemoteVolumeWork
     checks:
       - job: core/foundation-store
