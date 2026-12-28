@@ -108,5 +108,7 @@ viewers may already have lost the rights it lists.
 | 9 | Upgrade preview incomplete |
 
 On exit 8, repeat the same command with `--operation-id <id>` from the message
-within 24 hours. It is applied at most once. Setup, login and logout cannot be
-repeated this way. Read the current state instead, for example with `whoami`.
+within 24 hours. It is applied at most once. If you gave a name, give the ID
+from the message in its place: a repeat by name is refused, because another
+resource can have the name by then. Setup, login and logout cannot be repeated
+this way. Read the current state instead, for example with `whoami`.

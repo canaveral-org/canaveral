@@ -11447,6 +11447,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
+          - canaveral-bin::cli::reference::tests::a_change_by_name_is_repeated_by_id_only
           - canaveral-bin::cli::reference::tests::a_name_leads_to_the_one_resource_that_has_it_or_to_none
   - capabilities:
       - feature:cli-unknown-mutation-outcome

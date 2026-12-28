@@ -358,10 +358,20 @@ pub enum Failure {
         operation_id: Option<Uuid>,
         status: Option<u16>,
         refusal: Option<Refusal>,
+        /// What the change was for, when the command gave its name.
+        named: Option<Uuid>,
     },
 }
 
 impl Failure {
+    /// The same failure of a change to the resource that a name led to.
+    fn of(mut self, resource: Option<Uuid>) -> Self {
+        if let Self::Uncertain { named, .. } = &mut self {
+            *named = resource;
+        }
+        self
+    }
+
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::UpgradePreviewIncomplete(_) => 9,
@@ -406,10 +416,17 @@ impl Failure {
                 operation_id,
                 status,
                 refusal,
-            } => json!({
-                "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
-                "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
-            }),
+                named,
+            } => {
+                let mut problem = json!({
+                    "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
+                    "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
+                });
+                if let Some(id) = named {
+                    problem["resourceId"] = json!(id);
+                }
+                problem
+            }
             _ => json!({"code": "local_error", "title": self.to_string()}),
         }
     }
@@ -457,6 +474,7 @@ impl fmt::Display for Failure {
                 operation_id,
                 status,
                 refusal,
+                named,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -464,12 +482,16 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match operation_id {
-                    Some(id) => write!(
+                match (operation_id, named) {
+                    (Some(operation), Some(id)) => write!(
+                        out,
+                        "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
+                    ),
+                    (Some(id), None) => write!(
                         out,
                         "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    None => out.write_str("Read the current state before you repeat it."),
+                    (None, _) => out.write_str("Read the current state before you repeat it."),
                 }
             }
         }
@@ -545,6 +567,7 @@ impl From<Error> for Failure {
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
                     status: uncertain.cause.status(),
                     refusal: refusal(&error),
+                    named: None,
                 };
             }
         }

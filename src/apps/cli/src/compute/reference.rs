@@ -39,6 +39,29 @@ struct Named {
 }
 
 impl Reference {
+    /// Find what a change is for and keep its ID in place of the name. The API
+    /// knows a repeated operation by the ID in its path, and the name can lead
+    /// to another resource by then, so a repeat must give the ID.
+    pub(super) async fn pin(
+        &mut self,
+        api: &Api,
+        org: Uuid,
+        project: Uuid,
+        kind: Kind,
+    ) -> Result<Option<Uuid>, Failure> {
+        if matches!(self, Self::Id(_)) {
+            return Ok(None);
+        }
+        if api.operation_id.is_some() {
+            return Err(crate::local(
+                "--operation-id needs the ID of the resource: its name can lead to another one by now",
+            ));
+        }
+        let id = self.clone().find(api, org, project, kind).await?;
+        *self = Self::Id(id);
+        Ok(Some(id))
+    }
+
     /// The ID this refers to in the project. Names are not unique, and a name
     /// that several resources share is refused: a guess could delete the wrong
     /// one. A resource being deleted gives its name up to a newer one, as it
@@ -100,6 +123,78 @@ mod tests {
     fn page(items: &[Value], next: Option<&str>) -> FakeResponse {
         let body = json!({"items": items, "nextCursor": next, "watchCursor": "0"});
         FakeResponse::new(200, body)
+    }
+
+    #[tokio::test]
+    async fn a_change_by_name_is_repeated_by_id_only() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = crate::cli::fake_api(&fake, directory.path());
+        let (scope, web) = (Uuid::from_u128(1), Uuid::from_u128(4));
+        let spec = directory.path().join("spec.json");
+        std::fs::write(&spec, "{}").unwrap();
+        let changes = |reference: &str| {
+            let id = || reference.parse::<Reference>().unwrap();
+            let (version, stack) = (3, scope);
+            let spec = spec.clone();
+            [
+                ("deleteService", Command::Delete { id: id(), version }),
+                (
+                    "editService",
+                    Command::Edit {
+                        id: id(),
+                        version,
+                        spec,
+                    },
+                ),
+                (
+                    "manageService",
+                    Command::Adopt {
+                        id: id(),
+                        version,
+                        stack,
+                    },
+                ),
+                ("manageService", Command::Release { id: id(), version }),
+            ]
+        };
+
+        // The answer is lost: the message gives the ID that the name led to.
+        for (operation, change) in changes("web") {
+            fake.reply("listServices", page(&[service(4, "web", "desired")], None));
+            fake.reply(operation, FakeResponse::problem(503, "unavailable"));
+            let failure = change.run(&api, scope, scope, Kind::Service).await;
+            let failure = failure.unwrap_err();
+            assert_eq!(failure.exit_code(), 8, "{operation}");
+            assert_eq!(failure.json()["resourceId"], json!(web), "{operation}");
+            let message = failure.to_string();
+            assert!(message.contains(&format!("the ID {web} in place of the name")));
+            let sent = fake.requests().last().unwrap().operation_id.unwrap();
+            assert!(message.contains(&format!("--operation-id {sent}")));
+        }
+
+        // A repeat by name sends nothing, not even the read of the list.
+        api.operation_id = Some(Uuid::from_u128(7));
+        let before = fake.requests().len();
+        for (operation, change) in changes("web") {
+            let failure = change.run(&api, scope, scope, Kind::Service).await;
+            let failure = failure.unwrap_err();
+            assert_eq!(failure.exit_code(), 2, "{operation}");
+            assert!(failure.to_string().contains("--operation-id needs the ID"));
+        }
+        assert_eq!(fake.requests().len(), before);
+
+        // By ID it goes to that resource with the operation ID.
+        for (operation, change) in changes(&web.to_string()) {
+            fake.reply(operation, FakeResponse::problem(503, "unavailable"));
+            let failure = change.run(&api, scope, scope, Kind::Service).await;
+            let failure = failure.unwrap_err();
+            assert!(failure.json().get("resourceId").is_none(), "{operation}");
+            let request = fake.requests().pop().unwrap();
+            assert_eq!(request.operation, operation);
+            assert_eq!(request.operation_id, api.operation_id);
+            assert!(request.path.contains(&web.to_string()));
+        }
     }
 
     #[tokio::test]

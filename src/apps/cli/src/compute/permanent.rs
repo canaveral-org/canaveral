@@ -144,12 +144,19 @@ pub(super) fn read_spec(path: &Path) -> Result<Value, Failure> {
 
 impl Command {
     pub(super) async fn run(
-        self,
+        mut self,
         api: &Api,
         org: Uuid,
         project: Uuid,
         kind: Kind,
     ) -> Result<Value, Failure> {
+        let named = match &mut self {
+            Self::Edit { id, .. }
+            | Self::Delete { id, .. }
+            | Self::Adopt { id, .. }
+            | Self::Release { id, .. } => id.pin(api, org, project, kind).await?,
+            _ => None,
+        };
         let client = &api.client;
         let service = |id, output| {
             let output = Some(output);
@@ -247,7 +254,7 @@ impl Command {
             ),
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
-        let response = api.send(call).await?;
+        let response = api.send(call).await.map_err(|failure| failure.of(named))?;
         validate_response(&response, kind, list)?;
         if matches!(kind, Kind::Service) {
             validate_output(&response)?;
