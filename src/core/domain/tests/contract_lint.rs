@@ -56,7 +56,7 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
-                client_connect: true,
+                client_connect: false,
             },
         ),
         (
@@ -87,6 +87,16 @@ fn actors() -> Vec<Actor> {
                 ephemeral_use: false,
                 permanent_write: true,
                 client_connect: false,
+            },
+        ),
+        (
+            "client_key",
+            Principal::ProjectKey {
+                in_project: true,
+                project_read: false,
+                ephemeral_use: false,
+                permanent_write: false,
+                client_connect: true,
             },
         ),
         ("unauthenticated", Principal::Anonymous),
