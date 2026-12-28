@@ -337,10 +337,17 @@ pub(super) fn read_spec(path: &Path) -> Result<Value, Failure> {
     serde_json::from_slice(&buffer).map_err(|_| crate::local("invalid resource spec"))
 }
 
-const WRITE_REFUSED: &[(ErrorCode, &str)] = &[(
-    ErrorCode::VolumeWriterBusy,
-    "a service that has a volume or a SQLite database runs only one copy. Keep replicas at 1",
-)];
+const WRITE_REFUSED: &[(ErrorCode, &str)] = &[
+    (
+        ErrorCode::VolumeWriterBusy,
+        "a service that has a volume or a SQLite database runs only one copy. Keep replicas at 1",
+    ),
+    (
+        ErrorCode::PermanentManagementConflict,
+        "if the service has a SQLite database, keep the database's volume in the spec, or \
+         disconnect the database first",
+    ),
+];
 
 impl Command {
     pub(super) fn listing(&self, kind: Kind) -> Option<&'static Listing> {

@@ -7364,12 +7364,29 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
         json!({"workload":{"config":{"replicas":2}}}).to_string(),
     )
     .unwrap();
-    let mut edit = call(&["service", "edit", &service, "--version", "2", "--spec"]);
-    edit[0] = "permanent".into();
-    edit.push(more.to_str().unwrap().into());
+    // The specification from before the connection lacks the folder.
+    let earlier = directory.path().join("earlier.json");
+    let spec = json!(permanent_spec(PermanentKind::Service));
+    let containers = &spec["workload"]["config"]["containers"];
+    std::fs::write(
+        &earlier,
+        json!({"workload":{"config":{"containers":containers}}}).to_string(),
+    )
+    .unwrap();
+    let edit = |spec: &std::path::Path| {
+        let mut args = call(&["service", "edit", &service, "--version", "2", "--spec"]);
+        args[0] = "permanent".into();
+        args.push(spec.to_str().unwrap().into());
+        args
+    };
     let delete = call(&["delete", &object, "--version", "2"]);
     for (args, code, hint) in [
-        (edit, "volume_writer_busy", "Keep replicas at 1"),
+        (edit(&more), "volume_writer_busy", "Keep replicas at 1"),
+        (
+            edit(&earlier),
+            "permanent_management_conflict",
+            "keep the database's volume",
+        ),
         (delete, "parent_not_empty", "Disconnect it first"),
     ] {
         let args: Vec<_> = args.iter().map(String::as_str).collect();

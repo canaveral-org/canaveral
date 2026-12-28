@@ -99,10 +99,20 @@ pub(super) enum Command {
     },
 }
 
-const CONNECT_REFUSED: &[(ErrorCode, &str)] = &[(
-    ErrorCode::VolumeWriterBusy,
-    "only one copy of a service can have a SQLite database. Set the service's replicas to 1 first",
-)];
+const CONNECT_REFUSED: &[(ErrorCode, &str)] = &[
+    (
+        ErrorCode::VolumeWriterBusy,
+        "only one copy of a service can have a SQLite database. Set the service's replicas to 1 first",
+    ),
+    (
+        ErrorCode::AlreadyExists,
+        "the service already has something in that folder. Choose another one with --path",
+    ),
+    (
+        ErrorCode::NoEligibleNode,
+        "no node can run the service and hold its data. A connected database stays on its node",
+    ),
+];
 
 const DELETE_REFUSED: &[(ErrorCode, &str)] = &[
     (
