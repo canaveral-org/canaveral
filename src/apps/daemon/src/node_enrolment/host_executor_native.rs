@@ -948,12 +948,16 @@ async fn run(case: Case) {
         false,
     )
     .unwrap();
-    let mut imports = crate::remote_placement::ImageResolver::open(
-        (!managed).then_some(catalogue.as_path()),
-        local.path(),
-    )
-    .unwrap();
-    imports.fixture_ca = Some(ca.clone());
+    let resolver = || {
+        let mut images = crate::remote_placement::ImageResolver::open(
+            (!managed).then_some(catalogue.as_path()),
+            local.path(),
+        )
+        .unwrap();
+        images.fixture_ca = Some(ca.clone());
+        images
+    };
+    let imports = resolver();
     let poll = || placement::Request::Poll {
         nonce: Uuid::new_v4(),
         after: None,
@@ -1193,8 +1197,9 @@ async fn run(case: Case) {
             }
         };
         // Control keeps its own pace, as it does in the daemon.
+        let images = resolver();
         let control =
-            crate::remote_placement::run(&fixture.store, controller, true, imports, Some(&changes));
+            crate::remote_placement::run(&fixture.store, controller, true, images, Some(&changes));
         tokio::time::timeout(Duration::from_secs(120), async {
             tokio::select! {
                 () = passes => {}
