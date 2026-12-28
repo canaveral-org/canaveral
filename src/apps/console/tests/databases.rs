@@ -828,6 +828,31 @@ async fn a_database_is_stopped_and_started_again(cx: &mut TestAppContext) {
     assert!(spoken(cx, window).contains("PostgreSQL 18.7, Starting,"));
 }
 
+/// Only PostgreSQL has a server, so only it can be started.
+#[gpui_kit::test]
+async fn a_database_from_before_servers_is_started_for_the_first_time(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Start orders"), "{tree}");
+    assert!(!tree.contains("Start cache"), "{tree}");
+
+    click(cx, window, format!("run-{ORDERS}"));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::START_FIRST), "{tree}");
+    let starting = common::served_orders("running", "starting", Some(SERVICE));
+    fixture.api.reply(
+        "setDatabaseRunning",
+        FakeResponse::new(200, starting.clone()),
+    );
+    answer_reload(&fixture, only(&starting));
+    click(cx, window, "submit");
+    let sent = last(&fixture, "setDatabaseRunning");
+    assert_eq!(sent.body, json!({ "running": true }));
+    assert_eq!(sent.expected_version, Some(4));
+    assert!(spoken(cx, window).contains("PostgreSQL 18.7, Starting,"));
+}
+
 #[gpui_kit::test]
 async fn a_database_is_deleted_only_after_its_name_is_typed(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();

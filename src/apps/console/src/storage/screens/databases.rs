@@ -322,7 +322,11 @@ impl DatabasesScreen {
             return;
         };
         let (title, intro, submit) = if running {
-            (words::START_TITLE, words::START_INTRO, words::START)
+            (
+                words::START_TITLE,
+                words::start_intro(&database),
+                words::START,
+            )
         } else {
             (words::STOP_TITLE, words::STOP_INTRO, words::STOP)
         };

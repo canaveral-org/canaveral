@@ -8472,6 +8472,7 @@ coverage:
           - databases::a_binding_conflict_requires_reopening_on_the_refreshed_version
           - databases::a_database_is_disconnected_with_an_explicit_null
           - databases::a_database_is_stopped_and_started_again
+          - databases::a_database_from_before_servers_is_started_for_the_first_time
           - databases::a_database_is_deleted_only_after_its_name_is_typed
           - canaveral_console::model::volumes::tests::a_volume_goes_by_its_folder_and_names_who_uses_it
           - canaveral_console::model::volumes::tests::a_volume_that_goes_or_has_trouble_says_so

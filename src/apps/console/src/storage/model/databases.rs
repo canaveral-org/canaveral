@@ -101,9 +101,14 @@ pub fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Word
 }
 
 /// Whether the Console offers to start or to stop a database: `Some(true)` to
-/// start it, and nothing for one without a server or one being deleted.
+/// start it, and nothing for one that cannot have a server or is being
+/// deleted. A PostgreSQL database that was saved before Canaveral ran servers
+/// gets one when it is started.
 pub fn can_run(database: &DatabaseResource) -> Option<bool> {
-    match database.runtime.as_ref()?.state {
+    let Some(runtime) = &database.runtime else {
+        return (database.spec.engine == DatabaseEngine::Postgresql).then_some(true);
+    };
+    match runtime.state {
         DatabaseRuntimeState::Running => Some(false),
         DatabaseRuntimeState::Stopped => Some(true),
         DatabaseRuntimeState::Deleting | DatabaseRuntimeState::Unknown(_) => None,
