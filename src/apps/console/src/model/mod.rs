@@ -10,6 +10,7 @@ pub mod format;
 pub mod forms;
 pub mod history;
 pub mod live;
+pub mod look;
 #[path = "../cluster/model/map.rs"]
 pub mod map;
 pub mod palette;
