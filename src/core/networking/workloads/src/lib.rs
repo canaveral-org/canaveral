@@ -346,6 +346,9 @@ pub enum Error {
     /// The internet link could not be opened, and closing it failed as well.
     /// It may still carry traffic under the rules it had.
     InternetNotClosed,
+    /// An address no workload may reach was not refused on the internet
+    /// link. The link is closed.
+    InternetNotIsolated,
     /// The journal holds networks of the other mode, local bridges for a
     /// routed engine or routed slices for a local one. Their kernel state
     /// lives where this engine does not look, so the host must be drained

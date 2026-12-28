@@ -14063,6 +14063,8 @@ coverage:
         tests: [project_network_native::internet_access_packets]
   - capabilities:
       - network-error:InternetNotClosed
+      - network-error:InternetNotIsolated
+      - feature:internet-link-proves-its-isolation-before-it-opens
       - feature:internet-link-bounds-connections-per-workload-and-node
       - feature:internet-link-only-for-workloads-that-ask
       - feature:internet-link-refuses-machine-local-mesh-and-control-addresses

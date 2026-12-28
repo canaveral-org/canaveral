@@ -1152,6 +1152,16 @@ pub(super) fn run() {
     iptables(&["-P", "FORWARD", "ACCEPT"]);
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+    // The machine's own public address, when the rules go while the link is
+    // open: others reach the machine there, a workload does not.
+    super::nft(&["flush", "ruleset"]);
+    assert_eq!(reached(Some(&router), &[HOST_PUBLIC]), [HOST_PUBLIC]);
+    assert_eq!(
+        reached(Some(&ask), &[HOST_PUBLIC]),
+        [""; 0],
+        "the machine itself, after a flush"
+    );
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     // Someone flushes everything while a VPN takes over and the workload
     // never stops sending: before the link noticed the VPN, and afterwards
     // together with the routing rules.
@@ -1217,6 +1227,21 @@ pub(super) fn run() {
     println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
 
     changes_trigger_the_check(&mut path, &resolvers, &denied);
+
+    // Probes that never arrive prove nothing: the link closes.
+    super::nft(&["add table inet early; add chain inet early arrive { type filter hook prerouting priority -400; policy accept; }; add rule inet early arrive iifname cvl-wan-host ip daddr 10.0.0.0/8 drop"]);
+    assert!(matches!(
+        path.open(&resolvers, &denied),
+        Err(Error::InternetNotIsolated)
+    ));
+    assert_eq!(
+        reached(Some(&ask), &[PUBLIC]),
+        [""; 0],
+        "not proven isolated"
+    );
+    super::nft(&["delete", "table", "inet", "early"]);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    println!("native packet proof: the link opens only after every probe to a denied address was seen and refused");
 
     // Closing affects only the workload that asked. The mesh side refuses by
     // itself, also when the link comes up again.
