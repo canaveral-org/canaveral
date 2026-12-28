@@ -658,9 +658,9 @@ fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&st
 /// is ready. A slot where nothing runs just moves. Without room elsewhere a
 /// copy stays where it is and the drain waits. A slot that ended
 /// for good needs no cover, and if the extra copy did without an error, the
-/// copy moves without one. After an error it stays: elsewhere it may fail too. A service with volumes stays with
-/// them: it stops once no service that can move is left on the host, and
-/// comes back when the host does.
+/// copy moves without one. After an error it stays: elsewhere it may fail too.
+/// A service with volumes stays with them: it stops once no service that can
+/// move is left on the host, and comes back when the host does.
 fn due_move(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -709,10 +709,11 @@ fn due_move(
                     && matches!(last.result, RemoteResult::Exited { exit_status: 0, .. })
             }))
     };
-    // Every other copy that still runs is ready, and none was told to leave.
+    // Every other copy that did not finish is ready, and none was told to
+    // leave.
     let others_stay = |replica| -> Decision<bool> {
         for slot in (0..value.spec.replica_count()).filter(|slot| *slot != replica) {
-            if ended(slot)? {
+            if finished(slot)? {
                 continue;
             }
             if reported(slot) != Some(ReplicaState::Ready)

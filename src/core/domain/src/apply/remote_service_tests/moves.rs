@@ -279,7 +279,9 @@ impl Cluster {
         let PermanentConfig::Service(config) = &mut spec.workload else {
             panic!("not a service")
         };
-        config.containers[0].restart_policy = RestartPolicy::Never;
+        for container in &mut config.containers {
+            container.restart_policy = RestartPolicy::Never;
+        }
         self.edit(serde_json::json!({"workload": {"config": config}}));
         self.settle(0);
     }
@@ -635,28 +637,37 @@ fn an_extra_copy_that_fails_for_good_does_not_stop_the_last_one() {
 /// while the copies on the host move one at a time.
 #[test]
 fn a_service_with_every_slot_in_use_moves_one_copy_at_a_time() {
-    let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS);
-    for node in [HOST, SECOND, THIRD] {
-        cluster.resize(node, 250 * u64::from(MAX_SERVICE_REPLICAS));
+    for exit_status in [0, 1] {
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS);
+        for node in [HOST, SECOND, THIRD] {
+            cluster.resize(node, 250 * u64::from(MAX_SERVICE_REPLICAS));
+        }
+        cluster.settle(0);
+        assert_eq!(
+            cluster.serving(cluster.service()).len(),
+            usize::from(MAX_SERVICE_REPLICAS)
+        );
+        cluster.run_once();
+        assert!(cluster.end(5, exit_status));
+        cluster.settle(MAX_SERVICE_REPLICAS - 1);
+        let held = cluster.reserved(HOST);
+        assert!(held > 1);
+        cluster.drain(HOST, true);
+        if exit_status == 0 {
+            // It finished. It serves no more and holds nothing up.
+            cluster.settle(MAX_SERVICE_REPLICAS - 2);
+            assert_eq!(cluster.reserved(HOST), 0);
+        } else {
+            // It failed, so the others may be the last that work.
+            cluster.settle(MAX_SERVICE_REPLICAS - 1);
+            assert_eq!(cluster.reserved(HOST), held);
+        }
+        assert_eq!(
+            cluster.serving(cluster.service()).len(),
+            usize::from(MAX_SERVICE_REPLICAS - 1)
+        );
+        assert_eq!(cluster.moves(), ServiceMoves::default());
     }
-    cluster.settle(0);
-    assert_eq!(
-        cluster.serving(cluster.service()).len(),
-        usize::from(MAX_SERVICE_REPLICAS)
-    );
-    // One of them ends for good. It serves no more and holds nothing up.
-    cluster.run_once();
-    assert!(cluster.end(5, 0));
-    cluster.settle(MAX_SERVICE_REPLICAS - 1);
-    assert!(cluster.reserved(HOST) > 1);
-    cluster.drain(HOST, true);
-    cluster.settle(MAX_SERVICE_REPLICAS - 2);
-    assert_eq!(cluster.reserved(HOST), 0);
-    assert_eq!(
-        cluster.serving(cluster.service()).len(),
-        usize::from(MAX_SERVICE_REPLICAS - 1)
-    );
-    assert_eq!(cluster.moves(), ServiceMoves::default());
 }
 
 #[test]
