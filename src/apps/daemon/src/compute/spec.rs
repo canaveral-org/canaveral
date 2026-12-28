@@ -94,6 +94,8 @@ mod tests {
             boot: VmBoot::Linux { image: image() },
             volumes: vec![],
             secrets: vec![],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }
     }
 

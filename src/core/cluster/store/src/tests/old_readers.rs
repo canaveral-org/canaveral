@@ -3,11 +3,17 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_service_inputs, before_service_moves as before_gate, before_service_stop,
-    before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
-    VM_DISPATCH_ALPN,
+    before_client_ports, before_database_servers, before_hostname_backends,
+    before_service_history as before_gate, before_service_inputs, before_service_moves,
+    before_service_stop, before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION,
+    SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
+
+const PROJECT: ProjectScope = ProjectScope {
+    organisation_id: Uuid::from_u128(801),
+    project_id: Uuid::from_u128(802),
+};
 
 /// What a binary from before the gate does with a store's schema: the same
 /// check as this build's, against its own newest schema.
@@ -85,7 +91,7 @@ async fn an_earlier_binary_refuses_a_store_and_snapshot_of_a_new_epoch() {
 #[tokio::test]
 async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     // Schema 58 stored a raw patch inside the owners_build envelope.
-    edits_replay_the_rule_of_the_original_entry(
+    service_edits_replay(
         "owners_build",
         before_volume_destinations::SCHEMA_VERSION,
         |service| service.containers[0].volumes[0].destination = Some("/data".into()),
@@ -98,7 +104,7 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
 async fn service_image_and_environment_edits_replay_the_rule_of_the_original_entry() {
     use canaveral_domain::{EnvironmentVariable, RegistryImageRef, ServiceImage};
 
-    edits_replay_the_rule_of_the_original_entry(
+    service_edits_replay(
         "admins_build",
         before_service_inputs::SCHEMA_VERSION,
         |service| {
@@ -111,7 +117,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
         },
     )
     .await;
-    edits_replay_the_rule_of_the_original_entry(
+    service_edits_replay(
         "admins_build",
         before_service_inputs::SCHEMA_VERSION,
         |service| {
@@ -127,7 +133,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
 /// The same for the stop that schema 62 added.
 #[tokio::test]
 async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
-    edits_replay_the_rule_of_the_original_entry(
+    service_edits_replay(
         "service_inputs",
         before_service_stop::SCHEMA_VERSION,
         |service| service.stopped = true,
@@ -135,35 +141,38 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
+/// The same for the ports that schema 67 opens to clients, and closes.
+#[tokio::test]
+async fn client_port_edits_replay_the_rule_of_the_original_entry() {
+    for clients in [true, false] {
+        service_edits_replay(
+            "route_redirects",
+            before_client_ports::SCHEMA_VERSION,
+            |service| {
+                service.containers[0]
+                    .ports
+                    .push(canaveral_domain::ServicePort {
+                        name: "http".into(),
+                        port: 8080,
+                        clients: Some(clients),
+                    });
+            },
+        )
+        .await;
+    }
+}
+
 /// `envelope` is the log encoding of a raw patch at `schema`, the last
 /// format that refused what `change` writes.
-async fn edits_replay_the_rule_of_the_original_entry(
+async fn service_edits_replay(
     envelope: &str,
     schema: u32,
     change: impl FnOnce(&mut canaveral_domain::ServiceSpec),
 ) {
-    use super::project_roles::{
-        copy_closed, create_service, keep_only_the_log, seed_project, set_schema,
-    };
     use canaveral_domain::{PermanentConfig, ServiceVolumeRef};
 
-    let dir = tempdir().unwrap();
-    let path = |name| {
-        let parent = dir.path().join(name);
-        fs::create_dir(&parent).unwrap();
-        parent.join("store.db")
-    };
-    let (source, lost, replay) = (path("source"), path("lost"), path("replay"));
-    let store = create(&source).await;
-    bootstrap(&store).await;
-    let project = seed_project(&store).await;
-    let mut create = create_service(project, 820);
-    let Mutation::CreatePermanent {
-        object,
-        spec,
-        manager,
-    } = &mut create
-    else {
+    let mut create = super::project_roles::create_service(PROJECT, 820);
+    let Mutation::CreatePermanent { spec, .. } = &mut create else {
         unreachable!()
     };
     let PermanentConfig::Service(service) = &mut spec.workload else {
@@ -175,19 +184,121 @@ async fn edits_replay_the_rule_of_the_original_entry(
     });
     let mut wanted = service.clone();
     change(&mut wanted);
-    let patch = Mutation::EditPermanent {
-        object: *object,
-        manager: *manager,
-        patch: serde_json::json!({"workload":{"config":wanted}}),
+    let patch = serde_json::json!({"workload":{"config":wanted}});
+    let updated = raw_edit_replays(envelope, vec![create], patch, schema).await;
+    let PermanentConfig::Service(service) = updated else {
+        unreachable!()
     };
-    let created = store
-        .propose(command(operator(), 8100, None, create))
-        .await
-        .unwrap();
-    let Outcome::V1(Applied::Resource(Resource::Permanent(original))) = created else {
-        panic!("service was refused")
+    assert_eq!(service, wanted);
+}
+
+/// The same for the redirect choice that schema 66 added.
+#[tokio::test]
+async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
+    use canaveral_domain::{
+        PermanentConfig, PermanentManager, PermanentSpec, RouteAudience, RouteBackend,
+        RouteListener, RouteSpec,
     };
-    let edit = |seq| command(operator(), seq, Some(original.version), patch.clone());
+
+    let mut service = super::project_roles::create_service(PROJECT, 820);
+    let Mutation::CreatePermanent { object, spec, .. } = &mut service else {
+        unreachable!()
+    };
+    let PermanentConfig::Service(config) = &mut spec.workload else {
+        unreachable!()
+    };
+    config.containers[0]
+        .ports
+        .push(canaveral_domain::ServicePort {
+            name: "http".into(),
+            port: 8080,
+            clients: None,
+        });
+    let hostname = "app.example.com".to_owned();
+    let route = Mutation::CreatePermanent {
+        object: canaveral_domain::Object {
+            collection: Collection::Permanent {
+                project: PROJECT,
+                resource_kind: PermanentKind::Route,
+            },
+            id: Uuid::from_u128(821),
+        },
+        spec: Box::new(PermanentSpec {
+            schema_version: 1,
+            name: "web".into(),
+            workload: PermanentConfig::Route(RouteSpec {
+                listener: RouteListener::Https {
+                    hostname: hostname.clone(),
+                    redirect_http: None,
+                },
+                backend: RouteBackend::Service {
+                    service_id: object.id,
+                    port: "http".into(),
+                },
+                audience: RouteAudience::Public,
+            }),
+        }),
+        manager: PermanentManager::Direct,
+    };
+    let patch = serde_json::json!({"workload":{"config":{"listener":{"redirectHttp":false}}}});
+    let schema = before_hostname_backends::SCHEMA_VERSION;
+    let updated = raw_edit_replays("service_stop", vec![service, route], patch, schema).await;
+    let PermanentConfig::Route(route) = updated else {
+        unreachable!()
+    };
+    assert_eq!(
+        route.listener,
+        RouteListener::Https {
+            hostname,
+            redirect_http: Some(false),
+        }
+    );
+}
+
+/// Replays a refused edit of the last of `creates`, logged in `envelope`, and
+/// returns what the new rule makes of the same edit.
+async fn raw_edit_replays(
+    envelope: &str,
+    creates: Vec<Mutation>,
+    patch: serde_json::Value,
+    schema: u32,
+) -> canaveral_domain::PermanentConfig {
+    use super::project_roles::{copy_closed, keep_only_the_log, seed_project, set_schema};
+
+    let dir = tempdir().unwrap();
+    let path = |name| {
+        let parent = dir.path().join(name);
+        fs::create_dir(&parent).unwrap();
+        parent.join("store.db")
+    };
+    let (source, lost, replay) = (path("source"), path("lost"), path("replay"));
+    let store = create(&source).await;
+    bootstrap(&store).await;
+    assert_eq!(seed_project(&store).await, PROJECT);
+    let mut target = None;
+    for (seq, create) in (8000..).zip(creates) {
+        let Mutation::CreatePermanent {
+            object, manager, ..
+        } = &create
+        else {
+            unreachable!()
+        };
+        let edit = Mutation::EditPermanent {
+            object: *object,
+            manager: *manager,
+            patch: patch.clone(),
+        };
+        let created = store
+            .propose(command(operator(), seq, None, create))
+            .await
+            .unwrap();
+        let Outcome::V1(Applied::Resource(Resource::Permanent(original))) = created else {
+            panic!("resource was refused: {created:?}")
+        };
+        target = Some((original, edit));
+    }
+    let (original, edit) = target.unwrap();
+    let edit = |seq| command(operator(), seq, Some(original.version), edit.clone());
     let marker = store.marker();
     store.shutdown().await.unwrap();
     copy_closed(&source, &lost);
@@ -209,13 +320,9 @@ async fn edits_replay_the_rule_of_the_original_entry(
     assert_eq!(committed_rows(&store).await, rejected);
     let changed = store.propose(edit(8102)).await.unwrap();
     let Outcome::V1(Applied::Resource(Resource::Permanent(updated))) = changed else {
-        panic!("new edit was refused")
+        panic!("new edit was refused: {changed:?}")
     };
     assert_eq!(updated.version, original.version + 1);
-    let PermanentConfig::Service(service) = updated.spec.workload else {
-        unreachable!()
-    };
-    assert_eq!(service, wanted);
     let accepted = committed_rows(&store).await;
     store.shutdown().await.unwrap();
 
@@ -224,6 +331,138 @@ async fn edits_replay_the_rule_of_the_original_entry(
     let store = SqliteStore::open(&replay, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, accepted);
+    store.shutdown().await.unwrap();
+    updated.spec.workload.clone()
+}
+
+/// Schema 71 kept nothing of the settings that an edit replaced. Its entries
+/// still leave nothing, on a voter that applied them before the upgrade and
+/// on one that replays them after it.
+#[tokio::test]
+async fn service_edits_from_before_versions_replay_without_one() {
+    use super::project_roles::{
+        copy_closed, create_service, keep_only_the_log, seed_project, set_schema,
+    };
+
+    let dir = tempdir().unwrap();
+    let path = |name| {
+        let parent = dir.path().join(name);
+        fs::create_dir(&parent).unwrap();
+        parent.join("store.db")
+    };
+    let (source, replay) = (path("source"), path("replay"));
+    let store = create(&source).await;
+    bootstrap(&store).await;
+    assert_eq!(seed_project(&store).await, PROJECT);
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+    copy_closed(&source, &replay);
+
+    let store = SqliteStore::open(&source, marker).await.unwrap();
+    let create = create_service(PROJECT, 820);
+    let Mutation::CreatePermanent { object, .. } = &create else {
+        unreachable!()
+    };
+    let object = *object;
+    let edit = |seq, version, name: &str| {
+        let edit = Mutation::EditPermanent {
+            object,
+            manager: canaveral_domain::PermanentManager::Direct,
+            patch: serde_json::json!({ "name": name }),
+        };
+        command(operator(), seq, Some(version), edit)
+    };
+    for entry in [
+        command(operator(), 8200, None, create),
+        edit(8201, 1, "earlier"),
+    ] {
+        let old = serde_json::json!({"host_drain":{"command":entry}});
+        let entry: crate::raft::Prepared = serde_json::from_value(old).unwrap();
+        let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
+        assert!(matches!(
+            outcome,
+            Outcome::V1(Applied::Resource(Resource::Permanent(_)))
+        ));
+    }
+    let versions = |view: View| match view {
+        View::ServiceVersions(versions) => *versions,
+        other => panic!("expected versions, got {other:?}"),
+    };
+    let query = || Query {
+        actor: operator(),
+        at: AT,
+        kind: QueryKind::ServiceVersions(object),
+    };
+    let kept = store.read(query()).await.unwrap().unwrap().value;
+    assert!(versions(kept).versions.is_empty());
+    let before = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    keep_only_the_log(&replay, &source);
+    set_schema(&replay, before_gate::SCHEMA_VERSION);
+    let store = SqliteStore::open(&replay, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, before);
+    store.propose(edit(8202, 2, "later")).await.unwrap();
+    let kept = store.read(query()).await.unwrap().unwrap().value;
+    let kept = versions(kept).versions;
+    assert_eq!((kept.len(), kept[0].spec.name.as_str()), (1, "earlier"));
+    store.shutdown().await.unwrap();
+}
+
+/// An entry from before databases had servers creates only the record, also
+/// when a later version replays it: every voter must still hold the same rows.
+#[tokio::test]
+async fn an_earlier_database_entry_still_only_declares_the_database() {
+    use super::project_roles::{copy_closed, keep_only_the_log, seed_project, set_schema};
+    use canaveral_domain::database_object;
+
+    let dir = tempdir().unwrap();
+    let path = |name| {
+        let parent = dir.path().join(name);
+        fs::create_dir(&parent).unwrap();
+        parent.join("store.db")
+    };
+    let (source, replay) = (path("source"), path("replay"));
+    let store = create(&source).await;
+    bootstrap(&store).await;
+    let project = seed_project(&store).await;
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+    copy_closed(&source, &replay);
+
+    let object = database_object(project, Uuid::from_u128(860));
+    // The encoding of schema 63, written out.
+    let mut entry =
+        serde_json::to_value(command(operator(), 8200, None, Mutation::SignOut)).expect("command");
+    entry["command"]["mutation"] = serde_json::json!({
+        "kind": "create_database",
+        "object": object,
+        "spec": {"name": "watchlist", "engine": "postgresql"},
+    });
+    let entry = serde_json::json!({"service_stop": {"command": entry}});
+    let store = SqliteStore::open(&source, marker).await.unwrap();
+    let prepared: crate::raft::Prepared = serde_json::from_value(entry.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&prepared).unwrap(), entry);
+    let outcome = store
+        .raft
+        .client_write(prepared)
+        .await
+        .unwrap()
+        .data
+        .unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Database(database))) = outcome else {
+        panic!("database was refused: {outcome:?}")
+    };
+    assert_eq!((database.runtime, database.spec.server), (None, None));
+    let rows = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    keep_only_the_log(&replay, &source);
+    set_schema(&replay, before_database_servers::SCHEMA_VERSION);
+    let store = SqliteStore::open(&replay, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, rows);
     store.shutdown().await.unwrap();
 }
 
@@ -284,9 +523,9 @@ async fn host_drains_replay_the_rule_of_the_original_entry() {
     copy_closed(&source, &lost);
     copy_closed(&source, &replay);
 
-    // Schema 63 stored a drain inside the service_stop envelope.
+    // Schema 70 stored a drain inside the vm_settings envelope.
     let store = SqliteStore::open(&source, marker).await.unwrap();
-    let old = serde_json::json!({"service_stop":{"command":drain(8201)}});
+    let old = serde_json::json!({"vm_settings":{"command":drain(8201)}});
     let entry: crate::raft::Prepared = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(serde_json::to_value(&entry).unwrap(), old);
     let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
@@ -295,7 +534,7 @@ async fn host_drains_replay_the_rule_of_the_original_entry() {
     store.shutdown().await.unwrap();
 
     keep_only_the_log(&lost, &source);
-    set_schema(&lost, before_gate::SCHEMA_VERSION);
+    set_schema(&lost, before_service_moves::SCHEMA_VERSION);
     let store = SqliteStore::open(&lost, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, rejected);

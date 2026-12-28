@@ -1580,10 +1580,31 @@ enum EncodedCommand {
     ServiceSteps {
         service_steps: RuleCommand,
     },
-    // Before schema 64 a drain of a host with services was refused. Keep
+    // Schema 72 keeps the settings that a service edit replaces.
+    ServiceHistory {
+        service_history: RuleCommand,
+    },
+    // Before schema 71 a drain of a host with services was refused. Keep
     // that answer for the entries that were logged then.
     HostDrain {
         host_drain: RuleCommand,
+    },
+    // Schema 70 recognizes a stopped VM and its SSH keys in raw VM patches.
+    VmSettings {
+        vm_settings: RuleCommand,
+    },
+    // Schema 68 checks the secrets a service names. An entry from before may
+    // have been answered without that check.
+    ServiceSecrets {
+        service_secrets: RuleCommand,
+    },
+    // Schema 67 recognizes ports open to clients in raw service patches.
+    ServiceClients {
+        service_clients: RuleCommand,
+    },
+    // Schema 66 recognizes a redirect choice in raw route patches.
+    RouteRedirects {
+        route_redirects: RuleCommand,
     },
     // Schema 62 recognizes a stopped service in raw service patches.
     ServiceStop {
@@ -1648,6 +1669,31 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceHistory { service_history } => Self::Command {
+                command: Box::new(service_history.command),
+                forwarded_by: service_history.forwarded_by,
+                rules: CommandRules::ServiceHistory,
+            },
+            EncodedCommand::ServiceClients { service_clients } => Self::Command {
+                command: Box::new(service_clients.command),
+                forwarded_by: service_clients.forwarded_by,
+                rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
+                command: Box::new(route_redirects.command),
+                forwarded_by: route_redirects.forwarded_by,
+                rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::VmSettings { vm_settings } => Self::Command {
+                command: Box::new(vm_settings.command),
+                forwarded_by: vm_settings.forwarded_by,
+                rules: CommandRules::VmSettings,
+            },
+            EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
+                command: Box::new(service_secrets.command),
+                forwarded_by: service_secrets.forwarded_by,
+                rules: CommandRules::ServiceSecrets,
+            },
             EncodedCommand::ServiceStop { service_stop } => Self::Command {
                 command: Box::new(service_stop.command),
                 forwarded_by: service_stop.forwarded_by,
@@ -1736,6 +1782,56 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceHistory,
+            } => Self::ServiceHistory {
+                service_history: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceClients,
+            } => Self::ServiceClients {
+                service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::RouteRedirects,
+            } => Self::RouteRedirects {
+                route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::VmSettings,
+            } => Self::VmSettings {
+                vm_settings: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceSecrets,
+            } => Self::ServiceSecrets {
+                service_secrets: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

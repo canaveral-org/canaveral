@@ -1,22 +1,25 @@
 //! Container's HTTP adapter: the operations of `src/core/compute/backends/container/domain/api/container.yaml`.
 //!
-//! The six service operations, the service output and metrics reads and the
-//! image lookup. The service operations run on the
+//! The six service operations, the service output and metrics reads, the
+//! earlier versions of a service, the image lookup and `connect`, the WebSocket
+//! to a service port. The service operations run on the
 //! shared permanent resource code in `api.rs` and `input.rs`, bound here for
 //! `PermanentKind::Service`; `output` answers getService when the caller asks
 //! for a replica's output. The node-protocol output messages
 //! (`container_output::Read` and `Tail`) are not part of the contract.
 
+mod connect;
 mod image;
 mod metrics;
 mod output;
 
+pub(super) use connect::upgrade as connect;
 pub(super) use image::Lookups as ImageLookups;
 pub use image::{ImageInspection, ImageRegistry};
 
-use super::{input::Decoded, Binding, Endpoint, Ids, Read, State};
+use super::{body, input::Decoded, Binding, Endpoint, Ids, Read, State};
 use crate::ApiResult;
-use axum::{extract::Request, http::Method};
+use axum::{extract::Request, http::Method, response::IntoResponse, Json};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
 
@@ -45,13 +48,16 @@ pub(super) const BINDINGS: &[Binding] = &[
         OperationId::ManageService,
         Endpoint::PermanentManagement(PermanentKind::Service),
     ),
+    (OperationId::ConnectService, Endpoint::ServiceConnection),
     (OperationId::GetServiceMetrics, Endpoint::ServiceMetrics),
+    (OperationId::ListServiceVersions, Endpoint::ServiceVersions),
+    (OperationId::RollBackService, Endpoint::ServiceRollback),
     (OperationId::LookupImage, Endpoint::ImageLookup),
 ];
 
-/// Endpoints served outside `query` and `mutation`: none.
+/// Endpoints served outside `query` and `mutation`.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[];
+pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ServiceConnection];
 
 /// Container's reads. `None` for an endpoint Container does not read.
 pub(super) async fn query<S: Store>(
@@ -69,6 +75,16 @@ pub(super) async fn query<S: Store>(
         Endpoint::ServiceMetrics => {
             let service = Endpoint::PermanentItem(PermanentKind::Service).object(ids)?;
             Read::Response(metrics::get(state, actor, service, query).await?)
+        }
+        Endpoint::ServiceVersions => {
+            let object = endpoint.object(ids)?;
+            let read = state
+                .read(actor, QueryKind::ServiceVersions(object))
+                .await?;
+            let View::ServiceVersions(versions) = read.value else {
+                return Err(ErrorCode::Internal.into());
+            };
+            Read::Response(Json(versions).into_response())
         }
         Endpoint::ImageLookup => {
             Read::Response(image::get(state, actor, ids.project()?, query).await?)
@@ -90,6 +106,21 @@ pub(super) async fn mutation(
         | Endpoint::PermanentManagement(PermanentKind::Service) => {
             super::input::permanent(endpoint, method, ids, request).await
         }
+        Endpoint::ServiceRollback => Ok(rollback(endpoint, ids, request).await),
         _ => Err(Box::new(request)),
     }
+}
+
+input!(Rollback {
+    generation: Version,
+    manager: Option<PermanentManager>
+});
+
+async fn rollback(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mutation> {
+    let input: Rollback = body(request).await?;
+    Ok(Mutation::RollBackService {
+        object: endpoint.object(ids)?,
+        generation: input.generation,
+        manager: input.manager.unwrap_or_default(),
+    })
 }

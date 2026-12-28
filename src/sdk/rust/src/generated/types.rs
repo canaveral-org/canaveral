@@ -267,6 +267,38 @@ impl Fits for BucketUsage {
 
 pub type CaFingerprint = String;
 
+string_enum! {
+    CanvasKind {
+        Service => "service",
+        Vm => "vm",
+        Route => "route",
+        Volume => "volume",
+        Database => "database",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CanvasPlace {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "kind")]
+    pub kind: CanvasKind,
+    #[serde(rename = "x")]
+    pub x: i64,
+    #[serde(rename = "y")]
+    pub y: i64,
+}
+
+impl Fits for CanvasPlace {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+            && self.x.fits()
+            && self.y.fits()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CapabilityByteRange {
     #[serde(rename = "data")]
@@ -2051,10 +2083,14 @@ pub struct DatabaseResource {
     pub id: Id,
     #[serde(rename = "project")]
     pub project: ProjectScope,
+    #[serde(rename = "runtime", default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<DatabaseRuntime>,
     #[serde(rename = "serviceId")]
     pub service_id: Option<Id>,
     #[serde(rename = "spec")]
     pub spec: DatabaseSpec,
+    #[serde(rename = "status", default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<DatabaseStatus>,
     #[serde(rename = "version")]
     pub version: Version,
 }
@@ -2064,9 +2100,76 @@ impl Fits for DatabaseResource {
         true
             && self.id.fits()
             && self.project.fits()
+            && self.runtime.fits()
             && self.service_id.fits()
             && self.spec.fits()
+            && self.status.fits()
             && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseRunning {
+    #[serde(rename = "running")]
+    pub running: bool,
+}
+
+impl Fits for DatabaseRunning {
+    fn fits(&self) -> bool {
+        true
+            && self.running.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseRuntime {
+    #[serde(rename = "engineVersion")]
+    pub engine_version: String,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "serviceId")]
+    pub service_id: Id,
+    #[serde(rename = "state")]
+    pub state: DatabaseRuntimeState,
+}
+
+impl Fits for DatabaseRuntime {
+    fn fits(&self) -> bool {
+        true
+            && self.engine_version.fits()
+            && self.node_id.fits()
+            && self.service_id.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    DatabaseRuntimeState {
+        Running => "running",
+        Stopped => "stopped",
+        Deleting => "deleting",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseServer {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: u64,
+}
+
+impl Fits for DatabaseServer {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.memory_bytes.fits()
+            && self.node_id.fits()
+            && self.size_bytes.fits()
     }
 }
 
@@ -2076,6 +2179,8 @@ pub struct DatabaseSpec {
     pub engine: DatabaseEngine,
     #[serde(rename = "name")]
     pub name: String,
+    #[serde(rename = "server", default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<DatabaseServer>,
 }
 
 impl Fits for DatabaseSpec {
@@ -2083,6 +2188,45 @@ impl Fits for DatabaseSpec {
         true
             && self.engine.fits()
             && self.name.fits()
+            && self.server.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseStatus {
+    #[serde(rename = "address", default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(rename = "phase")]
+    pub phase: DatabaseStatusPhase,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Fits for DatabaseStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.address.fits()
+            && self.phase.fits()
+            && self.reason.fits()
+    }
+}
+
+string_enum! {
+    DatabaseStatusPhase {
+        Declared => "declared",
+        Starting => "starting",
+        Running => "running",
+        NotReady => "not_ready",
+        Stopping => "stopping",
+        Stopped => "stopped",
+        Deleting => "deleting",
+    }
+}
+
+union! {
+    DeleteDatabaseResponse {
+        DatabaseResource(DatabaseResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
     }
 }
 
@@ -3085,7 +3229,7 @@ impl Fits for FileWrite {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct FirstOwnerSetupPut {
     #[serde(rename = "id")]
     pub id: Id,
@@ -3095,6 +3239,17 @@ pub struct FirstOwnerSetupPut {
     pub token: SetupToken,
     #[serde(rename = "ttlSeconds", default, skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
+}
+
+impl std::fmt::Debug for FirstOwnerSetupPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FirstOwnerSetupPut")
+            .field("id", &self.id)
+            .field("note", &self.note)
+            .field("token", &"[redacted]")
+            .field("ttl_seconds", &self.ttl_seconds)
+            .finish()
+    }
 }
 
 impl Fits for FirstOwnerSetupPut {
@@ -3172,6 +3327,8 @@ pub struct HostnameCertificateStatus {
     pub failure_reason: Option<HostnameCertificateStatusFailureReason>,
     #[serde(rename = "lastAttemptAt")]
     pub last_attempt_at: Option<u64>,
+    #[serde(rename = "nextAttemptAt", default, skip_serializing_if = "Option::is_none")]
+    pub next_attempt_at: Option<u64>,
     #[serde(rename = "state")]
     pub state: HostnameCertificateStatusState,
     #[serde(rename = "wrappingKeyIssue", default, skip_serializing_if = "Option::is_none")]
@@ -3184,6 +3341,7 @@ impl Fits for HostnameCertificateStatus {
             && self.expires_at.fits()
             && self.failure_reason.fits()
             && self.last_attempt_at.fits()
+            && self.next_attempt_at.fits()
             && self.state.fits()
             && self.wrapping_key_issue.fits()
     }
@@ -3200,6 +3358,12 @@ string_enum! {
         FinalisationRejected => "finalisation_rejected",
         CertificateRejected => "certificate_rejected",
         HostnameWrappingKeyUnavailable => "hostname_wrapping_key_unavailable",
+        AddressNotFound => "address_not_found",
+        PortUnreachable => "port_unreachable",
+        WrongAnswer => "wrong_answer",
+        AuthorityLimited => "authority_limited",
+        OrderLimitReached => "order_limit_reached",
+        ControlClockWrong => "control_clock_wrong",
     }
 }
 
@@ -3244,6 +3408,41 @@ impl Fits for HostnameLimits {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostnameNodeStatus {
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "reason")]
+    pub reason: HostnameNodeStatusReason,
+}
+
+impl Fits for HostnameNodeStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.node_id.fits()
+            && self.reason.fits()
+    }
+}
+
+string_enum! {
+    HostnameNodeStatusReason {
+        VerificationRequired => "verification_required",
+        NodeUnavailable => "node_unavailable",
+        ListenerRequired => "listener_required",
+        NodeUpgradeRequired => "node_upgrade_required",
+        NetworkAddressUnavailable => "network_address_unavailable",
+        NetworkPending => "network_pending",
+        CertificateRequired => "certificate_required",
+        CertificatePending => "certificate_pending",
+        ListenerPending => "listener_pending",
+        ListenerAddressInUse => "listener_address_in_use",
+        DescriptorLimitInsufficient => "descriptor_limit_insufficient",
+        NoReadyReplica => "no_ready_replica",
+        Serving => "serving",
+        WithdrawalPending => "withdrawal_pending",
+    }
+}
+
 string_enum! {
     HostnameState {
         Pending => "pending",
@@ -3262,6 +3461,8 @@ pub struct HostnameStatus {
     pub generation: Version,
     #[serde(rename = "hostname")]
     pub hostname: String,
+    #[serde(rename = "nodeStatus", default, skip_serializing_if = "Option::is_none")]
+    pub node_status: Option<Vec<HostnameNodeStatus>>,
     #[serde(rename = "nodes")]
     pub nodes: Vec<Id>,
     #[serde(rename = "readyNodes")]
@@ -3284,6 +3485,7 @@ impl Fits for HostnameStatus {
             && self.certificate.fits()
             && self.generation.fits()
             && self.hostname.fits()
+            && self.node_status.fits()
             && self.nodes.fits()
             && self.ready_nodes.fits()
             && self.route_id.fits()
@@ -3905,7 +4107,7 @@ impl Fits for JoinTokenPage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct JoinTokenPut {
     #[serde(rename = "name", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
     pub name: Option<Option<Name>>,
@@ -3915,6 +4117,17 @@ pub struct JoinTokenPut {
     pub token: String,
     #[serde(rename = "ttlSeconds", default, skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
+}
+
+impl std::fmt::Debug for JoinTokenPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JoinTokenPut")
+            .field("name", &self.name)
+            .field("roles", &self.roles)
+            .field("token", &"[redacted]")
+            .field("ttl_seconds", &self.ttl_seconds)
+            .finish()
+    }
 }
 
 impl Fits for JoinTokenPut {
@@ -3941,6 +4154,9 @@ string_enum! {
         ProjectRead => "project:read",
         EphemeralUse => "ephemeral:use",
         PermanentWrite => "permanent:write",
+        SecretUse => "secret:use",
+        SecretWrite => "secret:write",
+        ClientConnect => "client:connect",
     }
 }
 
@@ -4110,6 +4326,28 @@ impl Fits for MissingRoomMissing {
 pub type ModelCommit = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelCopy {
+    #[serde(rename = "inUse")]
+    pub in_use: bool,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "progress")]
+    pub progress: ModelProgress,
+    #[serde(rename = "removing")]
+    pub removing: bool,
+}
+
+impl Fits for ModelCopy {
+    fn fits(&self) -> bool {
+        true
+            && self.in_use.fits()
+            && self.node_id.fits()
+            && self.progress.fits()
+            && self.removing.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelFile {
     #[serde(rename = "path")]
     pub path: String,
@@ -4136,6 +4374,8 @@ pub struct ModelListing {
     pub license: Option<String>,
     #[serde(rename = "needsAccount")]
     pub needs_account: bool,
+    #[serde(rename = "omittedFiles")]
+    pub omitted_files: u64,
     #[serde(rename = "repository")]
     pub repository: ModelRepository,
     #[serde(rename = "revision")]
@@ -4148,12 +4388,157 @@ impl Fits for ModelListing {
             && self.files.fits()
             && self.license.fits()
             && self.needs_account.fits()
+            && self.omitted_files.fits()
             && self.repository.fits()
             && self.revision.fits()
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelNodes {
+    #[serde(rename = "nodes")]
+    pub nodes: Vec<Id>,
+}
+
+impl Fits for ModelNodes {
+    fn fits(&self) -> bool {
+        true
+            && self.nodes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelPage {
+    #[serde(rename = "items")]
+    pub items: Vec<ModelResource>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: (),
+}
+
+impl Fits for ModelPage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelProgress {
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ModelRefusal>,
+    #[serde(rename = "receivedBytes", default, skip_serializing_if = "Option::is_none")]
+    pub received_bytes: Option<u64>,
+    #[serde(rename = "status")]
+    pub status: ModelProgressStatus,
+}
+
+impl Fits for ModelProgress {
+    fn fits(&self) -> bool {
+        true
+            && self.reason.fits()
+            && self.received_bytes.fits()
+            && self.status.fits()
+    }
+}
+
+string_enum! {
+    ModelProgressStatus {
+        Waiting => "waiting",
+        Downloading => "downloading",
+        Ready => "ready",
+        Refused => "refused",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelPut {
+    #[serde(rename = "files")]
+    pub files: Vec<ModelFile>,
+    #[serde(rename = "license")]
+    pub license: Option<String>,
+    #[serde(rename = "nodes")]
+    pub nodes: Vec<Id>,
+    #[serde(rename = "repository")]
+    pub repository: ModelRepository,
+    #[serde(rename = "revision")]
+    pub revision: ModelCommit,
+}
+
+impl Fits for ModelPut {
+    fn fits(&self) -> bool {
+        true
+            && self.files.fits()
+            && self.license.fits()
+            && self.nodes.fits()
+            && self.repository.fits()
+            && self.revision.fits()
+    }
+}
+
+string_enum! {
+    ModelRefusal {
+        NotEnoughSpace => "not_enough_space",
+        ChecksumMismatch => "checksum_mismatch",
+        NeedsAccount => "needs_account",
+        NotFound => "not_found",
+        HostNotAllowed => "host_not_allowed",
+        PublisherUnavailable => "publisher_unavailable",
+        StorageFailed => "storage_failed",
+    }
+}
+
 pub type ModelRepository = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelResource {
+    #[serde(rename = "copies")]
+    pub copies: Vec<ModelCopy>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "removing")]
+    pub removing: bool,
+    #[serde(rename = "spec")]
+    pub spec: ModelSpec,
+    #[serde(rename = "version")]
+    pub version: Version,
+}
+
+impl Fits for ModelResource {
+    fn fits(&self) -> bool {
+        true
+            && self.copies.fits()
+            && self.id.fits()
+            && self.removing.fits()
+            && self.spec.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelSpec {
+    #[serde(rename = "files")]
+    pub files: Vec<ModelFile>,
+    #[serde(rename = "license")]
+    pub license: Option<String>,
+    #[serde(rename = "repository")]
+    pub repository: ModelRepository,
+    #[serde(rename = "revision")]
+    pub revision: ModelCommit,
+}
+
+impl Fits for ModelSpec {
+    fn fits(&self) -> bool {
+        true
+            && self.files.fits()
+            && self.license.fits()
+            && self.repository.fits()
+            && self.revision.fits()
+    }
+}
 
 pub type Name = String;
 
@@ -4951,7 +5336,7 @@ impl Fits for OperatorPage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct OperatorPut {
     #[serde(rename = "note", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
     pub note: Option<Option<Name>>,
@@ -4959,6 +5344,16 @@ pub struct OperatorPut {
     pub token: SetupToken,
     #[serde(rename = "ttlSeconds", default, skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
+}
+
+impl std::fmt::Debug for OperatorPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OperatorPut")
+            .field("note", &self.note)
+            .field("token", &"[redacted]")
+            .field("ttl_seconds", &self.ttl_seconds)
+            .finish()
+    }
 }
 
 impl Fits for OperatorPut {
@@ -5212,12 +5607,21 @@ impl Fits for PasswordChange {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct PasswordPut {
     #[serde(rename = "currentPassword")]
     pub current_password: Password,
     #[serde(rename = "newPassword")]
     pub new_password: Password,
+}
+
+impl std::fmt::Debug for PasswordPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordPut")
+            .field("current_password", &"[redacted]")
+            .field("new_password", &"[redacted]")
+            .finish()
+    }
 }
 
 impl Fits for PasswordPut {
@@ -5622,6 +6026,8 @@ pub struct PermanentRouteConfigListenerHttps {
     pub hostname: String,
     #[serde(rename = "kind")]
     pub kind: String,
+    #[serde(rename = "redirectHttp", default, skip_serializing_if = "Option::is_none")]
+    pub redirect_http: Option<bool>,
 }
 
 impl Fits for PermanentRouteConfigListenerHttps {
@@ -5629,6 +6035,7 @@ impl Fits for PermanentRouteConfigListenerHttps {
         true
             && self.hostname.fits()
             && crate::generated_support::is_const(&self.kind, "\"https\"")
+            && self.redirect_http.fits()
     }
 }
 
@@ -5654,6 +6061,8 @@ pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     #[serde(rename = "containers")]
     pub containers: Vec<PermanentContainer>,
+    #[serde(rename = "engine", default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<PermanentServiceConfigEngine>,
     #[serde(rename = "replicas")]
     pub replicas: u64,
     #[serde(rename = "stopped", default, skip_serializing_if = "Option::is_none")]
@@ -5665,6 +6074,7 @@ impl Fits for PermanentServiceConfig {
         true
             && self.architecture.fits()
             && self.containers.fits()
+            && self.engine.fits()
             && self.replicas.fits()
             && self.stopped.fits()
     }
@@ -5677,8 +6087,16 @@ string_enum! {
     }
 }
 
+string_enum! {
+    PermanentServiceConfigEngine {
+        Postgresql => "postgresql",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PermanentServicePort {
+    #[serde(rename = "clients", default, skip_serializing_if = "Option::is_none")]
+    pub clients: Option<bool>,
     #[serde(rename = "name")]
     pub name: String,
     #[serde(rename = "port")]
@@ -5688,6 +6106,7 @@ pub struct PermanentServicePort {
 impl Fits for PermanentServicePort {
     fn fits(&self) -> bool {
         true
+            && self.clients.fits()
             && self.name.fits()
             && self.port.fits()
     }
@@ -5772,6 +6191,10 @@ pub struct PermanentVmConfig {
     pub resources: PermanentResourceAmounts,
     #[serde(rename = "secrets")]
     pub secrets: Vec<SecretRef>,
+    #[serde(rename = "sshKeys", default, skip_serializing_if = "Option::is_none")]
+    pub ssh_keys: Option<Vec<String>>,
+    #[serde(rename = "stopped", default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
     #[serde(rename = "volumes")]
     pub volumes: Vec<VolumeRef>,
 }
@@ -5783,6 +6206,8 @@ impl Fits for PermanentVmConfig {
             && self.boot.fits()
             && self.resources.fits()
             && self.secrets.fits()
+            && self.ssh_keys.fits()
+            && self.stopped.fits()
             && self.volumes.fits()
     }
 }
@@ -6102,6 +6527,19 @@ impl Fits for Project {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectCanvas {
+    #[serde(rename = "places")]
+    pub places: Vec<CanvasPlace>,
+}
+
+impl Fits for ProjectCanvas {
+    fn fits(&self) -> bool {
+        true
+            && self.places.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectKey {
     #[serde(rename = "actions")]
     pub actions: Vec<KeyAction>,
@@ -6148,7 +6586,7 @@ impl Fits for ProjectKeyPage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectKeyPut {
     #[serde(rename = "actions")]
     pub actions: Vec<KeyAction>,
@@ -6156,6 +6594,16 @@ pub struct ProjectKeyPut {
     pub name: Name,
     #[serde(rename = "token")]
     pub token: ProjectKeyToken,
+}
+
+impl std::fmt::Debug for ProjectKeyPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProjectKeyPut")
+            .field("actions", &self.actions)
+            .field("name", &self.name)
+            .field("token", &"[redacted]")
+            .finish()
+    }
 }
 
 impl Fits for ProjectKeyPut {
@@ -6569,6 +7017,13 @@ impl Fits for ResourceAmounts {
     }
 }
 
+union! {
+    RollBackServiceResponse {
+        ServiceResource(ServiceResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RoutePage {
     #[serde(rename = "items")]
@@ -6711,6 +7166,73 @@ impl Fits for RunningWorkUntil {
     }
 }
 
+pub type SecretName = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretPage {
+    #[serde(rename = "items")]
+    pub items: Vec<SecretResource>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Fits for SecretPage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecretPatch {
+    #[serde(rename = "valueBase64")]
+    pub value_base64: SecretValue,
+}
+
+impl std::fmt::Debug for SecretPatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretPatch")
+            .field("value_base64", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for SecretPatch {
+    fn fits(&self) -> bool {
+        true
+            && self.value_base64.fits()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecretPut {
+    #[serde(rename = "name")]
+    pub name: SecretName,
+    #[serde(rename = "valueBase64")]
+    pub value_base64: SecretValue,
+}
+
+impl std::fmt::Debug for SecretPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretPut")
+            .field("name", &self.name)
+            .field("value_base64", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for SecretPut {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.value_base64.fits()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SecretRef {
     #[serde(rename = "id")]
@@ -6721,6 +7243,72 @@ impl Fits for SecretRef {
     fn fits(&self) -> bool {
         true
             && self.id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretResource {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: SecretName,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "version")]
+    pub version: Version,
+}
+
+impl Fits for SecretResource {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+            && self.project.fits()
+            && self.version.fits()
+    }
+}
+
+pub type SecretValue = String;
+
+union! {
+    ServiceChangeActor {
+        Person(ServiceChangeActorPerson),
+        ProjectKey(ServiceChangeActorProjectKey),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceChangeActorPerson {
+    #[serde(rename = "accountId")]
+    pub account_id: Id,
+    #[serde(rename = "displayName")]
+    pub display_name: String,
+    #[serde(rename = "kind")]
+    pub kind: String,
+}
+
+impl Fits for ServiceChangeActorPerson {
+    fn fits(&self) -> bool {
+        true
+            && self.account_id.fits()
+            && self.display_name.fits()
+            && crate::generated_support::is_const(&self.kind, "\"person\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceChangeActorProjectKey {
+    #[serde(rename = "keyId")]
+    pub key_id: Id,
+    #[serde(rename = "kind")]
+    pub kind: String,
+}
+
+impl Fits for ServiceChangeActorProjectKey {
+    fn fits(&self) -> bool {
+        true
+            && self.key_id.fits()
+            && crate::generated_support::is_const(&self.kind, "\"project_key\"")
     }
 }
 
@@ -6939,6 +7527,22 @@ impl Fits for ServiceResource {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceRollback {
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "manager", default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+}
+
+impl Fits for ServiceRollback {
+    fn fits(&self) -> bool {
+        true
+            && self.generation.fits()
+            && self.manager.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceSpec {
     #[serde(rename = "name")]
     pub name: String,
@@ -6986,6 +7590,59 @@ impl Fits for ServiceStreamTail {
         true
             && self.text.fits()
             && self.truncated.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceVersion {
+    #[serde(rename = "changedAt", default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+    #[serde(rename = "changedBy", default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<ServiceChangeActor>,
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "missingVolumes")]
+    pub missing_volumes: Vec<Id>,
+    #[serde(rename = "spec")]
+    pub spec: ServiceSpec,
+    #[serde(rename = "wasReady")]
+    pub was_ready: bool,
+}
+
+impl Fits for ServiceVersion {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.generation.fits()
+            && self.missing_volumes.fits()
+            && self.spec.fits()
+            && self.was_ready.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceVersions {
+    #[serde(rename = "changedAt", default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+    #[serde(rename = "changedBy", default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<ServiceChangeActor>,
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "versions")]
+    pub versions: Vec<ServiceVersion>,
+    #[serde(rename = "wasReady")]
+    pub was_ready: bool,
+}
+
+impl Fits for ServiceVersions {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.generation.fits()
+            && self.versions.fits()
+            && self.was_ready.fits()
     }
 }
 
@@ -7050,7 +7707,7 @@ union! {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionPut {
     #[serde(rename = "accountId")]
     pub account_id: Id,
@@ -7058,6 +7715,16 @@ pub struct SessionPut {
     pub delivery: SessionPutDelivery,
     #[serde(rename = "password")]
     pub password: Password,
+}
+
+impl std::fmt::Debug for SessionPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionPut")
+            .field("account_id", &self.account_id)
+            .field("delivery", &self.delivery)
+            .field("password", &"[redacted]")
+            .finish()
+    }
 }
 
 impl Fits for SessionPut {
@@ -7077,6 +7744,13 @@ string_enum! {
 }
 
 pub type SessionToken = String;
+
+union! {
+    SetDatabaseRunningResponse {
+        DatabaseResource(DatabaseResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SetupAudit {
@@ -7137,7 +7811,7 @@ impl Fits for SetupAuditPage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetupGrant {
     #[serde(rename = "id")]
     pub id: Id,
@@ -7145,6 +7819,16 @@ pub struct SetupGrant {
     pub token: SetupToken,
     #[serde(rename = "ttlSeconds", default, skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
+}
+
+impl std::fmt::Debug for SetupGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetupGrant")
+            .field("id", &self.id)
+            .field("token", &"[redacted]")
+            .field("ttl_seconds", &self.ttl_seconds)
+            .finish()
+    }
 }
 
 impl Fits for SetupGrant {
@@ -7156,7 +7840,7 @@ impl Fits for SetupGrant {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetupIssuePut {
     #[serde(rename = "memberId")]
     pub member_id: Id,
@@ -7166,6 +7850,17 @@ pub struct SetupIssuePut {
     pub token: SetupToken,
     #[serde(rename = "ttlSeconds", default, skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
+}
+
+impl std::fmt::Debug for SetupIssuePut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetupIssuePut")
+            .field("member_id", &self.member_id)
+            .field("note", &self.note)
+            .field("token", &"[redacted]")
+            .field("ttl_seconds", &self.ttl_seconds)
+            .finish()
+    }
 }
 
 impl Fits for SetupIssuePut {
@@ -7185,10 +7880,18 @@ union! {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetupRedeemExistingAccount {
     #[serde(rename = "token")]
     pub token: SetupToken,
+}
+
+impl std::fmt::Debug for SetupRedeemExistingAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetupRedeemExistingAccount")
+            .field("token", &"[redacted]")
+            .finish()
+    }
 }
 
 impl Fits for SetupRedeemExistingAccount {
@@ -7198,7 +7901,7 @@ impl Fits for SetupRedeemExistingAccount {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetupRedeemNewAccount {
     #[serde(rename = "displayName")]
     pub display_name: Name,
@@ -7206,6 +7909,16 @@ pub struct SetupRedeemNewAccount {
     pub password: Password,
     #[serde(rename = "token")]
     pub token: SetupToken,
+}
+
+impl std::fmt::Debug for SetupRedeemNewAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetupRedeemNewAccount")
+            .field("display_name", &self.display_name)
+            .field("password", &"[redacted]")
+            .field("token", &"[redacted]")
+            .finish()
+    }
 }
 
 impl Fits for SetupRedeemNewAccount {
@@ -8170,6 +8883,7 @@ string_enum! {
         Route => "route",
         Volume => "volume",
         Database => "database",
+        Secret => "secret",
     }
 }
 
@@ -8217,6 +8931,7 @@ union! {
         RouteResource(RouteResource),
         VolumeResource(VolumeResource),
         DatabaseResource(DatabaseResource),
+        SecretResource(SecretResource),
     }
 }
 
@@ -8314,6 +9029,8 @@ pub fn round_trip(
         "BrowserSession" => again::<BrowserSession>(value),
         "BucketUsage" => again::<BucketUsage>(value),
         "CaFingerprint" => again::<CaFingerprint>(value),
+        "CanvasKind" => again::<CanvasKind>(value),
+        "CanvasPlace" => again::<CanvasPlace>(value),
         "CapabilityByteRange" => again::<CapabilityByteRange>(value),
         "CapabilityBytes" => again::<CapabilityBytes>(value),
         "CapabilityCall" => again::<CapabilityCall>(value),
@@ -8420,7 +9137,14 @@ pub fn round_trip(
         "DatabaseEngine" => again::<DatabaseEngine>(value),
         "DatabasePage" => again::<DatabasePage>(value),
         "DatabaseResource" => again::<DatabaseResource>(value),
+        "DatabaseRunning" => again::<DatabaseRunning>(value),
+        "DatabaseRuntime" => again::<DatabaseRuntime>(value),
+        "DatabaseRuntimeState" => again::<DatabaseRuntimeState>(value),
+        "DatabaseServer" => again::<DatabaseServer>(value),
         "DatabaseSpec" => again::<DatabaseSpec>(value),
+        "DatabaseStatus" => again::<DatabaseStatus>(value),
+        "DatabaseStatusPhase" => again::<DatabaseStatusPhase>(value),
+        "DeleteDatabaseResponse" => again::<DeleteDatabaseResponse>(value),
         "DeleteRouteResponse" => again::<DeleteRouteResponse>(value),
         "DeleteServiceResponse" => again::<DeleteServiceResponse>(value),
         "DeleteVmResponse" => again::<DeleteVmResponse>(value),
@@ -8499,6 +9223,8 @@ pub fn round_trip(
         "HostnameCertificateStatusState" => again::<HostnameCertificateStatusState>(value),
         "HostnameCertificateStatusWrappingKeyIssue" => again::<HostnameCertificateStatusWrappingKeyIssue>(value),
         "HostnameLimits" => again::<HostnameLimits>(value),
+        "HostnameNodeStatus" => again::<HostnameNodeStatus>(value),
+        "HostnameNodeStatusReason" => again::<HostnameNodeStatusReason>(value),
         "HostnameState" => again::<HostnameState>(value),
         "HostnameStatus" => again::<HostnameStatus>(value),
         "HostnameVerification" => again::<HostnameVerification>(value),
@@ -8551,9 +9277,18 @@ pub fn round_trip(
         "MissingRoom" => again::<MissingRoom>(value),
         "MissingRoomMissing" => again::<MissingRoomMissing>(value),
         "ModelCommit" => again::<ModelCommit>(value),
+        "ModelCopy" => again::<ModelCopy>(value),
         "ModelFile" => again::<ModelFile>(value),
         "ModelListing" => again::<ModelListing>(value),
+        "ModelNodes" => again::<ModelNodes>(value),
+        "ModelPage" => again::<ModelPage>(value),
+        "ModelProgress" => again::<ModelProgress>(value),
+        "ModelProgressStatus" => again::<ModelProgressStatus>(value),
+        "ModelPut" => again::<ModelPut>(value),
+        "ModelRefusal" => again::<ModelRefusal>(value),
         "ModelRepository" => again::<ModelRepository>(value),
+        "ModelResource" => again::<ModelResource>(value),
+        "ModelSpec" => again::<ModelSpec>(value),
         "Name" => again::<Name>(value),
         "NamePatch" => again::<NamePatch>(value),
         "NetworkControl" => again::<NetworkControl>(value),
@@ -8643,6 +9378,7 @@ pub fn round_trip(
         "PermanentRouteConfigListenerTcp" => again::<PermanentRouteConfigListenerTcp>(value),
         "PermanentServiceConfig" => again::<PermanentServiceConfig>(value),
         "PermanentServiceConfigArchitecture" => again::<PermanentServiceConfigArchitecture>(value),
+        "PermanentServiceConfigEngine" => again::<PermanentServiceConfigEngine>(value),
         "PermanentServicePort" => again::<PermanentServicePort>(value),
         "PermanentState" => again::<PermanentState>(value),
         "PermanentVmBoot" => again::<PermanentVmBoot>(value),
@@ -8667,6 +9403,7 @@ pub fn round_trip(
         "PlacementProblemCode" => again::<PlacementProblemCode>(value),
         "Problem" => again::<Problem>(value),
         "Project" => again::<Project>(value),
+        "ProjectCanvas" => again::<ProjectCanvas>(value),
         "ProjectKey" => again::<ProjectKey>(value),
         "ProjectKeyPage" => again::<ProjectKeyPage>(value),
         "ProjectKeyPut" => again::<ProjectKeyPut>(value),
@@ -8694,6 +9431,7 @@ pub fn round_trip(
         "RemotePlacementStepPending" => again::<RemotePlacementStepPending>(value),
         "RemotePlacementStepPlaced" => again::<RemotePlacementStepPlaced>(value),
         "ResourceAmounts" => again::<ResourceAmounts>(value),
+        "RollBackServiceResponse" => again::<RollBackServiceResponse>(value),
         "RoutePage" => again::<RoutePage>(value),
         "RouteResource" => again::<RouteResource>(value),
         "RouteSpec" => again::<RouteSpec>(value),
@@ -8701,7 +9439,16 @@ pub fn round_trip(
         "RouteWrite" => again::<RouteWrite>(value),
         "RunningWork" => again::<RunningWork>(value),
         "RunningWorkUntil" => again::<RunningWorkUntil>(value),
+        "SecretName" => again::<SecretName>(value),
+        "SecretPage" => again::<SecretPage>(value),
+        "SecretPatch" => again::<SecretPatch>(value),
+        "SecretPut" => again::<SecretPut>(value),
         "SecretRef" => again::<SecretRef>(value),
+        "SecretResource" => again::<SecretResource>(value),
+        "SecretValue" => again::<SecretValue>(value),
+        "ServiceChangeActor" => again::<ServiceChangeActor>(value),
+        "ServiceChangeActorPerson" => again::<ServiceChangeActorPerson>(value),
+        "ServiceChangeActorProjectKey" => again::<ServiceChangeActorProjectKey>(value),
         "ServiceCopyMetrics" => again::<ServiceCopyMetrics>(value),
         "ServiceImage" => again::<ServiceImage>(value),
         "ServiceMemberOutput" => again::<ServiceMemberOutput>(value),
@@ -8714,9 +9461,12 @@ pub fn round_trip(
         "ServiceReplicaOutputVariant2State" => again::<ServiceReplicaOutputVariant2State>(value),
         "ServiceReplicaSteps" => again::<ServiceReplicaSteps>(value),
         "ServiceResource" => again::<ServiceResource>(value),
+        "ServiceRollback" => again::<ServiceRollback>(value),
         "ServiceSpec" => again::<ServiceSpec>(value),
         "ServiceSpecWorkload" => again::<ServiceSpecWorkload>(value),
         "ServiceStreamTail" => again::<ServiceStreamTail>(value),
+        "ServiceVersion" => again::<ServiceVersion>(value),
+        "ServiceVersions" => again::<ServiceVersions>(value),
         "ServiceVolumeRef" => again::<ServiceVolumeRef>(value),
         "ServiceWrite" => again::<ServiceWrite>(value),
         "Session" => again::<Session>(value),
@@ -8724,6 +9474,7 @@ pub fn round_trip(
         "SessionPut" => again::<SessionPut>(value),
         "SessionPutDelivery" => again::<SessionPutDelivery>(value),
         "SessionToken" => again::<SessionToken>(value),
+        "SetDatabaseRunningResponse" => again::<SetDatabaseRunningResponse>(value),
         "SetupAudit" => again::<SetupAudit>(value),
         "SetupAuditPage" => again::<SetupAuditPage>(value),
         "SetupGrant" => again::<SetupGrant>(value),

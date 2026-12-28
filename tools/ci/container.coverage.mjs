@@ -48,6 +48,7 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data',
       'node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
@@ -64,6 +65,8 @@ export const rustRuns = [
     platformJob: true,
     explicitIgnored: [
       'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
+      'storage_host::local::service::linux::native::a_volume_left_paused_by_a_lost_executor_takes_writes_again',
+      'storage_host::local::service::linux::native::a_restored_volume_is_mounted_beside_the_one_it_came_from',
     ],
   },
 ];
@@ -72,9 +75,11 @@ export function derive(add, rustMembers) {
   const contract = 'src/core/compute/backends/container/src/lib.rs';
   const spec = 'src/core/compute/backends/container/src/spec.rs';
   const runtime = 'src/core/compute/backends/container/src/runtime.rs';
+  const settled = 'src/core/compute/backends/container/src/runtime/settled.rs';
   const network = 'src/core/compute/backends/container/src/attached_network.rs';
   const publicMethods = /^    pub (?:async )?fn (\w+)\b/gm;
-  const runtimeMethods = rustMembers(runtime, 'impl Runtime\\b', publicMethods);
+  const runtimeMethods = [runtime, settled]
+    .flatMap(file => rustMembers(file, 'impl Runtime\\b', publicMethods));
   const watchdog = 'src/core/compute/backends/container/src/native/stop_watchdog.rs';
   add('container-operation', [
     ...rustMembers(contract, 'pub trait ContainerRuntime', /^    fn (\w+)\b/gm),

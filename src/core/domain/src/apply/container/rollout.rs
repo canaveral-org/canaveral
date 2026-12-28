@@ -86,7 +86,7 @@ pub(in crate::apply) fn needs_lookup(
 }
 
 /// Whether the copy in `slot` runs settings that the service no longer wants.
-/// The number of copies says nothing about one copy, so it does not count.
+/// What says nothing about one copy, like the number of copies, does not count.
 pub(in crate::apply) fn outdated(
     reader: &impl Reader,
     object: Object,
@@ -105,11 +105,9 @@ pub(in crate::apply) fn outdated(
         .get(&generation)
         .ok_or(StoreError::Corrupt)?;
     let images = storage::pinned_images(reader, object, value.generation)?;
-    Ok(
-        earlier.spec.with_replica_count(1) != value.spec.with_replica_count(1)
-            || images.is_none()
-            || images != earlier.images,
-    )
+    Ok(!permanent::same_copies(&earlier.spec, &value.spec)
+        || images.is_none()
+        || images != earlier.images)
 }
 
 /// Whether a change from `earlier` to `value` can replace the copies one by
@@ -124,7 +122,8 @@ fn one_by_one(
         PermanentConfig::Service(service) => service
             .containers
             .iter()
-            .flat_map(|container| container.ports.clone())
+            .flat_map(|container| &container.ports)
+            .map(|port| (port.name.clone(), port.port))
             .collect::<Vec<_>>(),
         _ => Vec::new(),
     };
@@ -145,7 +144,10 @@ pub(in crate::apply) fn begin(
     earlier: &PermanentResource,
     value: &PermanentResource,
 ) -> Decision<ServiceRollout> {
-    let service = ServiceView::of(object).ok_or(ErrorCode::InvalidRequest)?;
+    // A VM has one copy.
+    let Some(service) = ServiceView::of(object) else {
+        return Ok(ServiceRollout::default());
+    };
     let before = rollout(reader, object)?;
     if value.generation == earlier.generation && !value.spec.stopped() {
         return Ok(before);

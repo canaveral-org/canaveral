@@ -142,6 +142,18 @@ crate::operations::operations! {
     get_service_metrics: GET_SERVICE_METRICS
         (organisation_id, project_id, resource_id) query [options: GetServiceMetricsOptions]
         -> crate::types::ServiceMetrics;
+    /// Give a service earlier settings again.
+    ///
+    /// `rollBackService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback`
+    roll_back_service: ROLL_BACK_SERVICE
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::ServiceRollback]
+        -> crate::types::RollBackServiceResponse;
+    /// List the earlier settings of a service.
+    ///
+    /// `listServiceVersions`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions`
+    list_service_versions: LIST_SERVICE_VERSIONS
+        (organisation_id, project_id, resource_id)
+        -> crate::types::ServiceVersions;
     /// List VM resources.
     ///
     /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`

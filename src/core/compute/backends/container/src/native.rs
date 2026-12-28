@@ -246,6 +246,31 @@ impl Engine for Native {
     fn fence_execution(&mut self, target: &Target<'_>) -> Result<(), Error> {
         self.cgroups.fence_replica(target.root, target.execution)
     }
+    fn request_stop(&mut self, target: &Target<'_>, signal: u32) -> Result<(), Error> {
+        let org = target.execution.namespace();
+        self.executor.block_on(async {
+            for member in &target.spec.containers {
+                let id = target.object(&member.name);
+                let task = self.task(&org, &id).await?.ok_or(Error::NoEffect)?;
+                // Never signal a PID that left this replica's own group.
+                if task.state != 2 || !self.task_in_cgroup(target, &id, task.pid)? {
+                    return Err(Error::NoEffect);
+                }
+                self.rpc::<w::Empty>(
+                    &org,
+                    w::TASKS,
+                    "Kill",
+                    w::Kill {
+                        container_id: id,
+                        signal,
+                        all: false,
+                    },
+                )
+                .await?;
+            }
+            Ok(())
+        })
+    }
     fn arm_stop_watchdog(
         &mut self,
         target: &Target<'_>,
@@ -1730,13 +1755,18 @@ impl Native {
             return Err(Error::EngineUnavailable);
         }
         self.remove_exit_watch(id)?;
-        let rootfs = required(
+        let mut rootfs = required(
             self.rpc::<w::Mounts>(org, w::SNAPSHOTS, "Mounts", snapshot_key(id))
                 .await?,
         )?
         .mounts;
         if rootfs.is_empty() {
             return Err(Error::EngineUnavailable);
+        }
+        // Capabilities and set-user-ID bits on an image's files must not take
+        // effect. With `nosuid` the kernel ignores both when a program starts.
+        for mount in &mut rootfs {
+            mount.options.push("nosuid".into());
         }
         self.directory_mounts(target, member)?;
         let [stdout, stderr] = output::task_streams(

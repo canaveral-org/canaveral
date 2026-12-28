@@ -358,6 +358,7 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
         |n: &mut Node| n.cluster.roles.control = true,
         |n: &mut Node| {
             n.cluster.roles.host.remove(&HostRole::Container);
+            n.cluster.roles.host.remove(&HostRole::Vm);
         },
         |n: &mut Node| {
             n.cluster.roles.host.remove(&HostRole::Volume);
@@ -397,11 +398,18 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
 }
 
+#[path = "remote_service_tests/databases.rs"]
+mod databases;
+#[path = "remote_service_tests/vm.rs"]
+mod vm;
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
+
+#[path = "remote_service_tests/rollback.rs"]
+mod rollback;
 
 struct ServiceWithVolume {
     tx: MemoryTransaction,
@@ -421,14 +429,7 @@ fn service_with_destinations(destinations: &[Option<&str>]) -> ServiceWithVolume
     let service = object(project, PermanentKind::Service, 1_402);
     let volume = volume_object(project, id(1_403));
     let bytes = 4096 * destinations.len() as u64;
-    let mut node = fixture_node(&tx, SECOND);
-    node.cluster.roles.host.insert(HostRole::Volume);
-    node.cluster.budgets.volume_bytes = bytes;
-    node.inventory.disk = Some(DiskInventory {
-        total_bytes: bytes * 2,
-        available_bytes: bytes * 2,
-    });
-    put_node(&mut tx, node);
+    give_volume_room(&mut tx, bytes);
 
     let PermanentConfig::Service(spec) = &mut desired.workload else {
         unreachable!()
@@ -463,6 +464,18 @@ fn service_with_destinations(destinations: &[Option<&str>]) -> ServiceWithVolume
         service,
         volume,
     }
+}
+
+/// SECOND may keep volumes of up to `bytes` together.
+fn give_volume_room(tx: &mut MemoryTransaction, bytes: u64) {
+    let mut node = fixture_node(tx, SECOND);
+    node.cluster.roles.host.insert(HostRole::Volume);
+    node.cluster.budgets.volume_bytes = bytes;
+    node.inventory.disk = Some(DiskInventory {
+        total_bytes: bytes * 2,
+        available_bytes: bytes * 2,
+    });
+    put_node(tx, node);
 }
 
 fn provision_service_volume(
@@ -1106,6 +1119,45 @@ fn a_retiring_replica_counts_until_its_release() {
     assert_eq!(chosen(&tx, object, 0), Some(SECOND));
 }
 
+/// The lease that a host's executor asks for `work`.
+fn container_admission(work: PermanentWork, launch: Fingerprint) -> LeaseAdmission {
+    let position = LeasePosition {
+        term: 1,
+        index: 20,
+        leader: CONTROL.node_id,
+    };
+    LeaseAdmission {
+        binding: LeaseBinding::Container { work, launch },
+        execution: ProtectedExecution {
+            installation_id: id(90),
+            workload_id: permanent_assignment(work.object, work.replica),
+            node: work.node(),
+            generation: work.generation(),
+            execution_generation: id(33),
+            epoch: LEASE_EPOCH,
+            boot_origin: id(34),
+            supervisor_origin: 1,
+        },
+        permit_id: work.permit.id,
+        admission: position,
+        required_revocation: 0,
+        roster: position,
+        voter_keys_digest: [8; 32],
+    }
+}
+
+fn checked_admission(
+    tx: &MemoryTransaction,
+    admission: &LeaseAdmission,
+) -> Result<(), LeaseRefusal> {
+    crate::cluster_records::protected::check_admission(
+        tx,
+        admission,
+        &crate::apply::execution::Bindings,
+    )
+    .unwrap()
+}
+
 #[test]
 fn container_lease_binds_accepted_work_without_vm_fallback() {
     let (mut tx, object, _, _) = fixture_with_service();
@@ -1124,37 +1176,8 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
     let offered = dispatch(&tx, HOST, None).0.unwrap();
     let work = offered.work;
     let launch = container_launch_digest(&offered.spec, &offered.images);
-    let position = LeasePosition {
-        term: 1,
-        index: 20,
-        leader: CONTROL.node_id,
-    };
-    let admission = LeaseAdmission {
-        binding: LeaseBinding::Container { work, launch },
-        execution: ProtectedExecution {
-            installation_id: id(90),
-            workload_id: permanent_assignment(work.object, work.replica),
-            node: work.node(),
-            generation: work.generation(),
-            execution_generation: id(33),
-            epoch: LEASE_EPOCH,
-            boot_origin: id(34),
-            supervisor_origin: 1,
-        },
-        permit_id: work.permit.id,
-        admission: position,
-        required_revocation: 0,
-        roster: position,
-        voter_keys_digest: [8; 32],
-    };
-    let check = |tx: &MemoryTransaction, admission: &LeaseAdmission| {
-        crate::cluster_records::protected::check_admission(
-            tx,
-            admission,
-            &crate::apply::execution::Bindings,
-        )
-        .unwrap()
-    };
+    let admission = container_admission(work, launch);
+    let check = checked_admission;
     assert_eq!(check(&tx, &admission), Err(LeaseRefusal::NotAdmitted));
     assert_eq!(
         remote(
@@ -5151,6 +5174,137 @@ mod work_queue;
 
 #[path = "remote_service_tests/rollout.rs"]
 mod rollout;
+
+fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWork>) {
+    let kind = QueryKind::SettledPermits { node };
+    match read_as(tx, Actor::Internal, kind).unwrap() {
+        View::SettledPermits { through, open } => (through, open),
+        view => panic!("no settled permits: {view:?}"),
+    }
+}
+
+/// The answer a host forgets by. A permit stays open from the commit that
+/// issues it until its cleanup, and nothing brings it back after that.
+#[test]
+fn a_host_may_forget_a_service_permit_only_once_control_is_done_with_it() {
+    let (mut tx, object, _, _) = fixture_with_service();
+    attest(&mut tx, HOST);
+    let resolve = RemotePlacement::ResolveImages {
+        object,
+        generation: 1,
+        images: Some(images()),
+        failure: None,
+    };
+    remote(&mut tx, CONTROL, resolve);
+    let (before, open) = settled(&tx, HOST);
+    assert!(open.is_empty());
+
+    // Reserved but not offered: there is no permit yet, so nothing is open,
+    // and the offer that follows this answer is above it.
+    assert_eq!(reserve_replica(&mut tx, object, 0), HOST);
+    assert_eq!(settled(&tx, HOST), (before, Vec::new()));
+    let offer = |replica| RemotePlacement::Offer {
+        object,
+        replica,
+        generation: 1,
+        node: HOST,
+    };
+    remote(&mut tx, CONTROL, offer(0));
+    let work = dispatch(&tx, HOST, None).0.unwrap().work;
+    assert!(work.permit.id > before);
+    assert_eq!(settled(&tx, HOST), (work.permit.id, vec![work]));
+    // Another host learns the same number and that nothing of it is open.
+    assert_eq!(settled(&tx, SECOND), (work.permit.id, Vec::new()));
+    assert_eq!(place_replica(&mut tx, object, 1), HOST);
+    let (through, open) = settled(&tx, HOST);
+    assert_eq!((open.len(), open[0]), (2, work));
+    let other = open[1];
+    assert_eq!(through, other.permit.id);
+
+    let report = |sequence, result| RemotePlacement::Report {
+        progress: RemoteProgress {
+            work,
+            sequence,
+            result,
+        },
+        enrolment_key: HOST_KEY.into(),
+    };
+    let exited = RemoteResult::Exited {
+        container: 0,
+        exit_status: 0,
+    };
+    for (sequence, result) in [
+        (1, RemoteResult::Accepted),
+        (2, RemoteResult::Started),
+        (3, exited),
+    ] {
+        remote(&mut tx, CONTROL, report(sequence, result));
+        assert_eq!(settled(&tx, HOST), (through, vec![work, other]));
+    }
+    // Control takes in the end of the container, then cleans its permit up.
+    remote(&mut tx, CONTROL, offer(0));
+    assert_eq!(settled(&tx, HOST), (through, vec![work, other]));
+    remote(&mut tx, CONTROL, offer(0));
+    assert_eq!(settled(&tx, HOST), (through, vec![other]));
+
+    // From here on it is neither dispatched, authorised nor reported.
+    let mut after = None;
+    while let (dispatched, Some(next)) = dispatch(&tx, HOST, after) {
+        assert!(dispatched.is_none_or(|dispatched| dispatched.work == other));
+        after = Some(next);
+    }
+    let spec = permanent::row(&tx, object).ok().unwrap().spec;
+    let project = object.collection.project().unwrap();
+    let launch = container_launch_digest(&spec, &images());
+    let host = fixture_node(&tx, HOST);
+    assert!(!committed_container_work(&tx, &host, project, work, launch).unwrap());
+    for sequence in 1..=5 {
+        assert!(matches!(
+            remote(&mut tx, CONTROL, report(sequence, RemoteResult::Started)),
+            Applied::Rejected(_)
+        ));
+    }
+    assert_eq!(settled(&tx, HOST), (through, vec![other]));
+
+    // Only control itself reads this.
+    let kind = QueryKind::SettledPermits { node: HOST };
+    assert!(read_as(&tx, Actor::Node(HOST), kind).is_err());
+}
+
+#[test]
+fn a_host_with_too_many_open_permits_is_told_nothing() {
+    let (mut tx, object, _, _) = fixture_with_service();
+    attest(&mut tx, HOST);
+    let resolve = RemotePlacement::ResolveImages {
+        object,
+        generation: 1,
+        images: Some(images()),
+        failure: None,
+    };
+    remote(&mut tx, CONTROL, resolve);
+    assert_eq!(place_replica(&mut tx, object, 0), HOST);
+    let mut work = settled(&tx, HOST).1[0];
+    let index = |id: Version| {
+        RecordKey::Subject(Subject::Object(Object {
+            collection: Collection::PermanentRuns { node: HOST },
+            id: Uuid::from_u128(id.into()),
+        }))
+    };
+    let first = work.permit.id;
+    for id in first..first + crate::MAX_OPEN_PERMITS as u64 {
+        work.permit.id = id;
+        tx.put(index(id), Record::PermanentWork(work)).unwrap();
+    }
+    assert_eq!(settled(&tx, HOST).1.len(), crate::MAX_OPEN_PERMITS);
+    work.permit.id += 1;
+    tx.put(index(work.permit.id), Record::PermanentWork(work))
+        .unwrap();
+    let kind = QueryKind::SettledPermits { node: HOST };
+    assert_eq!(
+        read_as(&tx, Actor::Internal, kind),
+        Err(ErrorCode::Unavailable)
+    );
+}
 
 #[test]
 fn image_architectures_are_those_of_the_projects_own_hosts() {

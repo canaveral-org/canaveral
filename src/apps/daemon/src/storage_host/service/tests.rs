@@ -153,6 +153,7 @@ impl Fixture {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
+                        engine: None,
                         stopped: false,
                     }),
                 },

@@ -2,11 +2,36 @@
 set -euo pipefail
 
 CNV_CONTAINER_FIXTURE_LOGS=1
+# The database case unpacks the PostgreSQL image.
+CNV_CONTAINER_FIXTURE_CACHE=2G
 source tools/ci/container-fixture.sh
 
 cc -std=c17 -O2 -Wall -Wextra -Werror -static -o "$downloads/host-http" \
   src/core/compute/backends/container/tests/fixtures/host_http.c
 sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
+
+# The pinned PostgreSQL image, by the digests in the recipe. The fixture's own
+# registry serves it, because the cases run without a way out.
+recipe=src/core/compute/backends/container/domain/src/postgresql.rs
+pin() {
+  sed -n "s/^const $1: &str = \"sha256:\([0-9a-f]\{64\}\)\";\$/\1/p" "$recipe"
+}
+case $(uname -m) in aarch64) image=$(pin ARM64) ;; x86_64) image=$(pin AMD64) ;; esac
+# A mirror, because Docker Hub counts what one address downloads.
+mirror=https://mirror.gcr.io/v2/library/postgres
+mkdir -- "$downloads/postgresql"
+fetch_image() {
+  curl --fail --silent --show-error --location --retry 2 --max-time 300 \
+    --header 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
+    --output "$downloads/postgresql/$1-$3" "$mirror/$2/sha256:$3"
+  printf '%s  %s\n' "$3" "$downloads/postgresql/$1-$3" | sha256sum --check --quiet
+}
+fetch_image index manifests "$(pin INDEX)"
+fetch_image manifest manifests "$image"
+for blob in $(jq -er '.config.digest, .layers[].digest' "$downloads/postgresql/manifest-$image"); do
+  fetch_image blob blobs "${blob#sha256:}"
+done
+sudo cp -r -- "$downloads/postgresql" "$fixture/postgresql"
 
 test_bins=$(
   cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json |
@@ -33,7 +58,8 @@ sudo mount --make-private "$fixture/service-mounts"
 for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -41,6 +67,8 @@ do
       namespace=org-00000000000000000000000000000002 ;;
     *::enrolled_container_reopens_its_managed_volume_after_an_executor_restart)
       namespace=org-00000000000000000000000000000003 ;;
+    *::enrolled_host_runs_a_postgresql_database_and_keeps_its_data)
+      namespace=org-00000000000000000000000000000004 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
@@ -70,9 +98,10 @@ done
 
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
 
-# A full disk under a mounted volume. Its mounts end with their namespace.
-sudo -n unshare --mount --propagation private -- "$lib_test_bin" --exact \
-  storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor --ignored
+# Mounted volumes: a full disk under one, one left paused and a restored one.
+# Their mounts end with their namespace.
+sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --test-threads 1 \
+  storage_host::local::service::linux::native::
 
 # The executor as root, with callers under other accounts.
 sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored

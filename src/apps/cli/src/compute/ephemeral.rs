@@ -1,7 +1,13 @@
 //! Ephemeral environments as a person drives them: requests and leases in a
 //! project, the policies and ceiling that bound them, and the queue.
 
-use super::{decode_known, permanent::read_spec, resources::Page, Api, Failure, Refusal};
+use super::{
+    decode_known,
+    permanent::read_spec,
+    render::{self, Cell, Listing, Tone},
+    resources::Page,
+    Api, Failure, Refusal,
+};
 use canaveral_sdk::{
     types::{EphemeralPolicy, EphemeralSubmit},
     Body,
@@ -84,7 +90,35 @@ fn policy(path: &Path) -> Result<Body<EphemeralPolicy>, Failure> {
     Ok(Body::raw(value))
 }
 
+static ENVIRONMENTS: Listing = Listing {
+    columns: &[
+        ("KIND", |request| {
+            Cell::new(render::words(&request["spec"]["kind"]))
+        }),
+        ("STATE", |request| {
+            let tone = match request["state"].as_str() {
+                Some("ready") => Tone::Good,
+                Some("waiting" | "admitted" | "preemption_notice") => Tone::Waiting,
+                Some("refused" | "deadline_passed" | "preempted") => Tone::Bad,
+                _ => Tone::Plain,
+            };
+            Cell::toned(render::words(&request["state"]), tone)
+        }),
+        ("IMAGE", |request| Cell::of(&request["spec"]["image"])),
+        ("ENDS", |request| {
+            Cell::new(render::when(&request["lease"]["deadline"]))
+        }),
+        ("GENERATION", |request| Cell::of(&request["generation"])),
+        ("ID", |request| Cell::of(&request["id"])),
+    ],
+    empty: "No environments in this project.",
+};
+
 impl Environment {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(&ENVIRONMENTS)
+    }
+
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {

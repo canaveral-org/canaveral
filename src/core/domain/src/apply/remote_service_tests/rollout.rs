@@ -417,3 +417,53 @@ fn another_protection_ends_a_change_that_is_under_way() {
     assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
     assert_eq!(kept(&cluster), 0, "no copy stays on the earlier settings");
 }
+
+/// Who may reach a port changes nothing that runs, also during a change.
+#[test]
+fn opening_a_port_to_clients_replaces_no_copy() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let port = |clients| json!([{"name": "web", "port": 8080, "clients": clients}]);
+    edit_container(&mut cluster, "ports", port(false));
+    cluster.settle(0);
+    let before = copies(&cluster, 3);
+    edit_container(&mut cluster, "ports", port(true));
+    assert_eq!((copies(&cluster, 3), kept(&cluster)), (before, 0));
+
+    // Together with another change the copies still go one by one.
+    let service = cluster.service();
+    let spec = permanent::row(&cluster.tx, service).ok().unwrap().spec;
+    let mut containers =
+        serde_json::to_value(&spec).unwrap()["workload"]["config"]["containers"].take();
+    containers[0]["ports"] = port(false);
+    let patch = json!({"name": "renamed", "workload": {"config": {"containers": containers}}});
+    let new = edit(&mut cluster, patch);
+    assert_eq!(kept(&cluster), 3);
+    cluster.settle(3);
+    assert_eq!(generations(&cluster, 3), [new; 3]);
+}
+
+/// Going back is a change like any other: the copies that work stay.
+#[test]
+fn going_back_from_a_release_that_never_works_restarts_no_copy() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let service = cluster.service();
+    let before = copies(&cluster, 3);
+    let good = before[0].0;
+    cluster.broken_from = good + 1;
+    rename(&mut cluster, "broken");
+    cluster.settle(3);
+    assert_eq!(copies(&cluster, 3), before);
+    cluster.broken_from = Version::MAX;
+    let version = permanent::row(&cluster.tx, service).ok().unwrap().version;
+    let back = Mutation::RollBackService {
+        object: service,
+        generation: good,
+        manager: PermanentManager::Direct,
+    };
+    let applied = cluster.command(cluster.owner, Some(version), back);
+    assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+    cluster.settle(3);
+    assert_eq!(copies(&cluster, 3), before, "no copy restarted");
+    assert_eq!(changing(&cluster), None);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}
