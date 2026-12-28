@@ -5180,7 +5180,9 @@ components:
           minimum: 0
           type: integer
         generation:
-          $ref: '#/components/schemas/Version'
+          allOf:
+          - $ref: '#/components/schemas/Version'
+          description: The settings this copy runs. A copy that a later change leaves as it is shows the current generation.
         permitId:
           $ref: '#/components/schemas/Version'
         replica:

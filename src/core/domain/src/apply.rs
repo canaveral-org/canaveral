@@ -2262,6 +2262,8 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+                container::rollout::project_kept(reader, object, permanent)
+                    .map_err(projection_failure)?;
             }
             if let Resource::Database(database) = &mut value {
                 database.status = Some(

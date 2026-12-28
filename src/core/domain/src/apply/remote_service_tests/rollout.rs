@@ -51,6 +51,22 @@ fn changing(cluster: &Cluster) -> Option<(String, String)> {
         .map(|condition| (condition.reason, condition.message.unwrap()))
 }
 
+/// The generation and state of every copy that the service shows, once it no
+/// longer says that a copy is not ready.
+fn shown_ready(cluster: &Cluster) -> Vec<(Version, ReplicaState)> {
+    let value = shown(&cluster.tx, cluster.owner, cluster.service());
+    assert!(
+        !value.conditions.iter().any(|condition| matches!(
+            condition.kind,
+            PermanentConditionType::ReadinessPending | PermanentConditionType::NotReady
+        )),
+        "{:?}",
+        value.conditions
+    );
+    let reports = value.observed.iter();
+    reports.map(|copy| (copy.generation, copy.state)).collect()
+}
+
 #[test]
 fn a_change_replaces_every_copy_while_as_many_keep_serving() {
     for replicas in [2, 3, 5] {
@@ -103,6 +119,12 @@ fn a_change_that_never_becomes_healthy_leaves_the_old_copies_and_can_be_undone()
     );
     assert_eq!(changing(&cluster), None);
     assert_eq!(cluster.moves(), ServiceMoves::default());
+    let current = permanent::row(&cluster.tx, service).ok().unwrap();
+    assert_eq!(
+        shown_ready(&cluster),
+        [(current.generation, ReplicaState::Ready); 3],
+        "the copies count as copies with the current settings"
+    );
 }
 
 #[test]
@@ -464,6 +486,7 @@ fn going_back_from_a_release_that_never_works_restarts_no_copy() {
     assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
     cluster.settle(3);
     assert_eq!(copies(&cluster, 3), before, "no copy restarted");
+    assert_eq!(shown_ready(&cluster), [(good + 2, ReplicaState::Ready); 3]);
     assert_eq!(changing(&cluster), None);
     assert_eq!(cluster.moves(), ServiceMoves::default());
 }

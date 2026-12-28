@@ -605,6 +605,20 @@ fn conditions(value: &PermanentResource) -> Vec<PermanentCondition> {
         .collect()
 }
 
+/// Replaces what the reports of `value` say about its readiness by what those
+/// of `serving` say.
+pub(in crate::apply) fn project_report_conditions(
+    value: &mut PermanentResource,
+    serving: &PermanentResource,
+) {
+    use PermanentConditionType::{NotReady, ReadinessPending};
+    let reported =
+        |condition: &PermanentCondition| matches!(condition.kind, NotReady | ReadinessPending);
+    value.conditions.retain(|condition| !reported(condition));
+    let shown = conditions(serving).into_iter().filter(reported);
+    value.conditions.splice(..0, shown);
+}
+
 /// Commit what an edit or a finished replica leaves retiring: `span` when
 /// slots above the desired count are still held. A stopped service records
 /// since when it is stopping or stopped, and drops conditions about running.

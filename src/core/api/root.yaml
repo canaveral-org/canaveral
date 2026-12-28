@@ -382,7 +382,9 @@ components:
       properties:
         permitId: {$ref: "#/components/schemas/Version"}
         replica: { type: integer, minimum: 0, maximum: 31 }
-        generation: { $ref: "#/components/schemas/Version" }
+        generation:
+          description: The settings this copy runs. A copy that a later change leaves as it is shows the current generation.
+          allOf: [{ $ref: "#/components/schemas/Version" }]
         sequence: { $ref: "#/components/schemas/Version" }
         state: { $ref: "#/components/schemas/PermanentReplicaState" }
         exits: { type: integer, minimum: 0, maximum: 4294967295 }

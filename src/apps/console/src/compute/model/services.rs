@@ -129,10 +129,17 @@ fn desired(service: &ServiceResource, replica: u64) -> Copy {
             };
             (state, None)
         }
-        Some(RemotePlacementStep::Placed(placed)) => (
-            current.map_or(CopyState::Starting, reported),
-            Some(placed.node_id),
-        ),
+        Some(RemotePlacementStep::Placed(placed)) => {
+            // During a change a copy with the earlier settings goes on running.
+            let running = report.filter(|report| {
+                report.generation == service.generation
+                    || report.state != PermanentReplicaState::Stopped
+            });
+            (
+                running.map_or(CopyState::Starting, reported),
+                Some(placed.node_id),
+            )
+        }
         None => (current.map_or(CopyState::Unreported, reported), None),
     };
     let state = if lost(service, replica, report) {
@@ -420,9 +427,14 @@ mod tests {
             copy(&placed, &[report(0, 2, "uncertain", 0)]),
             CopyState::Uncertain
         );
-        // A report of the version before says nothing of this one.
+        // During a change it goes on with the earlier settings until its turn.
         assert_eq!(
             copy(&placed, &[report(0, 1, "ready", 0)]),
+            CopyState::Healthy
+        );
+        // The copy before this one stopped, which says nothing of this one.
+        assert_eq!(
+            copy(&placed, &[report(0, 1, "stopped", 0)]),
             CopyState::Starting
         );
         assert_eq!(

@@ -110,6 +110,33 @@ pub(in crate::apply) fn outdated(
         || images != earlier.images)
 }
 
+/// Shows the copies that stay as they are after a change, like after going
+/// back to the settings they run, as copies with the current settings. Their
+/// permits keep the generation they started with, so their reports do too.
+/// What the reports say about the service then counts every copy that serves.
+pub(in crate::apply) fn project_kept(
+    reader: &impl Reader,
+    object: Object,
+    value: &mut PermanentResource,
+) -> StorageResult<()> {
+    let rollout = rollout(reader, object)?;
+    if rollout.kept.is_empty() {
+        return Ok(());
+    }
+    let mut serving = value.clone();
+    for (index, report) in value.observed.iter_mut().enumerate() {
+        if rollout.kept.get(&report.replica) != Some(&report.generation) {
+            continue;
+        }
+        serving.observed[index].generation = serving.generation;
+        if !outdated(reader, object, &serving, &rollout, report.replica)? {
+            report.generation = serving.generation;
+        }
+    }
+    permanent::project_report_conditions(value, &serving);
+    Ok(())
+}
+
 /// Whether a change from `earlier` to `value` can replace the copies one by
 /// one. With one copy, a volume or other ports, they stop first.
 fn one_by_one(
