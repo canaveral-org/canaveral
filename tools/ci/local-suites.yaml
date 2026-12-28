@@ -244,7 +244,7 @@ core/project-network:
 
 core/project-network-native:
   platforms: [ubuntu-24.04]
-  requires: Disposable Linux guest with iproute2, nftables, iputils-ping, iputils-arping, tcpdump and conntrack.
+  requires: Disposable Linux guest with iproute2, nftables, iptables, iputils-ping, iputils-arping, tcpdump and conntrack.
   steps:
     - env:
         CNV_NETWORK_FIXTURE: "1"
