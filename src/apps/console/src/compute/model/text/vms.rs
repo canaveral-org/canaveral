@@ -2,8 +2,8 @@
 //! project, one of them, and what the API cannot do with them yet.
 
 use canaveral_sdk::types::{
-    PermanentConditionType, PermanentReplicaState, PermanentState, PermanentVmConfigArchitecture,
-    PlacementBlockReason, VmResource,
+    PermanentConditionType, PermanentReplicaReport, PermanentReplicaState, PermanentState,
+    PermanentVmConfigArchitecture, PlacementBlockReason, VmResource,
 };
 
 use super::permanent;
@@ -122,7 +122,15 @@ pub fn standing(vm: &VmResource) -> (Tone, String) {
         let first = letters.next().into_iter().flat_map(char::to_uppercase);
         return (Tone::Warning, first.chain(letters).collect());
     }
-    let (tone, words) = match vm.observed.first().map(|report| &report.state) {
+    // An edit leaves the report of the version before it until the new one runs.
+    let newest = vm
+        .observed
+        .iter()
+        .max_by_key(|report| (report.generation, report.permit_id, report.sequence));
+    let current = newest.filter(|report| report.generation == vm.generation);
+    let stopped = |report: &PermanentReplicaReport| report.state == PermanentReplicaState::Stopped;
+    let (tone, words) = match current.map(|report| &report.state) {
+        None if newest.is_some_and(|report| !stopped(report)) => (Tone::Busy, permanent::REPLACING),
         None => (Tone::Idle, permanent::NOT_REPORTED),
         Some(PermanentReplicaState::Starting) => (Tone::Busy, "Starting"),
         Some(PermanentReplicaState::Ready) => (Tone::Active, "Running"),

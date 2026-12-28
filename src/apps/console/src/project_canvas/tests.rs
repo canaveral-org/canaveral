@@ -768,6 +768,16 @@ fn a_virtual_machine_says_how_it_does() {
         project.vms[0].observed = vec![report];
         assert_eq!(state(&project.map(), vm), (tone, words));
     }
+    // It was edited, and the report is of the version before that.
+    project.vms[0].generation = 2;
+    for (reported, tone, words) in [
+        ("ready", Tone::Busy, "Replacing the old version"),
+        ("stopped", Tone::Idle, "Not reported yet"),
+    ] {
+        let report = serde_json::from_value(report(0, reported)).unwrap();
+        project.vms[0].observed = vec![report];
+        assert_eq!(state(&project.map(), vm), (tone, words));
+    }
     project.vms[0].observed.clear();
     let silent = (Tone::Idle, "Not reported yet");
     assert_eq!(state(&project.map(), vm), silent);
