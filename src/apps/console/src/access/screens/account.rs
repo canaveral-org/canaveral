@@ -81,6 +81,7 @@ impl AccountScreen {
             send: Box::new(move |values, cx| api::edit_me(version, &values[0], cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.dialog =
             Some(change_dialog::open_versioned(change, Default::default(), window, cx).downgrade());
@@ -101,6 +102,7 @@ impl AccountScreen {
             send: Box::new(|values, cx| api::accept_invitation(&values[0], cx)),
             describe: errors::describe_invitation,
             clear_on_refusal: true,
+            outcome: None,
         };
         self.open(change, window, cx);
     }

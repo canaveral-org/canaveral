@@ -32,12 +32,8 @@ mod cursor;
 use access::remote as capability_channel;
 
 mod diagnostics;
-// This scheduler step has fixture ports until installed hosts can supply verified offers.
-#[cfg(feature = "testing")]
+#[doc(hidden)]
 pub mod ephemeral_scheduler;
-#[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub)]
-mod ephemeral_scheduler;
 mod host;
 pub mod ingress;
 mod limits;
@@ -67,6 +63,7 @@ pub mod storage_host;
 mod storage_host;
 #[doc(hidden)]
 pub use storage_host::member as member_volumes;
+mod secret_custody;
 mod transport;
 mod watch;
 #[cfg(feature = "testing")]
@@ -97,6 +94,7 @@ pub use host::{
     EXECUTOR_FEATURES_FILE,
 };
 pub use limits::Limits;
+pub use secret_custody::{Sealing, SecretCustody, SecretIntent};
 pub use transport::{serve_ports, BoundListener, ListenConfig};
 pub use watch::ChangeSignal;
 

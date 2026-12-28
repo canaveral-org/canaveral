@@ -128,7 +128,7 @@ impl ServiceWithVolume {
         work
     }
 
-    fn delete_service(&mut self) {
+    pub(super) fn delete_service(&mut self) {
         let version = permanent::row(&self.tx, self.service).ok().unwrap().version;
         resource_reply(run(
             &mut self.tx,
