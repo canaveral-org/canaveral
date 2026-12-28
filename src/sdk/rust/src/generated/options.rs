@@ -20,6 +20,12 @@ crate::operations::options! {
         /// The API defaults to `50`.
         limit: Option<u16> => "limit",
     }
+    /// The query parameters of [`CanaveralClient::look_up_model`](crate::CanaveralClient::look_up_model).
+    #[derive(Default)]
+    LookUpModelOptions {
+        repository: String => "repository",
+        revision: String => "revision",
+    }
     /// The query parameters of [`CanaveralClient::remove_node`](crate::CanaveralClient::remove_node).
     #[derive(Default)]
     RemoveNodeOptions {
@@ -30,7 +36,7 @@ crate::operations::options! {
     /// The query parameters of [`CanaveralClient::get_service`](crate::CanaveralClient::get_service).
     #[derive(Default)]
     GetServiceOptions {
-        /// Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output, which members and viewers do not have.
+        /// Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
         output: Option<GetServiceOutput> => "output",
     }
     /// The query parameters of [`CanaveralClient::explain_placement`](crate::CanaveralClient::explain_placement).

@@ -92,6 +92,9 @@ pub enum Collection {
     ProjectMembers {
         project: ProjectScope,
     },
+    ProjectRoleChanges {
+        project: ProjectScope,
+    },
     ProjectKeys {
         project: ProjectScope,
     },
@@ -128,6 +131,7 @@ impl Collection {
             | Self::Projects { organisation_id }
             | Self::SetupCredentials { organisation_id } => Some(organisation_id),
             Self::ProjectMembers { project }
+            | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
@@ -142,6 +146,7 @@ impl Collection {
     pub fn project(self) -> Option<ProjectScope> {
         match self {
             Self::ProjectMembers { project }
+            | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
@@ -196,6 +201,7 @@ errors! {
     FirstOwnerSetupComplete => ("first_owner_setup_complete", 409, "First owner setup is complete"),
     ParentNotEmpty => ("parent_not_empty", 409, "Parent has remaining children"),
     MembershipFanoutExceeded => ("membership_fanout_exceeded", 409, "Too many member rows to rename in one operation"),
+    LastAdmin => ("last_admin", 409, "At least one project admin is required"),
     LastOwner => ("last_owner", 409, "At least one owner is required"),
     CursorExpired => ("cursor_expired", 410, "Cursor expired"),
     VersionConflict => ("version_conflict", 412, "Resource version changed"),
@@ -313,6 +319,8 @@ errors! {
     SharedWebListenerRequired => ("shared_web_listener_required", 409, "The node needs a shared HTTPS listener reservation"),
     SharedWebListenerInUse => ("shared_web_listener_in_use", 409, "The shared web listener reservation is in use"),
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),
+    ModelNotFound => ("model_not_found", 404, "The publisher does not offer this model and revision"),
+    ModelPublisherUnavailable => ("model_publisher_unavailable", 503, "The model publisher gave no usable answer"),
     Internal => ("internal", 500, "Internal error"),
     Unavailable => ("unavailable", 503, "Store unavailable"),
     VoterRequired => ("voter_required", 503, "Send the request to a control voter"),
