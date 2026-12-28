@@ -55,7 +55,11 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
             },
             root: blob.clone(),
             manifest: blob,
-            platform: RegistryPlatform::Arm64,
+            platform: if ARCHITECTURE == "x86_64" {
+                RegistryPlatform::Amd64
+            } else {
+                RegistryPlatform::Arm64
+            },
         },
     )]
     .into();
