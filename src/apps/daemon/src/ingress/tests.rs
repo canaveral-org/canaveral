@@ -634,10 +634,12 @@ mod readiness {
         let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         // The first backend is ready until control-clock 14: four seconds
         // after the projection's clock, measured from the request's send
-        // time on the boot clock.
-        clock.time.store(BEGIN + 4 * SECOND - 1, Ordering::Relaxed);
+        // time on the boot clock, less what the two clocks may differ.
+        let four = BEGIN + nanos(committed_seconds(4));
+        assert_eq!(four, BEGIN + 4 * SECOND - 8_000_000);
+        clock.time.store(four - 1, Ordering::Relaxed);
         assert_eq!(admitted(&policy, &clock, route, &backends), [1, 2]);
-        clock.time.store(BEGIN + 4 * SECOND, Ordering::Relaxed);
+        clock.time.store(four, Ordering::Relaxed);
         assert_eq!(admitted(&policy, &clock, route, &backends), [2]);
         clock.time.store(BEGIN + 8 * SECOND, Ordering::Relaxed);
         assert!(admitted(&policy, &clock, route, &backends).is_empty());

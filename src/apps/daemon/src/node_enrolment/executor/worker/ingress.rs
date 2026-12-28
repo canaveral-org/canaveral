@@ -1150,7 +1150,7 @@ fn deadlines(
         .grant_deadline
         .checked_sub(projection.clock)?
         .checked_sub(INGRESS_ACTIVATION_MARGIN_SECONDS)?;
-    let duration = Duration::from_secs(lifetime);
+    let duration = committed_seconds(lifetime);
     let cutoff = |duration: Duration| {
         Some(network::Deadline {
             clock: horizon.boot,

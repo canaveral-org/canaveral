@@ -5495,6 +5495,12 @@ coverage:
   - capabilities:
       - feature:committed-clock-expiry-from-issuance
     checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_foundation::tests::a_wait_on_the_committed_clock_ends_before_a_fast_leader_counts_it
+      - job: core/foundation
+        tests:
+          - canaverald::ingress::tests::readiness::a_stale_backend_stops_at_its_readiness_deadline
       - job: core/lease-proofs
         tests:
           - lease-model::proofs/CommittedClockInterval/none/pass
@@ -5511,7 +5517,6 @@ coverage:
         tests:
           - lease-model::mutations/CommittedClockTwo/reuse-baseline/NeverAhead
           - lease-model::mutations/CommittedClockTwo/early-baseline/NeverAhead
-          - lease-model::mutations/CommittedClockTwo/undiscounted/NeverAhead
           - lease-model::mutations/CommittedClockTwo/bare-applies/NeverAhead
           - lease-model::mutations/CommittedClockTwo/charge-wake/NeverAhead
           - lease-model::mutations/CommittedClockTwo/skip-expected/AtMostOnce
@@ -5531,6 +5536,7 @@ coverage:
         tests:
           - lease-model::witnesses/CommittedClockThree/none/NoInheritedThenFresh/NoInheritedThenFresh
           - lease-model::witnesses/CommittedClockTwo/none/NoLostThenFresh/NoLostThenFresh
+          - lease-model::witnesses/CommittedClockTwo/none/AheadOfRealTime/AheadOfRealTime
           - lease-model::witnesses/CommittedClockThree/none/NoCap/NoCap
   - capabilities:
       - feature:lease-model-proof-mixed-authority

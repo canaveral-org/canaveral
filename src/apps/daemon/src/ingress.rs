@@ -2,10 +2,10 @@
 //! The caller prepares packet-gated sockets outside the forwarding reactor.
 
 use canaveral_domain::{
-    Collection, IngressBackend, IngressProjection, IngressPublication, IngressRetirement,
-    NodeActor, Object, PermanentKind, ProjectScope, INGRESS_ACTIVATION_MARGIN_SECONDS,
-    INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION, MAX_INGRESS_BINDS,
-    MAX_INGRESS_LISTENERS_PER_NODE,
+    committed_seconds, Collection, IngressBackend, IngressProjection, IngressPublication,
+    IngressRetirement, NodeActor, Object, PermanentKind, ProjectScope,
+    INGRESS_ACTIVATION_MARGIN_SECONDS, INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION,
+    MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 use canaveral_supervisor::BootClock;
 use std::{
@@ -444,7 +444,7 @@ impl Policy {
             .ok_or_else(invalid)?;
         let deadline = horizon
             .sent_nanos
-            .checked_add(nanos(Duration::from_secs(lifetime)))
+            .checked_add(nanos(committed_seconds(lifetime)))
             .ok_or_else(invalid)?
             .min(horizon.lease_deadline_nanos);
         let fresh_until = horizon
@@ -545,7 +545,7 @@ impl Policy {
                             && self.gate_live(clock, key.route, backend.permit, false)
                             && clock.sample().is_some_and(|(_, now)| {
                                 now.saturating_sub(self.sent)
-                                    < nanos(Duration::from_secs(
+                                    < nanos(committed_seconds(
                                         backend.valid_until.saturating_sub(self.control_clock),
                                     ))
                             })

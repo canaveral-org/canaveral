@@ -297,7 +297,7 @@ impl Evidence {
                     .valid_until
                     .saturating_sub(page.clock)
                     .saturating_sub(SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS);
-                now.0 < sent.saturating_add(seconds.saturating_mul(1_000_000_000))
+                now.0 < sent.saturating_add(committed_seconds(seconds).as_nanos() as u64)
             })
         })
     }

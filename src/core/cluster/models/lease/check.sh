@@ -277,7 +277,7 @@ proofs() {
     check CommittedClockThree CommittedClock none pass
     check CommittedClockInterval CommittedClock none pass
     check CommittedClockFractional CommittedClock none pass
-    for mutation in reuse-baseline early-baseline undiscounted bare-applies charge-wake; do
+    for mutation in reuse-baseline early-baseline bare-applies charge-wake; do
         check CommittedClockTwo CommittedClock "$mutation" NeverAhead
     done
     check CommittedClockTwo CommittedClock skip-expected AtMostOnce
@@ -288,6 +288,7 @@ proofs() {
     done
     check CommittedClockThree CommittedClock none NoInheritedThenFresh NoInheritedThenFresh
     check CommittedClockTwo CommittedClock none NoLostThenFresh NoLostThenFresh
+    check CommittedClockTwo CommittedClock none AheadOfRealTime AheadOfRealTime
     check CommittedClockThree CommittedClock none NoCap NoCap
     check CommittedClockCapFive CommittedClock none NoTightMargin NoTightMargin
     for mutation in send-undurable stale-store; do
