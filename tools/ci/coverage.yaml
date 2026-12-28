@@ -8953,6 +8953,10 @@ coverage:
           - services::several_containers_are_held_against_the_machines_together
           - services::a_service_with_a_volume_stays_at_one_copy
           - services::a_service_is_stopped_and_started_again
+          - services::a_service_is_restarted_in_one_step
+          - services::a_restart_of_a_service_that_was_stopped_shows_that
+          - services::a_restart_of_a_service_that_was_removed_shows_that
+          - services::a_service_without_running_copies_has_no_restart
           - services::a_service_that_cannot_be_read_after_a_change_is_not_shown_as_before
           - services::a_service_stays_on_screen_when_it_is_read_again_twice
           - services::a_change_is_sent_on_the_newest_version_with_the_same_settings
