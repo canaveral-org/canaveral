@@ -161,6 +161,7 @@ use crate::{
 };
 use canaveral_domain::{Command, Outcome, StorageResult, StoreError};
 use openraft::{
+    async_runtime::WatchReceiver,
     errors::{NetworkError, RPCError, ReplicationClosed, StreamingError, Unreachable},
     network::{RPCOption, RaftNetworkFactory, RaftNetworkV2},
     raft::{AppendEntriesRequest, AppendResult, SnapshotResponse, VoteRequest, VoteResponse},
@@ -821,7 +822,7 @@ impl Replication {
             .now()
             .saturating_duration_since(*self.last_contact.lock().unwrap());
         let seed = self.options.transport.seed_revision();
-        let (campaign, leader, basis, committed_id, is_leader, behind, finishers) = node
+        let (campaign, leader, basis, committed_id, is_leader, behind, finishers, stored) = node
             .with_raft_state(move |state| {
                 let (committed, effective) = memberships(state);
                 let local_voter = consensus_voter(local, state);
@@ -871,6 +872,7 @@ impl Replication {
                     is_leader && local_voter,
                     behind_seed(seed, committed),
                     finishers,
+                    state.cluster_committed().cloned(),
                 )
             })
             .await
@@ -907,9 +909,10 @@ impl Replication {
             // taking over. Once the joint step has committed, it stops both
             // heartbeats and writes, so that another voter campaigns. The
             // transport carries no transfer message. While none of those that
-            // can finish the change answers, it keeps leading: it can still
+            // can finish the change can win, it keeps leading: it can still
             // renew leases, and nobody else could do more.
-            match finishers.into_iter().find(|id| self.answers(*id)) {
+            let can_win = |id: &Uuid| self.answers(*id) && has_stored(node, id, stored);
+            match finishers.into_iter().find(can_win) {
                 Some(successor) => node.trigger().transfer_leader(successor).await,
                 None => node.trigger().heartbeat().await,
             }
@@ -2404,6 +2407,14 @@ fn voters_of_every_set(membership: &crate::raft::Membership) -> BTreeSet<Uuid> {
         voters.retain(|id| set.contains(id));
     }
     voters
+}
+
+/// Whether this leader knows that `peer` has stored the log up to `position`.
+fn has_stored(node: &Node, peer: &Uuid, position: Option<crate::raft::LogId>) -> bool {
+    let metrics = node.metrics();
+    let metrics = metrics.borrow_watched();
+    let progress = metrics.replication.as_ref();
+    progress.is_some_and(|progress| progress.get(peer).is_some_and(|stored| *stored >= position))
 }
 
 fn voter_authority(peer: PeerIdentity, state: &openraft::RaftState<Types>) -> bool {

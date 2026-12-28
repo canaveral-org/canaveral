@@ -1159,7 +1159,7 @@ async fn a_joining_leader_hands_over_to_a_voter_that_stays() {
 
 /// Only one voter can finish the change, and nobody reaches it. The leader
 /// that leaves keeps leading, so that it can renew leases, and hands over once
-/// that voter answers again.
+/// that voter answers again and has caught up, so that it wins at once.
 #[tokio::test(start_paused = true)]
 async fn a_departing_leader_keeps_leading_until_a_voter_that_stays_answers() {
     let group = Group::start_config(566, 5, 3, GateMode::Test, true).await;
@@ -1212,6 +1212,26 @@ async fn a_departing_leader_keeps_leading_until_a_voter_that_stays_answers() {
     }
 
     cut_off(false);
+    let next = || {
+        (0..5).find_map(|index| {
+            let leader = group
+                .node(index)
+                .raft
+                .metrics()
+                .borrow_watched()
+                .current_leader;
+            leader.filter(|id| *id != group.id(0))
+        })
+    };
+    let next = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            if let Some(next) = next() {
+                break next;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert_eq!(next.await.unwrap(), group.id(2));
     let successor = group.node(2);
     let (mut stage, mut barrier) = (String::new(), None);
     tokio::time::timeout(TEST_TIMEOUT, lease_renewed(successor, &mut barrier))
