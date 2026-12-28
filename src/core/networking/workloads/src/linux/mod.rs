@@ -1601,12 +1601,12 @@ impl DnsServer {
                         )
                     }) {
                         DnsAction::Reply(reply) => Some(Answer::Reply(reply)),
-                        DnsAction::Forward => {
-                            Some(match Pending::start(self.exchange(query, true)) {
+                        DnsAction::Forward => Some(
+                            match Pending::start(network.project, self.exchange(query, true)) {
                                 Ok(pending) => Answer::Later(pending),
                                 Err(_) => Answer::Reply(crate::resolver::failure(query)),
-                            })
-                        }
+                            },
+                        ),
                         DnsAction::Drop => None,
                     }
                 },
@@ -1671,7 +1671,7 @@ impl DnsServer {
                             client,
                             |other| other.handle == handle,
                             Instant::now(),
-                            || Pending::start(self.exchange(query, false)),
+                            || Pending::start(network.project, self.exchange(query, false)),
                         );
                         if !accepted {
                             let _ = listener

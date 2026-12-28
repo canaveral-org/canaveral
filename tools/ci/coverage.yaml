@@ -13790,6 +13790,7 @@ coverage:
       - feature:internet-link-refuses-machine-local-mesh-and-control-addresses
       - feature:internet-link-stops-when-the-way-out-changes
       - feature:internet-link-restores-host-settings
+      - feature:internet-link-keeps-the-order-of-vpn-routing-rules
     checks:
       - job: core/project-network
         tests:
@@ -13802,12 +13803,14 @@ coverage:
       - feature:internet-dns-asks-only-the-configured-resolvers-over-the-link
       - feature:internet-dns-keeps-local-names-on-the-host
       - feature:internet-dns-fails-at-once-without-an-answer
+      - feature:internet-dns-shares-exchanges-between-projects
     checks:
       - job: core/project-network
         tests:
           - canaveral_network::resolver::tests::local_names_never_leave_the_host
           - canaveral_network::resolver::tests::a_public_answer_fits_what_the_client_announced
           - canaveral_network::forwarder::tests::a_query_without_an_answer_fails_at_once
+          - canaveral_network::forwarder::tests::one_project_leaves_the_others_their_exchanges
           - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]

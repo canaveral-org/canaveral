@@ -1,37 +1,50 @@
 use crate::resolver::failure;
+use crate::ProjectId;
+use std::collections::BTreeMap;
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Queries that wait for a public resolver, for the host and for one client.
 /// A client that floods its own share leaves the others theirs.
 const MAX_PENDING: usize = 64;
 const CLIENT_PENDING: usize = 16;
-/// Exchanges that run at the same time. UDP never fills this, so queries over
-/// TCP keep at least a third.
+/// Exchanges that run at the same time, for the host and for one project, over
+/// UDP and TCP together. One project never takes the public names away from
+/// the others.
 const MAX_RUNNING: usize = 96;
-static RUNNING: AtomicUsize = AtomicUsize::new(0);
+const PROJECT_RUNNING: usize = 32;
+static RUNNING: Mutex<BTreeMap<ProjectId, usize>> = Mutex::new(BTreeMap::new());
 /// Longer than [`crate::upstream`] takes for all resolvers together.
 pub(crate) const FORWARD_WINDOW: Duration = Duration::from_millis(2500);
 
 /// One of the exchanges that run, until its thread ends.
-struct Running;
+struct Running(ProjectId);
 
 impl Running {
-    fn start() -> io::Result<Self> {
-        RUNNING
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |running| {
-                (running < MAX_RUNNING).then_some(running + 1)
-            })
-            .map(|_| Self)
-            .map_err(|_| io::ErrorKind::WouldBlock.into())
+    fn count() -> MutexGuard<'static, BTreeMap<ProjectId, usize>> {
+        RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn start(project: ProjectId) -> io::Result<Self> {
+        let mut running = Self::count();
+        let own = running.get(&project).copied().unwrap_or(0);
+        if own >= PROJECT_RUNNING || running.values().sum::<usize>() >= MAX_RUNNING {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        running.insert(project, own + 1);
+        Ok(Self(project))
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        RUNNING.fetch_sub(1, Ordering::Relaxed);
+        let mut running = Self::count();
+        match running.get_mut(&self.0) {
+            Some(own) if *own > 1 => *own -= 1,
+            _ => drop(running.remove(&self.0)),
+        }
     }
 }
 
@@ -40,11 +53,12 @@ pub(crate) struct Pending(Receiver<Option<Vec<u8>>>);
 
 impl Pending {
     /// Run `exchange` on a thread of its own: it may block, and it may enter
-    /// another network namespace.
+    /// another network namespace. It counts for `project` until it ends.
     pub(crate) fn start(
+        project: ProjectId,
         exchange: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
     ) -> io::Result<Self> {
-        let running = Running::start()?;
+        let running = Running::start(project)?;
         let (done, answer) = sync_channel(1);
         std::thread::Builder::new()
             .name("project-dns-forward".into())
@@ -140,6 +154,13 @@ mod tests {
         0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, b'a', 0, 0, 1, 0, 1,
     ];
 
+    /// Held by the tests that start exchanges: they share the host's number.
+    static EXCHANGES: Mutex<()> = Mutex::new(());
+
+    fn project(id: u128) -> ProjectId {
+        uuid::Uuid::from_u128(id).try_into().unwrap()
+    }
+
     fn pending() -> (SyncSender<Option<Vec<u8>>>, Pending) {
         let (done, answer) = sync_channel(1);
         (done, Pending(answer))
@@ -174,9 +195,10 @@ mod tests {
 
     #[test]
     fn a_query_without_an_answer_fails_at_once() {
+        let _alone = EXCHANGES.lock();
         let now = Instant::now();
         let mut forwarder = Forwarder::default();
-        let failed = Pending::start(|| None).unwrap();
+        let failed = Pending::start(project(1), || None).unwrap();
         assert!(forwarder.enqueue(&REQUEST, 1, |_| false, now, || Ok(failed)));
         let deadline = Instant::now() + Duration::from_secs(5);
         let replies = loop {
@@ -191,12 +213,22 @@ mod tests {
         };
         assert_eq!((reply[3] & 15, &reply[..2]), (2, &REQUEST[..2]));
         assert_eq!(reply[12..], REQUEST[12..]);
+    }
 
-        // More exchanges than the host runs at once are not started.
-        let held: Vec<_> = std::iter::from_fn(|| Running::start().ok()).collect();
-        assert!(!held.is_empty() && held.len() <= MAX_RUNNING);
-        assert!(Pending::start(|| unreachable!()).is_err());
-        drop(held);
-        assert!(Pending::start(|| None).is_ok());
+    #[test]
+    fn one_project_leaves_the_others_their_exchanges() {
+        let _alone = EXCHANGES.lock();
+        let fill =
+            |id| -> Vec<_> { std::iter::from_fn(|| Running::start(project(id)).ok()).collect() };
+        // Silent resolvers hold every exchange of the first project.
+        let first = fill(11);
+        assert_eq!(first.len(), PROJECT_RUNNING);
+        assert!(Pending::start(project(11), || unreachable!()).is_err());
+        assert!(Pending::start(project(12), || None).is_ok());
+        // More than the host runs at once are not started for anyone.
+        let others: Vec<_> = (13..17).map(fill).collect();
+        assert!(Pending::start(project(17), || unreachable!()).is_err());
+        drop((first, others));
+        assert!(Pending::start(project(11), || None).is_ok());
     }
 }

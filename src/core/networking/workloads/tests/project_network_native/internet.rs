@@ -1098,8 +1098,8 @@ pub(super) fn run() {
                 path.open(&resolvers, &denied).unwrap(),
                 Internet::Closed(InternetBlock::UnsupportedLink)
             );
-            for priority in ["1", "2", "3"] {
-                ip(&["rule", "del", "priority", priority, "iif", "cvl-wan-host"]);
+            for _ in 0..3 {
+                ip(&["rule", "del", "iif", "cvl-wan-host"]);
             }
         }
         super::nft(&[
@@ -1114,12 +1114,50 @@ pub(super) fn run() {
         assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
     }
     drop(flood);
+    // A VPN that adds two routing rules without a priority and relies on
+    // their order, as wg-quick does: the machine still reaches its own
+    // network directly, and the workload never goes through the VPN.
+    let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
+    let vpn = [
+        &["not", "fwmark", "51820", "table", "51820"][..],
+        &["table", "main", "suppress_prefixlength", "0"],
+    ];
+    ip(&["route", "add", "default", "dev", "vpn0", "table", "51820"]);
+    for rule in vpn {
+        ip(&[&["-4", "rule", "add"], rule].concat());
+    }
+    let route = |to| String::from_utf8(ip(&["route", "get", to]).stdout).unwrap();
+    assert!(
+        route("192.168.7.9").contains(CARD),
+        "{}",
+        route("192.168.7.9")
+    );
+    assert!(route(PUBLIC).contains("vpn0"), "{}", route(PUBLIC));
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+    assert_eq!(
+        path.open(&resolvers, &denied).unwrap(),
+        Internet::Closed(InternetBlock::UnsupportedLink)
+    );
+    super::nft(&["delete", "table", "inet", "cvl_internet"]);
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+    assert_eq!(left("vpn0"), 0, "a VPN with rules of its own");
+    for rule in vpn {
+        ip(&[&["-4", "rule", "del"], rule].concat());
+    }
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+    drop(flood);
     super::nft(&["delete", "table", "inet", "left"]);
     println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
 
-    // Closing affects only the workload that asked.
+    // Closing affects only the workload that asked. The mesh side refuses by
+    // itself, also when the link comes up again.
     path.close().unwrap();
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0]);
+    ip(&["link", "set", "dev", "cvl-wan-host", "up"]);
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0]);
+    let refused = "oifname \"cvl-wan\" counter";
+    assert!(counted(Some(&mesh), "cvl_internet", "forward", refused) > 0);
     assert_eq!(reached(Some(&ask), &["10.128.0.3"]), ["10.128.0.3"]);
     assert_eq!(setting(&format!("net.ipv4.conf.{CARD}.forwarding")), "0");
     assert!(mesh_gate_accepts(&mesh));

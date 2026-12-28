@@ -16,6 +16,13 @@ const ROUTES: &str = "4266";
 /// The route protocol Canaveral marks its own routes with.
 const ROUTE_PROTOCOL: &str = "99";
 const RECORD: &str = "internet.json";
+/// The host's three routing rules about packets from the link. The kernel
+/// gives a rule without a priority the place just before the second rule of
+/// the list, so these need free places below them: with none, the two rules
+/// of a VPN that relies on their order would swap.
+const CHECKED_RULE: u32 = 1000;
+const REFUSED_RULE: u32 = 1001;
+const ROUTED_RULE: u32 = 1002;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Internet {
@@ -115,17 +122,29 @@ impl InternetPath {
     /// Stop all traffic at once and undo the changes outside the link.
     pub fn close(&mut self) -> Result<(), Error> {
         // The link goes first: it needs neither nftables nor a read-back.
-        let links = self.host_links()?;
         // A foreign link with its name is not ours to take down. It only
         // matters below, if rules of ours are still there.
-        let down = if self.owned(&links).unwrap_or(false) {
+        let down = self.host_links().and_then(|links| {
+            if !self.owned(&links).unwrap_or(false) {
+                return Ok(());
+            }
             self.tools
                 .ip
                 .run(&["link", "set", "dev", HOST_LINK, "down"], None)
                 .map(drop)
-        } else {
-            Ok(())
-        };
+        });
+        // The other side refuses the traffic by itself, also when the link
+        // could not be taken down.
+        let inside = self
+            .mesh_ruleset()
+            .and_then(|ruleset| self.owned_table(&ruleset))
+            .and_then(|present| {
+                if present {
+                    self.install_mesh(&[], None)
+                } else {
+                    Ok(())
+                }
+            });
         let exceptions = self.docker(None);
         // The guard goes last: only a card that no longer forwards for this
         // link can do without it. It would drop the traffic of whoever turns
@@ -133,7 +152,7 @@ impl InternetPath {
         let rules = self
             .restore_forwarding(None)
             .and_then(|()| self.close_host_rules(down.is_ok()));
-        down.and(exceptions).and(rules)
+        down.and(inside).and(exceptions).and(rules)
     }
 
     /// Leave a host table that only refuses the link, or none without a link
@@ -354,13 +373,13 @@ impl InternetPath {
     fn host_routes_match(&self) -> Result<bool, Error> {
         Ok(
             matches!(self.host_routing()?.as_slice(), [checked, refused, routed]
-            if checked["priority"] == 1
+            if checked["priority"] == CHECKED_RULE
                 && checked["fwmark"] == CHECKED
-                && checked["goto"] == 3
-                && refused["priority"] == 2
+                && checked["goto"] == ROUTED_RULE
+                && refused["priority"] == REFUSED_RULE
                 && refused["action"] == "unreachable"
                 && refused.get("fwmark").is_none()
-                && routed["priority"] == 3
+                && routed["priority"] == ROUTED_RULE
                 && routed.get("nop").is_some()),
         )
     }
@@ -426,14 +445,17 @@ impl InternetPath {
         let (host, inside) = (handoff.host().to_string(), handoff.inside().to_string());
         let namespace = self.mesh.namespace.proc_path();
         let run = |args: &[&str]| self.tools.ip.run(args, None);
-        // Before every other rule: a checked packet goes on to the machine's
-        // own ones, any other packet from the link goes nowhere.
-        for rule in [
-            &["3", "iif", HOST_LINK, "nop"][..],
-            &["2", "iif", HOST_LINK, "unreachable"],
-            &["1", "iif", HOST_LINK, "fwmark", CHECKED, "goto", "3"],
+        // Before the machine's usual rules: a checked packet goes on to
+        // those, any other packet from the link goes nowhere.
+        let routed = ROUTED_RULE.to_string();
+        for (priority, action) in [
+            (ROUTED_RULE, &["nop"][..]),
+            (REFUSED_RULE, &["unreachable"]),
+            (CHECKED_RULE, &["fwmark", CHECKED, "goto", &routed]),
         ] {
-            run(&[&["-4", "rule", "add", "priority"], rule].concat())?;
+            let priority = priority.to_string();
+            let rule = ["-4", "rule", "add", "priority", &priority, "iif", HOST_LINK];
+            run(&[&rule, action].concat())?;
         }
         run(&[
             "link", "add", "name", HOST_LINK, "address", &self.mac, "type", "veth", "peer", "name",
