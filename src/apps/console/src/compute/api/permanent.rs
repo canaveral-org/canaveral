@@ -94,6 +94,8 @@ fn vm_spec(entry: &VmEntry) -> VmSpec {
                     gpu_memory_bytes: resources.gpu_memory_bytes,
                 },
                 secrets: entry.secrets.iter().map(|&id| SecretRef { id }).collect(),
+                ssh_keys: None,
+                stopped: None,
                 volumes: entry.volumes.iter().map(|&id| VolumeRef { id }).collect(),
             },
         },
@@ -665,6 +667,7 @@ mod tests {
                 "resources": { "cpuMillicores": 1000, "memoryBytes": 1, "diskBytes": 1,
                                "gpuMemoryBytes": 0, "burst": 2 },
                 "secrets": [ { "id": SECRET, "mount": "/run/secret" } ],
+                "sshKeys": ["ssh-ed25519 AAAA example"], "stopped": true,
                 "volumes": [],
             } },
         })
