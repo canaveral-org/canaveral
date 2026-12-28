@@ -221,6 +221,8 @@ struct Live {
     trust: Option<HostRenewalTrust>,
     roster_file: PathBuf,
     /// Closed in production: no qualified maintenance clock bound exists.
+    /// Before it opens, `remote_placement::lost` has to wait for this longer
+    /// lease too.
     maintenance: maintenance::Gate,
 }
 

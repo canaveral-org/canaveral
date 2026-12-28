@@ -113,6 +113,8 @@ pub fn action(action: &KeyAction) -> &'static str {
         KeyAction::EphemeralUse => "Request ephemeral machines",
         KeyAction::PermanentWrite => "Change permanent workloads",
         KeyAction::ClientConnect => "Connect to services from a computer",
+        KeyAction::SecretUse => "Use secrets in services",
+        KeyAction::SecretWrite => "Manage secrets",
         KeyAction::Unknown(_) => "Something this version does not know",
     }
 }
