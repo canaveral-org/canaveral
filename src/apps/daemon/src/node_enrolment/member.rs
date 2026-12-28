@@ -192,6 +192,32 @@ impl MemberState {
         state
     }
 
+    /// This member once for each voter, with only that voter's addresses, in
+    /// the order it contacts them.
+    fn for_each_voter(&self) -> Vec<Self> {
+        let voter = |address: &SocketAddr| {
+            let known = &self.checkpoint.as_ref()?.endpoints;
+            known
+                .iter()
+                .find_map(|(voter, addresses)| addresses.contains(address).then_some(*voter))
+        };
+        let mut voters: Vec<(Option<Uuid>, Self)> = Vec::new();
+        for address in &self.endpoints {
+            let id = voter(address);
+            if let Some((_, target)) = voters.iter_mut().find(|(known, _)| *known == id) {
+                target.endpoints.push(*address);
+            } else {
+                let endpoints = vec![*address];
+                let target = Self {
+                    endpoints,
+                    ..self.clone()
+                };
+                voters.push((id, target));
+            }
+        }
+        voters.into_iter().map(|(_, target)| target).collect()
+    }
+
     /// Moves a running execution to the control voters this member verified
     /// last, see [`HostRenewalTrust::follow`]. `None` when it already has
     /// them.
@@ -821,13 +847,41 @@ async fn any_voter<T, F>(
 where
     F: std::future::Future<Output = Result<T, Failure>>,
 {
+    first_voter(endpoints, Duration::MAX, |endpoint| ask(*endpoint)).await
+}
+
+/// How long a voter may take to answer a read before the next one is asked as
+/// well. A name in a container waits for that read.
+const NEXT_VOTER: Duration = Duration::from_millis(300);
+
+/// Like [`any_voter`], but also asks the next voter once one takes longer than
+/// `patience`, and takes the first answer.
+async fn first_voter<'a, V, T, F>(
+    voters: &'a [V],
+    patience: Duration,
+    mut ask: impl FnMut(&'a V) -> F,
+) -> Result<T, Failure>
+where
+    F: std::future::Future<Output = Result<T, Failure>>,
+{
+    use futures_util::{stream::FuturesUnordered, StreamExt};
+
+    let mut waiting = voters.iter();
+    let mut asked = FuturesUnordered::new();
     let mut failure = None;
-    for &endpoint in endpoints {
-        match ask(endpoint).await {
-            Err(Failure::Api(code)) if code != ErrorCode::Unavailable => {
-                return Err(Failure::Api(code));
+    loop {
+        asked.extend(waiting.next().map(&mut ask));
+        let patience = if waiting.len() == 0 {
+            Duration::MAX
+        } else {
+            patience
+        };
+        match tokio::time::timeout(patience, asked.next()).await {
+            Err(_) => {}
+            Ok(None) => {
+                return Err(failure.unwrap_or_else(|| local(CONTROL_ENDPOINT_UNREACHABLE)));
             }
-            Err(error) => {
+            Ok(Some(Err(error))) if !matches!(error, Failure::Api(code) if code != ErrorCode::Unavailable) => {
                 if failure
                     .as_ref()
                     .is_none_or(|kept| tells(&error) >= tells(kept))
@@ -835,10 +889,9 @@ where
                     failure = Some(error);
                 }
             }
-            answer => return answer,
+            Ok(Some(answer)) => return answer,
         }
     }
-    Err(failure.unwrap_or_else(|| local(CONTROL_ENDPOINT_UNREACHABLE)))
 }
 
 async fn reanchor(
@@ -1086,19 +1139,20 @@ pub(super) async fn contact_mesh(
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
+    let voters = state.for_each_voter();
     let exchange = async |message| {
-        let mut stream = connect(
-            &state.endpoints,
-            &state.authorities,
-            Some((key, certificate)),
-        )
-        .await?;
-        write_frame(&mut stream, &message, REQUEST_LIMIT).await?;
-        match read_frame(&mut stream, mesh::REPLY_BYTES).await? {
-            Reply::MeshV1 { plan } => Ok(plan),
-            Reply::Rejected { code } => Err(Failure::Api(code)),
-            _ => Err(crypto_error()),
-        }
+        let message = &message;
+        first_voter(&voters, NEXT_VOTER, |voter| async move {
+            let identity = Some((key, certificate));
+            let mut stream = connect(&voter.endpoints, &voter.authorities, identity).await?;
+            write_frame(&mut stream, message, REQUEST_LIMIT).await?;
+            match read_frame(&mut stream, mesh::REPLY_BYTES).await? {
+                Reply::MeshV1 { plan } => Ok(plan),
+                Reply::Rejected { code } => Err(Failure::Api(code)),
+                _ => Err(crypto_error()),
+            }
+        })
+        .await
     };
     match exchange(Request::MeshV2 {
         request: request.clone(),
@@ -1991,6 +2045,18 @@ fn fixture_vm_request(request: &placement::Request) -> bool {
     }
 }
 
+/// Reads for a host's containers. Each voter asks a quorum before it answers
+/// one, so the host may ask any of them, also while the voters change.
+fn voter_read(request: &placement::Request) -> bool {
+    matches!(
+        request,
+        placement::Request::FenceFloor { .. }
+            | placement::Request::NetworkSync { change: None, .. }
+            | placement::Request::ProjectEndpoints { .. }
+            | placement::Request::ProjectEndpointsV2 { .. }
+    )
+}
+
 pub(super) fn placement_server(
     stream: &Connection,
     installation: Uuid,
@@ -2245,6 +2311,12 @@ pub(super) async fn contact_placement(
             {
                 exchange_vm_placement(state, key, request, probe).await
             }
+            read if voter_read(read) => {
+                first_voter(&state.for_each_voter(), NEXT_VOTER, |voter| {
+                    exchange_placement(voter, key, read.clone(), probe.clone())
+                })
+                .await
+            }
             _ => exchange_placement(state, key, request, probe).await,
         };
     };
@@ -2373,7 +2445,9 @@ async fn exchange_placement(
             _ => None,
         };
         let vm = cluster_vm_request(&request) || fixture_vm_request(&request);
-        let verify_voter = if vm {
+        let verify_voter = if voter_read(&request) {
+            pinned_voter
+        } else if vm {
             placement_voter
         } else {
             placement_server
@@ -2923,6 +2997,71 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_takes_the_first_voter_that_can_answer() {
+        let start = tokio::time::Instant::now();
+        let asked = std::cell::RefCell::new(Vec::new());
+        // The first never answers and the second has no quorum.
+        let answer = first_voter(&[1, 2, 3], NEXT_VOTER, |&voter| {
+            asked.borrow_mut().push(voter);
+            async move {
+                match voter {
+                    1 => std::future::pending().await,
+                    2 => Err(Failure::Api(ErrorCode::Unavailable)),
+                    _ => Ok(voter),
+                }
+            }
+        })
+        .await;
+        assert_eq!((answer.unwrap(), asked.take()), (3, vec![1, 2, 3]));
+        assert_eq!(start.elapsed(), NEXT_VOTER);
+
+        // A slow voter still counts when it answers first.
+        let answer = first_voter(&[1, 2, 3], NEXT_VOTER, |&voter| async move {
+            tokio::time::sleep(NEXT_VOTER * voter + NEXT_VOTER / 2).await;
+            Ok(voter)
+        })
+        .await;
+        assert_eq!(answer.unwrap(), 1);
+
+        // A refusal is an answer, and a healthy voter is the only one asked.
+        let answer = first_voter(&[1, 2, 3], NEXT_VOTER, |&voter| {
+            asked.borrow_mut().push(voter);
+            std::future::ready(Err::<(), _>(Failure::Api(ErrorCode::NotFound)))
+        })
+        .await;
+        assert!(matches!(answer, Err(Failure::Api(ErrorCode::NotFound))));
+        assert_eq!(asked.take(), [1]);
+    }
+
+    #[tokio::test]
+    async fn a_member_knows_which_addresses_belong_to_one_voter() {
+        let fixture = crate::node_enrolment::control::renewal_tests::heartbeat_tls().await;
+        let addresses = [1, 2, 3, 4].map(|port| SocketAddr::from(([192, 0, 2, 1], port)));
+        let contacted = addresses[..3].to_vec();
+        let mut state =
+            MemberState::vm_pair_fixture(fixture.issued, &fixture.checkpoint, contacted.clone());
+        state.checkpoint.as_mut().unwrap().endpoints = [
+            (Uuid::from_u128(1), vec![addresses[0], addresses[2]]),
+            (Uuid::from_u128(2), vec![addresses[1], addresses[3]]),
+        ]
+        .into();
+        let voters = |state: &MemberState| {
+            let voters = state.for_each_voter();
+            voters
+                .into_iter()
+                .map(|voter| voter.endpoints)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            voters(&state),
+            [vec![addresses[0], addresses[2]], vec![addresses[1]]]
+        );
+        // Without a checkpoint they all belong to the only voter it knows.
+        state.checkpoint = None;
+        assert_eq!(voters(&state), [contacted]);
     }
 
     #[tokio::test(start_paused = true)]

@@ -150,6 +150,9 @@ pub(in crate::node_enrolment) fn container_inventory() -> NodeInventory {
     }
 }
 
+/// The network key of the host that [`container_host`] enrols.
+pub(in crate::node_enrolment) const MESH_KEY: [u8; 32] = [21; 32];
+
 /// Enrols a container host that can take services of `projects`, all in one
 /// organisation: with a budget, dedicated tenancy, and a published and
 /// attested mesh key.
@@ -162,14 +165,13 @@ pub(in crate::node_enrolment) async fn container_host(
     time: PlacementTime,
 ) -> (KeyPair, Issued) {
     let inventory = container_inventory();
-    let mesh_key = [21; 32];
     let (key, host) = tests::enrol_host(
         store,
         operator,
         &inventory,
         endpoint,
         std::slice::from_ref(ca),
-        mesh_key,
+        MESH_KEY,
         (HostRole::Container, None),
     )
     .await;
@@ -241,7 +243,7 @@ pub(in crate::node_enrolment) async fn container_host(
         host.subject,
         &mesh::Request {
             nonce: Uuid::new_v4(),
-            public_key: mesh_key,
+            public_key: MESH_KEY,
             endpoint: "192.0.2.21:51820".parse().unwrap(),
             publish_new_key: true,
             previous_public: None,

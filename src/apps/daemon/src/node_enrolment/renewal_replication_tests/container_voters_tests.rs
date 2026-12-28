@@ -3,7 +3,7 @@
 
 use super::{
     super::renewal_tests::project_endpoint_tests::{
-        container_host, container_inventory, fixture_service, offer_service,
+        container_host, container_inventory, fixture_service, offer_service, MESH_KEY,
     },
     *,
 };
@@ -138,6 +138,70 @@ impl Container<'_> {
         .await
         .unwrap_or_else(|_| panic!("seed {SEED}: no voter renewed the container: {step}"));
         assert!(self.due() > due, "{step}");
+    }
+
+    /// Reads what the host needs for its running container. Only a voter with
+    /// a quorum may answer, and one that cannot is not waited for.
+    async fn read(&self, work: PermanentWork, step: &str) {
+        let member = self.executor.member().unwrap();
+        let nonce = Uuid::new_v4();
+        let requests = [
+            (
+                "fences",
+                placement::Request::FenceFloor {
+                    nonce,
+                    executions: vec![Uuid::from_u128(98)],
+                },
+            ),
+            (
+                "networks",
+                placement::Request::NetworkSync {
+                    nonce,
+                    change: None,
+                    member: None,
+                },
+            ),
+            (
+                "names",
+                placement::Request::ProjectEndpointsV2 {
+                    nonce,
+                    consumer: work,
+                },
+            ),
+        ];
+        for (name, request) in requests {
+            let asked = format!("{step}: {name}");
+            let started = std::time::Instant::now();
+            let (probe, _unused) = mesh::probe_channel();
+            let reply = member::contact_placement(&member, self.key, request, probe).await;
+            let took = started.elapsed();
+            match reply {
+                Ok(
+                    placement::Reply::FenceFloor { .. }
+                    | placement::Reply::NetworkSync { .. }
+                    | placement::Reply::ProjectEndpointsV2 { .. },
+                ) => {}
+                Ok(_) => panic!("{asked}: another reply"),
+                Err(error) => panic!("{asked}: {error}"),
+            }
+            // A connection to a voter that hangs is given up after 4 seconds.
+            assert!(took < Duration::from_secs(4), "{asked}: {took:?}");
+        }
+        let request = mesh::Request {
+            nonce,
+            public_key: MESH_KEY,
+            endpoint: "192.0.2.33:51820".parse().unwrap(),
+            publish_new_key: false,
+            previous_public: None,
+            floor: None,
+            applied: None,
+        };
+        let started = std::time::Instant::now();
+        let plan = member::contact_mesh(&member, self.key, request).await;
+        assert!(started.elapsed() < Duration::from_secs(4), "{step}");
+        if let Err(error) = plan {
+            panic!("{step}: network plan: {error}");
+        }
     }
 
     /// One voter's own final answer to this container.
@@ -457,6 +521,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     };
     let first_due = container.due();
     container.renew("under the only voter").await;
+    container.read(work, "under the only voter").await;
 
     // One voter becomes three.
     for (index, voter) in voters.iter().enumerate().skip(1) {
@@ -521,6 +586,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     let three = control_proof::current(&stores[old]).await.unwrap();
     container.follow(three.position.index).await;
     container.renew("under three voters").await;
+    container.read(work, "under three voters").await;
 
     // The leader loses the others. The container renews with its successor.
     for index in (0..voters.len()).filter(|index| *index != old) {
@@ -533,6 +599,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     assert!(!matches!(deposed, Reply::Renewal { .. }));
     assert_eq!(container.due(), due);
     container.renew("after a failover").await;
+    container.read(work, "after a failover").await;
 
     // Three voters become one. The cut-off voter, which the host asks first,
     // answers that it has no quorum. The other departing voter accepts
@@ -553,6 +620,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
             .collect(),
     };
     commit_membership(&stores[new], change, 230, &voters).await;
+    container.read(work, "before it knows the last voter").await;
     let last = control_proof::current(&stores[new]).await.unwrap();
     container.follow(last.position.index).await;
     container.renew("under the last voter").await;
