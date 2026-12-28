@@ -1922,6 +1922,7 @@ coverage:
         tests:
           - http::tenant_matrix
           - http::hidden_nested_objects_are_indistinguishable_from_missing
+          - http::refused_changes::a_refused_change_never_reaches_the_log
   - capabilities:
       - error:invalid_credentials
     checks:
