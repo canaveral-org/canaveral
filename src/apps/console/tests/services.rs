@@ -750,7 +750,11 @@ async fn a_service_is_restarted_in_one_step(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_service_without_running_copies_has_no_restart(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let (window, _) = on_service(cx, &fixture, vec![ok(common::stopped_service())]).await;
+    let mut stopped = healthy();
+    stopped["spec"]["workload"]["config"]["stopped"] = json!(true);
+    stopped["observed"] = json!([]);
+    stopped["conditions"] = common::stopped_service()["conditions"].clone();
+    let (window, _) = on_service(cx, &fixture, vec![ok(stopped)]).await;
     let tree = spoken(cx, window);
     expect(&tree, &[words::START]);
     assert!(!tree.contains(words::RESTART), "{tree}");

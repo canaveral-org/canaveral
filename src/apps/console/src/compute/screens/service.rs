@@ -119,6 +119,17 @@ impl ServiceScreen {
             Some(_) => errors::describe_service_removal,
             None => errors::describe_service_change,
         };
+        self.show(change, form, done, window, cx);
+    }
+
+    fn show(
+        &mut self,
+        change: Change,
+        form: Form,
+        done: Option<Done>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
     }
@@ -166,7 +177,7 @@ impl ServiceScreen {
             note: words::restarting(),
             ..Form::default()
         };
-        self.open(change, form, None, window, cx);
+        self.show(change, form, None, window, cx);
     }
 
     /// Opens the dialog that changes how many copies there are.

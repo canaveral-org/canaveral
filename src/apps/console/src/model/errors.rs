@@ -645,7 +645,7 @@ pub fn describe_restart(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::NotFound) => NO_RESTART,
         Some(ErrorCode::PermanentBusy) => RESTART_NOT_RUNNING,
-        _ => describe_change(error),
+        _ => describe_service_change(error),
     }
 }
 
