@@ -13,6 +13,7 @@ use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -76,6 +77,8 @@ mod upgrade_preview;
 mod usage;
 #[path = "storage/volume.rs"]
 mod volume;
+#[path = "compute/wait.rs"]
+mod wait;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Output {
@@ -321,6 +324,7 @@ enum Operation {
         #[command(subcommand)]
         command: ingress_client::Command,
     },
+    /// Create, list, change and delete services.
     Service {
         #[command(flatten)]
         scope: Place,
@@ -344,7 +348,7 @@ enum Operation {
         #[arg(value_enum)]
         kind: permanent::Kind,
         #[command(subcommand)]
-        command: permanent::Command,
+        command: permanent::Stored,
     },
     Key {
         #[command(flatten)]
@@ -382,7 +386,15 @@ impl Args {
             Operation::Project { command, .. } => command.listing(),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => command.listing(),
-            Operation::Permanent { kind, command, .. } => command.listing(*kind),
+            Operation::Permanent {
+                kind,
+                command: permanent::Stored::Common(command),
+                ..
+            } => command.listing(*kind),
+            Operation::Service {
+                command: ingress_client::Service::Common(command),
+                ..
+            } => command.listing(permanent::Kind::Service),
             Operation::Key { command, .. } => command.listing(),
             _ => None,
         };
@@ -531,6 +543,13 @@ pub enum Failure {
         name: String,
         ids: Vec<Uuid>,
     },
+    /// `--wait` ended before the change to this service was finished. Says
+    /// where it stands, and what ended it if that was not the time.
+    Unsettled {
+        id: Uuid,
+        message: String,
+        cause: Option<Box<Failure>>,
+    },
     /// The image can't run as asked. Says what to do about it.
     Image(String),
     /// The command in a microVM ended with this code. It said the rest itself.
@@ -540,8 +559,8 @@ pub enum Failure {
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
-    /// The API answered a mutation with 408 or a 5xx, so the change may have
-    /// been applied.
+    /// The API answered a mutation with 408 or a 5xx, or its answer was lost, so
+    /// the change may have been applied.
     Uncertain {
         operation_id: Option<Uuid>,
         start: Option<Start>,
@@ -549,6 +568,8 @@ pub enum Failure {
         refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
         named: Option<Uuid>,
+        /// The version that it was for, when the command looked it up.
+        version: Option<u64>,
         /// Where it was, when the command gave no ID for that.
         led: Led,
     },
@@ -576,9 +597,10 @@ pub enum Failure {
 
 impl Failure {
     /// The same failure of a change to the resource that a name led to.
-    fn of(mut self, resource: Option<Uuid>) -> Self {
-        if let Self::Uncertain { named, .. } = &mut self {
+    fn of(mut self, resource: Option<Uuid>, looked_up: Option<u64>) -> Self {
+        if let Self::Uncertain { named, version, .. } = &mut self {
             *named = resource;
+            *version = looked_up;
         }
         self
     }
@@ -613,6 +635,7 @@ impl Failure {
                 cause: Some(cause), ..
             } => cause.exit_code(),
             Self::Uncertain { .. } => 8,
+            Self::Unsettled { .. } => 10,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal)
@@ -648,6 +671,12 @@ impl Failure {
             Self::SharedName { ids, .. } => {
                 json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
             }
+            Self::Unsettled { id, cause, .. } => json!({
+                "code": "wait_ended",
+                "title": self.to_string(),
+                "resourceId": id,
+                "cause": cause.as_ref().map(|cause| cause.json()),
+            }),
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
@@ -659,6 +688,7 @@ impl Failure {
                 refusal,
                 named,
                 led,
+                version,
             } => {
                 let mut problem = json!({
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
@@ -677,6 +707,9 @@ impl Failure {
                 }
                 if let Some(id) = led.project {
                     problem["projectId"] = json!(id);
+                }
+                if let Some(version) = version {
+                    problem["version"] = json!(version);
                 }
                 problem
             }
@@ -742,7 +775,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
-            Self::Guide(message) => out.write_str(message),
+            Self::Guide(message) | Self::Unsettled { message, .. } => out.write_str(message),
             Self::UnknownName { kind, name } => write!(
                 out,
                 "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
@@ -812,6 +845,7 @@ impl fmt::Display for Failure {
                 refusal,
                 named,
                 led,
+                version,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -819,20 +853,25 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match (operation_id, named, start) {
-                    (Some(id), _, Some(start)) => write!(
+                let Some(operation) = operation_id else {
+                    return out.write_str("Read the current state before you repeat it.");
+                };
+                out.write_str("Repeat the same command with ")?;
+                if let Some(id) = named {
+                    write!(out, "the ID {id} instead of a name, ")?;
+                }
+                if let Some(version) = version {
+                    write!(out, "--version {version}, ")?;
+                }
+                match start {
+                    Some(start) => write!(
                         out,
-                        "Repeat the same command with --operation-id {id} {start}: the machine then does it at most once."
+                        "--operation-id {operation} {start}: the machine then does it at most once."
                     ),
-                    (Some(operation), Some(id), None) => write!(
+                    None => write!(
                         out,
-                        "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
+                        "--operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    (Some(id), None, None) => write!(
-                        out,
-                        "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
-                    ),
-                    (None, ..) => return out.write_str("Read the current state before you repeat it."),
                 }?;
                 match (led.organisation, led.project) {
                     (Some(organisation), Some(project)) => write!(
@@ -915,16 +954,33 @@ fn refusal(error: &Error) -> Option<Refusal> {
     })
 }
 
+/// Whether the address refused the connection, so the request never left.
+fn nothing_listens(error: &Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(error) = source {
+        let io = error.downcast_ref::<std::io::Error>();
+        if io.is_some_and(|io| io.kind() == ErrorKind::ConnectionRefused) {
+            return true;
+        }
+        source = error.source();
+    }
+    false
+}
+
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         if let Some(problem) = error.certificate_problem() {
             return Self::Certificate(problem);
         }
         if let Error::UncertainMutation(uncertain) = &error {
-            if matches!(
-                uncertain.reason,
-                UncertainReason::Server | UncertainReason::Timeout
-            ) {
+            let lost = uncertain.reason == UncertainReason::Transport
+                && !nothing_listens(&uncertain.cause);
+            if lost
+                || matches!(
+                    uncertain.reason,
+                    UncertainReason::Server | UncertainReason::Timeout
+                )
+            {
                 return Self::Uncertain {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
@@ -933,6 +989,7 @@ impl From<Error> for Failure {
                     refusal: refusal(&error).map(Box::new),
                     named: None,
                     led: Led::default(),
+                    version: None,
                 };
             }
         }
@@ -1376,8 +1433,19 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 .await?;
             return Ok(None);
         }
-        Operation::Service { scope, command } => {
-            command.run(&api, scope.resolve(&api).await?).await?
+        Operation::Service {
+            scope,
+            command: ingress_client::Service::Common(command),
+        } => {
+            let scope = scope.resolve(&api).await?;
+            command
+                .run(
+                    &api,
+                    scope.organisation,
+                    scope.project,
+                    permanent::Kind::Service,
+                )
+                .await?
         }
         Operation::Connect(connect) => {
             connect.run(&api, args.output).await?;
@@ -1390,7 +1458,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command,
         } => {
             let scope = place.resolve(&api).await?;
-            command
+            permanent::Command::from(command)
                 .run(&api, scope.organisation, scope.project, kind)
                 .await?
         }
