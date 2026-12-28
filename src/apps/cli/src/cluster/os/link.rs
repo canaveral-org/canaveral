@@ -173,6 +173,12 @@ impl Link {
     }
 }
 
+/// The address for everybody on the network of this address. The system knows one
+/// too, but not when somebody gave it only an address and a netmask.
+fn everybody(address: Ipv4Addr, netmask: Ipv4Addr) -> Ipv4Addr {
+    Ipv4Addr::from(u32::from(address) | !u32::from(netmask))
+}
+
 /// The address for everybody on each network that this computer is part of. A
 /// question to 255.255.255.255 reaches only one of them.
 pub(super) fn networks() -> Vec<Ipv4Addr> {
@@ -187,7 +193,11 @@ pub(super) fn networks() -> Vec<Ipv4Addr> {
                     .flags
                     .contains(InterfaceFlags::IFF_UP | InterfaceFlags::IFF_BROADCAST)
             })
-            .filter_map(|interface| Some(interface.broadcast?.as_sockaddr_in()?.ip()))
+            .filter_map(|interface| {
+                let address = interface.address?.as_sockaddr_in()?.ip();
+                let netmask = interface.netmask?.as_sockaddr_in()?.ip();
+                Some(everybody(address, netmask))
+            })
             .collect();
         networks.sort();
         networks.dedup();
@@ -365,6 +375,19 @@ pub(super) mod tests {
             }
             asked
         })
+    }
+
+    #[test]
+    fn everybody_on_a_network_has_one_address() {
+        let of = |address: [u8; 4], netmask: [u8; 4]| everybody(address.into(), netmask.into());
+        assert_eq!(
+            of([192, 0, 2, 1], [255, 255, 255, 0]),
+            Ipv4Addr::new(192, 0, 2, 255)
+        );
+        assert_eq!(
+            of([198, 51, 100, 70], [255, 255, 255, 192]),
+            Ipv4Addr::new(198, 51, 100, 127)
+        );
     }
 
     #[test]
