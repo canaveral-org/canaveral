@@ -7,8 +7,8 @@
 //!
 //! ```
 //! use canaveral_console::canvas::{
-//!     Action, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, Direction, Port,
-//!     PortType, Provider, Refusal, Registry, Side, Zoom,
+//!     Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, Direction,
+//!     Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
 //! };
 //!
 //! struct Lamp;
@@ -34,6 +34,7 @@
 //! let kind = BlockKind {
 //!     name: "lamp",
 //!     icon: "icons/sun.svg",
+//!     color: BlockColor { light: Rgb(0x6b4fa0), dark: Rgb(0xb9a2e8) },
 //!     ports: &[Port {
 //!         name: "power",
 //!         side: Side::Left,
@@ -52,18 +53,21 @@
 mod geometry;
 mod graph;
 mod input;
+mod menu;
 mod paint;
 mod provider;
 mod scene;
 mod view;
 
+pub use crate::model::palette::Rgb;
 pub use graph::{
     BlockPosition, BlockView, Canvas, Connection, ConnectionId, ConnectionState, Endpoint,
-    RemovalDraftId, RemovalState, RemovalSubmissionId, SubmissionId,
+    RemovalDraftId, RemovalState, RemovalSubmissionId, SubmissionId, Undone,
 };
 pub use provider::{
-    Action, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest, Direction,
-    Port, PortType, Provider, Refusal, RegistrationError, Registry, Side, Tone, Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, Command,
+    ConnectionRequest, Direction, Port, PortType, Provider, Refusal, RegistrationError, Registry,
+    Side, Tone, Zoom,
 };
 pub use view::{CanvasEvent, CanvasView};
 

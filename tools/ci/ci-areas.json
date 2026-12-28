@@ -108,6 +108,7 @@
     "release": [
       "src/core/api/fixtures/exchanges/first-release.json",
       "src/core/compute/backends/container/src/journal.rs",
+      "src/core/compute/backends/container/tests/fixtures/oci-tcp-udp.json",
       "src/core/compute/backends/container/tests/fixtures/oci.json",
       "src/core/domain/tests/fixtures/first-release-journal.json",
       "src/core/domain/tests/fixtures/first-release-transcript.json",
@@ -387,6 +388,7 @@
     "src/core/storage/domain/api/storage.yaml",
     "src/core/api/tests/support/fragments.rs",
     "tools/release/console-app.mjs",
+    "tools/release/console-deb.mjs",
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
     ".github/workflows/release.yaml",

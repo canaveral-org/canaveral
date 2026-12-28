@@ -25,6 +25,7 @@ pub async fn hostname_conformance(
             installation_name: "Test installation".into(),
             node_name: "Ingress node".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,
@@ -795,7 +796,7 @@ pub async fn hostname_project_fixture(
                 replicas: 1,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
-                    image: ImageRef { id: id(1) },
+                    image: ImageRef { id: id(1) }.into(),
                     resources: Resources {
                         cpu_millicores: 100,
                         ..Default::default()
@@ -810,6 +811,7 @@ pub async fn hostname_project_fixture(
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 }],
             }),
         ),
@@ -912,6 +914,7 @@ pub async fn hostname_replay_transcript(
             installation_name: "Test installation".into(),
             node_name: "Ingress node".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,

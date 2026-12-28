@@ -9,8 +9,9 @@ use gpui_kit::point;
 use super::{
     geometry::{End, Place, Rect, Route, GRID},
     paint::Texts,
-    BlockId, BlockRow, BlockState, BlockView, BlockVisual, Canvas, ConnectionId, ConnectionState,
-    DisplayEndpoint, DisplayNode, Endpoint, Port, Side, Tone, Zoom,
+    BlockColor, BlockId, BlockRow, BlockState, BlockView, BlockVisual, Canvas, ConnectionId,
+    ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, Port, RemovalDraftId, RemovalState,
+    Side, Tone, Zoom,
 };
 
 /// The measures of a block, in canvas units.
@@ -39,6 +40,8 @@ pub(super) struct Dot {
 pub(super) struct Node {
     pub id: BlockId,
     pub icon: &'static str,
+    /// None for a kind that is not registered.
+    pub color: Option<BlockColor>,
     pub area: Rect,
     pub visual: BlockVisual,
     /// Its name when it is small.
@@ -58,7 +61,10 @@ pub(super) struct Line {
     pub id: ConnectionId,
     pub start: Tip,
     pub end: Tip,
-    pub state: ConnectionState,
+    /// It is to be removed: as a draft, or on its way.
+    pub removal: Option<RemovalDraftId>,
+    /// How it is drawn: its state, or that of its removal.
+    pub drawn: ConnectionState,
 }
 
 #[derive(Default)]
@@ -98,11 +104,17 @@ impl Scene {
             for tip in [start, end] {
                 scene.nodes[tip.node].dots[tip.dot].connected = true;
             }
+            let removal = canvas.removal_of(line.id);
             scene.lines.push(Line {
                 id: line.id,
                 start,
                 end,
-                state: line.state.clone(),
+                removal: removal.map(|(id, _)| id),
+                drawn: match removal {
+                    Some((_, RemovalState::Draft)) => ConnectionState::Draft,
+                    Some(_) => ConnectionState::Busy,
+                    None => line.state.clone(),
+                },
             });
         }
         scene
@@ -189,7 +201,7 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
             trouble(
                 kind.clone(),
                 Tone::Idle,
-                "This version cannot show this kind.".into(),
+                "This version cannot show it.".into(),
             ),
             kind,
         ),
@@ -214,6 +226,7 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
     Some(Node {
         id,
         icon,
+        color: kind.map(|kind| kind.color),
         area,
         dots: dots(ports, area),
         visual,
