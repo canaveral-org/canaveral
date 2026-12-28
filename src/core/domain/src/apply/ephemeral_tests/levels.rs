@@ -184,7 +184,8 @@ fn an_admission_follows_the_order_it_was_logged_under() {
     let by_level = choose(&tx, START).unwrap();
     assert_eq!(by_level.request_id, id(1));
     let by_number = environment::choose(&tx, START, environment::Order::Numbers)
-        .unwrap()
+        .ok()
+        .flatten()
         .unwrap();
     assert_eq!(by_number.request_id, id(2));
     let mut admit = |op, expected, rules| {

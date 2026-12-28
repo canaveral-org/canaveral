@@ -1524,7 +1524,7 @@ fn measure_admission_at_scale(distinct: bool) {
             resource.clone(),
         );
         tx.put(
-            environment::priority_key(scope, priority, index),
+            environment::priority_key(scope, priority.into(), index),
             Record::Resource(resource.clone()),
         )
         .unwrap();
@@ -2651,7 +2651,11 @@ fn ephemeral_admission_skips_whole_nonfitting_shapes() {
             .unwrap();
         }
         let mut queue = environment::queue(&tx).unwrap();
-        queue.seed(u64::from(waiting) + 1, u64::from(waiting) + 2);
+        queue.seed(
+            u64::from(waiting) + 1,
+            u64::from(waiting) + 2,
+            [(1, u64::from(waiting) + 1)].into(),
+        );
         tx.put(RecordKey::EphemeralQueue, Record::EphemeralQueue(queue))
             .unwrap();
         for scope in EphemeralScope::for_project(PROJECT) {
@@ -5920,9 +5924,14 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
     let first = id(10_401);
     let mut submitted = command(actor, 1, None, submit(PROJECT, first, spec(10)));
     submitted.at = 10;
-    let plan = environment::prepare(&tx, identify(&tx, actor, 10).unwrap(), &submitted)
-        .ok()
-        .unwrap();
+    let plan = environment::prepare(
+        &tx,
+        identify(&tx, actor, 10).unwrap(),
+        &submitted,
+        CommandRules::CURRENT,
+    )
+    .ok()
+    .unwrap();
     assert_eq!(
         plan.lease_generations,
         [LeaseGeneration::Started {

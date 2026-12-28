@@ -184,7 +184,10 @@ pub(in crate::apply) fn unnoted(
         projects: BTreeMap::new(),
     };
     let mut slots = BTreeSet::new();
-    permanent_slots(&judge, &mut sight, |value, replica, reason, _| {
+    permanent_slots(&judge, |value, replica| {
+        let Some((reason, _)) = permanent_reason(&judge, &mut sight, value, replica)? else {
+            return Ok(true);
+        };
         let slot = (permanent::resource_object(value), replica);
         let waits = match reason {
             WaitReason::Room | WaitReason::TooLarge | WaitReason::Machine => true,
@@ -517,40 +520,39 @@ fn permanent_waiting<R: Reader>(
         .into_iter()
         .map(|slot| ((slot.object, slot.replica), slot.since))
         .collect();
-    let mut waiting = Vec::new();
-    let mut hidden = Vec::new();
-    permanent_slots(judge, sight, |value, replica, reason, room| {
-        if waiting.len() == WAITING_LIMIT {
-            queue.truncated = true;
-            return Ok(false);
-        }
-        let rank = ranks.permanent(value)?;
-        let resources = value.spec.replica_resources();
-        let since = since
-            .get(&(permanent::resource_object(value), replica))
-            .copied();
-        hidden.push(permanent_work(
-            value,
+    let mut line = Vec::new();
+    permanent_slots(judge, |value, replica| {
+        let object = permanent::resource_object(value);
+        let since = since.get(&(object, replica)).copied();
+        line.push((
+            ranks.permanent(value)?,
+            since,
+            object,
+            value.project,
             replica,
-            resources,
-            rank,
-            ranks.shown(rank),
         ));
-        waiting.push((since, reason, room));
         Ok(true)
     })?;
-    let mut waiting: Vec<_> = hidden.into_iter().zip(waiting).collect();
-    waiting.sort_by_key(|(known, (since, ..))| {
-        let work = &known.work;
-        (
-            known.rank,
-            since.unwrap_or(Timestamp::MAX),
-            known.project,
-            work.id,
-            work.replica,
-        )
+    line.sort_unstable_by_key(|&(rank, since, object, project, replica)| {
+        let since = since.unwrap_or(Timestamp::MAX);
+        (rank, since, project, object.id, replica)
     });
-    for (known, (since, reason, room)) in waiting {
+    // Only what is shown is explained, so the highest levels never fall off
+    // the end of the list.
+    let mut shown = 0;
+    for (rank, since, object, _, replica) in line {
+        let stored = permanent::row(judge.reader, object)?;
+        let value = permanent::slot_resource(judge.reader, object, &stored, replica)?;
+        let Some((reason, room)) = permanent_reason(judge, sight, &value, replica)? else {
+            continue;
+        };
+        if shown == WAITING_LIMIT {
+            queue.truncated = true;
+            break;
+        }
+        shown += 1;
+        let resources = value.spec.replica_resources();
+        let known = permanent_work(&value, replica, resources, rank, ranks.shown(rank));
         queue.waiting.push(WaitingWork {
             work: sight.shown(&known)?,
             position: None,
@@ -566,8 +568,7 @@ fn permanent_waiting<R: Reader>(
 /// machine, until `visit` returns false.
 fn permanent_slots<R: Reader>(
     judge: &Judge<'_, R>,
-    sight: &mut Sight<'_, R>,
-    mut visit: impl FnMut(&PermanentResource, u16, WaitReason, Option<MissingRoom>) -> Decision<bool>,
+    mut visit: impl FnMut(&PermanentResource, u16) -> Decision<bool>,
 ) -> Decision<()> {
     let collections = match judge.project {
         None => vec![Collection::PermanentReconcile],
@@ -597,17 +598,14 @@ fn permanent_slots<R: Reader>(
                 {
                     continue;
                 }
+                let object = permanent::resource_object(&value);
                 for replica in 0..value.spec.replica_count() {
-                    let workload =
-                        permanent_assignment(permanent::resource_object(&value), replica);
+                    let workload = permanent_assignment(object, replica);
                     if mutation::assignment_reserved(judge.reader, workload)? {
                         continue;
                     }
-                    let Some((reason, room)) = permanent_reason(judge, sight, &value, replica)?
-                    else {
-                        continue;
-                    };
-                    if !visit(&value, replica, reason, room)? {
+                    let slot = permanent::slot_resource(judge.reader, object, &value, replica)?;
+                    if !visit(&slot, replica)? {
                         return Ok(());
                     }
                 }
