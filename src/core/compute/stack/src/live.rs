@@ -81,3 +81,9 @@ pub const ATTEMPTS: u32 = 1024;
 pub fn resource_id(stack: Uuid, kind: Kind, name: &str, attempt: u32) -> Uuid {
     Uuid::new_v5(&stack, format!("{kind}/{name}/{attempt}").as_bytes())
 }
+
+/// Whether `stack` made the resource `id` under this name. What it adopted
+/// has another ID.
+pub fn made_as(stack: Uuid, kind: Kind, name: &str, id: Uuid) -> bool {
+    (0..ATTEMPTS).any(|attempt| resource_id(stack, kind, name, attempt) == id)
+}

@@ -27,11 +27,21 @@ pub fn look_at(count: usize) -> String {
 pub const NOTHING_SEEN: &str = "Nothing runs that you can see";
 /// The headline when all is well, where some projects are hidden.
 pub const SEEN_HEALTHY: &str = "Everything you can see is healthy";
-/// The headline when all is well but for an address that does not take traffic
-/// yet, or not any more.
-pub const ADDRESSES_NOT_READY: &str = "Healthy, but not every address is ready";
-/// The headline when all is well, and nothing says how an address does.
-pub const ADDRESSES_UNCHECKED: &str = "Healthy, but not every address could be checked";
+/// An address does not take traffic yet, or not any more.
+pub const ADDRESSES_NOT_READY: &str = "not every address is ready";
+/// Nothing says how an address does.
+pub const ADDRESSES_UNCHECKED: &str = "not every address could be checked";
+
+/// The headline when all is well but for this. `all` says that nothing is hidden
+/// from them.
+pub fn healthy_but(all: bool, but: &str) -> String {
+    let healthy = if all {
+        "Healthy"
+    } else {
+        "What you can see is healthy"
+    };
+    format!("{healthy}, but {but}")
+}
 
 /// How a virtual machine does that is not well.
 pub fn vm(tone: Tone) -> &'static str {

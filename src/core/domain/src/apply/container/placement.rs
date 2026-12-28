@@ -803,7 +803,7 @@ fn project_volume_wait(
         Err(error) => return Err(error),
     };
     // A local reconciler maintains its own conditions.
-    if host.cluster.roles.control || !eligible_host(&host, value) {
+    if serves_own_volumes(&host) || !eligible_host(&host, value) {
         return Ok(());
     }
     let clock = maintenance::clock(reader)?.at;
@@ -1029,6 +1029,12 @@ fn dispatch_host(
     Ok((actor, node))
 }
 
+/// Whether a control node serves its volumes itself. One that joined as a host
+/// leaves them to its host executor and says so.
+fn serves_own_volumes(node: &Node) -> bool {
+    node.cluster.roles.control && !node.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE)
+}
+
 /// A new host has no run to walk yet: its local pin must be provisioned
 /// before placement can issue a permit. Keep this discovery on control and
 /// require the same live identity and controller-specific mesh grant. Every
@@ -1049,9 +1055,7 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     };
     let (_, node) = dispatch_host(reader, Identity::Node(host), enrolment_key, controller)?;
     let cluster = &node.cluster;
-    let own_volumes =
-        cluster.roles.control && !node.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE);
-    if own_volumes
+    if serves_own_volumes(&node)
         || !cluster.roles.host.contains(&HostRole::Volume)
         || !(cluster.roles.host.contains(&HostRole::Container)
             || cluster.roles.host.contains(&HostRole::Vm))
@@ -1183,6 +1187,13 @@ fn volume_step(
         }
         return Ok(storage::service_copies(reader, work, grants)?
             .map(|copies| RemoteVolumeWork::Release { work, copies }));
+    }
+    if view.volumes.access == VolumeAccess::Ready
+        && view.volumes.node == Some(work.node())
+        && storage::growing(reader, grants)?
+    {
+        return Ok(storage::service_copies(reader, work, grants)?
+            .map(|copies| RemoteVolumeWork::Grow { work, copies }));
     }
     if view.volumes.access != VolumeAccess::RequiresAttachment
         || view.volumes.node != Some(work.node())
@@ -1661,30 +1672,25 @@ fn retire_admission(
     Ok(())
 }
 
-/// End a remote service execution whose lease lapsed with the control node a
-/// restore replaces, as if its host had reported it absent. Cleanup and the
-/// replacement then follow their usual path. An exit that is recorded already
-/// decides now whether the service runs again, as its cleanup would have:
-/// that looks at the generation, which a restore raises. `None` when nothing
-/// is left to record, or when the run is not a remote service's.
+/// End an execution on a host's executor whose lease lapsed with the control
+/// node a restore replaces, as if its host had reported it absent. Cleanup
+/// and the replacement then follow their usual path. An exit that is recorded
+/// already decides now whether the workload runs again, as its cleanup would
+/// have: that looks at the generation, which a restore raises. `None` when
+/// nothing is left to record, or when control did not place the run.
 pub(in crate::apply) fn end_lapsed(
     reader: &impl Reader,
     run: PermanentRun,
 ) -> Decision<Option<Plan>> {
     let work = run.work;
-    if work.permit.reservation_revision.is_none()
-        || !matches!(
-            work.object.collection,
-            Collection::Permanent {
-                resource_kind: PermanentKind::Service,
-                ..
-            }
-        )
-    {
+    if work.permit.reservation_revision.is_none() {
+        return Ok(None);
+    }
+    let mut value = permanent::row(reader, work.object)?;
+    if !for_executor(reader, work.object, &value)? {
         return Ok(None);
     }
     let previous = progress(reader, work)?;
-    let mut value = permanent::row(reader, work.object)?;
     let mut plan = Plan::new(Applied::Empty);
     let previous = match previous {
         // Offered but never acknowledged. The host may have taken it since.
@@ -1730,11 +1736,12 @@ pub(in crate::apply) fn end_lapsed(
     Ok(Some(plan))
 }
 
-/// Move a service `margin` generations on without changing what it runs. Its
+/// Move a workload `margin` generations on without changing what it runs. Its
 /// images stay the ones it was resolved to, so a tag that moved since changes
 /// nothing and no registry has to answer. A replica that finished for good
 /// stays finished, and one in back-off waits it out. None is ready until its
-/// host says so. `None` when the service is deleted or on its way out.
+/// host says so. `None` when it is deleted or on its way out, and when no
+/// executor runs it.
 pub(in crate::apply) fn raise_generation(
     reader: &impl Reader,
     object: Object,
@@ -1746,7 +1753,7 @@ pub(in crate::apply) fn raise_generation(
         return Ok(None);
     };
     let mut value = *value;
-    if value.state != PermanentState::Desired {
+    if value.state != PermanentState::Desired || !for_executor(reader, object, &value)? {
         return Ok(None);
     }
     let mut plan = Plan::new(Applied::Empty);

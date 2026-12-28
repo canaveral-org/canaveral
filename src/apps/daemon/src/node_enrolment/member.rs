@@ -1172,7 +1172,7 @@ pub(crate) async fn run_member(
     let executor = None;
     let key = &key;
     let executor_volumes = services.executor_volumes;
-    tokio::select! {
+    let ended = tokio::select! {
         _ = shutdown => Ok(()),
         _ = report_inventory(&mut state, directory, key, renew_before, executor_volumes, observed, report_soon) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
@@ -1209,7 +1209,9 @@ pub(crate) async fn run_member(
                 std::future::pending::<()>().await;
             }
         } => Ok(()),
-    }
+    };
+    super::simulators::recordings_ended().await;
+    ended
 }
 
 pub(super) async fn contact_mesh(
@@ -1356,7 +1358,7 @@ impl ReportTurns {
     }
 }
 
-async fn report_inventory(
+pub(super) async fn report_inventory(
     state: &mut MemberState,
     directory: &Path,
     key: &KeyPair,
