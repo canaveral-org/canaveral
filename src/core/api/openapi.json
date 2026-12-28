@@ -8029,7 +8029,7 @@
             "items": {
               "$ref": "#/components/schemas/KeyAction"
             },
-            "maxItems": 3,
+            "maxItems": 4,
             "type": "array",
             "uniqueItems": true
           },
@@ -8103,7 +8103,7 @@
             "items": {
               "$ref": "#/components/schemas/KeyAction"
             },
-            "maxItems": 3,
+            "maxItems": 4,
             "type": "array",
             "uniqueItems": true
           },

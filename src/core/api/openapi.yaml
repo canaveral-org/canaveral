@@ -5551,7 +5551,7 @@ components:
         actions:
           items:
             $ref: '#/components/schemas/KeyAction'
-          maxItems: 3
+          maxItems: 4
           type: array
           uniqueItems: true
         createdAt:
@@ -5598,7 +5598,7 @@ components:
         actions:
           items:
             $ref: '#/components/schemas/KeyAction'
-          maxItems: 3
+          maxItems: 4
           type: array
           uniqueItems: true
         name:
