@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { groupChecks, ownTests, parseTests, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
+import { groupChecks, nativeGroups, ownTests, parseTests, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
 
 const cargo = (...args) => ({ command: 'cargo', args, directory: '.' });
 const quiet = async work => {
@@ -87,6 +87,31 @@ test('a failed test runs five more times and never counts as a clean pass', asyn
   assert.equal((await go(play(built), [])).status, 'failed');
   const uncompiled = await go(play({ ok: false, output: 'error[E0425]: cannot find value\n' }));
   assert.deepEqual([uncompiled.status, uncompiled.note], ['failed', 'does not compile: error[E0425]: cannot find value']);
+});
+
+test('native suites run the steps of the developer list on a machine of their own', async () => {
+  const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
+  const groups = nativeGroups(Object.keys(suites), suites);
+  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'host-executor-native', 'linux-mesh-wire', 'container-native',
+    'project-network-native', 'microvm-native', 'storage-native'].map(name => 'native-' + name));
+  for (const { id, checks } of groups) {
+    const { platforms, steps } = suites[id.replace('native-', 'core/')];
+    assert.ok(platforms.includes('ubuntu-24.04'), id);
+    const own = steps.filter(step => id === 'native-foundation' ? step.platform === 'Linux' : !step.platform || step.platform === 'Linux');
+    assert.deepEqual(checks.map(check => [check.args.at(-1), check.env]), own.map(step => [step.run, step.env ?? {}]), id);
+  }
+  assert.deepEqual(nativeGroups(['core/sdk', 'core/vm-linux'], suites).map(group => group.id), ['native-vm-linux']);
+  const [check] = groups[1].checks;
+  const program = result => '\nrunning 4 tests\n' + result;
+  const run = (ok, output) => runCheck(check, async (command, args, directory, silent, env) => {
+    assert.deepEqual([command, env], ['bash', { CANAVERAL_REQUIRE_SWTPM: '1' }]);
+    return { ok, output };
+  });
+  const failed = await run(false, program(failing('one')) + program(passing(4)));
+  assert.deepEqual([failed.status, failed.tests, failed.failed], ['failed', 8, [{ name: 'one' }]]);
+  const stopped = await run(false, program(passing(4)) + program(''));
+  assert.deepEqual([stopped.status, stopped.note], ['failed', 'see the log']);
+  assert.equal((await run(true, program(passing(4)))).status, 'passed');
 });
 
 test('the summary fails on missing results and says when tests were repeated', () => {
