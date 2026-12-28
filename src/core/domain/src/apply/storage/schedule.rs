@@ -182,7 +182,8 @@ fn no_room(
 /// The snapshots that the schedule made of the volume, the oldest first.
 fn scheduled(reader: &impl Reader, volume: Object) -> Decision<Vec<VolumeSnapshot>> {
     let project = scope(volume)?;
-    let rows = reader.objects(Collection::VolumeSnapshots { project }, None, usize::MAX)?;
+    let live = Collection::LiveVolumeSnapshots { project };
+    let rows = reader.objects(live, None, usize::MAX)?;
     let mut ready: Vec<_> = rows
         .into_iter()
         .filter_map(|(_, record)| match record {

@@ -1436,6 +1436,10 @@ fn grow(
     if value.state != VolumeState::Desired || copy.is_some_and(|copy| copy.stale) {
         return Err(ErrorCode::VolumeNotReady.into());
     }
+    // A snapshot fills a volume of its own size. It can grow after that.
+    if value.restored_from.is_some() && !copy.is_some_and(|copy| copy.provisioned) {
+        return Err(ErrorCode::VolumeNotReady.into());
+    }
     if copy.is_some_and(|copy| {
         copy.dispatch.is_some()
             || copy
@@ -1527,6 +1531,8 @@ fn begin(
                     || (!copy.provisioned && copy.refusal == Some(VolumeRefusal::Missing)))
                 && !copy.ownership_uncertain
                 && attachment.is_none()
+                && (value.restored_from.is_none()
+                    || snapshots::fits_source(reader, value, &live_copy_node(reader, *copy)?)?)
         }
         // Under a running writer the host grows the volume in place.
         Grow => {

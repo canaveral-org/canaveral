@@ -781,9 +781,9 @@ Headers:
 
 Request body (required): `VolumeSnapshotCreate`. SDK type: `canaveral_sdk::types::VolumeSnapshotCreate`.
 
-Success: `201`: `VolumeSnapshotResource`.
+Success: `201`: `VolumeSnapshotResource` or `PermanentWriteReceipt`.
 
-SDK response type: `canaveral_sdk::types::VolumeSnapshotResource`.
+SDK response type: `canaveral_sdk::types::CreateVolumeSnapshotResponse`.
 
 Errors:
 

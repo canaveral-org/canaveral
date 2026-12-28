@@ -2004,6 +2004,13 @@ union! {
     }
 }
 
+union! {
+    CreateVolumeSnapshotResponse {
+        VolumeSnapshotResource(VolumeSnapshotResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 pub type Cursor = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -7890,6 +7897,7 @@ string_enum! {
         NodeUnavailable => "node_unavailable",
         NodeOutdated => "node_outdated",
         NodeFull => "node_full",
+        OverQuota => "over_quota",
     }
 }
 
@@ -7948,6 +7956,8 @@ pub struct VolumeSnapshotPreview {
     pub needed_bytes: u64,
     #[serde(rename = "pauseSeconds")]
     pub pause_seconds: Option<u64>,
+    #[serde(rename = "reservedBytes")]
+    pub reserved_bytes: u64,
 }
 
 impl Fits for VolumeSnapshotPreview {
@@ -7958,6 +7968,7 @@ impl Fits for VolumeSnapshotPreview {
             && self.measured.fits()
             && self.needed_bytes.fits()
             && self.pause_seconds.fits()
+            && self.reserved_bytes.fits()
     }
 }
 
@@ -8718,6 +8729,7 @@ pub fn round_trip(
         "CreateServiceResponse" => again::<CreateServiceResponse>(value),
         "CreateVmResponse" => again::<CreateVmResponse>(value),
         "CreateVolumeResponse" => again::<CreateVolumeResponse>(value),
+        "CreateVolumeSnapshotResponse" => again::<CreateVolumeSnapshotResponse>(value),
         "Cursor" => again::<Cursor>(value),
         "DatabaseBinding" => again::<DatabaseBinding>(value),
         "DatabaseEngine" => again::<DatabaseEngine>(value),

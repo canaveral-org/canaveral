@@ -376,6 +376,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::VolumeReferences { .. }
         | Collection::VolumeEngineFloors { .. }
         | Collection::VolumeSnapshots { .. }
+        | Collection::LiveVolumeSnapshots { .. }
         | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
         Collection::Ephemeral { .. }

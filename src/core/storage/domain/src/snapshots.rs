@@ -157,6 +157,8 @@ pub struct VolumeSnapshotData {
 pub struct VolumeSnapshotPreview {
     pub block: Option<VolumeSnapshotBlock>,
     pub needed_bytes: u64,
+    /// What it counts for until it is ready. There has to be room for this.
+    pub reserved_bytes: u64,
     pub copy_seconds: u64,
     /// How long writes would wait. None when nothing uses the volume.
     pub pause_seconds: Option<u64>,
@@ -178,6 +180,8 @@ pub enum VolumeSnapshotBlock {
     /// The node runs software that cannot make snapshots.
     NodeOutdated,
     NodeFull,
+    /// The project or its organisation has no room left.
+    OverQuota,
 }
 
 /// What a node has to do for one snapshot.

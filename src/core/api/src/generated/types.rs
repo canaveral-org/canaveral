@@ -11856,10 +11856,12 @@ pub enum VolumeSnapshotBlock {
     NodeOutdated,
     #[serde(rename = "node_full")]
     NodeFull,
+    #[serde(rename = "over_quota")]
+    OverQuota,
 }
 
 impl VolumeSnapshotBlock {
-    pub const ALL: &'static [Self] = &[Self::VolumeNotReady, Self::VolumeUnused, Self::SnapshotInProgress, Self::NodeUnavailable, Self::NodeOutdated, Self::NodeFull];
+    pub const ALL: &'static [Self] = &[Self::VolumeNotReady, Self::VolumeUnused, Self::SnapshotInProgress, Self::NodeUnavailable, Self::NodeOutdated, Self::NodeFull, Self::OverQuota];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -11870,6 +11872,7 @@ impl VolumeSnapshotBlock {
             Self::NodeUnavailable => "node_unavailable",
             Self::NodeOutdated => "node_outdated",
             Self::NodeFull => "node_full",
+            Self::OverQuota => "over_quota",
         }
     }
 }
@@ -11960,6 +11963,7 @@ pub struct VolumeSnapshotPreview {
     pub needed_bytes: u64,
     #[serde(deserialize_with = "validate::present")]
     pub pause_seconds: Option<u64>,
+    pub reserved_bytes: u64,
 }
 
 impl Validate for VolumeSnapshotPreview {
@@ -11972,6 +11976,8 @@ impl Validate for VolumeSnapshotPreview {
         self.needed_bytes.validate().map_err(|e| e.within("neededBytes"))?;
         validate::field(&self.pause_seconds, "pauseSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.pause_seconds.validate().map_err(|e| e.within("pauseSeconds"))?;
+        validate::field(&self.reserved_bytes, "reservedBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
+        self.reserved_bytes.validate().map_err(|e| e.within("reservedBytes"))?;
         Ok(())
     }
 }

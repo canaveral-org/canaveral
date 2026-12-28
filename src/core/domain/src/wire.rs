@@ -237,6 +237,7 @@ impl From<Object> for WireSubject {
             | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }
+            | Collection::LiveVolumeSnapshots { .. }
             | Collection::VolumeSnapshotWork { .. }
             | Collection::PermanentLive { .. }
             | Collection::PermanentRuns { .. }
