@@ -76,6 +76,8 @@ pub(super) fn isolated(
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         socket.bind_device(Some(LINK.as_bytes()))?;
         socket.set_mark(PROBE_MARK)?;
+        // Without it the kernel refuses to send to a broadcast address.
+        socket.set_broadcast(true)?;
         for target in targets {
             socket.send_to(&nonce, &SocketAddrV4::new(target, PROBE_PORT).into())?;
         }
