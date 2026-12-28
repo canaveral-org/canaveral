@@ -9,7 +9,7 @@ use std::{
 
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
+    canvas, div, prelude::FluentBuilder as _, px, AnyElement, Context, ElementId, Entity,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
@@ -186,7 +186,6 @@ impl MapView {
         let surface = if gone { outline(cx) } else { card(cx) };
         let id = ElementId::Name(format!("open-{}", machine.id).into());
         let name = words::machine_name(machine);
-        let open = move |window: &mut Window, cx: &mut App| navigate(route, window, cx);
         let surface = surface
             .w(px(layout.card))
             .flex()
@@ -199,7 +198,9 @@ impl MapView {
                     this.p(px(16.)).gap(px(14.)).child(self.roomy(machine, cx))
                 }
             });
-        kit::pressable(id, name, surface, open)
+        kit::pressable(id, name, surface, move |_, window, cx| {
+            navigate(route, window, cx);
+        })
     }
 
     /// The drawing, the name and how the machine is.
@@ -476,7 +477,6 @@ impl MapView {
     fn add_card(&self, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
         let colors = kit::colors(cx);
         let add = self.add.clone();
-        let press = move |window: &mut Window, cx: &mut App| add(window, cx);
         let surface = outline(cx)
             .w(px(layout.card))
             .min_h(px(if layout.dense { 88. } else { 120. }))
@@ -488,7 +488,9 @@ impl MapView {
             .text_color(colors.quiet)
             .hover(|style| style.text_color(colors.ink).border_color(colors.strong))
             .child(format!("+ {}", words::ADD));
-        kit::pressable("add-machine", words::ADD, surface, press)
+        kit::pressable("add-machine", words::ADD, surface, move |_, window, cx| {
+            add(window, cx);
+        })
     }
 
     /// Which colour is which app, where the cards have no room for names.

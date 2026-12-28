@@ -71,8 +71,8 @@ pub fn card(
     match on_open {
         Some(on_open) => {
             let surface = surface.hover(|style| style.bg(hover));
-            let open = move |window: &mut Window, cx: &mut App| on_open(window, cx);
-            super::pressable(id, name, surface, open).into_any_element()
+            super::pressable(id, name, surface, move |_, window, cx| on_open(window, cx))
+                .into_any_element()
         }
         None => surface
             .id(id)

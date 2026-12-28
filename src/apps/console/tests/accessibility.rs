@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use canaveral_console::{
     api::Session,
@@ -14,7 +14,7 @@ use canaveral_console::{
 };
 use common::{
     open, settle, visit,
-    walk::{self, Tree},
+    walk::{self, Node, Tree},
     Fixture, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
 };
 use gpui_kit::{
@@ -113,6 +113,13 @@ async fn every_signed_out_screen_works_with_only_a_keyboard(cx: &mut TestAppCont
     walk_screens(cx, window, &shell);
 }
 
+fn is_there(cx: &mut TestAppContext, window: AnyWindowHandle, button: &Node) -> bool {
+    let buttons = walk::buttons(&Tree::read(cx, window));
+    buttons
+        .iter()
+        .any(|it| it.element == button.element && it.name == button.name)
+}
+
 /// Buttons that end what the walk needs: the second removes the profile in
 /// use. `tests/sign_in.rs` and `tests/profiles.rs` cover them.
 const NOT_PRESSED: &[&str] = &[text::SIGN_OUT];
@@ -127,6 +134,8 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
         visit(cx, window, &shell, route);
         let mut waiting = VecDeque::from(walk::buttons(&Tree::read(cx, window)));
         let mut known: HashSet<_> = waiting.iter().map(|it| it.element.clone()).collect();
+        // The button that showed each of the ones that were not there at first.
+        let mut shown_by: HashMap<String, Node> = HashMap::new();
         while let Some(button) = waiting.pop_front() {
             if NOT_PRESSED.contains(&button.name.as_str())
                 || button.element.contains(NOT_PRESSED_ID)
@@ -136,6 +145,11 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
             let place = format!("{}, {}", route.title(), button.name);
             if cx.update(|cx| shell.read(cx).route()) != route {
                 visit(cx, window, &shell, route);
+            }
+            let opener = shown_by.get(&button.element);
+            if let Some(opener) = opener.filter(|_| !is_there(cx, window, &button)) {
+                walk::go_to(cx, window, opener);
+                common::press(cx, window, &["enter"]);
             }
             if !walk::go_to(cx, window, &button) {
                 problems.push(format!("{place}: Tab does not reach it"));
@@ -161,8 +175,9 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
                         let found = walk::problems(cx, window);
                         problems.extend(found.iter().map(|it| format!("{place}: {it}")));
                         // Now, because another button can take them away.
-                        for button in more.into_iter().rev() {
-                            waiting.push_front(button);
+                        for shown in more.into_iter().rev() {
+                            shown_by.insert(shown.element.clone(), button.clone());
+                            waiting.push_front(shown);
                         }
                     }
                 }
@@ -183,7 +198,12 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
             }
             let tree = Tree::read(cx, window);
             let back = tree.focused().map(|node| node.name.clone());
-            if back.as_deref() != Some(&button.name) {
+            // To its button, or the one that showed it when that is gone.
+            let stays = match shown_by.get(&button.element) {
+                Some(opener) if !is_there(cx, window, &button) => opener,
+                _ => &button,
+            };
+            if back.as_deref() != Some(&stays.name) {
                 problems.push(format!("{place}: closing leaves the focus on {back:?}"));
             }
         }

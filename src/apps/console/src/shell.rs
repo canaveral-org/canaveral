@@ -437,7 +437,7 @@ impl Shell {
                     .min_h_0()
                     .child(kit::scrolling(
                         SharedString::from(format!("{route:?}")),
-                        content,
+                        div().p_6().child(content),
                     )),
             )
             .child(kit::announcement("screen", route.title()))

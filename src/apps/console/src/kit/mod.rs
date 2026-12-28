@@ -80,19 +80,11 @@ pub fn icon_button(
         .on_click(on_click)
 }
 
-/// The content of a screen, which scrolls when it is taller than the window.
-/// A control that the keyboard moves to is brought into view. `id` keeps the
-/// place in one screen apart from the place in another.
-pub fn scrolling(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
-    div()
-        .flex_1()
-        .min_h_0()
-        .px_6()
-        .pt_6()
-        .pb_6()
-        .child(content)
-        .overflow_y_scrollbar()
-        .id(id)
+/// Makes `area` scroll when there is no room for all of it, and brings the
+/// control that the keyboard moves to into view. `id` keeps the place in one
+/// screen apart from the place in another.
+pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
+    area.flex_1().min_h_0().overflow_y_scrollbar().id(id)
 }
 
 /// The title of a screen.
@@ -278,22 +270,34 @@ pub fn pressable(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
     surface: Div,
-    on_press: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+    on_press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Pressable {
     Pressable {
         id: id.into(),
         name: name.into(),
         surface,
-        on_press: Rc::new(on_press),
+        expanded: None,
+        on_press: Box::new(on_press),
     }
 }
 
+type OnPress = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 #[derive(IntoElement)]
-struct Pressable {
+pub struct Pressable {
     id: ElementId,
     name: SharedString,
     surface: Div,
-    on_press: OnSelect,
+    expanded: Option<bool>,
+    on_press: OnPress,
+}
+
+impl Pressable {
+    /// Says whether what the button shows and hides is there now.
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
+        self
+    }
 }
 
 impl RenderOnce for Pressable {
@@ -301,16 +305,16 @@ impl RenderOnce for Pressable {
         let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
         let focus = focus.read(cx).clone().tab_index(0).tab_stop(true);
         let ring = cx.theme().ring;
-        let on_press = self.on_press;
         self.surface
             .id(self.id)
             .test_support()
             .role(Role::Button)
             .aria_label(self.name)
+            .when_some(self.expanded, |this, open| this.aria_expanded(open))
             .track_focus(&focus)
             .cursor_pointer()
             .focus_visible(move |style| style.border_color(ring))
-            .on_click(move |_, window, cx| on_press(window, cx))
+            .on_click(self.on_press)
             // A screen scrolls only to the controls that are wrapped in this.
             .a11y_disabled(false)
     }
