@@ -23,6 +23,7 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
+        clipboard::Clipboard,
         input::{Input, InputEvent, InputState},
         label::Label,
         live_region::LiveRegion,
@@ -639,6 +640,15 @@ pub fn has_dialog(window: &mut Window, cx: &mut App) -> bool {
 /// Puts text on the system clipboard.
 pub fn copy(text: &str, cx: &mut App) {
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_owned()));
+}
+
+/// A small button that copies `value`, and shows for a moment that it did.
+pub fn copy_button(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+) -> impl IntoElement {
+    Clipboard::new(id).value(value).accessibility_label(name)
 }
 
 /// Paragraphs of text set apart, such as a warning in a dialog.

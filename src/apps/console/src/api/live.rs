@@ -885,6 +885,16 @@ pub fn routes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<Ro
     )
 }
 
+/// The volumes of a project: `listVolumes`, every page, shared.
+pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VolumeResource>>> {
+    project_list(
+        organisation,
+        project,
+        move |client, page| client.list_volumes(organisation, project, page),
+        cx,
+    )
+}
+
 /// One route: `getRoute`.
 pub fn route(
     organisation: Id,
@@ -1047,16 +1057,6 @@ pub fn databases(
 /// Reads the databases of a project again.
 pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
     reload_project_list::<DatabaseResource>(organisation, project, cx);
-}
-
-/// The volumes of a project: `listVolumes`, every page, shared.
-pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VolumeResource>>> {
-    project_list(
-        organisation,
-        project,
-        move |client, page| client.list_volumes(organisation, project, page),
-        cx,
-    )
 }
 
 /// The services of a project, by name, that a database can be connected to:
