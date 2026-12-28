@@ -599,6 +599,14 @@ fn a_copy_that_ends_for_good_does_not_hold_up_the_drain() {
 #[test]
 fn a_service_with_every_slot_in_use_moves_one_copy_at_a_time() {
     let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS);
+    for node in [HOST, SECOND, THIRD] {
+        cluster.resize(node, 250 * u64::from(MAX_SERVICE_REPLICAS));
+    }
+    cluster.settle(0);
+    assert_eq!(
+        cluster.serving(cluster.service()).len(),
+        usize::from(MAX_SERVICE_REPLICAS)
+    );
     assert!(cluster.reserved(HOST) > 1);
     cluster.drain(HOST, true);
     cluster.settle(MAX_SERVICE_REPLICAS - 1);
