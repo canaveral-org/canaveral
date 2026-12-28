@@ -16,9 +16,12 @@ use crate::{
     bridge,
     model::{
         errors::{self, Wording},
-        session::{Attempt, LinkKind, LinkReview},
+        session::{Attempt, LinkKind, LinkReview, MadeLink},
     },
 };
+
+/// The profile that the command line tool uses unless it is told another.
+const DEFAULT_PROFILE: &str = "default";
 
 /// A link that leads to a cluster, until the person decides about it.
 #[derive(Clone)]
@@ -35,12 +38,13 @@ impl Session {
     }
 
     /// The link that the person made for someone else.
-    pub fn made_link(&self) -> Option<&str> {
-        self.made_link.as_deref()
+    pub fn made_link(&self) -> Option<&MadeLink> {
+        self.made_link.as_ref()
     }
 
-    /// Whether no cluster is saved here and none was chosen in another way,
-    /// such as with `CANAVERAL_CORE_API`. The person then chooses first.
+    /// Whether the Console only stands at the address it starts with: no saved
+    /// cluster is in use, and none was chosen in another way, such as with
+    /// `CANAVERAL_CORE_API`. The person then chooses first.
     pub fn needs_a_cluster(&self) -> bool {
         let chosen = match &self.connection.source {
             Source::Settings(settings) => {
@@ -49,11 +53,36 @@ impl Session {
                     || settings
                         .profile
                         .as_ref()
-                        .is_some_and(|profile| profile != "default")
+                        .is_some_and(|profile| profile != DEFAULT_PROFILE)
             }
             Source::Given { .. } => true,
         };
-        !chosen && self.uses_profiles() && self.rows.is_empty() && self.state.can_sign_in()
+        !chosen
+            && self.uses_profiles()
+            && !self.rows.iter().any(|row| row.current)
+            && self.state.can_sign_in()
+    }
+
+    /// Whether the cluster on this computer can still be chosen: the profile
+    /// that stands for it is neither saved nor in use.
+    pub fn offers_this_computer(&self) -> bool {
+        self.uses_profiles()
+            && !self.rows.iter().any(|row| row.name == DEFAULT_PROFILE)
+            && (self.needs_a_cluster() || !self.stands_here())
+    }
+
+    /// Whether the profile in use is the one that stands for this computer's
+    /// cluster as long as nothing is saved under it.
+    pub fn stands_here(&self) -> bool {
+        self.profile() == Some(DEFAULT_PROFILE)
+    }
+
+    /// Goes to the cluster on this computer, at the address of the command
+    /// line tool.
+    pub fn choose_this_computer(&mut self, cx: &mut Context<Self>) {
+        if !self.needs_a_cluster() {
+            self.choose_profile(DEFAULT_PROFILE, cx);
+        }
     }
 
     /// Reads a pasted link and looks for its cluster. Nothing is saved.
@@ -186,10 +215,13 @@ impl Session {
             link.reach(None, |options| clients(options))
                 .await
                 .map_err(errors::link)?;
-            Ok(link.to_string())
+            Ok(MadeLink {
+                name,
+                link: link.to_string(),
+            })
         });
         self.working = Some(cx.spawn(async move |this, cx| {
-            let made: Result<String, Wording> = made.await;
+            let made: Result<MadeLink, Wording> = made.await;
             let _ = this.update(cx, |this, cx| {
                 this.working = None;
                 match made {

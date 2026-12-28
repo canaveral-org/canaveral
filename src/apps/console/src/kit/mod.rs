@@ -33,15 +33,18 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    Anchor, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
-pub use cards::{card, card_head, card_text, cards, empty, side_panel, technical};
+pub use cards::{
+    card, card_button, card_head, card_text, cards, empty, side_panel, technical, uneven_cards,
+};
 pub use charts::{chip, copies, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
@@ -146,6 +149,52 @@ pub fn action(
             .disabled(!enabled)
             .on_click(on_click),
     )
+}
+
+/// The one button on a card or in a form that is most often used.
+pub fn main_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    name: Option<String>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .primary()
+            .label(label)
+            .when_some(name, |button, name| button.accessibility_label(name))
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
+/// Three dots that open a menu of what is seldom done, such as removing.
+/// `name` says what the menu is about.
+pub fn more(
+    id: impl Into<ElementId>,
+    name: String,
+    enabled: bool,
+    entries: Vec<(String, OnSelect)>,
+) -> impl IntoElement {
+    let title = name.clone();
+    Button::new(id)
+        .ghost()
+        .icon(Icon::Ellipsis)
+        .accessibility_label(name)
+        .disabled(!enabled)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            entries.iter().fold(
+                menu.accessibility_label(title.clone()),
+                |menu, (label, on_select)| {
+                    let on_select = on_select.clone();
+                    menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .on_click(move |_, window, cx| on_select(window, cx)),
+                    )
+                },
+            )
+        })
 }
 
 /// A one-line text field with a visible label, which is also its name for a
@@ -344,17 +393,18 @@ pub fn section(
     wide_section(id, title, content, cx).max_w_128()
 }
 
-/// A titled part of a screen that uses its whole width, such as for cards.
+/// A titled part of a screen or a card that uses its whole width.
 pub fn wide_section(
     id: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     content: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
+    let title = title.into();
     div()
         .id(id)
         .role(Role::Group)
-        .aria_label(title)
+        .aria_label(title.clone())
         .flex()
         .flex_col()
         .gap_3()

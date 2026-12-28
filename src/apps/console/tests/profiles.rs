@@ -22,7 +22,10 @@ use canaveral_sdk::{
     testing::FakeResponse,
     ConfigError,
 };
-use common::{click, open, operations, profiles, retype, settle, spoken, state, Fixture};
+use common::{
+    choose, click, field, focused, open, operations, profiles, retype, settle, spoken, state,
+    type_into, value, Fixture,
+};
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::Value;
 
@@ -56,6 +59,7 @@ async fn the_profiles_are_listed_with_their_sessions(cx: &mut TestAppContext) {
             name: "default".into(),
             cluster_name: None,
             address: local.to_string(),
+            this_computer: true,
             signed_in: false,
             current: true,
         },
@@ -63,6 +67,7 @@ async fn the_profiles_are_listed_with_their_sessions(cx: &mut TestAppContext) {
             name: "work".into(),
             cluster_name: None,
             address: work.to_string(),
+            this_computer: true,
             signed_in: true,
             current: false,
         },
@@ -74,8 +79,13 @@ async fn the_profiles_are_listed_with_their_sessions(cx: &mut TestAppContext) {
     }
     // Only another profile can be chosen; each can be removed.
     assert!(tree.contains(&text::use_profile("work")));
-    assert!(!tree.contains(&text::use_profile("default")));
-    assert!(tree.contains(&text::remove_profile("default")));
+    let default = expected[0].title();
+    assert_eq!(default, model::THIS_COMPUTER);
+    assert!(!tree.contains(&text::use_profile(default)));
+    assert!(tree.contains(&text::more_about(default)));
+    assert!(tree.contains(&text::sign_in_to(default)));
+    // Neither is offered where it changes nothing.
+    assert!(!tree.contains(text::TRY_AGAIN), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -183,7 +193,7 @@ async fn adding_a_profile_checks_it_saves_it_and_switches_to_it(cx: &mut TestApp
     assert_eq!(current(cx).as_deref(), Some("lab"));
     assert_eq!(state(cx), model::Session::SignedOut(SignedOut::NotSignedIn));
     let tree = spoken(cx, window);
-    assert!(tree.contains(text::SIGN_IN_SECTION), "{tree}");
+    assert!(tree.contains(&text::sign_in_to("lab")), "{tree}");
     assert!(
         !tree.contains(text::SAVE_PROFILE),
         "the form closed: {tree}"
@@ -198,6 +208,33 @@ async fn adding_a_profile_checks_it_saves_it_and_switches_to_it(cx: &mut TestApp
     assert_eq!(attempt, model::Attempt::Failed(errors::PROFILE_EXISTS));
 }
 
+/// A password for one cluster never goes to another.
+#[gpui_kit::test]
+async fn another_cluster_gets_an_empty_sign_in(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    fixture.save_profile("default", "http://localhost");
+    fixture.save_profile("work", "http://127.0.0.1:9");
+    let (window, shell) = opened(cx, &fixture).await;
+    let fields =
+        [0, 1].map(|index| field(cx, &shell, |screen| screen.sign_in_fields()[index].clone()));
+    for field in &fields {
+        type_into(cx, window, field, "typed for the first");
+    }
+    click(cx, window, "open-setup");
+    let secret = field(cx, &shell, |screen| screen.setup_fields()[0].clone());
+    type_into(cx, window, &secret, "a setup credential");
+
+    let index = index_of(cx, "work");
+    click(cx, window, ("use", index));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&text::sign_in_to("work")), "{tree}");
+    for field in fields.iter().chain([&secret]) {
+        assert_eq!(value(cx, field), "");
+    }
+    assert_eq!(focused(cx, window), text::ACCOUNT_ID);
+    assert!(fixture.api.requests().is_empty());
+}
+
 #[gpui_kit::test]
 async fn removing_a_signed_in_profile_signs_it_out_first(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
@@ -205,7 +242,7 @@ async fn removing_a_signed_in_profile_signs_it_out_first(cx: &mut TestAppContext
     fixture.sign_in_profile("work", &work);
     let (window, _) = opened(cx, &fixture).await;
     let index = index_of(cx, "work");
-    click(cx, window, ("remove", index));
+    choose(cx, window, ("more", index), text::REMOVE_FROM_HERE);
     // Nothing happens before the person confirms.
     assert!(spoken(cx, window).contains("Remove work from this computer?"));
     assert!(fixture.api.requests().is_empty());
@@ -233,7 +270,7 @@ async fn a_refused_sign_out_keeps_the_profile(cx: &mut TestAppContext) {
         .api
         .reply("signOut", FakeResponse::problem(403, "forbidden"));
     let index = index_of(cx, "work");
-    click(cx, window, ("remove", index));
+    choose(cx, window, ("more", index), text::REMOVE_FROM_HERE);
     click(cx, window, "confirm-remove");
     assert!(fixture
         .profiles
@@ -258,7 +295,7 @@ async fn removing_the_profile_in_use_switches_to_default(cx: &mut TestAppContext
         .api
         .reply("signOut", FakeResponse::new(204, Value::Null));
     let index = index_of(cx, "work");
-    click(cx, window, ("remove", index));
+    choose(cx, window, ("more", index), text::REMOVE_FROM_HERE);
     click(cx, window, "confirm-remove");
     assert_eq!(operations(&fixture), ["getMe", "signOut"]);
     assert_eq!(current(cx).as_deref(), Some("default"));

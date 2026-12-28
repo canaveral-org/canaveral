@@ -390,7 +390,7 @@ pub struct Session {
     /// A pasted link, until the person decides about it.
     reviewing: Option<links::Reviewing>,
     /// The link that the person made for someone else.
-    made_link: Option<String>,
+    made_link: Option<model::MadeLink>,
     connecting: Option<Task<()>>,
     /// Looks for changes by other programs while profiles are in use.
     /// Dropping the session ends it.
@@ -457,6 +457,21 @@ impl Session {
             .and_then(|row| row.cluster_name.as_deref())
     }
 
+    /// What the cluster in use is called: the person's name for it, or else
+    /// where it is.
+    pub fn title(&self) -> &str {
+        match self.rows.iter().find(|row| row.current) {
+            Some(row) => row.title(),
+            None if self.is_this_computer() => model::THIS_COMPUTER,
+            None => &self.address,
+        }
+    }
+
+    fn is_this_computer(&self) -> bool {
+        let address = self.address.parse().ok().map(ApiOrigin::new);
+        matches!(address, Some(Ok(address)) if address.is_this_computer())
+    }
+
     /// The name of the profile in use, once it is known. `None` for a lone
     /// session file.
     pub fn profile(&self) -> Option<&str> {
@@ -495,11 +510,12 @@ impl Session {
         let connection = self.connection.clone();
         let opened = bridge::run_blocking(cx, move || {
             let opening = connection.open();
-            let current = opening.profile.as_ref().map(|(_, name)| name.clone());
+            let opened = opening.opened.as_ref().ok();
+            let origin = opened.map(|opened| opened.client.origin());
             let rows = opening
                 .profile
                 .as_ref()
-                .map(|(profiles, _)| profiles::rows(profiles, current.as_ref()));
+                .map(|(profiles, name)| profiles::rows(profiles, Some((name, origin))));
             let loaded = opening.opened.map(|opened| {
                 let credentials = opened.store.load(opened.client.origin());
                 (opened, credentials)

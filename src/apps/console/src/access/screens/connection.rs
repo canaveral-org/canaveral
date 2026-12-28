@@ -1,5 +1,8 @@
-//! The Connection screen: where the Console is signed in, signing in and out,
-//! the profiles and setting up an account.
+//! The Connection screen: the saved clusters on their cards, with the ways to
+//! another one after them. The card of the cluster in use holds its sign-in
+//! and setting up an account.
+
+use std::rc::Rc;
 
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
@@ -13,7 +16,7 @@ use crate::{
         errors::Wording,
         forms,
         look::{Kind, Tone},
-        session::{Attempt, ProfileRow},
+        session::{self as model, Attempt, ProfileRow},
         text,
     },
     screens::start::{Page, StartView},
@@ -40,7 +43,18 @@ pub struct ConnectionScreen {
     setting_up: bool,
     /// The profile whose removal waits for the person to confirm it.
     removing: Option<String>,
+    /// The profile and the address that the forms were filled in for.
+    used: Option<(String, String)>,
+    /// Whether the sign-in form gets the focus once it is there: the person
+    /// chose its cluster.
+    to_sign_in: bool,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The profile in use and its address, once they are known.
+fn in_use(session: &Session) -> Option<(String, String)> {
+    let profile = session.profile()?;
+    Some((profile.to_owned(), session.address().to_owned()))
 }
 
 impl ConnectionScreen {
@@ -65,7 +79,9 @@ impl ConnectionScreen {
         let new_password = field("new-password", text::NEW_PASSWORD, true, window, cx);
         let repeated = field("repeated-password", text::REPEAT_PASSWORD, true, window, cx);
         // Enter submits the form that the field is in.
-        let mut subscriptions = vec![cx.observe(&session, |this, _, cx| this.session_changed(cx))];
+        let mut subscriptions = vec![cx.observe_in(&session, window, |this, _, window, cx| {
+            this.session_changed(window, cx);
+        })];
         for field in [&account_id, &password] {
             subscriptions
                 .push(field.on_submit(window, cx, |this, window, cx| this.sign_in(window, cx)));
@@ -78,7 +94,18 @@ impl ConnectionScreen {
                 .push(field.on_submit(window, cx, |this, window, cx| this.set_up(window, cx)));
         }
         let start = cx.new(|cx| StartView::new(window, cx));
-        subscriptions.push(cx.observe(&start, |_, _, cx| cx.notify()));
+        let mut page = Page::Choice;
+        subscriptions.push(
+            cx.observe_in(&start, window, move |this, start, window, cx| {
+                let now = start.read(cx).page();
+                this.to_sign_in |= now == Page::ThisComputer && page != now;
+                page = now;
+                this.focus_sign_in(window, cx);
+                cx.notify();
+            }),
+        );
+        // The session can have been read before this screen was there.
+        let used = in_use(session.read(cx));
         Self {
             session,
             start,
@@ -95,6 +122,8 @@ impl ConnectionScreen {
             adding: false,
             setting_up: false,
             removing: None,
+            used,
+            to_sign_in: false,
             _subscriptions: subscriptions,
         }
     }
@@ -128,8 +157,10 @@ impl ConnectionScreen {
         ]
     }
 
-    fn session_changed(&mut self, cx: &mut Context<Self>) {
+    fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
+        let used = in_use(session);
+        let signed_in = session.state().me().is_some();
         // A new profile was saved and is in use: its form is done.
         if self.adding
             && !session.attempt().is_sending()
@@ -137,10 +168,36 @@ impl ConnectionScreen {
         {
             self.adding = false;
         }
-        if session.state().me().is_some() {
+        if self.used != used {
+            // What was typed for one cluster never goes to another.
+            for field in self.sign_in_fields().iter().chain(&self.setup_fields()) {
+                field.clear(window, cx);
+            }
             self.setting_up = false;
+            self.removing = None;
+            self.to_sign_in = self.used.is_some();
+            self.used = used;
         }
+        if signed_in {
+            self.setting_up = false;
+            self.to_sign_in = false;
+        }
+        self.focus_sign_in(window, cx);
         cx.notify();
+    }
+
+    /// Whether the cluster in use has a card: it was chosen or is saved.
+    fn has_place(&self, cx: &App) -> bool {
+        !self.session.read(cx).needs_a_cluster() || self.start.read(cx).page() == Page::ThisComputer
+    }
+
+    fn focus_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.to_sign_in && self.session.read(cx).state().can_sign_in() {
+            self.to_sign_in = false;
+            if self.has_place(cx) {
+                self.account_id.focus(window, cx);
+            }
+        }
     }
 
     /// Signs in with the account ID and password in the form. The password is
@@ -202,7 +259,7 @@ impl ConnectionScreen {
             .gap_3()
             .child(self.account_id.render(cx))
             .child(self.password.render(cx))
-            .child(kit::action(
+            .child(kit::main_action(
                 "sign-in",
                 if sending {
                     text::SIGNING_IN
@@ -213,95 +270,40 @@ impl ConnectionScreen {
                 !sending,
                 cx.listener(|this, _, window, cx| this.sign_in(window, cx)),
             ));
-        kit::section("sign-in-form", text::SIGN_IN_SECTION, form, cx).into_any_element()
+        let title = text::sign_in_to(self.session.read(cx).title());
+        kit::wide_section("sign-in-form", title, form, cx).into_any_element()
     }
 
-    fn profiles(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
-        let rows: Vec<ProfileRow> = self.session.read(cx).profiles().to_vec();
-        let list = if rows.is_empty() {
-            kit::paragraphs("no-profiles", vec![text::NO_PROFILES.into()], cx).into_any_element()
+    /// The saved clusters, the one in use if it is not saved, and the ways to
+    /// another one.
+    fn clusters(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.session.read(cx);
+        let rows = session.profiles().to_vec();
+        let uses_profiles = session.uses_profiles();
+        let open = self.has_place(cx) && session.state().me().is_none();
+        let mut cards = Vec::new();
+        if self.has_place(cx) && !rows.iter().any(|row| row.current) {
+            cards.push(self.unsaved_card(sending, cx));
+        }
+        for (index, row) in rows.iter().enumerate() {
+            cards.push(self.profile_card(index, row, sending, cx));
+        }
+        if uses_profiles {
+            let ways = self.start.update(cx, |start, cx| start.ways(false, cx));
+            cards.extend(ways);
+        }
+        // A form makes its card much taller than the others.
+        if open || self.removing.is_some() {
+            kit::uneven_cards("clusters", text::PROFILES_SECTION, cards).into_any_element()
         } else {
-            let cards = rows
-                .iter()
-                .enumerate()
-                .map(|(index, row)| self.profile_card(index, row, sending, cx))
-                .collect();
-            kit::cards("profile-list", text::PROFILES_SECTION, cards).into_any_element()
-        };
-        let confirm = self.removing.as_ref().and_then(|name| {
-            let row = rows.iter().find(|row| &row.name == name)?;
-            let removing = row.name.clone();
-            Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(kit::paragraphs("confirm", text::confirm_removal(row), cx))
-                    .child(kit::row(
-                        "confirm-actions",
-                        vec![
-                            kit::action(
-                                "confirm-remove",
-                                text::REMOVE,
-                                Some(text::remove_profile(row.title())),
-                                !sending,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.removing = None;
-                                    let name = removing.clone();
-                                    this.session.update(cx, |session, cx| {
-                                        session.remove_profile(&name, cx);
-                                    });
-                                }),
-                            )
-                            .into_any_element(),
-                            kit::action(
-                                "cancel-remove",
-                                text::CANCEL,
-                                None,
-                                true,
-                                cx.listener(|this, _, _, cx| {
-                                    this.removing = None;
-                                    cx.notify();
-                                }),
-                            )
-                            .into_any_element(),
-                        ],
-                    )),
-            )
-        });
-        let add = if self.adding {
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .children(self.profile_fields().map(|field| field.render(cx)))
-                .child(kit::row(
-                    "add-actions",
-                    vec![
-                        kit::action(
-                            "save-profile",
-                            text::SAVE_PROFILE,
-                            None,
-                            !sending,
-                            cx.listener(|this, _, _, cx| this.add_profile(cx)),
-                        )
-                        .into_any_element(),
-                        kit::action(
-                            "cancel-profile",
-                            text::CANCEL,
-                            None,
-                            true,
-                            cx.listener(|this, _, _, cx| {
-                                this.adding = false;
-                                cx.notify();
-                            }),
-                        )
-                        .into_any_element(),
-                    ],
-                ))
-                .into_any_element()
-        } else {
-            kit::action(
+            kit::cards("clusters", text::PROFILES_SECTION, cards).into_any_element()
+        }
+    }
+
+    /// Saving a cluster by its address, for someone without a link.
+    fn by_hand(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
+        if !self.adding {
+            return kit::action(
                 "add-profile",
                 text::ADD_PROFILE,
                 None,
@@ -312,17 +314,107 @@ impl ConnectionScreen {
                     cx.notify();
                 }),
             )
-            .into_any_element()
-        };
-        let content = div()
+            .into_any_element();
+        }
+        let form = div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(list)
-            .children(confirm)
-            .child(self.start.clone())
-            .child(add);
-        kit::wide_section("profiles", text::PROFILES_SECTION, content, cx).into_any_element()
+            .children(self.profile_fields().map(|field| field.render(cx)))
+            .child(kit::row(
+                "add-actions",
+                vec![
+                    kit::action(
+                        "save-profile",
+                        text::SAVE_PROFILE,
+                        None,
+                        !sending,
+                        cx.listener(|this, _, _, cx| this.add_profile(cx)),
+                    )
+                    .into_any_element(),
+                    kit::action(
+                        "cancel-profile",
+                        text::CANCEL,
+                        None,
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.adding = false;
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ));
+        kit::section("by-hand", text::ADD_PROFILE, form, cx).into_any_element()
+    }
+
+    /// The cluster in use while nothing is saved for it here.
+    fn unsaved_card(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.session.read(cx);
+        let (title, address) = (session.title().to_owned(), session.address().to_owned());
+        let signed_in = session.state().me().is_some();
+        let name = format!("{title}, {address}");
+        let mut content =
+            vec![kit::card_head(Symbol::Cluster, title, address, cx).into_any_element()];
+        if signed_in {
+            content.push(kit::status("state", Tone::Active, text::IN_USE, cx).into_any_element());
+        } else {
+            content.extend(self.way_in(sending, cx));
+        }
+        kit::card("place", name, None, content, cx).into_any_element()
+    }
+
+    /// What the card of the cluster in use holds while nobody is signed in to
+    /// it: why, and the way in.
+    fn way_in(&self, sending: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let session = self.session.read(cx);
+        let state = session.state().clone();
+        let said = text::connection(&state, session.title(), session.profile());
+        let can_sign_in = state.can_sign_in();
+        // Changes by the command line tool are noticed where profiles are.
+        let can_retry = state.can_retry() && !(can_sign_in && session.uses_profiles());
+        let said = if can_sign_in {
+            kit::card_text("connection", said.join(" "), cx).into_any_element()
+        } else {
+            kit::paragraphs("connection", said, cx).into_any_element()
+        };
+        let mut content = vec![said];
+        if can_sign_in && self.setting_up {
+            content.push(self.setup_form(sending, cx));
+        } else if can_sign_in {
+            content.push(self.sign_in_form(sending, cx));
+            // Someone whose session ended has an account.
+            if state != model::Session::Expired {
+                content.push(
+                    kit::action(
+                        "open-setup",
+                        text::SETUP_SECTION,
+                        None,
+                        !sending,
+                        cx.listener(|this, _, window, cx| {
+                            this.setting_up = true;
+                            this.credential.focus(window, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        if can_retry {
+            content.push(
+                kit::button(
+                    "try-again",
+                    text::TRY_AGAIN,
+                    cx.listener(|this, _, _, cx| {
+                        this.session
+                            .update(cx, |session, cx| session.retry_connection(cx));
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        content
     }
 
     /// A saved cluster: where it is, whether the person is signed in to it, and
@@ -334,11 +426,50 @@ impl ConnectionScreen {
         sending: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut actions = Vec::new();
-        if !row.current {
+        let signed_in = self.session.read(cx).state().me().is_some();
+        let this = cx.entity().downgrade();
+        let removing = row.name.clone();
+        let remove: kit::OnSelect = Rc::new(move |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.removing = Some(removing.clone());
+                cx.notify();
+            });
+        });
+        let head = div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap_2()
+            .child(kit::card_head(
+                Symbol::Cluster,
+                row.title().to_owned(),
+                row.address.clone(),
+                cx,
+            ))
+            .child(kit::more(
+                ("more", index),
+                text::more_about(row.title()),
+                !sending,
+                vec![(text::REMOVE_FROM_HERE.into(), remove)],
+            ));
+        let mut content = vec![head.into_any_element()];
+        if self.removing.as_ref() == Some(&row.name) {
+            content.push(self.confirm(row, sending, cx));
+        } else if row.current && !signed_in {
+            content.extend(self.way_in(sending, cx));
+        } else {
+            let tone = if row.signed_in {
+                Tone::Active
+            } else {
+                Tone::Idle
+            };
+            content
+                .push(kit::status("state", tone, text::profile_state(row), cx).into_any_element());
+        }
+        if !row.current && self.removing.as_ref() != Some(&row.name) {
             let name = row.name.clone();
-            actions.push(
-                kit::action(
+            content.push(
+                kit::main_action(
                     ("use", index),
                     text::USE,
                     Some(text::use_profile(row.title())),
@@ -352,36 +483,6 @@ impl ConnectionScreen {
                 .into_any_element(),
             );
         }
-        let name = row.name.clone();
-        actions.push(
-            kit::action(
-                ("remove", index),
-                text::REMOVE,
-                Some(text::remove_profile(row.title())),
-                !sending,
-                cx.listener(move |this, _, _, cx| {
-                    this.removing = Some(name.clone());
-                    cx.notify();
-                }),
-            )
-            .into_any_element(),
-        );
-        let tone = if row.signed_in {
-            Tone::Active
-        } else {
-            Tone::Idle
-        };
-        let head = kit::card_head(
-            Symbol::Cluster,
-            row.title().to_owned(),
-            row.address.clone(),
-            cx,
-        );
-        let content = vec![
-            head.into_any_element(),
-            kit::status("state", tone, text::profile_state(row), cx).into_any_element(),
-            kit::row("actions", actions).into_any_element(),
-        ];
         kit::card(
             ("profile", index),
             text::profile_row(row),
@@ -390,6 +491,49 @@ impl ConnectionScreen {
             cx,
         )
         .into_any_element()
+    }
+
+    /// The question before a cluster is removed, on its card.
+    fn confirm(&self, row: &ProfileRow, sending: bool, cx: &mut Context<Self>) -> AnyElement {
+        let name = row.name.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(kit::paragraphs("confirm", text::confirm_removal(row), cx))
+            .child(kit::announcement(
+                "confirm-said",
+                text::confirm_removal(row).join(" "),
+            ))
+            .child(kit::row(
+                "confirm-actions",
+                vec![
+                    kit::action(
+                        "confirm-remove",
+                        text::REMOVE,
+                        Some(text::remove_profile(row.title())),
+                        !sending,
+                        cx.listener(move |this, _, _, cx| {
+                            this.removing = None;
+                            this.session
+                                .update(cx, |session, cx| session.remove_profile(&name, cx));
+                        }),
+                    )
+                    .into_any_element(),
+                    kit::action(
+                        "cancel-remove",
+                        text::CANCEL,
+                        None,
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.removing = None;
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .into_any_element()
     }
 
     /// Making a link to the cluster in use.
@@ -418,16 +562,14 @@ impl ConnectionScreen {
                     }),
                 )),
             Some(link) => {
-                let link = link.to_owned();
+                let said = text::start::made_link(&link.name);
+                let link = link.link.clone();
                 div()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(kit::paragraphs("made-link", text::start::made_link(), cx))
-                    .child(kit::announcement(
-                        "made-link-said",
-                        text::start::made_link().join(" "),
-                    ))
+                    .child(kit::paragraphs("made-link", said.clone(), cx))
+                    .child(kit::announcement("made-link-said", said.join(" ")))
                     .child(kit::action(
                         "copy-link",
                         text::start::COPY_LINK,
@@ -457,72 +599,84 @@ impl ConnectionScreen {
     }
 
     fn setup_form(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
-        let content = if self.setting_up {
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(kit::paragraphs(
-                    "setup-intro",
-                    vec![text::SETUP_INTRO.into()],
-                    cx,
-                ))
-                .children(self.setup_fields().map(|field| field.render(cx)))
-                .child(kit::row(
-                    "setup-actions",
-                    vec![
-                        kit::action(
-                            "set-up",
-                            text::SET_UP,
-                            None,
-                            !sending,
-                            cx.listener(|this, _, window, cx| this.set_up(window, cx)),
-                        )
-                        .into_any_element(),
-                        kit::action(
-                            "cancel-setup",
-                            text::CANCEL,
-                            None,
-                            true,
-                            cx.listener(|this, _, _, cx| {
-                                this.setting_up = false;
-                                cx.notify();
-                            }),
-                        )
-                        .into_any_element(),
-                    ],
-                ))
-                .into_any_element()
-        } else {
-            kit::action(
-                "open-setup",
-                text::SETUP_SECTION,
+        let form = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(kit::paragraphs(
+                "setup-intro",
+                vec![text::SETUP_INTRO.into()],
+                cx,
+            ))
+            .children(self.setup_fields().map(|field| field.render(cx)))
+            .child(kit::row(
+                "setup-actions",
+                vec![
+                    kit::main_action(
+                        "set-up",
+                        text::SET_UP,
+                        None,
+                        !sending,
+                        cx.listener(|this, _, window, cx| this.set_up(window, cx)),
+                    )
+                    .into_any_element(),
+                    kit::action(
+                        "cancel-setup",
+                        text::CANCEL,
+                        None,
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.setting_up = false;
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ));
+        kit::wide_section("setup", text::SETUP_SECTION, form, cx).into_any_element()
+    }
+
+    /// Who is signed in to which cluster, with signing out and a link for
+    /// someone else.
+    fn signed_in(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.session.read(cx);
+        let said = text::connection(session.state(), session.title(), session.profile());
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(kit::paragraphs("connection", said, cx))
+            .child(kit::action(
+                "sign-out",
+                if sending {
+                    text::SIGNING_OUT
+                } else {
+                    text::SIGN_OUT
+                },
                 None,
-                true,
-                cx.listener(|this, _, window, cx| {
-                    this.setting_up = true;
-                    this.credential.focus(window, cx);
-                    cx.notify();
+                !sending,
+                cx.listener(|this, _, _, cx| {
+                    this.session.update(cx, |session, cx| session.sign_out(cx));
                 }),
-            )
+            ))
+            .child(self.invite(sending, cx))
             .into_any_element()
-        };
-        kit::section("setup", text::SETUP_SECTION, content, cx).into_any_element()
     }
 }
 
 impl Render for ConnectionScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = self.session.read(cx);
-        let state = session.state().clone();
-        let paragraphs = text::connection(&state, session.address(), session.profile());
-        let new_account = session.new_account();
         let sending = session.attempt().is_sending();
+        let signed_in = session.state().me().is_some();
         let uses_profiles = session.uses_profiles();
-        let problem = self.problem(cx);
-        let signed_in = state.me().is_some();
-        let can_sign_in = state.can_sign_in();
-        let problem = problem.map(|wording| {
+        let new_account = session.new_account();
+        // Which cluster it will be is not known before the first reading.
+        let starting =
+            *session.state() == model::Session::Connecting && session.profile().is_none();
+        let first = session.profiles().is_empty() && !self.has_place(cx);
+        let page = self.start.read(cx).page();
+        let problem = self.problem(cx).map(|wording| {
             div()
                 .child(kit::paragraphs(
                     "problem",
@@ -531,15 +685,15 @@ impl Render for ConnectionScreen {
                 ))
                 .child(kit::announcement("problem-said", wording.what.to_string()))
         });
-        let screen = div().flex().flex_col().gap_6();
-        // Nothing is saved or set: the person first says which cluster.
-        if self.session.read(cx).needs_a_cluster()
-            && self.start.read(cx).page() != Page::ThisComputer
-        {
-            return screen.children(problem).child(self.start.clone());
+        let screen = div().flex().flex_col().gap_6().children(problem);
+        if starting {
+            let connecting = vec![text::CONNECTING.into()];
+            return screen.child(kit::paragraphs("connection", connecting, cx));
+        }
+        if first || matches!(page, Page::Create | Page::Link) {
+            return screen.child(self.start.clone());
         }
         screen
-            .child(kit::paragraphs("connection", paragraphs, cx))
             .when_some(new_account, |this, account_id| {
                 this.child(kit::paragraphs(
                     "new-account",
@@ -547,37 +701,8 @@ impl Render for ConnectionScreen {
                     cx,
                 ))
             })
-            .children(problem)
-            .when(signed_in, |this| {
-                this.child(kit::action(
-                    "sign-out",
-                    if sending {
-                        text::SIGNING_OUT
-                    } else {
-                        text::SIGN_OUT
-                    },
-                    None,
-                    !sending,
-                    cx.listener(|this, _, _, cx| {
-                        this.session.update(cx, |session, cx| session.sign_out(cx));
-                    }),
-                ))
-            })
-            .when(can_sign_in, |this| {
-                this.child(self.sign_in_form(sending, cx))
-            })
-            .when(state.can_retry(), |this| {
-                this.child(kit::button(
-                    "try-again",
-                    text::TRY_AGAIN,
-                    cx.listener(|this, _, _, cx| {
-                        this.session
-                            .update(cx, |session, cx| session.retry_connection(cx));
-                    }),
-                ))
-            })
-            .when(signed_in, |this| this.child(self.invite(sending, cx)))
-            .when(can_sign_in, |this| this.child(self.setup_form(sending, cx)))
-            .when(uses_profiles, |this| this.child(self.profiles(sending, cx)))
+            .when(signed_in, |this| this.child(self.signed_in(sending, cx)))
+            .child(self.clusters(sending, cx))
+            .when(uses_profiles, |this| this.child(self.by_hand(sending, cx)))
     }
 }

@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, Div, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, Context, Div, Entity, FocusHandle,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -34,6 +34,10 @@ pub struct StartView {
     page: Page,
     link: Field,
     name: Field,
+    /// The person agreed to the link in review, and it is being saved.
+    accepting: bool,
+    /// The keyboard's place on the card of each way.
+    focus: [FocusHandle; 3],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -43,20 +47,30 @@ impl StartView {
         let link = Field::new("connection-link", text::LINK, false, window, cx);
         let name = Field::new("cluster-name", text::CLUSTER_NAME, false, window, cx);
         let mut reviewed = false;
-        let mut current = None;
+        let mut current = session.read(cx).profile().map(str::to_owned);
         let subscriptions = vec![
             link.on_submit(window, cx, |this: &mut Self, _, cx| this.read_link(cx)),
             name.on_submit(window, cx, |this: &mut Self, _, cx| this.accept(cx)),
             cx.observe_in(&session, window, move |this, session, window, cx| {
                 let session = session.read(cx);
                 let review = session.link_review().cloned();
+                let sending = session.attempt().is_sending();
                 // Another cluster is in use: the form is done.
                 let profile = session.profile().map(str::to_owned);
                 if current != profile {
-                    if current.is_some() {
+                    // Going to this computer's cluster can be that change.
+                    let going = this.page == Page::ThisComputer && session.stands_here();
+                    if current.is_some() && !going {
                         this.close(window, cx);
                     }
                     current = profile;
+                }
+                // So it is when the link led to the cluster in use.
+                if this.accepting && !sending {
+                    this.accepting = false;
+                    if review.is_none() {
+                        this.close(window, cx);
+                    }
                 }
                 if let Some(review) = review.as_ref().filter(|_| !reviewed) {
                     this.name.set(&review.name, window, cx);
@@ -73,6 +87,8 @@ impl StartView {
             page: Page::Choice,
             link,
             name,
+            accepting: false,
+            focus: std::array::from_fn(|_| cx.focus_handle()),
             _subscriptions: subscriptions,
         }
     }
@@ -89,8 +105,12 @@ impl StartView {
     fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         self.session.update(cx, |session, cx| session.drop_link(cx));
-        if page == Page::Link {
-            self.link.focus(window, cx);
+        match page {
+            Page::Link => self.link.focus(window, cx),
+            Page::ThisComputer => self
+                .session
+                .update(cx, |session, cx| session.choose_this_computer(cx)),
+            Page::Choice | Page::Create => {}
         }
         cx.notify();
     }
@@ -109,6 +129,7 @@ impl StartView {
 
     fn accept(&mut self, cx: &mut Context<Self>) {
         let name = self.name.value(cx);
+        self.accepting = true;
         self.session
             .update(cx, |session, cx| session.accept_link(name, cx));
     }
@@ -133,6 +154,7 @@ impl StartView {
     /// A way to a cluster, on a card that is one button.
     fn way(
         &self,
+        index: usize,
         way: &text::Way,
         symbol: Symbol,
         page: Page,
@@ -147,39 +169,57 @@ impl StartView {
             kit::card_head(symbol, way.title, way.detail, cx).into_any_element(),
             kit::card_text("about", way.about, cx).into_any_element(),
         ];
-        kit::card(way.id, way.title, (!sending).then_some(open), content, cx).into_any_element()
+        let open = (!sending).then_some(open);
+        kit::card_button(way.id, way.title, open, &self.focus[index], content, cx)
+            .into_any_element()
     }
 
-    fn choice(&self, first: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The cards of the ways to another cluster, which come after those of
+    /// the saved ones. The cluster on this computer is next to the saved ones,
+    /// and last for someone who has no cluster yet.
+    pub fn ways(&self, first: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut ways = vec![
-            self.way(&text::TO_CREATE, Symbol::Cluster, Page::Create, cx),
+            self.way(0, &text::TO_CREATE, Symbol::Cluster, Page::Create, cx),
             self.way(
+                1,
                 &text::TO_CONNECT,
                 Symbol::Kind(Kind::Address),
                 Page::Link,
                 cx,
             ),
         ];
-        if first {
+        if self.offers_this_computer(cx) {
             let here = Symbol::Kind(Kind::Vm);
-            ways.push(self.way(&text::TO_THIS_COMPUTER, here, Page::ThisComputer, cx));
+            let card = self.way(2, &text::TO_THIS_COMPUTER, here, Page::ThisComputer, cx);
+            ways.insert(if first { ways.len() } else { 0 }, card);
         }
+        ways
+    }
+
+    fn offers_this_computer(&self, cx: &App) -> bool {
+        self.page != Page::ThisComputer && self.session.read(cx).offers_this_computer()
+    }
+
+    /// What someone sees who has no cluster yet.
+    fn choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let [title, about] = text::INTRO;
         div()
             .flex()
             .flex_col()
             .gap_4()
-            .when(first, |this| {
-                let [title, about] = text::INTRO;
-                this.child(kit::empty(
-                    "start-intro",
-                    Symbol::Cluster,
-                    title,
-                    about,
-                    None,
-                    cx,
-                ))
-            })
-            .child(kit::cards("start-choices", text::CHOICES, ways))
+            .child(kit::empty(
+                "start-intro",
+                Symbol::Cluster,
+                title,
+                about,
+                None,
+                cx,
+            ))
+            .child(kit::cards(
+                "start-choices",
+                text::CHOICES,
+                self.ways(true, cx),
+            ))
             .into_any_element()
     }
 
@@ -202,9 +242,9 @@ impl StartView {
             .into_any_element()
     }
 
-    fn create(&self, first: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn create(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut actions = Vec::new();
-        if first {
+        if self.offers_this_computer(cx) {
             actions.push(self.to("this-computer", text::THIS_COMPUTER, Page::ThisComputer, cx));
         }
         actions.push(self.to("connect-cluster", text::CONNECT, Page::Link, cx));
@@ -295,11 +335,9 @@ impl StartView {
 
 impl Render for StartView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // On the page of this computer the person has chosen already.
-        let first = self.page != Page::ThisComputer && self.session.read(cx).needs_a_cluster();
         match self.page {
-            Page::Choice | Page::ThisComputer => self.choice(first, cx),
-            Page::Create => self.create(first, cx),
+            Page::Choice | Page::ThisComputer => self.choice(cx),
+            Page::Create => self.create(cx),
             Page::Link => self.link_form(cx),
         }
     }

@@ -20,8 +20,12 @@ use crate::{
 };
 
 /// The saved profiles, by name, with whether each holds a session for its
-/// address. A profile that cannot be read is left out.
-pub(super) fn rows(profiles: &ProfileStore, current: Option<&ProfileName>) -> Vec<ProfileRow> {
+/// address. A profile that cannot be read is left out. `current` is the profile
+/// in use and the address it is used at, if that is known.
+pub(super) fn rows(
+    profiles: &ProfileStore,
+    current: Option<(&ProfileName, Option<&ApiOrigin>)>,
+) -> Vec<ProfileRow> {
     let mut rows: Vec<_> = profiles
         .list()
         .unwrap_or_default()
@@ -31,10 +35,13 @@ pub(super) fn rows(profiles: &ProfileStore, current: Option<&ProfileName>) -> Ve
                 .session(&profile.name)
                 .load(&profile.origin)
                 .is_ok(),
-            current: Some(&profile.name) == current,
+            current: current.is_some_and(|(name, origin)| {
+                *name == profile.name && origin.is_none_or(|origin| *origin == profile.origin)
+            }),
             name: profile.name.as_str().to_owned(),
             cluster_name: profile.cluster_name.clone(),
             address: profile.origin.to_string(),
+            this_computer: profile.origin.is_this_computer(),
         })
         .collect();
     rows.sort_by(|a, b| a.title().cmp(b.title()));
@@ -162,7 +169,14 @@ impl Session {
             return;
         };
         let current = self.profile.clone();
-        let rows = bridge::run_blocking(cx, move || rows(&profiles, current.as_ref()));
+        let signing = self.signing.as_ref();
+        let origin = signing.map(|signing| signing.client.origin().clone());
+        let rows = bridge::run_blocking(cx, move || {
+            rows(
+                &profiles,
+                current.as_ref().map(|name| (name, origin.as_ref())),
+            )
+        });
         cx.spawn(async move |this, cx| {
             let rows = rows.await;
             let _ = this.update(cx, |this, cx| {

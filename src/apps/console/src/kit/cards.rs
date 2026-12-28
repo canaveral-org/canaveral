@@ -10,9 +10,9 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    px, AnyElement, App, Bounds, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{
@@ -23,6 +23,20 @@ use crate::model::text;
 
 /// Cards beside each other, as many as fit, read out as one list.
 pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
+    grid(id, name, cards)
+}
+
+/// The same for cards of very different heights, such as one with a form: each
+/// is as tall as what it holds.
+pub fn uneven_cards(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards).items_start()
+}
+
+fn grid(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> Stateful<Div> {
     let cards = cards.into_iter().enumerate().map(|(index, card)| {
         div()
             .id(index)
@@ -57,6 +71,30 @@ pub fn card(
     children: Vec<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
+    surface(id, name, on_open, None, children, cx)
+}
+
+/// A card that is one button, whose focus the caller keeps.
+pub fn card_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on_open: Option<OnSelect>,
+    focus: &FocusHandle,
+    children: Vec<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
+    let focus = focus.clone().tab_index(0).tab_stop(on_open.is_some());
+    surface(id, name, on_open, Some(focus), children, cx)
+}
+
+fn surface(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on_open: Option<OnSelect>,
+    focus: Option<FocusHandle>,
+    children: Vec<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
     let hover = hsla(palette(cx).tile);
     let ring = cx.theme().ring;
     div()
@@ -79,6 +117,7 @@ pub fn card(
         .border_color(gpui_kit::transparent_black())
         .rounded(px(16.))
         .bg(hsla(palette(cx).card))
+        .when_some(focus, |card, focus| card.track_focus(&focus))
         .when_some(on_open, |card, on_open| {
             card.tab_index(0)
                 .cursor_pointer()

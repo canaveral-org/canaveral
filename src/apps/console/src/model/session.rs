@@ -70,6 +70,9 @@ impl Attempt {
     }
 }
 
+/// What a cluster on the computer itself is called until it has a name.
+pub const THIS_COMPUTER: &str = "This computer's cluster";
+
 /// A profile, as the Connection screen lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileRow {
@@ -78,17 +81,32 @@ pub struct ProfileRow {
     pub cluster_name: Option<String>,
     /// The installation's address.
     pub address: String,
+    /// Whether that address reaches only this computer.
+    pub this_computer: bool,
     /// Whether the profile holds a session for its address.
     pub signed_in: bool,
-    /// Whether the Console uses it now.
+    /// Whether the Console uses it now, at that address. A setting can give
+    /// the profile's name another address, which is then another place.
     pub current: bool,
 }
 
 impl ProfileRow {
     /// What the person calls the cluster, or else the profile's name.
     pub fn title(&self) -> &str {
-        self.cluster_name.as_deref().unwrap_or(&self.name)
+        match &self.cluster_name {
+            Some(name) => name,
+            None if self.this_computer && self.name == "default" => THIS_COMPUTER,
+            None => &self.name,
+        }
     }
+}
+
+/// A link that the person made for someone else.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MadeLink {
+    /// The name of the cluster that it leads to.
+    pub name: String,
+    pub link: String,
 }
 
 /// What a pasted link leads to.

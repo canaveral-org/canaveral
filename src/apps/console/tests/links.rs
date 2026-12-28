@@ -103,8 +103,9 @@ async fn a_new_computer_connects_with_a_link(cx: &mut TestAppContext) {
     assert_eq!(saved[0].title(), "At home");
     assert_eq!(saved[0].ca_certificate.as_deref(), Some(CA));
     let tree = spoken(cx, window);
-    assert!(tree.contains(text::PASSWORD), "now the sign-in: {tree}");
-    assert!(tree.contains("At home"), "{tree}");
+    let title = text::sign_in_to("At home");
+    assert!(tree.contains(&title), "now the sign-in: {tree}");
+    assert!(tree.contains(text::PASSWORD), "{tree}");
     // The cluster was only asked whether it is there.
     assert_eq!(operations(&fixture), ["getMe"]);
 }
@@ -203,6 +204,11 @@ async fn an_operator_makes_a_link_for_someone_else(cx: &mut TestAppContext) {
         .reply("getInstallation", FakeResponse::new(200, installation));
     answer(&fixture);
     click(cx, window, "make-link");
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains(&text::start::made_link("Home lab")[0]),
+        "{tree}"
+    );
     click(cx, window, "copy-link");
     let copied = cx.read_from_clipboard().unwrap().text().unwrap();
     let link = ConnectionLink::parse(&copied, SystemTime::now()).unwrap();
@@ -223,6 +229,63 @@ async fn the_cluster_on_this_computer_stays_one_step_away(cx: &mut TestAppContex
     assert!(tree.contains(text::SETUP_SECTION));
     // What the person chose already is not offered again.
     assert!(!tree.contains(text::start::THIS_COMPUTER), "{tree}");
+}
+
+/// With a saved cluster nobody is asked to sign in to an address that they
+/// did not choose.
+#[gpui_kit::test]
+async fn a_saved_cluster_comes_before_the_ways_to_another(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    fixture.save_profile("lab", "https://canaveral.example");
+    let (window, _) = first_start(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    let place = |words: &str| {
+        let found = tree.find(&format!(r#""label": "{words}""#));
+        found.unwrap_or_else(|| panic!("lacks {words}: {tree}"))
+    };
+    let order = [
+        text::use_profile("lab"),
+        text::start::THIS_COMPUTER.into(),
+        text::start::CREATE.into(),
+        text::start::CONNECT.into(),
+    ]
+    .map(|words| place(&words));
+    assert!(order.is_sorted(), "{order:?}: {tree}");
+    assert!(!tree.contains(text::PASSWORD), "{tree}");
+
+    click(cx, window, "this-computer");
+    let title = text::sign_in_to(model::THIS_COMPUTER);
+    assert!(spoken(cx, window).contains(&title));
+    click(cx, window, ("use", 0usize));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&text::sign_in_to("lab")), "{tree}");
+    // From a cluster in use the one on this computer is one step away too.
+    click(cx, window, "this-computer");
+    assert!(spoken(cx, window).contains(&title));
+    assert!(fixture.api.requests().is_empty());
+}
+
+/// A setting that gives the profile another address leads to another place,
+/// which never carries the saved cluster's name.
+#[gpui_kit::test]
+async fn a_set_address_does_not_get_the_name_of_a_saved_cluster(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    fixture.save_profile("lab", "https://canaveral.example");
+    let api = fixture.api.clone();
+    let connection = Connection::from_settings(Settings {
+        api: Some("https://192.0.2.7:8443".into()),
+        profile: Some("lab".into()),
+        profiles_root: Some(fixture.profiles.root().to_owned()),
+        ..Settings::default()
+    })
+    .with_clients(move |options| Ok(api.client_with(options)));
+    let (window, _) = open(cx, connection).await;
+    settle(cx);
+    let tree = spoken(cx, window);
+    let title = text::sign_in_to("https://192.0.2.7:8443");
+    assert!(tree.contains(&title), "{tree}");
+    assert!(!tree.contains(&text::sign_in_to("lab")), "{tree}");
+    assert!(tree.contains(&text::use_profile("lab")), "{tree}");
 }
 
 #[gpui_kit::test]

@@ -95,9 +95,10 @@ pub fn review(review: &LinkReview) -> Vec<String> {
     }
 }
 
-pub fn made_link() -> Vec<String> {
+/// `name` is the cluster that the link leads to.
+pub fn made_link(name: &str) -> Vec<String> {
     vec![
-        "The link is ready. It works for 7 days.".into(),
+        format!("The link to {name} is ready. It works for 7 days."),
         "It holds the cluster's address and public certificate, and no password. Whoever gets it needs an account to sign in.".into(),
     ]
 }

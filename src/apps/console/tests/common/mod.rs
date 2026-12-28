@@ -137,9 +137,14 @@ pub fn operations(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
-/// Chooses `option` in the picker `id`, as a person does: open it, then click
-/// the option in its menu.
-pub fn choose(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str, option: &str) {
+/// Chooses `option` in the picker or the menu `id`, as a person does: open it,
+/// then click the option.
+pub fn choose(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+    option: &str,
+) {
     click(cx, window, id);
     let mut context = VisualTestContext::from_window(window, cx);
     let centre = context.update(|window, cx| {
