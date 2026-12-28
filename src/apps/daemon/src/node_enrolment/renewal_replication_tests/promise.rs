@@ -177,6 +177,31 @@ async fn assert_applied_trust_claims_nothing_current(
     }
 }
 
+/// Propose a leader's command, and repeat the same operation while a busy
+/// machine makes the leader's lease lapse. The authority stays the same, so a
+/// new leader or term still fails.
+async fn propose_led(
+    store: &SqliteStore,
+    authority: canaveral_store::replication::LeaderCommandAuthority,
+    command: Command,
+) -> canaveral_store::replication::LeaderCommandReceipt {
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        let mut retry = tokio::time::interval(Duration::from_millis(20));
+        loop {
+            retry.tick().await;
+            match store
+                .propose_leader_command(authority, command.clone())
+                .await
+            {
+                Err(canaveral_domain::StoreError::Unavailable) => continue,
+                other => break other.unwrap(),
+            }
+        }
+    })
+    .await
+    .expect("the leader's command did not settle")
+}
+
 async fn admit_grant(store: &SqliteStore, checkpoint: &Checkpoint, heartbeat: Heartbeat) {
     let result = store
         .read(Query {
@@ -199,10 +224,7 @@ async fn admit_grant(store: &SqliteStore, checkpoint: &Checkpoint, heartbeat: He
     .unwrap();
     let authority = store.leader_command_authority().await.unwrap();
     let command = renewal::prepare(heartbeat, &roster, admission, authority).unwrap();
-    let receipt = store
-        .propose_leader_command(authority, command)
-        .await
-        .unwrap();
+    let receipt = propose_led(store, authority, command).await;
     assert_eq!(receipt.outcome, Outcome::V1(Applied::Empty));
 }
 
