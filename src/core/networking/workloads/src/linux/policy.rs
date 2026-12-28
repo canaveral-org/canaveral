@@ -254,6 +254,9 @@ impl Filter<'_> {
         // rule after each one rather than reaching accept.
         writeln!(rules, " set dns_queries {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic,timeout; timeout 10s; }}\n set dns_connects {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic,timeout; timeout 10s; }}\n set dns_connections {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic; }}").expect("String writes");
         writeln!(rules, " chain input_guard {{ type filter hook input priority -100; policy accept;\n  iifname != \"{b}\" ip daddr {gateway} meta l4proto {{ udp, tcp }} th dport {dns} drop\n  iifname \"{b}\" ip daddr {gateway} udp dport {dns} update @dns_queries {{ ip saddr limit rate over {DNS_QUERY_RATE}/second burst {DNS_QUERY_RATE} packets }} counter drop\n  iifname \"{b}\" ip daddr {gateway} udp dport {dns} ip saddr != @dns_queries counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new update @dns_connects {{ ip saddr limit rate over {DNS_CONNECT_RATE}/second burst {DNS_CONNECT_BURST} packets }} counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new ip saddr != @dns_connects counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new add @dns_connections {{ ip saddr ct count over {DNS_CONNECTIONS} }} counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new ip saddr != @dns_connections counter drop\n  iifname \"{b}\" ip daddr {gateway} meta l4proto {{ udp, tcp }} th dport {dns} accept\n  iifname \"{b}\" drop\n }}").expect("String writes");
+        // The host's own processes reach a project only as root: that is the
+        // executor and its resolver. Kernel packets without a socket pass.
+        writeln!(rules, " chain output_guard {{ type filter hook output priority -100; policy accept;\n  oifname \"{b}\" meta skuid != 0 drop\n }}").expect("String writes");
         // A router on the way, often with a private address, reports a
         // smaller path MTU or a dead route. Connection tracking ties that
         // report to a flow the workload opened itself.
@@ -518,6 +521,13 @@ mod tests {
                 "none"
             ]
         );
+    }
+
+    #[test]
+    fn only_root_on_the_host_can_send_into_a_project() {
+        assert!(render(&[port(2, Egress::None, None)]).contains(
+            " chain output_guard { type filter hook output priority -100; policy accept;\n  oifname \"cbtest\" meta skuid != 0 drop\n }\n"
+        ));
     }
 
     #[test]

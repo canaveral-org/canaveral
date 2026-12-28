@@ -7642,6 +7642,8 @@ pub struct PermanentCondition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Timestamp>,
     pub r#type: PermanentConditionType,
 }
 
@@ -7650,6 +7652,7 @@ impl Validate for PermanentCondition {
         self.choices.validate().map_err(|e| e.within("choices"))?;
         self.message.validate().map_err(|e| e.within("message"))?;
         self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.since.validate().map_err(|e| e.within("since"))?;
         self.r#type.validate().map_err(|e| e.within("type"))?;
         Ok(())
     }
@@ -7679,12 +7682,16 @@ pub enum PermanentConditionType {
     DeletionPending,
     #[serde(rename = "scaling_down")]
     ScalingDown,
+    #[serde(rename = "stopping")]
+    Stopping,
+    #[serde(rename = "stopped")]
+    Stopped,
     #[serde(rename = "placement_blocked")]
     PlacementBlocked,
 }
 
 impl PermanentConditionType {
-    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::PlacementBlocked];
+    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::Stopping, Self::Stopped, Self::PlacementBlocked];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -7700,6 +7707,8 @@ impl PermanentConditionType {
             Self::ManagementDrift => "management_drift",
             Self::DeletionPending => "deletion_pending",
             Self::ScalingDown => "scaling_down",
+            Self::Stopping => "stopping",
+            Self::Stopped => "stopped",
             Self::PlacementBlocked => "placement_blocked",
         }
     }
@@ -8280,6 +8289,8 @@ pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     pub containers: Vec<PermanentContainer>,
     pub replicas: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
 }
 
 impl Validate for PermanentServiceConfig {
@@ -8289,6 +8300,7 @@ impl Validate for PermanentServiceConfig {
         self.containers.validate().map_err(|e| e.within("containers"))?;
         validate::field(&self.replicas, "replicas", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(32))])?;
         self.replicas.validate().map_err(|e| e.within("replicas"))?;
+        self.stopped.validate().map_err(|e| e.within("stopped"))?;
         Ok(())
     }
 }

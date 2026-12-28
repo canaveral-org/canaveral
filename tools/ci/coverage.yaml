@@ -12695,6 +12695,13 @@ coverage:
           - canaveral_container::runtime::tests::a_missing_task_can_be_contained_only_after_a_reboot
           - canaveral_container::runtime::tests::a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed
   - capabilities:
+      - feature:container-replica-process-share
+    checks:
+      - job: core/container-native
+        tests:
+          - canaveral_container::native::cgroup::one_replica_never_gets_a_shareable_process_budget
+          - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
       - container-refusal:Ownership
       - feature:container-dual-ownership-and-foreign-inventory
     checks:
@@ -13391,6 +13398,15 @@ coverage:
           - canaveral_network::tests::absent_attach_releases_pending_slot_after_reopen
           - canaveral_network::tests::journal_cuts_keep_intent_and_order_effects
   - capabilities:
+      - feature:project-network-refuses-ordinary-host-users
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::policy::tests::only_root_on_the_host_can_send_into_a_project
+      - job: core/project-network-native
+        tests:
+          - project_network_native::single_node_project_packets
+  - capabilities:
       - feature:project-network-attachment-preflight
     checks:
       - job: core/project-network
@@ -13723,6 +13739,38 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::service_scale_reserves_tenant_quota_and_checks_each_slot_against_node_capacity
           - canaveral_domain::testing::tests::memory_store_conforms
           - canaveral_store::tests::domain_conformance
+  - capabilities:
+      - cli:permanent stop
+      - cli:permanent start
+      - state:PermanentConditionType.Stopping
+      - state:PermanentConditionType.Stopped
+      - feature:service-stop-keeps-settings-and-volumes
+      - feature:service-stop-withdraws-endpoints-first
+      - feature:service-stop-during-start-edit-and-lost-contact
+      - feature:service-start-uses-ordinary-placement
+      - feature:service-stop-survives-restart-and-upgrade
+    checks:
+      - job: core/foundation
+        tests:
+          - http::permanent_cli_and_project_watch_use_the_same_resource_versions
+          - canaveral-bin::cli::permanent::stop_tests::stop_and_start_change_only_that_setting
+          - canaveral-bin::cli::permanent::stop_tests::only_services_stop_and_a_newer_version_is_reported
+          - canaverald-bin::node_enrolment::control::tests::registry_lookup_does_not_delay_placement_or_cleanup
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_container::visit::tests::a_stopped_service_withdraws_every_slot_but_ends_the_span_from_the_top
+          - canaveral_domain::container::tests::stopped_is_optional_and_leaves_every_other_setting_and_the_launch_alone
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_stop_ends_every_replica_and_a_start_brings_the_same_service_back
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_start_waits_for_a_place_and_says_why
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_start_while_stopping_replaces_the_old_replicas_after_they_ended
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_start_with_fewer_replicas_retires_the_rest
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_stop_during_a_start_and_during_an_edit_leaves_nothing_behind
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_stopped_service_takes_edits_and_new_resources_only_once_it_is_stopped
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_stopped_service_can_be_created_and_deleted_in_every_state
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_stop_releases_the_volume_only_after_its_cleanup_and_keeps_the_data
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::stopping_a_service_withdraws_its_names_and_route_backends_at_once
+          - canaveral_store::tests::old_readers::service_stop_edits_replay_the_rule_of_the_original_entry
+          - canaveral_store::tests::old_readers::an_earlier_binary_refuses_a_store_and_snapshot_of_a_new_epoch
   - capabilities:
       - command:ReportServiceProbe
       - command:RefreshServiceReadiness
@@ -14625,6 +14673,28 @@ coverage:
         tests:
           - mesh::direct_probes_need_a_current_gate_and_do_not_select_a_path
   - capabilities:
+      - daemon:mesh-link
+      - feature:daemon-mesh-host-socket
+      - feature:daemon-mesh-worker-without-root
+      - feature:daemon-mesh-follows-address-change
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::node_enrolment::mesh::address::tests::an_address_is_fixed_or_followed
+          - canaverald-bin::node_enrolment::mesh::address::tests::a_control_node_takes_its_enrolment_address
+          - canaverald-bin::node_enrolment::mesh::address::tests::a_node_without_a_usable_address_keeps_its_last_one
+      - job: core/linux-mesh-wire
+        tests:
+          - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
+  - capabilities:
+      - feature:linux-mesh-host-created-link
+      - feature:linux-mesh-host-socket-discards-queued-packets
+    checks:
+      - job: core/linux-mesh-wire
+        tests:
+          - canaveral_mesh::linux::host_link::tests::host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued
+  - capabilities:
       - daemon:mesh-worker
       - feature:daemon-mesh-linux-wire
       - feature:daemon-mesh-separate-authority-lane
@@ -15205,6 +15275,20 @@ coverage:
       - job: core/host-supervisor
         tests:
           - canaveral_supervisor::record::tests::a_store_that_cannot_write_continues_in_its_fallback_directory
+  - capabilities:
+      - feature:project-network-renewals-write-nothing-durable
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::renewals_leave_both_databases_alone_and_survive_a_restart
+          - canaveral_network::tests::renewals_stay_durable_without_a_directory_in_memory
+          - canaveral_network::tests::a_version_without_renewals_in_memory_recovers_by_fencing
+  - capabilities:
+      - feature:project-network-tool-output-stays-in-memory
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::linux::tool_output_stays_in_memory
   - capabilities:
       - feature:host-executor-natural-exit-is-not-lease-expiry
     checks:
