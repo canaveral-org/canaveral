@@ -37,7 +37,7 @@ archive="firecracker-${version}-${arch}.tgz"
 store=/var/lib/canaveral-firecracker
 runner_group="/sys/fs/cgroup/canaveral-firecracker-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
-curl --fail --location --retry 3 -o "$work/$archive" \
+curl --fail --location --retry 3 --retry-all-errors -o "$work/$archive" \
     "https://github.com/firecracker-microvm/firecracker/releases/download/$version/$archive"
 printf '%s  %s\n' "$archive_sha" "$work/$archive" | sha256sum --check
 tar -xzf "$work/$archive" -C "$work" "$release/firecracker-$version-$arch" "$release/jailer-$version-$arch"
@@ -59,7 +59,7 @@ done
 # Firecracker CI publishes an ELF kernel on x86_64 and a bootable Image on
 # aarch64 under the same object name. Pin the build path and exact bytes.
 kernel="firecracker-ci/20261202-5d68cf7f7993-0/$arch/vmlinux-6.18.62"
-curl --fail --location --retry 3 -o "$work/kernel" "https://s3.amazonaws.com/spec.ccfc.min/$kernel"
+curl --fail --location --retry 3 --retry-all-errors -o "$work/kernel" "https://s3.amazonaws.com/spec.ccfc.min/$kernel"
 printf '%s  %s\n' "$kernel_sha" "$work/kernel" | sha256sum --check
 mkdir -p "$work/root/dev"
 printf default > "$work/root/fixture-write"
