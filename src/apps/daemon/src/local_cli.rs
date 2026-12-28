@@ -64,6 +64,10 @@ enum Operation {
     },
     #[command(about = "Run the native mesh worker inside its provisioned Linux network namespace")]
     MeshWorker(crate::node_enrolment::mesh::Worker),
+    #[command(
+        about = "Create or remove the WireGuard link a host gives its mesh network namespace"
+    )]
+    MeshLink(crate::node_enrolment::mesh::Link),
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
     #[command(
@@ -197,6 +201,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             worker.run().await?;
             Ok(None)
         }
+        Operation::MeshLink(link) => link.run().map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
@@ -271,6 +276,7 @@ mod tests {
             "control-request",
             "setup-credential",
             "mesh-worker",
+            "mesh-link",
             "host-executor",
             "host-executor-clear-namespace",
             "host-executor-trust-control",

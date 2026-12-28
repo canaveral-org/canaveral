@@ -105,6 +105,7 @@
     "release": [
       "src/core/api/fixtures/exchanges/first-release.json",
       "src/core/compute/backends/container/src/journal.rs",
+      "src/core/compute/backends/container/tests/fixtures/oci-tcp-udp.json",
       "src/core/compute/backends/container/tests/fixtures/oci.json",
       "src/core/domain/tests/fixtures/first-release-journal.json",
       "src/core/domain/tests/fixtures/first-release-transcript.json",
@@ -153,7 +154,9 @@
       "src/core/storage/domain/api/",
       "src/core/api/fixtures/conformance/"
     ],
-    "storage": [],
+    "storage": [
+      "tools/ci/volume-fixture.sh"
+    ],
     "container": [],
     "container-native": [
       "tools/ci/container-fixture.sh",
@@ -384,6 +387,7 @@
     "src/core/storage/domain/api/storage.yaml",
     "src/core/api/tests/support/fragments.rs",
     "tools/release/console-app.mjs",
+    "tools/release/console-deb.mjs",
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
     ".github/workflows/release.yaml",
@@ -539,6 +543,12 @@
       ],
       "reason": "Runs, through sudo env and unshare --net sh -ec, the canaverald test binary that its literal Cargo command builds, with the fixture path in the environment. It starts no other Cargo command."
     },
+    "tools/ci/volume-fixture.sh": {
+      "areas": [
+        "storage"
+      ],
+      "reason": "Runs, through sudo env and unshare --mount, the canaveral-volume test binary that its literal Cargo command builds, with the fixture path in the environment. It starts no other Cargo command."
+    },
     "tools/ci/linux-mesh-fixture.test.mjs": {
       "areas": [
         "linux-mesh-wire"
@@ -642,6 +652,9 @@
     ],
     "core/project-network-native": [
       "project-network"
+    ],
+    "core/storage-native": [
+      "storage"
     ],
     "core/host-executor-native": [
       "host-executor",

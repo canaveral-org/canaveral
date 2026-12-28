@@ -62,10 +62,21 @@ fn only_the_kit_module_names_the_component_library() {
     assert_eq!(found, Vec::<PathBuf>::new());
 }
 
+/// A control of its own making would have no name, role or place in the Tab
+/// order unless each screen remembered them. The canvas draws its own.
+#[test]
+fn only_the_kit_module_makes_something_clickable() {
+    let elsewhere = |path: &Path| !in_layer(path, "kit") && !in_layer(path, "canvas");
+    for forbidden in [".on_click(", ".on_mouse_down(", ".on_mouse_up("] {
+        assert_eq!(offenders(elsewhere, forbidden), Vec::<PathBuf>::new());
+    }
+}
+
 /// What the rest of the application may name of the SDK: what went wrong and
 /// the generated wire types, which are plain data, never what sends.
 const OUTSIDE_THE_API: &[&str] = &[
     "ApiError",
+    "CertificateProblem",
     "ConfigError",
     "Error",
     "ErrorCode",

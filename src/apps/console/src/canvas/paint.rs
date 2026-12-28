@@ -260,9 +260,9 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         let ends = [line.start, line.end].map(|tip| scene.nodes[tip.node].id);
         let selected = view.selected_line == Some(line.id);
         if connecting.is_none() && (selected || ends.iter().any(|id| view.selection.contains(id))) {
-            marked.push((route, &line.state, selected));
+            marked.push((route, line, selected));
         } else {
-            routes.push((route, &line.state));
+            routes.push((route, line));
         }
     }
     pen.colors = if connecting.is_some() {
@@ -277,15 +277,23 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
             .colors
             .line
             .blend(Hsla::from(pen.colors.canvas).opacity(near));
-        for (route, state) in &routes {
-            pen.line(route, state, color, 1.5, view.pulse);
+        for (route, line) in &routes {
+            let color = match line.removal {
+                Some(_) => pen.colors.tone(Tone::Danger),
+                None => color,
+            };
+            pen.line(route, &line.drawn, color, 1.5, view.pulse);
         }
     });
     pen.colors = &colors;
     pen.layer(|pen| {
-        for (route, state, selected) in &marked {
+        for (route, line, selected) in &marked {
             let width = if *selected { 2.5 } else { 1.75 };
-            pen.line(route, state, pen.colors.ink, width, view.pulse);
+            let color = match line.removal {
+                Some(_) => pen.colors.tone(Tone::Danger),
+                None => pen.colors.ink,
+            };
+            pen.line(route, &line.drawn, color, width, view.pulse);
         }
     });
 
