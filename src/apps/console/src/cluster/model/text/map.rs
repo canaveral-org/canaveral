@@ -342,20 +342,13 @@ pub fn machine_name(machine: &Machine) -> String {
 
 /// Why something waits, in a sentence.
 pub fn reason(reason: &Reason) -> String {
-    use canaveral_sdk::types::PlacementBlockReason::*;
-    match reason {
-        Reason::Choosing => "A machine is being chosen.".into(),
-        Reason::Blocked(NoEligibleHost) => "No machine can take it.".into(),
-        Reason::Blocked(InsufficientBudget) => "No machine has enough room left.".into(),
-        Reason::Blocked(ArchitectureMismatch) => "No machine has the processor it needs.".into(),
-        Reason::Blocked(reason) => {
-            // The rest of the Console says node.
-            let text = permanent::block_reason(reason).replace("node", "machine");
-            let mut letters = text.chars();
-            let first = letters.next().map(|first| first.to_uppercase().to_string());
-            format!("{}{}.", first.unwrap_or_default(), letters.as_str())
-        }
-    }
+    let Reason::Blocked(reason) = reason else {
+        return "A machine is being chosen.".into();
+    };
+    let text = permanent::block_reason(reason);
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), letters.as_str())
 }
 
 pub fn waiting_name(waiting: &Waiting) -> String {
