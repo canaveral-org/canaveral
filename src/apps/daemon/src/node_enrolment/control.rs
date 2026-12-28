@@ -4167,6 +4167,9 @@ mod tests {
         /// The host takes no new volumes while it finishes these.
         ClosedVolumeWriter,
         ClosedVolumeRemoval,
+        VolumeMove,
+        #[cfg(all(target_os = "linux", feature = "native-host-fixture"))]
+        VolumeMoveNetwork,
     }
 
     /// The calls of a volume case nest deeper than the 2 MiB of a test thread.
@@ -4206,14 +4209,35 @@ mod tests {
         remote_placement_fixture(PlacementCase::ClosedVolumeRemoval).await;
     }
 
+    #[tokio::test]
+    async fn a_volume_moves_between_enrolled_hosts_and_keeps_its_data() {
+        remote_placement_fixture(PlacementCase::VolumeMove).await;
+    }
+
+    /// The same move through the sockets that a node opens for it.
+    #[cfg(all(target_os = "linux", feature = "native-host-fixture"))]
+    #[tokio::test]
+    #[ignore = "requires root and a network namespace of its own"]
+    async fn a_volume_moves_over_the_cluster_network() {
+        remote_placement_fixture(PlacementCase::VolumeMoveNetwork).await;
+    }
+
     async fn remote_placement_fixture(case: PlacementCase) {
-        let volume_test = matches!(
+        #[cfg(not(all(target_os = "linux", feature = "native-host-fixture")))]
+        let move_test = matches!(case, PlacementCase::VolumeMove);
+        #[cfg(all(target_os = "linux", feature = "native-host-fixture"))]
+        let move_test = matches!(
             case,
-            PlacementCase::LocalVolume
-                | PlacementCase::VolumeWriter
-                | PlacementCase::ClosedVolumeWriter
-                | PlacementCase::ClosedVolumeRemoval
+            PlacementCase::VolumeMove | PlacementCase::VolumeMoveNetwork
         );
+        let volume_test = move_test
+            || matches!(
+                case,
+                PlacementCase::LocalVolume
+                    | PlacementCase::VolumeWriter
+                    | PlacementCase::ClosedVolumeWriter
+                    | PlacementCase::ClosedVolumeRemoval
+            );
         let registry_test = matches!(case, PlacementCase::Registry);
         use crate::node_enrolment::member::{contact_placement, MemberState};
         use crate::remote_placement::{boot_time, submit, PlacementReconciler};
@@ -4233,6 +4257,9 @@ mod tests {
         let mut inventory = canaverald::inventory(directory.path(), true).await.unwrap();
         inventory.platform = HostPlatform::Linux;
         inventory.architecture = "aarch64".into();
+        inventory
+            .features
+            .insert(canaveral_domain::VOLUME_MOVE_FEATURE.into());
 
         let project = ProjectScope {
             organisation_id: Uuid::new_v4(),
@@ -4516,27 +4543,50 @@ mod tests {
                 let (key, state) = &peers[index];
                 member::volume_exchange(state, key, tenant, action).await
             };
-            // Pin to the second of two eligible hosts, regardless of ranking.
-            let (disks, pin) = volume_fixture::run(
-                &store,
-                operator,
-                controller,
-                second.subject.actor(),
-                (object, spec, images),
-                &rpc,
-            )
-            .await;
-            if matches!(case, PlacementCase::ClosedVolumeRemoval) {
-                volume_fixture::removal(
+            if move_test {
+                let nodes = [first.subject.actor(), second.subject.actor()];
+                let renew = async || {
+                    for (key, state) in &peers {
+                        let _ = contact_placement(state, key, poll(), probe.clone()).await;
+                    }
+                };
+                #[cfg(not(all(target_os = "linux", feature = "native-host-fixture")))]
+                let networks = volume_fixture::loopback();
+                #[cfg(all(target_os = "linux", feature = "native-host-fixture"))]
+                let networks = if matches!(case, PlacementCase::VolumeMoveNetwork) {
+                    crate::node_enrolment::executor::move_networks(
+                        first.subject.installation_id,
+                        nodes.map(|node| node.node_id),
+                    )
+                } else {
+                    volume_fixture::loopback()
+                };
+                let actors = (operator, controller, nodes);
+                volume_fixture::moved(&store, actors, project, networks, &rpc, renew).await;
+            } else {
+                // Pin to the second of two eligible hosts, regardless of
+                // ranking.
+                let (disks, pin) = volume_fixture::run(
                     &store,
                     operator,
                     controller,
                     second.subject.actor(),
-                    (object, pin),
-                    disks.path(),
+                    (object, spec, images),
                     &rpc,
                 )
                 .await;
+                if matches!(case, PlacementCase::ClosedVolumeRemoval) {
+                    volume_fixture::removal(
+                        &store,
+                        operator,
+                        controller,
+                        second.subject.actor(),
+                        (object, pin),
+                        disks.path(),
+                        &rpc,
+                    )
+                    .await;
+                }
             }
             let closed = matches!(case, PlacementCase::ClosedVolumeWriter);
             if closed || matches!(case, PlacementCase::VolumeWriter) {

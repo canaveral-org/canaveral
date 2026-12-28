@@ -1,9 +1,9 @@
 use super::{HostResult, StorageHost, VolumeAuthority, VolumeDriver, VolumeFault, VolumeHold};
 use canaveral_domain::{
-    volume_engine_id, volume_object, Applied, Collection, ErrorCode, Mutation, NodeActor, Object,
-    PermanentKind, PermanentWork, QueryKind, ServiceVolumeCopy, Store, StoreError, Version, View,
-    VolumeAccess, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure,
-    VolumeOperation, VolumeReport, VolumeState,
+    volume_object, Applied, Collection, ErrorCode, Mutation, NodeActor, Object, PermanentKind,
+    PermanentWork, QueryKind, ServiceVolumeCopy, Store, StoreError, Version, View, VolumeAccess,
+    VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure, VolumeOperation,
+    VolumeReport, VolumeState,
 };
 use uuid::Uuid;
 
@@ -407,7 +407,7 @@ impl VolumeAuthority {
             Ok(_) => return Err(StoreError::Corrupt.into()),
             Err(code) => return Ok(Rejected(code)),
         };
-        let volume_id = volume_engine_id(object);
+        let volume_id = copy.engine_volume(object);
         let floor = match self
             .read(store, QueryKind::VolumeEngineFloor { volume_id })
             .await?
@@ -484,7 +484,7 @@ impl<H> ServiceVolumeSlot<H> {
             || copy.stale
             || dispatch.consumer != Some(self.work)
             || copy.attachment.is_none_or(|a| a.work != self.work)
-            || floor.volume_id != volume_engine_id(object)
+            || floor.volume_id != copy.engine_volume(object)
             || floor.deleted
             || (floor.copy_id, floor.generation, floor.epoch) != identity
             || self

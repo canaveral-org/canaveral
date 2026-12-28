@@ -3,9 +3,8 @@ mod filesystem;
 use super::{diverged, fault, nonzero, LocalVolumeDriver};
 use crate::storage_host::{service::WriterJob, VolumeFault};
 use canaveral_domain::{
-    volume_consumer_id, volume_detach_proof_id, volume_engine_id, Collection, NodeActor, Object,
-    PermanentKind, PermanentWork, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeExposure,
-    VolumeOperation,
+    volume_consumer_id, volume_detach_proof_id, Collection, NodeActor, Object, PermanentKind,
+    PermanentWork, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeExposure, VolumeOperation,
 };
 use canaveral_volume::{
     AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Exposure, Floors, Identity,
@@ -132,7 +131,7 @@ fn committed_dispatch(
     };
     if !matches!(object.collection, Collection::Volumes { .. })
         || object.collection.project() != work.object.collection.project()
-        || volume_engine_id(object) != floor.volume_id
+        || copy.engine_volume(object) != floor.volume_id
         || copy.id != floor.copy_id
         || copy.node != node
         || copy.stale
@@ -243,7 +242,9 @@ impl LocalVolumeDriver {
 pub(super) mod tests {
     use super::*;
     use crate::storage_host::local::floors;
-    use canaveral_domain::{Object, PermanentProtection, ProjectScope, ReportPermit};
+    use canaveral_domain::{
+        volume_engine_id, Object, PermanentProtection, ProjectScope, ReportPermit,
+    };
     use canaveral_volume::Limits;
     use std::{num::NonZeroU64, os::unix::fs::PermissionsExt};
     use uuid::Uuid;

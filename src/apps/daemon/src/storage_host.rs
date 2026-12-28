@@ -21,10 +21,10 @@ pub use service::{ServiceVolumeAction, ServiceVolumeDriver, ServiceVolumeSlot, S
 pub use service::{ServiceVolumeAdmission, ServiceVolumeRuns, ServiceVolumeScan, ServiceVolumeSet};
 
 use canaveral_domain::{
-    volume_engine_id, volume_object, Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint,
-    LocalVolumeCursor, Mutation, NodeActor, Object, Operation, Outcome, Query, QueryKind, Store,
-    StoreError, Version, View, Volume, VolumeDispatch, VolumeEngineFloor, VolumeEngineState,
-    VolumeEvent, VolumeOperation, VolumeRefusal, VolumeReport, VolumeState,
+    volume_object, Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, LocalVolumeCursor,
+    Mutation, NodeActor, Object, Operation, Outcome, Query, QueryKind, Store, StoreError, Version,
+    View, Volume, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
+    VolumeOperation, VolumeRefusal, VolumeReport, VolumeState,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -48,7 +48,7 @@ pub enum VolumeEffect {
 pub struct VolumeCall {
     /// The node's committed operation sequence.
     pub operation_id: Version,
-    /// `volume_engine_id` of the volume object.
+    /// The volume as its node's engine knows it: `VolumeCopy::engine_volume`.
     pub volume: Uuid,
     pub copy: Uuid,
     /// The copy's fixed engine generation.
@@ -162,6 +162,7 @@ type HostResult<T> = Result<T, StorageHostError>;
 #[derive(Clone, Copy)]
 struct Copy {
     id: Uuid,
+    volume: Uuid,
     node: NodeActor,
     epoch: Version,
     provision_started: bool,
@@ -376,7 +377,7 @@ impl<D: VolumeDriver> StorageHost<D> {
         Ok(match (object, next_after) {
             (None, None) => StorageScan::End,
             (None, Some(_)) => StorageScan::Skipped,
-            (Some(object), Some(id)) if volume_engine_id(object) == id => StorageScan::Visited {
+            (Some(object), Some(_)) => StorageScan::Visited {
                 object,
                 step: self.step(store, object).await?,
             },
@@ -521,6 +522,7 @@ impl VolumeAuthority {
         };
         let Some(copy) = copy.map(|copy| Copy {
             id: copy.id,
+            volume: copy.engine_volume(object),
             node: copy.node,
             epoch: copy.epoch,
             provision_started: copy.provision_started,
@@ -592,7 +594,7 @@ impl VolumeAuthority {
         let Some(effect) = effect(&dispatch) else {
             return Ok(Err(StorageStep::Held(VolumeHold::Attachment)));
         };
-        let volume_id = volume_engine_id(object);
+        let volume_id = copy.volume;
         let floor = match self
             .read(store, QueryKind::VolumeEngineFloor { volume_id })
             .await?
@@ -716,6 +718,7 @@ mod tests {
     fn copy() -> Copy {
         Copy {
             id: Uuid::from_u128(4),
+            volume: Uuid::from_u128(1),
             node: NodeActor {
                 node_id: Uuid::from_u128(5),
                 incarnation: 1,

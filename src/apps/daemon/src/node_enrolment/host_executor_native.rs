@@ -1018,7 +1018,7 @@ async fn run(case: Case) {
                         .value;
                     assert!(matches!(service,
                         View::PermanentExecution(view) if view.reservation.is_none()));
-                    assert_eq!(inventory.features, all_features());
+                    assert!(inventory.features.is_superset(&all_features()));
                     propose(
                         fixture.store.as_ref(),
                         None,
@@ -1504,7 +1504,7 @@ async fn run(case: Case) {
     .expect("the server's measured use did not reach control");
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
-    assert_eq!(shared.features, all_features());
+    assert!(shared.features.is_superset(&all_features()));
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
         .path()

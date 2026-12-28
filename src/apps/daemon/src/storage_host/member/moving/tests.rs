@@ -1,0 +1,489 @@
+use super::*;
+use crate::storage_host::{VolumeCall, VolumeDriver, VolumeEffect};
+use canaveral_domain::{VolumeEngineFloor, VolumeEvent};
+use canaveral_volume::{
+    snapshot, Confinement, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes,
+    Request as EngineRequest, VolumeId,
+};
+use std::fs::{File, OpenOptions};
+use std::num::NonZeroU64;
+use std::os::unix::fs::{FileExt, PermissionsExt};
+use std::path::PathBuf;
+
+const SIZE: u64 = 12 << 20;
+const LIMITS: Limits = Limits {
+    max_volumes: 4,
+    max_receipts: 64,
+    max_logical_bytes: SIZE,
+};
+
+/// Both nodes on this machine. The port is where the source last listened.
+#[derive(Default)]
+struct Loopback(Mutex<Option<std::net::SocketAddr>>);
+
+impl MoveNetwork for Loopback {
+    fn listen(&self) -> io::Result<TcpListener> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        *lock(&self.0) = Some(listener.local_addr()?);
+        Ok(listener)
+    }
+
+    fn connect(&self, _: NodeActor) -> io::Result<TcpStream> {
+        let address = (*lock(&self.0)).ok_or(ErrorKind::ConnectionRefused)?;
+        TcpStream::connect(address)
+    }
+}
+
+struct Machine {
+    _directory: tempfile::TempDir,
+    root: PathBuf,
+    driver: LocalVolumeDriver,
+    moves: Moves,
+    floor: VolumeEngineFloor,
+}
+
+impl Machine {
+    fn new(network: &Arc<Loopback>, volume: u128) -> Self {
+        #[cfg(target_os = "linux")]
+        let directory = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
+        #[cfg(not(target_os = "linux"))]
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut driver = LocalVolumeDriver::new(root.clone(), LIMITS);
+        driver.open(&[]).unwrap();
+        let mut floor = VolumeEngineFloor {
+            volume_id: Uuid::from_u128(volume),
+            copy_id: Uuid::from_u128(volume + 100),
+            generation: 1,
+            epoch: 1,
+            deleted: false,
+            attach_authorized: false,
+            answered_epoch: None,
+        };
+        let provision = VolumeEffect::Provision { size_bytes: SIZE };
+        assert!(matches!(
+            driver.call(call(floor, 1, provision), floor).unwrap(),
+            VolumeEvent::Provisioned { .. }
+        ));
+        floor.answered_epoch = Some(1);
+        Self {
+            _directory: directory,
+            root,
+            driver,
+            moves: Moves::new(network.clone()),
+            floor,
+        }
+    }
+
+    fn disk(&self) -> File {
+        let name = format!("volume-{}-{}-1", self.floor.volume_id, self.floor.copy_id);
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(self.root.join(name))
+            .unwrap()
+    }
+
+    fn content(&self) -> Vec<u8> {
+        let mut content = vec![0; SIZE as usize];
+        self.disk().read_exact_at(&mut content, 0).unwrap();
+        content
+    }
+
+    fn restart(&mut self, network: &Arc<Loopback>) {
+        self.moves = Moves::new(network.clone());
+    }
+}
+
+fn call(floor: VolumeEngineFloor, operation_id: u64, effect: VolumeEffect) -> VolumeCall {
+    VolumeCall {
+        operation_id,
+        volume: floor.volume_id,
+        copy: floor.copy_id,
+        generation: floor.generation,
+        epoch: floor.epoch,
+        consumer: floor.copy_id,
+        effect,
+    }
+}
+
+/// What control has committed, and what it lists because of that.
+struct Control {
+    id: Uuid,
+    pass: VolumeMovePass,
+    listed: bool,
+    access: Option<Fingerprint>,
+    reports: Vec<(VolumeMoveSide, VolumeMoveReport)>,
+}
+
+impl Control {
+    fn new(pass: VolumeMovePass) -> Self {
+        Self {
+            id: Uuid::from_u128(500),
+            pass,
+            listed: true,
+            access: None,
+            reports: Vec::new(),
+        }
+    }
+
+    async fn turn(&mut self, side: VolumeMoveSide, machine: &mut Machine) -> Result<(), ErrorCode> {
+        let floor = machine.floor;
+        let Machine { driver, moves, .. } = machine;
+        moves
+            .step(driver, async |request| match request {
+                Request::Move { after: Some(_) } => Ok(Reply::Move {
+                    next_after: None,
+                    job: None,
+                }),
+                Request::Move { after: None } => {
+                    let listed =
+                        self.listed && (side == VolumeMoveSide::Target || self.access.is_some());
+                    Ok(Reply::Move {
+                        next_after: listed.then_some(self.id),
+                        job: listed.then(|| {
+                            Box::new(VolumeMoveJob {
+                                id: self.id,
+                                side,
+                                pass: self.pass,
+                                peer: NodeActor {
+                                    node_id: Uuid::from_u128(9),
+                                    incarnation: 1,
+                                },
+                                floor,
+                                engine_consumer: floor.copy_id,
+                                access: self.access,
+                            })
+                        }),
+                    })
+                }
+                Request::MoveReport { id, report, .. } => {
+                    assert_eq!(id, self.id);
+                    if let VolumeMoveReport::Access { digest } = report {
+                        self.access = Some(digest);
+                    }
+                    self.reports.push((side, report));
+                    Ok(Reply::Reported)
+                }
+                other => panic!("unexpected request {other:?}"),
+            })
+            .await
+    }
+
+    /// Turn both nodes until `done`, as their loops would.
+    async fn until(
+        &mut self,
+        source: &mut Machine,
+        target: &mut Machine,
+        done: impl Fn(&Self) -> bool,
+    ) {
+        for _ in 0..600 {
+            self.turn(VolumeMoveSide::Target, target).await.unwrap();
+            self.turn(VolumeMoveSide::Source, source).await.unwrap();
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the move did not get there: {:?}", self.reports);
+    }
+
+    fn sent(&self) -> Option<Fingerprint> {
+        self.reports.iter().find_map(|(_, report)| match report {
+            VolumeMoveReport::Sent { proof } => Some(proof.digest),
+            _ => None,
+        })
+    }
+
+    fn received(&self) -> Option<Fingerprint> {
+        self.reports.iter().find_map(|(_, report)| match report {
+            VolumeMoveReport::Received { digest } => Some(*digest),
+            _ => None,
+        })
+    }
+
+    fn first_copied(&self) -> Option<u64> {
+        self.reports.iter().find_map(|(_, report)| match report {
+            VolumeMoveReport::FirstCopied { sent_bytes, .. } => Some(*sent_bytes),
+            _ => None,
+        })
+    }
+}
+
+fn pair() -> (Arc<Loopback>, Machine, Machine) {
+    let network = Arc::new(Loopback::default());
+    let source = Machine::new(&network, 1);
+    let target = Machine::new(&network, 2);
+    source.disk().write_all_at(&[7; 5 << 20], 1 << 20).unwrap();
+    content::formatting(&source.disk()).unwrap();
+    content::formatted(&source.disk()).unwrap();
+    (network, source, target)
+}
+
+#[tokio::test]
+async fn a_volume_reaches_the_other_node_and_both_name_the_same_content() {
+    let (_, mut source, mut target) = pair();
+    let mut control = Control::new(VolumeMovePass::First);
+    control
+        .until(&mut source, &mut target, |control| {
+            control.first_copied().is_some()
+        })
+        .await;
+    assert!(control.first_copied() >= Some(5 << 20));
+    assert!(matches!(
+        control.reports[0],
+        (VolumeMoveSide::Target, VolumeMoveReport::Access { .. })
+    ));
+    // A copy made while the service ran is no volume, and nothing says so.
+    assert_eq!((control.sent(), control.received()), (None, None));
+    assert_eq!(
+        content::origin(&target.disk(), target.floor.copy_id).unwrap(),
+        None
+    );
+
+    source.disk().write_all_at(b"last words", 9 << 20).unwrap();
+    control.pass = VolumeMovePass::Final;
+    control
+        .until(&mut source, &mut target, |control| {
+            control.sent().is_some() && control.received().is_some()
+        })
+        .await;
+    assert_eq!(control.sent(), control.received());
+    assert!(source.content() == target.content());
+    // The filesystem keeps the ID it was made with.
+    assert_eq!(
+        content::origin(&target.disk(), target.floor.copy_id).unwrap(),
+        Some(source.floor.copy_id)
+    );
+}
+
+/// The restored volume has the filesystem of the one the snapshot was taken
+/// of. It keeps that ID through a move, and so do its later snapshots.
+#[tokio::test]
+async fn a_restored_volume_keeps_the_id_of_its_filesystem_when_it_moves() {
+    let (_, mut source, mut target) = pair();
+    let first = source.floor.copy_id;
+    let content = source.content();
+    let number = |value| NonZeroU64::new(value).unwrap();
+    let request = |operation, floor: VolumeEngineFloor, epoch| EngineRequest {
+        operation: number(operation),
+        identity: Identity {
+            volume: VolumeId::try_from(floor.volume_id).unwrap(),
+            copy: CopyId::try_from(floor.copy_id).unwrap(),
+            generation: number(floor.generation),
+            epoch: number(epoch),
+            consumer: ConsumerId::try_from(floor.copy_id).unwrap(),
+        },
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let none = &Floors::unplaced();
+    let engine = LocalVolumes::open(&source.root, LIMITS, none).unwrap();
+    // Only a volume that was used can have a snapshot.
+    let exposure = Exposure::Descriptor(Confinement::OtherUser);
+    let used = request(2, source.floor, 2);
+    let mut holder = engine.attach(used, exposure, none).unwrap();
+    engine
+        .detach(
+            request(3, source.floor, 2),
+            holder.attachment.as_mut(),
+            None,
+            none,
+        )
+        .unwrap();
+    let snapshots = snapshot::Snapshots::open(&source.root, LIMITS).unwrap();
+    let id = snapshot::SnapshotId::try_from(Uuid::from_u128(700)).unwrap();
+    let taken = engine.snapshot_source(used.identity, none).unwrap();
+    let pause = Duration::from_secs(60);
+    snapshots.create(id, &taken, 1, None, pause, &stop).unwrap();
+
+    source.floor.volume_id = Uuid::from_u128(3);
+    source.floor.copy_id = Uuid::from_u128(103);
+    let restored = request(4, source.floor, 1);
+    engine.provision(restored, SIZE, none).unwrap();
+    let room = engine.restore_target(restored.identity, none).unwrap();
+    snapshots.restore(id, &room, &stop).unwrap();
+    drop(room);
+    assert!(source.content() == content);
+
+    let mut control = Control::new(VolumeMovePass::Final);
+    control
+        .until(&mut source, &mut target, |control| {
+            control.sent().is_some() && control.received().is_some()
+        })
+        .await;
+    assert!(target.content() == content);
+    assert_eq!(
+        content::filesystem(&target.disk(), target.floor.copy_id).unwrap(),
+        content::Filesystem::Ready(first)
+    );
+    assert_eq!(
+        snapshot::origin(&target.disk()).unwrap().map(Uuid::from),
+        Some(first)
+    );
+}
+
+#[tokio::test]
+async fn either_node_can_restart_at_any_turn() {
+    for restarted in [VolumeMoveSide::Source, VolumeMoveSide::Target] {
+        let (network, mut source, mut target) = pair();
+        let mut control = Control::new(VolumeMovePass::Final);
+        for turns in 0..6 {
+            for _ in 0..turns {
+                control
+                    .turn(VolumeMoveSide::Target, &mut target)
+                    .await
+                    .unwrap();
+                control
+                    .turn(VolumeMoveSide::Source, &mut source)
+                    .await
+                    .unwrap();
+            }
+            match restarted {
+                VolumeMoveSide::Source => source.restart(&network),
+                VolumeMoveSide::Target => target.restart(&network),
+            }
+        }
+        control.reports.clear();
+        // A finished half answers again after a while. Do not wait for that.
+        source.restart(&network);
+        target.restart(&network);
+        control
+            .until(&mut source, &mut target, |control| {
+                control.sent().is_some() && control.received().is_some()
+            })
+            .await;
+        assert_eq!(control.sent(), control.received());
+        assert!(source.content() == target.content());
+        assert!(!control
+            .reports
+            .iter()
+            .any(|(_, report)| matches!(report, VolumeMoveReport::Failed { .. })));
+    }
+}
+
+#[tokio::test]
+async fn a_caller_without_the_secret_learns_nothing() {
+    let (network, mut source, _) = pair();
+    let mut control = Control::new(VolumeMovePass::Final);
+    control.access = Some(fingerprint(&[1; 32]));
+    control
+        .turn(VolumeMoveSide::Source, &mut source)
+        .await
+        .unwrap();
+    let read = |secret: [u8; 32]| {
+        let mut stream = network
+            .connect(NodeActor {
+                node_id: Uuid::nil(),
+                incarnation: 1,
+            })
+            .unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream.write_all(&secret).unwrap();
+        let mut header = [0; 8];
+        stream.read_exact(&mut header).map(|()| header)
+    };
+    assert!(read([2; 32]).is_err());
+    assert_eq!(&read([1; 32]).unwrap(), b"CNVCOPY1");
+    // The port closes with the last half that needs it.
+    control.listed = false;
+    control
+        .turn(VolumeMoveSide::Source, &mut source)
+        .await
+        .unwrap();
+    assert!(source.moves.halves.is_empty() && source.moves.door.is_none());
+}
+
+#[tokio::test]
+async fn the_engine_gets_a_copy_back_from_a_half_that_waits() {
+    let (_, mut source, mut target) = pair();
+    let mut control = Control::new(VolumeMovePass::First);
+    // Nothing listens yet, so give the target a source that never answers.
+    control.access = Some(fingerprint(&[1; 32]));
+    control
+        .turn(VolumeMoveSide::Source, &mut source)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        control
+            .turn(VolumeMoveSide::Target, &mut target)
+            .await
+            .unwrap();
+    }
+    target.moves.release(target.floor.volume_id);
+    let event = target
+        .driver
+        .call(call(target.floor, 2, VolumeEffect::Delete), target.floor)
+        .unwrap();
+    assert_eq!(event, VolumeEvent::Deleted);
+}
+
+#[tokio::test]
+async fn an_unfinished_filesystem_is_not_copied() {
+    let (_, mut source, mut target) = pair();
+    let disk = source.disk();
+    rustix::fs::fremovexattr(&disk, "user.canaveral.service-filesystem").unwrap();
+    content::formatting(&disk).unwrap();
+    let mut control = Control::new(VolumeMovePass::Final);
+    let failed = (
+        VolumeMoveSide::Source,
+        VolumeMoveReport::Failed {
+            failure: VolumeMoveFailure::SourceFailed,
+        },
+    );
+    control
+        .until(&mut source, &mut target, |control| {
+            control.reports.contains(&failed)
+        })
+        .await;
+    assert_eq!((control.sent(), control.received()), (None, None));
+}
+
+#[test]
+fn only_a_nodes_own_disk_counts_against_the_move() {
+    use VolumeMoveSide::*;
+    let failure = |side, fault| match ended(side, fault) {
+        Ended::Report(VolumeMoveReport::Failed { failure }) => Some(failure),
+        Ended::Report(report) => panic!("unexpected {report:?}"),
+        Ended::Again => None,
+    };
+    let os = |code| MoveFault::from(io::Error::from_raw_os_error(code));
+    let kind = |kind: ErrorKind| MoveFault::from(io::Error::from(kind));
+    for lost in [
+        ErrorKind::ConnectionReset,
+        ErrorKind::BrokenPipe,
+        ErrorKind::UnexpectedEof,
+        ErrorKind::WouldBlock,
+        ErrorKind::TimedOut,
+        // The source has not heard of this pass yet.
+        ErrorKind::Unsupported,
+    ] {
+        assert_eq!(failure(Source, kind(lost)), None);
+        assert_eq!(failure(Target, kind(lost)), None);
+    }
+    for passing in [Refusal::Busy, Refusal::NotDetached, Refusal::Stale] {
+        assert_eq!(failure(Source, MoveFault::Refused(passing)), None);
+    }
+    assert_eq!(
+        failure(Target, os(libc::ENOSPC)),
+        Some(VolumeMoveFailure::TargetFull)
+    );
+    assert_eq!(
+        failure(Target, os(libc::EIO)),
+        Some(VolumeMoveFailure::TargetFailed)
+    );
+    assert_eq!(
+        failure(Source, os(libc::EIO)),
+        Some(VolumeMoveFailure::SourceFailed)
+    );
+    assert_eq!(
+        failure(Target, kind(ErrorKind::InvalidData)),
+        Some(VolumeMoveFailure::ChecksumMismatch)
+    );
+    assert_eq!(
+        failure(Source, MoveFault::Refused(Refusal::Missing)),
+        Some(VolumeMoveFailure::SourceFailed)
+    );
+}

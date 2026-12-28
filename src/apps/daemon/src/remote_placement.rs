@@ -1,5 +1,6 @@
 mod images;
 mod routes;
+pub(crate) mod volume_moves;
 
 use crate::{local, local_cli::Failure};
 use canaveral_domain::*;
@@ -979,10 +980,14 @@ pub(crate) async fn run(
     signal: Option<&ChangeSignal>,
 ) {
     let mut reconciler = PlacementReconciler::new(controller);
+    let mut moves = volume_moves::Moves::default();
     let mut ticks = tokio::time::interval(SCAN_INTERVAL);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
+        if let Err(error) = moves.step(store, controller, replicated, signal).await {
+            tracing::debug!(?error, "volume moves are held");
+        }
         for _ in 0..64 {
             if !matches!(
                 reconciler

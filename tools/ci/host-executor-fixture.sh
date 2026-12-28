@@ -68,6 +68,11 @@ do
   ' fixture "$test_bin" "$ingress_case"
 done
 
+sudo -n env HOME=/root unshare --net -- sh -ec '
+  ip link set lo up
+  exec "$1" --exact "$2" --ignored --nocapture
+' fixture "$test_bin" node_enrolment::control::tests::a_volume_moves_over_the_cluster_network
+
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
 
 # Mounted volumes: a full disk under one, one left paused and a restored one.

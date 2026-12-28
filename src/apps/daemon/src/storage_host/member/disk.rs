@@ -4,7 +4,7 @@ use super::super::{
     local::{LocalVolumeDriver, LIMITS},
     VolumeDriver, FLOOR_PAGE,
 };
-use super::{Reply, Request, Work};
+use super::{Moves, Reply, Request, Work};
 use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor};
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -13,10 +13,11 @@ pub struct MemberDisk {
     driver: LocalVolumeDriver,
     recovery: Option<Recovery>,
     after: Option<Uuid>,
+    moves: Option<Moves>,
     #[cfg(target_os = "linux")]
     writer_after: Option<Uuid>,
     #[cfg(target_os = "linux")]
-    writer_turn: bool,
+    turn: u8,
 }
 
 #[derive(Default)]
@@ -31,15 +32,34 @@ impl MemberDisk {
             driver: LocalVolumeDriver::new(root, LIMITS),
             recovery: Some(Recovery::default()),
             after: None,
+            moves: None,
             #[cfg(target_os = "linux")]
             writer_after: None,
             #[cfg(target_os = "linux")]
-            writer_turn: false,
+            turn: 0,
         }
     }
 
-    /// With the optional mount port installed, alternate disk work and
-    /// writer work. Never use a partial recovery snapshot or hold a
+    /// Take part in moves over this network. A node without one never asks
+    /// for a move, so no service stops for a copy that it cannot make.
+    pub fn with_moves(self, moves: Option<Moves>) -> Self {
+        Self { moves, ..self }
+    }
+
+    /// Start, watch and finish this node's halves of moves. The copies run
+    /// on their own threads.
+    pub async fn move_step(
+        &mut self,
+        exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
+    ) -> Result<(), ErrorCode> {
+        match &mut self.moves {
+            Some(moves) if self.recovery.is_none() => moves.step(&self.driver, exchange).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// With the optional mount port installed, take turns between disk
+    /// work, writer work and moves. Never use a partial recovery snapshot or hold a
     /// runtime lock while waiting for the controller.
     #[cfg(target_os = "linux")]
     pub async fn worker_step(
@@ -51,9 +71,11 @@ impl MemberDisk {
         let Some(writers) = writers.filter(|_| self.recovery.is_none()) else {
             return self.step(exchange).await;
         };
-        self.writer_turn = !self.writer_turn;
-        if !self.writer_turn {
-            return self.step(exchange).await;
+        self.turn = (self.turn + 1) % 3;
+        match self.turn {
+            0 => return self.step(exchange).await,
+            2 => return self.move_step(exchange).await,
+            _ => {}
         }
         let after = self.writer_after;
         let Reply::Writer { next_after, job } = exchange(Request::Writer {
@@ -113,6 +135,10 @@ impl MemberDisk {
             recovery.floors.extend(items);
             if next_after.is_none() {
                 let snapshot = std::mem::take(recovery);
+                // The check reads every copy, also one that is being filled.
+                if let Some(moves) = &mut self.moves {
+                    moves.release_all();
+                }
                 self.driver.open(&snapshot.floors).map_err(|_| held)?;
                 self.recovery = None;
             }
@@ -139,6 +165,9 @@ impl MemberDisk {
             || floor.attach_authorized
         {
             return Err(held);
+        }
+        if let Some(moves) = &mut self.moves {
+            moves.release(call.volume);
         }
         let event = match self.driver.call(call, floor) {
             Ok(event) => event,

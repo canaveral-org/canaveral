@@ -545,6 +545,9 @@ fn launch_refused(refusal: containers::launch::LaunchRefusal) -> Failure {
 }
 
 #[cfg(all(test, feature = "native-host-fixture"))]
+pub(crate) use volumes::native::networks as move_networks;
+
+#[cfg(all(test, feature = "native-host-fixture"))]
 #[derive(Default)]
 pub(crate) struct FixtureControl {
     pub(crate) opened: std::sync::atomic::AtomicBool,
@@ -647,7 +650,9 @@ impl Worker {
         let queue = Queue::open(self.queue, subject)?;
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
-            super::publish_features(&queue.root)?;
+            // A volume moves over the cluster network, from one root to another.
+            let moves = settings.routed_network.is_some() && settings.volume_root.is_some();
+            super::publish_features(&queue.root, moves)?;
         }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {

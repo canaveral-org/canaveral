@@ -9,13 +9,14 @@
 use super::{VolumeCall, VolumeDriver, VolumeEffect, VolumeFault};
 use canaveral_domain::{VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeRefusal};
 use canaveral_volume::{
-    ConsumerId, CopyFloor, CopyId, Error, Floors, Identity, Limits, LocalVolumes, Outcome, Refusal,
-    Request, VolumeId, VolumeState,
+    ConsumerId, CopyFloor, CopyId, CopySource, CopyTarget, Error, Floors, Identity, Limits,
+    LocalVolumes, Outcome, Pass, Refusal, Request, VolumeId, VolumeState,
 };
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+pub(super) mod content;
 #[cfg(any(target_os = "linux", test))]
 pub mod service;
 #[cfg(target_os = "linux")]
@@ -44,6 +45,70 @@ impl LocalVolumeDriver {
             limits,
             engine: None,
         }
+    }
+}
+
+/// What stopped one half of a move, before anyone decides whose fault it is.
+#[derive(Debug)]
+pub(super) enum MoveFault {
+    Refused(Refusal),
+    Engine(Error),
+}
+
+impl From<Error> for MoveFault {
+    fn from(error: Error) -> Self {
+        Self::Engine(error)
+    }
+}
+
+impl From<std::io::Error> for MoveFault {
+    fn from(error: std::io::Error) -> Self {
+        Self::Engine(Error::Io(error))
+    }
+}
+
+/// The two halves of a move. Neither changes what the engine has recorded.
+impl LocalVolumeDriver {
+    pub(super) fn read_copy(
+        &self,
+        floor: VolumeEngineFloor,
+        consumer: Uuid,
+        pass: Pass,
+    ) -> Result<CopySource, MoveFault> {
+        self.transfer(floor, consumer, |engine, identity, floors| {
+            engine.read_copy(identity, pass, floors)
+        })
+    }
+
+    pub(super) fn fill_copy(
+        &self,
+        floor: VolumeEngineFloor,
+        consumer: Uuid,
+        pass: Pass,
+    ) -> Result<CopyTarget, MoveFault> {
+        self.transfer(floor, consumer, |engine, identity, floors| {
+            engine.fill_copy(identity, pass, floors)
+        })
+    }
+
+    fn transfer<T>(
+        &self,
+        floor: VolumeEngineFloor,
+        consumer: Uuid,
+        open: impl FnOnce(&LocalVolumes, Identity, &Floors) -> Result<Result<T, Refusal>, Error>,
+    ) -> Result<T, MoveFault> {
+        // The engine opens with the next complete check of its floors.
+        let engine = self.engine.as_ref().ok_or(Error::Busy)?;
+        let committed = floors(&[floor]).map_err(|_| Error::JournalBehind)?;
+        let nonzero = |value| NonZeroU64::new(value).ok_or(Error::InvalidId);
+        let identity = Identity {
+            volume: VolumeId::try_from(floor.volume_id)?,
+            copy: CopyId::try_from(floor.copy_id)?,
+            generation: nonzero(floor.generation)?,
+            epoch: nonzero(floor.epoch)?,
+            consumer: ConsumerId::try_from(consumer)?,
+        };
+        open(engine, identity, &committed)?.map_err(MoveFault::Refused)
     }
 }
 

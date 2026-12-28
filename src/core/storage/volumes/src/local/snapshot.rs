@@ -251,6 +251,12 @@ pub fn origin(disk: &File) -> Result<Option<CopyId>, Error> {
     read_attribute(disk, ORIGIN)
 }
 
+/// Record whose filesystem identity `disk` carries, for a caller that filled
+/// it with another copy's content. The caller makes it durable.
+pub fn set_origin(disk: &File, origin: CopyId) -> Result<(), Error> {
+    write_attribute(disk, ORIGIN, &origin, XattrFlags::empty())
+}
+
 impl LocalVolumes {
     fn live_entry(&self, id: Identity, floors: &Floors) -> Result<(Entry, File)> {
         let _lock = self.root.lock_existing()?;

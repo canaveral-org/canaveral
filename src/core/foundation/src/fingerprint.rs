@@ -5,6 +5,13 @@ use sha2::{Digest, Sha256};
 #[serde(transparent)]
 pub struct Fingerprint([u8; 32]);
 
+/// A SHA-256 digest made elsewhere, such as one over a volume's content.
+impl From<[u8; 32]> for Fingerprint {
+    fn from(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
+}
+
 impl Fingerprint {
     pub fn into_bytes(self) -> [u8; 32] {
         self.0

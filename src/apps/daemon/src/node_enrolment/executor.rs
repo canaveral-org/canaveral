@@ -58,12 +58,17 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Tells the daemon beside this executor which spec features it carries out.
+/// Tells the daemon beside this executor which spec features it carries out,
+/// and whether it can move volumes.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
+pub(super) fn publish_features(queue: &std::path::Path, moves: bool) -> Result<(), Failure> {
+    let mut features = SERVICE_FEATURES.to_vec();
+    if moves {
+        features.push(VOLUME_MOVE_FEATURE);
+    }
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &SERVICE_FEATURES,
+        &features,
         true,
     )
 }
@@ -1171,7 +1176,7 @@ mod usage;
 #[cfg(target_os = "linux")]
 mod worker;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
-pub(crate) use worker::FixtureControl;
+pub(crate) use worker::{move_networks, FixtureControl};
 
 #[cfg(test)]
 pub(super) mod tests {
@@ -1985,11 +1990,14 @@ pub(super) mod tests {
         save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
-        publish_features(&queue.root).unwrap();
-        let published: BTreeSet<String> = serde_json::from_slice(
-            &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
-        )
-        .unwrap();
+        let published = |moves| -> BTreeSet<String> {
+            publish_features(&queue.root, moves).unwrap();
+            let file = queue.root.join(canaverald::EXECUTOR_FEATURES_FILE);
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+        };
+        assert!(published(true).contains(VOLUME_MOVE_FEATURE));
+        let published = published(false);
+        assert!(!published.contains(VOLUME_MOVE_FEATURE));
         assert!(matches!(&dispatch.spec.workload,
             PermanentConfig::Service(service) if service.supported_by(&published)));
         // The features file is no work.
