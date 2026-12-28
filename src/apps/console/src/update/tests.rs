@@ -619,6 +619,36 @@ mod panel {
     }
 
     #[gpui_kit::test]
+    async fn an_app_without_update_keys_looks_for_nothing_and_shows_no_error(
+        cx: &mut TestAppContext,
+    ) {
+        let app = Path::new("/Applications/Console.app/Contents/MacOS/canaveral-console");
+        // Only the keys make the difference.
+        assert!(Setup::of(Some(keys()), Some(10), app).is_ok());
+        let window = open(cx, Setup::of(None, Some(10), app)).await;
+        for _ in 0..3 {
+            // Nothing was started, now or on a later day.
+            assert_eq!(cx.update(|cx| bridge::pending(cx)), 0);
+            cx.update(|cx| {
+                let updater = Updater::global(cx);
+                updater.update(cx, |updater, cx| updater.check(cx));
+                assert_eq!(updater.read(cx).state(), &State::Off(Problem::NotAnApp));
+            });
+            cx.executor().advance_clock(DAY);
+            cx.run_until_parked();
+        }
+        let said = spoken(cx, window);
+        assert!(
+            said.contains("This build does not update itself."),
+            "{said}"
+        );
+        for text in [text::CHECK, text::TRACK, text::INSTALL, "GitHub", "Problem"] {
+            assert!(!said.contains(text), "{text}: {said}");
+        }
+        assert!(!said.contains("update-said"), "{said}");
+    }
+
+    #[gpui_kit::test]
     async fn a_build_from_source_offers_no_updates(cx: &mut TestAppContext) {
         let window = open(cx, Err(Problem::NotAnApp)).await;
         settle(cx);
