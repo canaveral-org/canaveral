@@ -4000,6 +4000,8 @@ pub struct Me {
     pub account: Account,
     #[serde(rename = "memberships")]
     pub memberships: Vec<OrganisationMember>,
+    #[serde(rename = "passwordChange", default, skip_serializing_if = "Option::is_none")]
+    pub password_change: Option<PasswordChange>,
 }
 
 impl Fits for Me {
@@ -4007,6 +4009,7 @@ impl Fits for Me {
         true
             && self.account.fits()
             && self.memberships.fits()
+            && self.password_change.fits()
     }
 }
 
@@ -4870,6 +4873,108 @@ impl Fits for NodeUsage {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Operator {
+    #[serde(rename = "accountId")]
+    pub account_id: Option<Id>,
+    #[serde(rename = "createdAt")]
+    pub created_at: Timestamp,
+    #[serde(rename = "createdBy")]
+    pub created_by: Id,
+    #[serde(rename = "displayName")]
+    pub display_name: Option<Name>,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: Option<Timestamp>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "joinedAt")]
+    pub joined_at: Option<Timestamp>,
+    #[serde(rename = "note", default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<Name>,
+    #[serde(rename = "removedAt")]
+    pub removed_at: Option<Timestamp>,
+    #[serde(rename = "removedBy")]
+    pub removed_by: Option<Id>,
+    #[serde(rename = "state")]
+    pub state: OperatorState,
+    #[serde(rename = "version")]
+    pub version: Version,
+}
+
+impl Fits for Operator {
+    fn fits(&self) -> bool {
+        true
+            && self.account_id.fits()
+            && self.created_at.fits()
+            && self.created_by.fits()
+            && self.display_name.fits()
+            && self.expires_at.fits()
+            && self.id.fits()
+            && self.joined_at.fits()
+            && self.note.fits()
+            && self.removed_at.fits()
+            && self.removed_by.fits()
+            && self.state.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OperatorPage {
+    #[serde(rename = "items")]
+    pub items: Vec<Operator>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Fits for OperatorPage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct OperatorPut {
+    #[serde(rename = "note", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub note: Option<Option<Name>>,
+    #[serde(rename = "token")]
+    pub token: SetupToken,
+    #[serde(rename = "ttlSeconds", default, skip_serializing_if = "Option::is_none")]
+    pub ttl_seconds: Option<u64>,
+}
+
+impl std::fmt::Debug for OperatorPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OperatorPut")
+            .field("note", &self.note)
+            .field("token", &"[redacted]")
+            .field("ttl_seconds", &self.ttl_seconds)
+            .finish()
+    }
+}
+
+impl Fits for OperatorPut {
+    fn fits(&self) -> bool {
+        true
+            && self.note.fits()
+            && self.token.fits()
+            && self.ttl_seconds.fits()
+    }
+}
+
+string_enum! {
+    OperatorState {
+        Invited => "invited",
+        Active => "active",
+        Removed => "removed",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Organisation {
     #[serde(rename = "createdAt")]
     pub created_at: Timestamp,
@@ -5086,6 +5191,47 @@ string_enum! {
 }
 
 pub type Password = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PasswordChange {
+    #[serde(rename = "changedAt")]
+    pub changed_at: Timestamp,
+    #[serde(rename = "sessionId")]
+    pub session_id: Id,
+}
+
+impl Fits for PasswordChange {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.session_id.fits()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PasswordPut {
+    #[serde(rename = "currentPassword")]
+    pub current_password: Password,
+    #[serde(rename = "newPassword")]
+    pub new_password: Password,
+}
+
+impl std::fmt::Debug for PasswordPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordPut")
+            .field("current_password", &"[redacted]")
+            .field("new_password", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for PasswordPut {
+    fn fits(&self) -> bool {
+        true
+            && self.current_password.fits()
+            && self.new_password.fits()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PermanentCondition {
@@ -8431,6 +8577,10 @@ pub fn round_trip(
         "NodeTenancyDedicated" => again::<NodeTenancyDedicated>(value),
         "NodeTenancyShared" => again::<NodeTenancyShared>(value),
         "NodeUsage" => again::<NodeUsage>(value),
+        "Operator" => again::<Operator>(value),
+        "OperatorPage" => again::<OperatorPage>(value),
+        "OperatorPut" => again::<OperatorPut>(value),
+        "OperatorState" => again::<OperatorState>(value),
         "Organisation" => again::<Organisation>(value),
         "OrganisationListItem" => again::<OrganisationListItem>(value),
         "OrganisationMember" => again::<OrganisationMember>(value),
@@ -8444,6 +8594,8 @@ pub fn round_trip(
         "OrganisationState" => again::<OrganisationState>(value),
         "OwnerSetup" => again::<OwnerSetup>(value),
         "Password" => again::<Password>(value),
+        "PasswordChange" => again::<PasswordChange>(value),
+        "PasswordPut" => again::<PasswordPut>(value),
         "PermanentCondition" => again::<PermanentCondition>(value),
         "PermanentConditionType" => again::<PermanentConditionType>(value),
         "PermanentContainer" => again::<PermanentContainer>(value),

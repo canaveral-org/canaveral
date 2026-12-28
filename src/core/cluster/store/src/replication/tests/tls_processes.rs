@@ -2451,7 +2451,8 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_volume_destinations::VM_DISPATCH_ALPN,
         crate::format::before_service_inputs::ALPN,
         crate::format::before_service_inputs::VM_DISPATCH_ALPN,
-        b"canaveral-store/38",
+        crate::format::before_operator_accounts::ALPN,
+        crate::format::before_operator_accounts::VM_DISPATCH_ALPN,
         crate::format::before_secrets::ALPN,
         crate::format::before_secrets::VM_DISPATCH_ALPN,
     ] {

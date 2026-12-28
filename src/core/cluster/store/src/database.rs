@@ -1404,6 +1404,7 @@ fn migrate(
             // Format 61 gates service images by digest, environment variables
             // and node features.
             // Format 62 gates stopped services.
+            // Format 63 gates operator accounts and the password change.
             // Format 64 gates project secrets.
             // None of them changes the SQLite tables.
             56..=64 => {

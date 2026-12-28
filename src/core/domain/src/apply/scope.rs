@@ -329,6 +329,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::OrganisationRevision(_)
         | K::Session(_)
         | K::SessionId(..)
+        | K::SessionCutoff(_)
         | K::BootstrapSetup
         | K::ProjectKey(_)
         | K::Setup(_)
@@ -385,7 +386,8 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::EphemeralShapes { .. }
         | Collection::EphemeralShapeQueue { .. }
         | Collection::EphemeralPriority { .. } => Owner::Environment,
-        Collection::Organisations
+        Collection::Operators
+        | Collection::Organisations
         | Collection::OrganisationMembers { .. }
         | Collection::Projects { .. }
         | Collection::ProjectRoleChanges { .. }
@@ -504,6 +506,9 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::EditOrganisationMember { .. }
         | M::IssueSetup { .. }
         | M::IssueFirstOwnerSetup { .. }
+        | M::InviteOperator { .. }
+        | M::RemoveOperator { .. }
+        | M::ChangePassword { .. }
         | M::CreateProject { .. }
         | M::EditProject { .. }
         | M::CreateProjectMember { .. }
