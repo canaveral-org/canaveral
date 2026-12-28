@@ -85,6 +85,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         HostFenced => "the node is fenced",
         HostDraining => "the node is draining",
         HostNotEnrolled => "the node is not enrolled",
+        HostOutdated => "the node runs an earlier version that cannot run it",
         MeshAdmissionMissing => "the node is not admitted to the mesh",
         ProjectNetworkPoolExhausted => "the project's network addresses are used up",
         ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",
@@ -126,6 +127,9 @@ pub fn condition(condition: &PermanentCondition) -> String {
         ManagementDrift => "It drifted from its manager",
         DeletionPending => "Its deletion is pending",
         ScalingDown => "Scaling down",
+        // Their messages are whole sentences, and neither is a fault.
+        Stopping => return condition.message.clone().unwrap_or("Stopping.".into()),
+        Stopped => return condition.message.clone().unwrap_or("Stopped.".into()),
         Unknown(other) => return format!("Condition {other}: {}.", condition.reason),
     };
     match &condition.message {
@@ -222,6 +226,7 @@ mod tests {
     #[test]
     fn conditions_and_block_reasons_are_worded() {
         let blocked = PermanentCondition {
+            since: None,
             choices: None,
             message: None,
             reason: "insufficient_budget".into(),
@@ -245,6 +250,7 @@ mod tests {
             reason: "manager_mismatch".into(),
             r#type: PermanentConditionType::ManagementDrift,
             choices: None,
+            since: None,
         };
         assert_eq!(
             condition(&drift),

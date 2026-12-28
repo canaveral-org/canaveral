@@ -31,6 +31,16 @@ sudo apt-get install libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev \
   fonts-dejavu-core mesa-vulkan-drivers
 ```
 
+There, this builds a package for the machine's own Ubuntu release and
+architecture. Installing a later one replaces it and keeps the sign-ins, which
+are in the home folder:
+
+```sh
+out=$(mktemp -d)/deb
+node ../../../tools/release/console-deb.mjs build --output "$out"
+sudo apt install "$out"/canaveral-console_*.deb
+```
+
 Tests run GPUI without a display, use a fake API and touch neither the network
 nor your session. They do not show how the window looks.
 

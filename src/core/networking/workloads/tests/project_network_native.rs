@@ -600,6 +600,33 @@ mod linux {
         );
     }
 
+    /// A datagram from the host arrives when root sent it, and not when an
+    /// ordinary user of the host did.
+    fn host_users_are_refused(guest: &Guest, address: Ipv4Addr) {
+        let datagram = format!("printf owned-fixture > /dev/udp/{address}/{UDP}");
+        for (identity, arrives) in [
+            (
+                &["--reuid=65534", "--regid=65534", "--clear-groups"][..],
+                false,
+            ),
+            (&[], true),
+        ] {
+            let mut receiver = listen(Some(guest), address.into());
+            // The kernel may report the refusal to the sender, or not.
+            let _ = Process::new("/usr/bin/setpriv")
+                .args(identity)
+                .args(["/bin/bash", "-c", &datagram])
+                .status()
+                .unwrap();
+            assert_eq!(
+                receiver.wait().unwrap().code() == Some(42),
+                arrives,
+                "datagram from the host as {identity:?}"
+            );
+        }
+        println!("native packet proof: only root on the host can send into a project");
+    }
+
     fn send_client(source: &str, destination: &str) {
         let socket = UdpSocket::bind(SocketAddr::new(source.parse().unwrap(), 0)).unwrap();
         socket
@@ -918,6 +945,8 @@ mod linux {
         assert!(a_web.ping(a_addr), "local delivery to the attached address");
         assert_eq!(lab.run(Command::Ready(a_handle, true)), Outcome::Updated);
         assert_eq!(lab.run(Command::Ready(b_handle, true)), Outcome::Updated);
+
+        host_users_are_refused(&a_web, a_addr);
 
         let resolved = lab.dns(&client, a_net.gateway(), "web.cvl");
         assert_eq!(resolved, a_addr.to_string());
@@ -1422,6 +1451,7 @@ mod linux {
             [mode, address] if mode == "--listen" => listen_client(address),
             [mode, address] if mode == "--listen-routed-tcp" => routed::listen_tcp(address),
             [mode] if mode == "--serve" => internet::serve(),
+            [mode, address] if mode == "--flood" => internet::flood(address.parse().unwrap()),
             [mode, address] if mode == "--try-routed-tcp" => routed::try_tcp(address),
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),
@@ -1430,26 +1460,36 @@ mod linux {
             }
             [mode, address] if mode == "--upstream" => upstream_client(address),
             [mode, source, destination] if mode == "--send" => send_client(source, destination),
-            [mode, cases @ ..] if mode == "--privileged" => {
+            [mode, name] if mode == "--privileged" => {
                 for (case, run) in [
                     (CASE, run as fn()),
                     (ROUTED_CASE, routed::run),
                     (INTERNET_CASE, internet::run),
                 ] {
-                    if cases.is_empty() || cases.iter().any(|name| name == case) {
+                    if name == case {
                         run();
                     }
                 }
             }
-            // Every case, or only the named ones.
+            // Every case, or only the named ones. Each gets a machine of its
+            // own: the kernel removes the links of a deleted namespace some
+            // time later, and the next case would still find them.
             cases if cases.iter().all(|case| !case.starts_with('-')) => {
-                let status = Process::new("sudo").args([
+                for case in [CASE, ROUTED_CASE, INTERNET_CASE] {
+                    if !cases.is_empty() && !cases.iter().any(|name| name == case) {
+                        continue;
+                    }
+                    let status = Process::new("sudo").args([
                     "-n", "unshare", "--mount", "--net", "--fork", "--kill-child",
                     "bash", "-ec",
-                    "mount --make-rprivate /; mkdir -p /run/netns; mount -t tmpfs tmpfs /run/netns; sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0; if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then sysctl -qw net.bridge.bridge-nf-call-iptables=0; fi; export CNV_NETWORK_FIXTURE=1; exec \"$1\" --privileged \"${@:2}\"",
+                    "mount --make-rprivate /; mkdir -p /run/netns; mount -t tmpfs tmpfs /run/netns; sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0; if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then sysctl -qw net.bridge.bridge-nf-call-iptables=0; fi; export CNV_NETWORK_FIXTURE=1; exec \"$1\" --privileged \"$2\"",
                     "fixture",
-                ]).arg(std::env::current_exe().unwrap()).args(cases).status().unwrap();
-                assert!(status.success(), "namespace fixture failed: {status}");
+                ]).arg(std::env::current_exe().unwrap()).arg(case).status().unwrap();
+                    assert!(
+                        status.success(),
+                        "{case}: namespace fixture failed: {status}"
+                    );
+                }
             }
             _ => panic!("invalid fixture arguments"),
         }

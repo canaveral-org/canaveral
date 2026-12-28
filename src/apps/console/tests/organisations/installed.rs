@@ -17,7 +17,7 @@ use super::common::{
 /// the operator who made it does not.
 #[gpui_kit::test]
 async fn a_new_organisation_belongs_to_who_redeems_its_credential(cx: &mut TestAppContext) {
-    let work = tempfile::tempdir().unwrap();
+    let work = common::private_folder();
     let (daemon, address) = Daemon::start(work.path());
     let origin = ApiOrigin::new(format!("http://{address}").parse().unwrap()).unwrap();
     let anonymous =
