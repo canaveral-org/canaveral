@@ -16183,6 +16183,7 @@ coverage:
           - canaverald-bin::node_enrolment::mesh::tests::a_reversed_clock_refuses_the_outstanding_mesh_grant_and_closes_admission
           - canaverald-bin::node_enrolment::ingress::tests::ingress_renews_only_after_the_snapshot_covers_the_mesh_grant
           - canaverald-bin::node_enrolment::ingress::tests::ingress_driver_prepares_no_gate_while_revocation_is_held_back
+          - canaverald-bin::node_enrolment::ingress::tests::ingress_refreshes_in_time_after_slow_work
           - canaverald-bin::node_enrolment::ingress::catch_up_tests::ingress_forwards_only_retained_backends_after_expiry_and_complete_catch_up
           - canaverald-bin::node_enrolment::control::renewal_tests::ingress_snapshot_uses_authenticated_ingress_node_over_mtls
           - canaverald::ingress::tests::ingress_tcp_freshness_stops_new_connections_and_preserves_a_granted_stream
@@ -16218,6 +16219,7 @@ coverage:
           - canaverald::ingress::https::worker::tests::https_bounds_slow_headers_and_silence
           - canaverald::ingress::https::worker::tests::https_renews_without_an_interruption_and_refuses_a_wrong_delivery
           - canaverald::ingress::https::worker::tests::https_serves_up_to_its_connection_limit_at_once
+          - canaverald::ingress::https::worker::tests::https_holds_a_request_while_a_refresh_is_late
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_controller_from_before_https_is_asked_the_earlier_way_and_tried_again
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_slow_fetch_continues_across_refreshes_and_a_failing_one_waits_longer
   - capabilities:

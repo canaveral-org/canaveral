@@ -300,6 +300,36 @@ impl Fixture {
     }
 
     async fn apply(&mut self) -> Report {
+        let (horizon, projection) = self.next();
+        self.engine
+            .reconcile(horizon, projection, Vec::new())
+            .await
+            .unwrap()
+    }
+
+    /// Refresh with gates that no longer admit a new connection.
+    async fn lapse(&mut self) {
+        let (horizon, projection) = self.next();
+        let upstream = &projection.hostname_upstreams[0];
+        let gates = upstream.backends.iter().map(|backend| {
+            let window = GateWindow {
+                accept_until: 0,
+                flow_until: u64::MAX,
+            };
+            ((upstream.route, backend.permit), window)
+        });
+        let prepared = PreparedPorts {
+            ports: Vec::new(),
+            gates: gates.collect(),
+            address_in_use: BTreeSet::new(),
+        };
+        self.engine
+            .reconcile_prepared(horizon, projection, prepared)
+            .await
+            .unwrap();
+    }
+
+    fn next(&mut self) -> (Horizon, IngressProjection) {
         self.projection.revision += 1;
         self.projection.clock += 1;
         self.projection.grant_deadline += 1;
@@ -308,10 +338,7 @@ impl Fixture {
             sent_nanos: self.clock.0.load(Ordering::Relaxed),
             lease_deadline_nanos: u64::MAX,
         };
-        self.engine
-            .reconcile(horizon, self.projection.clone(), Vec::new())
-            .await
-            .unwrap()
+        (horizon, self.projection.clone())
     }
 
     fn connector(&self, alpn: &[&[u8]]) -> tokio_rustls::TlsConnector {
@@ -529,6 +556,30 @@ async fn https_explains_what_it_refuses() {
     assert!(body(answer)
         .await
         .contains("No copy of this service is ready"));
+}
+
+#[tokio::test]
+async fn https_holds_a_request_while_a_refresh_is_late() {
+    let replica = replica("only").await;
+    let mut fixture = Fixture::new(&[replica.port]).await;
+    fixture.apply().await;
+    let mut early = fixture.client().await;
+
+    // The replica is ready, but its admission window has passed.
+    fixture.lapse().await;
+    let late = tokio::time::Instant::now();
+    let (answer, ()) = tokio::join!(early.get("/"), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fixture.apply().await;
+    });
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert!(late.elapsed() >= Duration::from_millis(300));
+    drop(answer);
+
+    // Without a refresh, nothing is forwarded and the visitor gets a reason.
+    fixture.lapse().await;
+    let answer = fixture.client().await.get("/").await;
+    assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]

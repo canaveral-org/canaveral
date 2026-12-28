@@ -184,6 +184,8 @@ pub(super) async fn exchange(
 }
 
 const WITHDRAWAL_JOURNAL_VERSION: u8 = 1;
+/// Certificates are fetched between refreshes, so some time always remains.
+const SHORTEST_PAUSE: Duration = Duration::from_millis(100);
 const WITHDRAWAL_ACK_BUDGET: Duration = Duration::from_millis(INGRESS_ACK_BUDGET_MILLIS);
 
 #[derive(Serialize, Deserialize)]
@@ -359,11 +361,13 @@ where
     let (mut journal, mut created) = load_withdrawals(&file, recipient)?;
     let mut capacity_refused = false;
     let mut cadence = Duration::from_millis(INGRESS_FASTEST_REFRESH_MILLIS);
+    let mut answered = tokio::time::Instant::now();
     let mut observations = IngressObservations::default();
     loop {
-        fetcher
-            .run(tokio::time::Instant::now() + cadence, contact)
-            .await;
+        // Counted from the last answer: a slow gate preparation must not also
+        // postpone the refresh that has to replace its short admission window.
+        let next = (answered + cadence).max(tokio::time::Instant::now() + SHORTEST_PAUSE);
+        fetcher.run(next, contact).await;
         flush_withdrawal_acks(&file, &mut journal, contact).await?;
         let Some((boot, sent)) = clock.sample() else {
             continue;
@@ -379,6 +383,7 @@ where
             serves_https,
         };
         let reply = contact(request).await;
+        answered = tokio::time::Instant::now();
         announcement.answered(serves_https, &reply);
         let reply = match reply {
             Ok(reply) => reply,
@@ -979,6 +984,64 @@ mod tests {
         tokio::select! {
             _ = driving => panic!("ingress driver exited"),
             _ = verify => {},
+        }
+    }
+
+    #[tokio::test]
+    async fn ingress_refreshes_in_time_after_slow_work() {
+        const WORK: Duration = Duration::from_millis(1_500);
+        let directory = tempfile::tempdir().unwrap();
+        let recipient = SubjectId {
+            installation_id: Uuid::from_u128(1),
+            node_id: Uuid::from_u128(2),
+            incarnation: 1,
+        };
+        let asked = std::sync::Mutex::new(Vec::new());
+        let driving = drive_platform(
+            directory.path(),
+            recipient,
+            Arc::new(TestPlatform::default()),
+            || Some(Arc::new(FixedClock((Uuid::from_u128(8), 10_000_000_000)))),
+            || Some(20_000),
+            |_| async {
+                tokio::time::sleep(WORK).await;
+                None
+            },
+            |request: Request| {
+                let mut asked = asked.lock().unwrap();
+                asked.push(std::time::Instant::now());
+                let revision = asked.len() as u64;
+                std::future::ready(Ok(Reply {
+                    nonce: request.nonce(),
+                    recipient,
+                    controller: recipient.actor(),
+                    certificate: None,
+                    mesh_revision: Some(12),
+                    projection: Some(Box::new(IngressProjection {
+                        version: INGRESS_PROJECTION_VERSION,
+                        node: recipient.actor(),
+                        revision,
+                        clock: 10,
+                        grant_deadline: 45,
+                        limits: IngressLimits::default(),
+                        preparations: Vec::new(),
+                        publications: Vec::new(),
+                        withdrawals: Vec::new(),
+                        hostname_challenges: Vec::new(),
+                        hostname_http: Vec::new(),
+                        hostname_https: Vec::new(),
+                        hostname_upstreams: Vec::new(),
+                    })),
+                }))
+            },
+        );
+        let _ = tokio::time::timeout(Duration::from_secs(5), driving).await;
+        let asked = asked.into_inner().unwrap();
+        assert!(asked.len() >= 3, "{} refreshes", asked.len());
+        for pair in asked.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!(gap >= WORK, "{gap:?}");
+            assert!(gap < WORK + Duration::from_millis(600), "{gap:?}");
         }
     }
 
