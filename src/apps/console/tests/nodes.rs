@@ -336,6 +336,8 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
     click(cx, window, "force-remove");
     let tree = spoken(cx, window);
     assert!(tree.contains(words::FORCE_REMOVE_INTRO), "{tree}");
+    // The panel may be scrolled past its name by then.
+    assert!(tree.contains("Machine: Node One"), "{tree}");
     fixture
         .api
         .reply("removeNode", FakeResponse::new(204, json!(null)));

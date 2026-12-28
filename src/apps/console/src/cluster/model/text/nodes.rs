@@ -372,12 +372,17 @@ pub const MESH_KEY: &str = "New mesh public key";
 pub const ENDPOINTS: &str = "Endpoints, separated by commas";
 pub const ROTATE_SUBMIT: &str = "Rotate";
 
+/// Which machine a dialog is about.
+pub fn about(node: &Node) -> String {
+    format!("Machine: {}", node.name)
+}
+
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove the machine";
 pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. The installation refuses while work is reserved on it.";
 pub const FORCE_REMOVE: &str = "Remove with reservations";
 pub const FORCE_REMOVE_TITLE: &str = "Remove the machine with its reservations";
-pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. The reservations stay recorded until they are released.";
+pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. This does not stop its apps, and what they have reserved stays recorded until it is released. The copies of volumes on it count as outdated from then on, also when the machine comes back.";
 
 // The defaults for joining nodes.
 pub const DEFAULTS_SECTION: &str = "Defaults for joining machines";
