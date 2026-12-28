@@ -179,6 +179,7 @@ components:
                   enum:
                   - not_found
                   - capability_not_found
+                  - model_not_found
                 status:
                   const: 404
       description: Resource not found
@@ -487,6 +488,7 @@ components:
                   - control_leader_required
                   - control_leader_address_unavailable
                   - hostname_wrapping_key_unavailable
+                  - model_publisher_unavailable
                 status:
                   const: 503
       description: The store, the clock required for ephemeral leases or service endpoints, or a capability session is unavailable, a lease claim should be retried, or the node holds no voter's authority for the write (`voter_required`). Retry with backoff; for `voter_required`, send the request to a control voter.
@@ -2434,6 +2436,8 @@ components:
       - ephemeral_unsatisfiable
       - ephemeral_admission_changed
       - internal
+      - model_not_found
+      - model_publisher_unavailable
       - unavailable
       - voter_required
       - mesh_fence_capacity
@@ -3399,6 +3403,65 @@ components:
       - account
       - memberships
       type: object
+    ModelCommit:
+      description: The full commit. A branch or tag can move to other files, so it is refused.
+      pattern: ^[0-9a-f]{40}$
+      type: string
+    ModelFile:
+      additionalProperties: false
+      properties:
+        path:
+          maxLength: 256
+          minLength: 1
+          type: string
+        sha256:
+          pattern: ^[0-9a-f]{64}$
+          type: string
+        sizeBytes:
+          maximum: 9007199254740991
+          minimum: 1
+          type: integer
+      required:
+      - path
+      - sizeBytes
+      - sha256
+      type: object
+    ModelListing:
+      additionalProperties: false
+      properties:
+        files:
+          description: The GGUF files that have a published checksum. Other files are left out.
+          items:
+            $ref: '#/components/schemas/ModelFile'
+          maxItems: 512
+          type: array
+        license:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          description: The licence as published, or null when the publisher states none.
+        needsAccount:
+          description: Downloading needs an account that has accepted the publisher's terms.
+          type: boolean
+        repository:
+          $ref: '#/components/schemas/ModelRepository'
+        revision:
+          $ref: '#/components/schemas/ModelCommit'
+      required:
+      - repository
+      - revision
+      - license
+      - needsAccount
+      - files
+      type: object
+    ModelRepository:
+      description: The published name, as owner/name.
+      maxLength: 193
+      minLength: 3
+      pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$
+      type: string
     Name:
       maxLength: 128
       minLength: 1
@@ -7475,6 +7538,50 @@ paths:
         - foreign_organisation_owner
         scope: visible
       x-domain-binding: Mutation::EditMe
+  /model-lookup:
+    get:
+      description: Asks the publisher what one exact revision holds. Nothing is stored and no model file is downloaded. The publisher is huggingface.co.
+      operationId: lookUpModel
+      parameters:
+      - in: query
+        name: repository
+        required: true
+        schema:
+          $ref: '#/components/schemas/ModelRepository'
+      - in: query
+        name: revision
+        required: true
+        schema:
+          $ref: '#/components/schemas/ModelCommit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelListing'
+          description: What the publisher offers
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Look up a published AI model before adding it
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::ModelListing
   /nodes:
     get:
       description: Each active control node with a published CA carries one entry in the cluster trust bundle.
