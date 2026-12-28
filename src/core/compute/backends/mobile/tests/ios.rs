@@ -647,12 +647,7 @@ fn a_lost_supervisor_is_settled_only_after_a_quiet_period() {
         observation["bootId"],
         lab.record(&mine, "launch.json")["bootId"]
     );
-    // A host restart makes earlier looks worthless.
-    lab.world.state().session = Uuid::new_v4().to_string();
-    lab.world.advance(1.0);
-    assert_eq!(lab.phase(&mine), Phase::Stopping);
-    lab.world.advance(5.0);
-    assert_eq!(lab.phase(&mine), Phase::Stopping);
+    lab.world.advance(2.0);
     assert!(!lab.world.state().recoveries.contains(&TreeProbe::Finish));
     assert_eq!(lab.phase(&mine), Phase::Stopped);
     assert_eq!(
@@ -661,6 +656,42 @@ fn a_lost_supervisor_is_settled_only_after_a_quiet_period() {
     );
     lab.remove(&mine).unwrap();
     assert_eq!(lab.world.boots(), 1);
+}
+
+#[test]
+fn a_restart_of_the_host_settles_a_stop_that_its_processes_cannot_prove() {
+    for with_receipt in [false, true] {
+        let lab = lab();
+        let (mine, lease) = leased();
+        lab.ready(&mine, grant(lease, 1, 240.0));
+        if with_receipt {
+            lab.world.advance(240.0);
+            patch(
+                &lab.file(&mine, "lease-stopped.json"),
+                "treeAbsent",
+                json!(false),
+            );
+        } else {
+            // Its number belongs to another program after the restart.
+            lab.world.kill_supervisor(mine.machine_id, true);
+        }
+        lab.world.state().tree = TreeState::Unknown;
+        lab.world.set_simulator_state(mine.machine_id, "Shutdown");
+        for _ in 0..5 {
+            assert_eq!(lab.phase(&mine), Phase::Stopping);
+            lab.world.advance(3.0);
+        }
+        lab.world.state().session = Uuid::new_v4().to_string();
+        lab.world.set_simulator_state(mine.machine_id, "Booted");
+        for _ in 0..5 {
+            assert_eq!(lab.phase(&mine), Phase::Stopping);
+            lab.world.advance(3.0);
+        }
+        lab.world.set_simulator_state(mine.machine_id, "Shutdown");
+        lab.settle(&mine);
+        lab.remove(&mine).unwrap();
+        assert_eq!(lab.world.boots(), 1);
+    }
 }
 
 #[test]

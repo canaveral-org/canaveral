@@ -8,7 +8,7 @@
 //!
 //! 1. the device's `launchd_sim`: a process named `launchd_sim` whose argument is a
 //!    path inside the device directory (its bootstrap path);
-//! 2. a process whose command line begins with the device directory, which is an
+//! 2. a process whose command begins with the device directory, which is an
 //!    executable started from inside the lease's own device, as installed apps are;
 //! 3. a process recorded earlier as a member, while its PID still holds a process
 //!    with the recorded start time;
@@ -183,12 +183,74 @@ pub fn parse(output: &str) -> Result<Vec<Process>> {
 
 /// Every process this account can see, with full-width command lines. Bounded: a `ps`
 /// that stalls is killed at `INVENTORY_LIMIT` and the inventory fails.
-pub fn inventory() -> Result<Vec<Process>> {
+#[cfg(any(test, not(target_os = "macos")))]
+pub fn full_inventory() -> Result<Vec<Process>> {
     let command = ps(&["-axww", "-o", "pid=,ppid=,pgid=,stat=,lstart=,command="]);
     match bounded(command, INVENTORY_LIMIT, INVENTORY_BYTES, || None) {
         Ok((Some(0), data)) => parse(&String::from_utf8_lossy(&data)),
         _ => Err("Process inventory failed".into()),
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn inventory() -> Result<Vec<Process>> {
+    full_inventory()
+}
+
+/// Every process this account can see, within `INVENTORY_LIMIT`. The command is the whole
+/// command line of a `launchd_sim` and the executable's path for the others.
+///
+/// `ps` reads a command line from the memory of its process. While a Mac is short of
+/// memory that waits for the disk once per process: a list of all of them took over 20 s
+/// beside a starting simulator, and one missed list costs the proof of its stop. The
+/// kernel answers the rest itself.
+#[cfg(target_os = "macos")]
+pub fn inventory() -> Result<Vec<Process>> {
+    let failed = || "Process inventory failed";
+    let deadline = Instant::now() + INVENTORY_LIMIT;
+    let list = |arguments: &[&str]| {
+        let limit = deadline.saturating_duration_since(Instant::now());
+        bounded(ps(arguments), limit, INVENTORY_BYTES, || None)
+    };
+    let mut processes = match list(&["-axww", "-o", "pid=,ppid=,pgid=,stat=,lstart=,ucomm="]) {
+        Ok((Some(0), data)) => parse(&String::from_utf8_lossy(&data))?,
+        _ => return Err(failed().into()),
+    };
+    let mut unread = Vec::new();
+    for process in processes.iter_mut().filter(|process| !process.zombie) {
+        match executable(process.pid).filter(|_| process.command.trim_end() != "launchd_sim") {
+            Some(path) => process.command = path,
+            None => unread.push(process.pid.to_string()),
+        }
+    }
+    if unread.is_empty() {
+        return Ok(processes);
+    }
+    let columns = "pid=,ppid=,pgid=,stat=,lstart=,command=";
+    let read = match list(&["-ww", "-o", columns, "-p", &unread.join(",")]) {
+        // `ps` answers 1 when all of them have exited since.
+        Ok((Some(1), data)) if data.is_empty() => Vec::new(),
+        Ok((Some(0), data)) => parse(&String::from_utf8_lossy(&data))?,
+        _ => return Err(failed().into()),
+    };
+    for found in read {
+        if let Some(process) = processes
+            .iter_mut()
+            .find(|process| process.pid == found.pid && process.started == found.started)
+        {
+            process.command = found.command;
+        }
+    }
+    Ok(processes)
+}
+
+/// The path of the program that a process runs, as the kernel knows it.
+#[cfg(target_os = "macos")]
+fn executable(pid: i32) -> Option<String> {
+    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
+    Some(String::from_utf8_lossy(&path).into_owned())
 }
 
 /// The start time `ps` reports for one PID right now, or `None` when no such process
@@ -674,6 +736,54 @@ mod tests {
             started(own.pid).unwrap().as_deref(),
             Some(own.started.as_str())
         );
+    }
+
+    /// The real list must recognize what the fixtures of the supervisor only imitate.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_quick_inventory_finds_a_simulator_and_an_app_inside_its_device() {
+        let root = std::env::temp_dir().join(format!("cvl-tree-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("AB")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let device = root.join("AB");
+        let wait = device.join("boot.plist");
+        let name = std::ffi::CString::new(wait.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        // `cat` waits for a writer, so both keep running.
+        let (launchd, app) = (root.join("launchd_sim"), device.join("Trial"));
+        std::fs::copy("/bin/cat", &launchd).unwrap();
+        std::fs::copy("/bin/cat", &app).unwrap();
+        let mut children = [&launchd, &app].map(|program| {
+            Command::new(program)
+                .arg(&wait)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        });
+        let quick = inventory();
+        let full = full_inventory();
+        for child in &mut children {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+        let (quick, full) = (quick.unwrap(), full.unwrap());
+        let device = device.to_str().unwrap();
+        let ids = children.each_ref().map(|child| child.id() as i32);
+        let find = |list: &[Process], pid| list.iter().find(|p| p.pid == pid).unwrap().clone();
+        assert!(is_root(&find(&quick, ids[0]).command, device));
+        assert!(is_device_executable(&find(&quick, ids[1]).command, device));
+        // Both lists name the same process by the same start.
+        for pid in ids {
+            let (quick, full) = (find(&quick, pid), find(&full, pid));
+            assert_eq!(
+                (quick.ppid, quick.pgid, quick.started),
+                (full.ppid, full.pgid, full.started)
+            );
+        }
+        let mut tree = Tree::new(device);
+        tree.observe(&quick, None);
+        assert!(tree.observed && ids.iter().all(|pid| tree.seen.contains_key(pid)));
     }
 
     #[test]

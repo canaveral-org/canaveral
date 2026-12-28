@@ -345,6 +345,46 @@ impl IosDriver {
         storage.join("idb.sock")
     }
 
+    /// One of the host-wide listings of `simctl`.
+    fn listed(&self, what: &str) -> Result<Vec<Value>> {
+        let value: Value =
+            serde_json::from_str(&self.simctl(None, &["list", what, "--json"], COMMAND)?)
+                .unwrap_or_default();
+        value[what].as_array().cloned().ok_or_else(|| {
+            MobileError::new(
+                Code::CommandUnknown,
+                "Malformed simulator runtime inventory.",
+            )
+        })
+    }
+
+    /// Every iPhone and iPad that the installed iOS versions support, whether or not the
+    /// operator has opted in to it.
+    pub fn installed(&self) -> Result<Vec<IosDevice>> {
+        let mut found = Vec::new();
+        for runtime in self.listed("runtimes")? {
+            if runtime["isAvailable"] != true {
+                continue;
+            }
+            for kind in runtime["supportedDeviceTypes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                let [runtime, device_type] = [&runtime, kind]
+                    .map(|item| item["identifier"].as_str().unwrap_or_default().to_owned());
+                let device = IosDevice {
+                    runtime,
+                    device_type,
+                };
+                if device.validate(Arch::Arm64).is_ok() {
+                    found.push(device);
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// Which opted-in images this host can run now.
     pub fn offers(&self) -> Result<Vec<Offer<IosDevice>>> {
         if !self.config.images.iter().any(|image| image.shared_host) {
@@ -375,18 +415,7 @@ impl IosDriver {
                 "The native supervisor cannot list a simulator's processes.",
             );
         }
-        let listed = |what: &str| -> Result<Vec<Value>> {
-            let value: Value =
-                serde_json::from_str(&self.simctl(None, &["list", what, "--json"], COMMAND)?)
-                    .unwrap_or_default();
-            value[what].as_array().cloned().ok_or_else(|| {
-                MobileError::new(
-                    Code::CommandUnknown,
-                    "Malformed simulator runtime inventory.",
-                )
-            })
-        };
-        let (runtimes, types) = (listed("runtimes")?, listed("devicetypes")?);
+        let (runtimes, types) = (self.listed("runtimes")?, self.listed("devicetypes")?);
         let opted_in = self.config.images.iter().filter(|image| image.shared_host);
         Ok(opted_in
             .map(|image| Offer {
@@ -431,6 +460,19 @@ impl IosDriver {
     }
 
     fn require_memory(&self, required_mib: u32) -> Result<()> {
+        let available = self.available_memory()?;
+        if available < u64::from(required_mib) {
+            return refuse(
+                Code::NoMemory,
+                format!("Simulator requires {required_mib} MiB; estimated available memory is {available} MiB."),
+            );
+        }
+        Ok(())
+    }
+
+    /// The memory in MiB that new simulators may take now. Refused as [`Code::NoMemory`]
+    /// while the Mac is short of memory, whatever the estimate says.
+    pub fn available_memory(&self) -> Result<u64> {
         let output = self.run(vec!["/usr/bin/vm_stat".into()], MEMORY_STATUS);
         let available = output
             .ok()
@@ -441,12 +483,6 @@ impl IosDriver {
                     "Cannot estimate available host memory.",
                 )
             })?;
-        if available < u64::from(required_mib) {
-            return refuse(
-                Code::NoMemory,
-                format!("Simulator requires {required_mib} MiB; estimated available memory is {available} MiB."),
-            );
-        }
         let pressure = self.run(
             vec![
                 "/usr/sbin/sysctl".into(),
@@ -457,7 +493,7 @@ impl IosDriver {
         );
         // The sysctl returns the dispatch memory-pressure bit values.
         match pressure.as_deref().map(str::trim) {
-            Ok("1") => Ok(()),
+            Ok("1") => Ok(available),
             Ok("2") => refuse(Code::NoMemory, "Host memory pressure is at warning level."),
             Ok("4") => refuse(Code::NoMemory, "Host memory pressure is at critical level."),
             _ => refuse(
@@ -971,6 +1007,9 @@ impl IosDriver {
     /// With the supervisor's receipt: it must itself state the proof, and a fresh look must
     /// agree. Without it: the companion must be gone, the tree must have been seen while it
     /// ran unless no boot was ever issued, and everything must stay quiet for a while.
+    ///
+    /// A restart of the host ended every process of the launch, whatever was recorded of
+    /// them, and their IDs can belong to others now. CoreSimulator's word is left to ask for.
     fn stop_evidence(
         &self,
         storage: &Directory,
@@ -994,7 +1033,16 @@ impl IosDriver {
                 && receipt.tree_absent
                 && matches!(receipt.device_state.as_deref(), Some("Shutdown" | "absent"))
         });
+        let restarted = record
+            .and_then(|record| record.boot_session_id.as_ref())
+            .is_some_and(|session| *session != status.clock.boot_session_id);
         let look = || -> Result<bool> {
+            if restarted {
+                if !self.is_shut_down(&Self::device_set(storage)?, &udid)? {
+                    return restart();
+                }
+                return settled(storage, observation, launch.boot_id, &status.clock);
+            }
             // The helper has to see an orphaned tree before it disappears, to tell a lost
             // running supervisor from an interrupted teardown.
             let recovering = match (record, receipt) {
