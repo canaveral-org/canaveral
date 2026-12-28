@@ -8301,6 +8301,10 @@ coverage:
       - job: core/console
         tests:
           - window::changing_the_appearance_keeps_the_place
+          - window::asking_for_more_contrast_keeps_the_place
+          - canaveral_console::kit::system::tests::what_steps_back_stays_easy_to_read_with_more_contrast
+          - canaveral_console::model::palette::tests::edges_are_clear_with_more_contrast
+          - canaveral_console::model::palette::tests::another_colour_gets_firmer_only_with_more_contrast
           - canaveral_console::kit::theme::tests::each_appearance_shows_its_own_palette
           - canaveral_console::kit::theme::tests::every_system_appearance_has_a_palette
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
@@ -8572,6 +8576,7 @@ coverage:
           - canaveral_console::model::map::tests::apps_have_colours_of_their_own_while_there_are_enough
           - canaveral_console::model::map::tests::the_cards_fit_every_window
           - canaveral_console::kit::hue::tests::every_hue_stands_out_from_the_surfaces_it_is_on
+          - canaveral_console::kit::hue::tests::what_is_in_use_stands_out_with_more_contrast
           - canaveral_console::model::text::nodes::tests::capacity_is_written_with_units
           - canaveral_console::model::text::nodes::tests::the_largest_amount_means_no_limit
           - canaveral_console::model::format::tests::processors_are_counted_in_cpus

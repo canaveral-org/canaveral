@@ -51,7 +51,10 @@ pub fn gauge_bar(
     bar(6.)
         .bg(paint::track(cx))
         .relative()
-        .children(reserved.map(|part| band(part).bg(color.opacity(0.35))))
+        .children(
+            reserved
+                .map(|part| band(part).bg(color.opacity(super::system::contrast(cx).band(0.35)))),
+        )
         .children(
             known(used).map(|part| layer().child(filled(part, color, cx).min_w(super::points(3.)))),
         )
