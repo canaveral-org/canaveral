@@ -78,7 +78,7 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
     assert!(tree.contains(&cluster::placement_intro()[1]), "{tree}");
     let organisation = common::LAB;
     choose(cx, window, "role", "A virtual machine");
-    choose(cx, window, "architecture", "ARM64");
+    choose(cx, window, "architecture", "ARM, 64-bit");
     choose(cx, window, "organisation", "Example Lab");
     choose(cx, window, "required-node", "Node Two");
     fill(cx, window, &shell, &["2000", "4 GB", "20 GiB", "0"]);
@@ -203,6 +203,33 @@ async fn a_chosen_node_that_is_no_longer_listed_is_still_shown(cx: &mut TestAppC
         value_of(&last_query(&fixture), "requiredNode"),
         Some(NODE_TWO)
     );
+}
+
+#[gpui_kit::test]
+async fn a_short_disconnect_keeps_what_was_asked(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_placement(cx, &fixture).await;
+    choose(cx, window, "required-node", "Node Two");
+    no_node(&fixture);
+    click_far(cx, window, "explain");
+    let session = cx.update(|cx| Session::global(cx));
+    fixture.api.disconnect("getMe");
+    session.update(cx, |session, cx| session.retry_connection(cx));
+    settle(cx);
+    assert!(cx.update(|cx| session.read(cx).is_reconnecting()));
+    // The same person goes on, so what they chose and read is still there.
+    fixture.answer_operator();
+    fixture.answer_nodes();
+    fixture.answer_organisations();
+    no_node(&fixture);
+    session.update(cx, |session, cx| session.retry_connection(cx));
+    settle(cx);
+    assert!(cx.update(|cx| session.read(cx).state().me().is_some()));
+    let screen = screen(cx, &shell);
+    assert!(cx.update(|cx| screen.read(cx).answer().is_some()));
+    let tree = spoken(cx, window);
+    let shown = format!("{}, Node Two", cluster::REQUIRED_NODE);
+    assert!(tree.contains(&shown), "{tree}");
 }
 
 #[gpui_kit::test]

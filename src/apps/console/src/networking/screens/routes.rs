@@ -5,7 +5,7 @@
 
 use canaveral_sdk::types::{Id, RouteResource};
 use gpui_kit::{
-    div, AnyElement, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, WeakEntity, Window,
 };
 
@@ -13,10 +13,12 @@ use crate::{
     api::{self, live, Kind, Live, Session},
     kit::{self, ListRow},
     model::{
+        databases::ServiceName,
+        errors::{self, Wording},
         route::Route,
         specs::{self, RouteFill, RouteForm},
         text,
-        text::{permanent as shared, routes as words},
+        text::{nodes::Names, permanent as shared, routes as words},
     },
 };
 
@@ -27,11 +29,77 @@ use super::{
     Navigate,
 };
 
+/// The choice of [`words::BACKEND`] that is a service.
+const SERVICE_BACKEND: usize = 0;
+
 /// The project chosen, and its routes.
 struct Chosen {
     key: (Id, Id),
     routes: Entity<Live<Vec<RouteResource>>>,
-    _observing: Subscription,
+    /// The names of the services that the routes send to.
+    services: Services,
+    _observing: [Subscription; 2],
+}
+
+pub type Services = Entity<Live<Vec<ServiceName>>>;
+
+/// The names of the services read, by their ID.
+pub(super) fn service_names(services: &Services, cx: &App) -> Names {
+    let services = services.read(cx).state().loaded();
+    services
+        .into_iter()
+        .flatten()
+        .map(|service| (service.id, service.name.clone()))
+        .collect()
+}
+
+/// Where the route sends as its form showed it at first.
+pub(super) struct Shown {
+    pub(super) backend: Option<usize>,
+    pub(super) text: String,
+    pub(super) id: String,
+}
+
+/// The ID of where the form sends: an ephemeral request by its ID, a service
+/// by its ID or its name. What the form showed at first stays the same
+/// service, also when it has another name by now or can't be read.
+pub(super) fn target_id(
+    values: &Values,
+    shown: Option<&Shown>,
+    services: &Services,
+    cx: &App,
+) -> Result<String, Wording> {
+    let (typed, backend) = (&values.text[2], values.choices[1]);
+    if let Some(shown) = shown {
+        if shown.backend == backend && shown.text == *typed {
+            return Ok(shown.id.clone());
+        }
+    }
+    let typed = typed.trim();
+    if backend != Some(SERVICE_BACKEND) {
+        return Ok(typed.to_owned());
+    }
+    let id: Option<Id> = typed.parse().ok();
+    let read = services.read(cx).state();
+    if !read.has_answered() {
+        return id.map(|id| id.to_string()).ok_or(errors::SERVICES_UNREAD);
+    }
+    let services = read.loaded().map_or(&[][..], Vec::as_slice);
+    if services.iter().any(|service| Some(service.id) == id) {
+        return Ok(typed.to_owned());
+    }
+    // Services that share a name are listed with their IDs behind it.
+    let shared = |service: &ServiceName| service.name == format!("{typed} ({})", service.id);
+    if services.iter().any(shared) {
+        return Err(errors::SERVICE_NAME_SHARED);
+    }
+    let mut named = services
+        .iter()
+        .filter(|service| service.name.trim() == typed);
+    Ok(match (named.next(), named.next()) {
+        (Some(service), None) => service.id.to_string(),
+        _ => typed.to_owned(),
+    })
 }
 
 pub struct RoutesScreen {
@@ -71,6 +139,11 @@ impl RoutesScreen {
         self.chosen.as_ref().map(|chosen| &chosen.routes)
     }
 
+    /// The services of the project chosen, whose names the routes show.
+    pub fn services(&self) -> Option<&Services> {
+        self.chosen.as_ref().map(|chosen| &chosen.services)
+    }
+
     /// The dialog that creates a route, while it is open.
     pub fn dialog(&self) -> Option<Entity<ChangeDialog>> {
         self.dialog.as_ref()?.upgrade()
@@ -84,10 +157,15 @@ impl RoutesScreen {
         }
         self.chosen = chosen.map(|key @ (organisation, project)| {
             let routes = live::routes(organisation, project, cx);
+            let services = live::services(organisation, project, cx);
             Chosen {
                 key,
-                _observing: cx.observe(&routes, |_, _, cx| cx.notify()),
+                _observing: [
+                    cx.observe(&routes, |_, _, cx| cx.notify()),
+                    cx.observe(&services, |_, _, cx| cx.notify()),
+                ],
                 routes,
+                services,
             }
         });
         cx.notify();
@@ -95,9 +173,10 @@ impl RoutesScreen {
 
     /// Opens the dialog that creates a route from its form.
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((organisation, project)) = self.chosen.as_ref().map(|chosen| chosen.key) else {
+        let Some(chosen) = &self.chosen else {
             return;
         };
+        let ((organisation, project), services) = (chosen.key, chosen.services.clone());
         let reload = permanent::reload_list(Kind::Route, organisation, project);
         let fill = RouteFill {
             name: String::new(),
@@ -115,7 +194,8 @@ impl RoutesScreen {
             route_fields(fill),
             shared::CREATE,
             Box::new(move |values, cx| {
-                let entry = specs::route(&route_form(values))?;
+                let target = target_id(values, None, &services, cx)?;
+                let entry = specs::route(&route_form(values, &target))?;
                 let reload = reload.clone();
                 api::create_route(organisation, project, &entry, move |cx| reload(cx), cx)
             }),
@@ -135,7 +215,13 @@ impl RoutesScreen {
     }
 
     fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Chosen { key, routes, .. } = self.chosen.as_ref()?;
+        let Chosen {
+            key,
+            routes,
+            services,
+            ..
+        } = self.chosen.as_ref()?;
+        let services = service_names(services, cx);
         let (organisation, project) = *key;
         let reload = routes.clone();
         let navigate = self.navigate.clone();
@@ -176,8 +262,8 @@ impl RoutesScreen {
                         let to = Route::RouteDetail(organisation, project, route.id);
                         ListRow {
                             main: route.spec.name.clone(),
-                            beside: words::row_detail(route),
-                            name: words::row_name(route),
+                            beside: words::row_detail(route, &services),
+                            name: words::row_name(route, &services),
                             current: false,
                             actions: vec![kit::action(
                                 ElementId::Name(format!("open-{}", route.id).into()),
@@ -250,12 +336,12 @@ pub(super) fn route_choices(fill: &RouteFill) -> Form {
     }
 }
 
-/// What the form of a route holds, to check.
-pub(super) fn route_form(values: &Values) -> RouteForm<'_> {
+/// What the form of a route holds, to check, with the ID of where it sends.
+pub(super) fn route_form<'a>(values: &'a Values, target: &'a str) -> RouteForm<'a> {
     RouteForm {
         name: &values.text[0],
         address: &values.text[1],
-        target: &values.text[2],
+        target,
         port: &values.text[3],
         listener: values.choices[0],
         backend: values.choices[1],
