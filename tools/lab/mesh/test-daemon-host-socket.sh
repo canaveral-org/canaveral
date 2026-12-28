@@ -284,12 +284,11 @@ late_packets() {
   ip -n "$mesh_b" link del cnvwg0
   member_network prepare >/dev/null
   wait_for 30 opened_anew
-  kill -KILL "$worker_pid"
-  wait "$worker_pid" 2>/dev/null || true
-  # The grant outlives the worker, and nothing can drop this packet now.
   if ping_peer "$mesh_b" "$a_overlay"; then
     return 1
   fi
+  kill -KILL "$worker_pid"
+  wait "$worker_pid" 2>/dev/null || true
   "$@"
   # Only this node loses its grant. The other one stays up and can answer.
   kill -STOP "$member_pid"
