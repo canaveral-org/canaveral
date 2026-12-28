@@ -309,6 +309,32 @@ fn a_certificate_is_served_until_the_committed_date() {
         let earlier = serde_json::to_string(&named.published.projection()).unwrap();
         assert!(!earlier.contains("certificateClock"), "{earlier}");
     }
+
+    // A node that does not announce HTTPS checks the dates against the service
+    // clock and refuses all its routes over one row that does not fit.
+    let days = 3 * 86_400;
+    for (not_before, expires_at, time_of_day) in [
+        // Control was off for days when the certificate came.
+        (now + days - 3_600, now + 90 * days, now + days),
+        // The leader's date is in the past.
+        (now - 9, now, now - 5),
+    ] {
+        let key = RecordKey::HostnameCertificate(named.route, named.generation);
+        let certificate = Record::HostnameCertificate(HostnameCertificate {
+            attempt_id: Uuid::from_u128(1),
+            lifetime: HostnameCertificateLifetime {
+                not_before,
+                expires_at,
+            },
+        });
+        named.published.tx.put(key, certificate).unwrap();
+        set(&mut named, time_of_day);
+        let earlier = named.published.projection();
+        assert_eq!(earlier.publications.len(), 1);
+        assert!(earlier.hostname_https.is_empty());
+        assert_eq!(named.refresh(None).hostname_https.len(), 1);
+    }
+
     let date = Mutation::SetCertificateClock { time_of_day: now };
     let owner = named.published.owner;
     assert_eq!(
