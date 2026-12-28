@@ -215,7 +215,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 shop.answer(&fixture);
                 // The arrow to the right selects this service first.
                 shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
-                // A move is not saved, which is the only outcome that shows.
+                // A move is not saved, which is the only outcome that shows. The
+                // places are read again before.
+                let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
+                fixture.api.reply("getProjectCanvas", places);
                 let failure = FakeResponse::problem(403, "forbidden");
                 fixture.api.reply("placeCanvasBlocks", failure);
             }

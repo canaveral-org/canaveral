@@ -300,14 +300,18 @@ impl ProjectCanvas {
                 self.asked = true;
                 let shown = self.shown(cx);
                 self.places.read(places.as_deref(), &shown);
+                if !self.places.unsaved() {
+                    self.unsaved = None;
+                }
                 // The API answers, so a save that failed may work now.
                 if self.unsaved.as_ref().is_none_or(|(_, later)| *later) {
-                    self.save(cx);
+                    self.send(cx);
                 }
                 self.draw(cx);
             }
             LiveState::Failed(_) => {
                 self.asked = true;
+                self.places.delayed();
                 cx.notify();
             }
             _ => {}
@@ -340,9 +344,19 @@ impl ProjectCanvas {
         }
     }
 
-    /// Saves what was moved, unless a save is on its way or more moves may
-    /// follow. The next one then takes along what moved meanwhile.
+    /// Saves what was moved. Where that could undo what others arranged, the
+    /// places are read again first, and [`Self::read_places`] sends it.
     fn save(&mut self, cx: &mut Context<Self>) {
+        if self.pause.is_none() && self.places.unsure() {
+            self.saved.update(cx, |saved, cx| saved.reload(cx));
+        } else {
+            self.send(cx);
+        }
+    }
+
+    /// Sends what was moved, unless a save is on its way or more moves may
+    /// follow. The next one then takes along what moved meanwhile.
+    fn send(&mut self, cx: &mut Context<Self>) {
         if self.pause.is_some() {
             return;
         }
@@ -576,9 +590,10 @@ impl ProjectCanvas {
             let again = cx.listener(|this, _, _, cx| {
                 this.unsaved = None;
                 this.pause = None;
-                this.save(cx);
                 if this.places.waiting() {
                     this.saved.update(cx, |saved, cx| saved.reload(cx));
+                } else {
+                    this.save(cx);
                 }
                 cx.notify();
             });

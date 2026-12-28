@@ -119,6 +119,12 @@ fn stop_moving(cx: &mut TestAppContext) {
     settle(cx);
 }
 
+/// Answers the next read of the places.
+fn answer_places(fixture: &Fixture, places: &Value) {
+    let places = FakeResponse::new(200, json!({ "places": places }));
+    fixture.api.reply("getProjectCanvas", places);
+}
+
 /// What each save asked for.
 fn saves(fixture: &Fixture) -> Vec<Value> {
     let requests = fixture.api.requests().into_iter();
@@ -321,6 +327,8 @@ async fn a_move_is_saved_and_stays_while_the_project_grows(cx: &mut TestAppConte
     let refused = FakeResponse::problem(403, "forbidden");
     fixture.api.reply("placeCanvasBlocks", refused);
     move_web(cx, &fixture, window, &screen);
+    // They are read again before what nobody moved is saved.
+    answer_places(&fixture, &json!([]));
     stop_moving(cx);
     let moved = positions(cx, &screen);
     assert_ne!(moved, before);
@@ -334,7 +342,8 @@ async fn a_move_is_saved_and_stays_while_the_project_grows(cx: &mut TestAppConte
 
     let api = &fixture.api;
     api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
-    api.reply("getProjectCanvas", FakeResponse::new(200, first.clone()));
+    answer_places(&fixture, &json!([]));
+    answer_places(&fixture, &first["places"]);
     click(cx, window, "save-again");
     assert_eq!(saves(&fixture)[1..], *std::slice::from_ref(first));
     let tree = spoken(cx, window);
@@ -361,9 +370,10 @@ async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext
     let mut shown: Vec<_> = web.map(|at| at.to_string()).collect();
     let api = &fixture.api;
     api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
-    // They are read again after a save, here from just before it.
-    let before = FakeResponse::new(200, json!({ "places": [] }));
-    api.reply("getProjectCanvas", before);
+    // They are read again before and after a save, here both times from
+    // before it.
+    answer_places(&fixture, &json!([]));
+    answer_places(&fixture, &json!([]));
     stop_moving(cx);
     let after = positions(cx, &screen);
     let after = after
@@ -399,7 +409,73 @@ async fn a_move_just_before_leaving_the_project_is_saved(cx: &mut TestAppContext
     let other = parsed(&id(0x1b, 9));
     visit(cx, window, &shell, Route::ProjectCanvas(parsed(LAB), other));
     assert!(gone.upgrade().is_none(), "the canvas is still there");
-    assert_eq!(saves(&fixture).len(), 1);
+    let [saved] = &saves(&fixture)[..] else {
+        panic!("one move is one save");
+    };
+    // Someone else may have moved the others, and nobody looks any more.
+    let saved = saved["places"].as_array().unwrap();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(saved[0]["id"], id(0x2c, 1));
+}
+
+/// Two people open a project that nobody arranged, and both arrange it.
+#[gpui_kit::test]
+async fn a_first_move_leaves_what_someone_else_arranged_since(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    fixture.api.disconnect("placeCanvasBlocks");
+    fixture.api.disconnect("placeCanvasBlocks");
+    move_web(cx, &fixture, window, &screen);
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
+    let first = saves(&fixture)[0]["places"].clone();
+    let sent = saves(&fixture).len();
+    assert_eq!(first.as_array().unwrap().len(), 12);
+    assert!(spoken(cx, window).contains("is not saved yet"));
+
+    // The other person was not cut off, and moved everything but this service.
+    let mut theirs = first.as_array().unwrap().clone();
+    theirs.retain(|place| place["id"] != id(0x2c, 1));
+    for place in &mut theirs {
+        place["x"] = json!(place["x"].as_i64().unwrap() + 5_000);
+    }
+    answer_places(&fixture, &json!(theirs));
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    let mut both = theirs.clone();
+    let first = first.as_array().unwrap().iter();
+    both.extend(first.filter(|place| place["id"] == id(0x2c, 1)).cloned());
+    answer_places(&fixture, &json!(both));
+    click(cx, window, "save-again");
+    let saved = saves(&fixture)[sent..].to_vec();
+    assert_eq!(saved, [json!({ "places": both[11..] })]);
+    let there = positions(cx, &screen).into_iter();
+    assert_eq!(there.filter(|at| at.x > 3_000.).count(), 11);
+    assert!(!spoken(cx, window).contains("is not saved yet"));
+}
+
+/// Someone else moves the same block while this person cannot save.
+#[gpui_kit::test]
+async fn a_move_that_was_not_saved_gives_way_to_a_later_one(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    let refused = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("placeCanvasBlocks", refused);
+    move_web(cx, &fixture, window, &screen);
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
+    let [mine] = &saves(&fixture)[..] else {
+        panic!("one move is one save");
+    };
+    let mut theirs = mine["places"].clone();
+    for place in theirs.as_array_mut().unwrap() {
+        place["y"] = json!(place["y"].as_i64().unwrap() + 5_000);
+    }
+    answer_places(&fixture, &theirs);
+    click(cx, window, "save-again");
+    assert_eq!(saves(&fixture).len(), 1, "nothing is left to save");
+    assert!(positions(cx, &screen).iter().all(|at| at.y > 3_000.));
+    assert!(!spoken(cx, window).contains("is not saved yet"));
 }
 
 #[gpui_kit::test]
@@ -412,6 +488,7 @@ async fn a_lost_connection_leaves_everything_where_it_was(cx: &mut TestAppContex
     fixture.api.disconnect("placeCanvasBlocks");
     fixture.api.disconnect("placeCanvasBlocks");
     move_web(cx, &fixture, window, &screen);
+    answer_places(&fixture, &json!([]));
     stop_moving(cx);
     click(cx, window, "close");
     let moved = positions(cx, &screen);
