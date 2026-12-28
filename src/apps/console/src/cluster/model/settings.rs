@@ -263,7 +263,7 @@ mod tests {
                 }),
             ),
         ];
-        assert_eq!(values.len(), 4);
+        assert_eq!(values.len(), SettingType::KNOWN.len());
         for (kind, value) in values {
             let setting = setting(kind, value.clone());
             let entries = entries(&setting, PROJECT);
