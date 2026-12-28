@@ -345,6 +345,12 @@ pub enum QueryKind {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
     },
+    /// Which of these images a service may still start from, for a host that
+    /// has to remove some. See [`View::PinnedImages`].
+    PinnedImages {
+        node: crate::NodeActor,
+        images: std::collections::BTreeSet<crate::ProjectImage>,
+    },
     /// The permits an executor may be asked about again, so it can forget the
     /// rest. A node with more than [`MAX_OPEN_PERMITS`] gets an error, keeps
     /// everything and asks again later.
@@ -515,6 +521,9 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    /// Those of the asked images that a service is pinned to, whether it runs
+    /// or is stopped.
+    PinnedImages(std::collections::BTreeSet<crate::ProjectImage>),
     /// Control never asks the node again about a service permit up to `through`
     /// that is not in `open`. Both come from one committed state, so `through`
     /// is below every permit committed after it.
