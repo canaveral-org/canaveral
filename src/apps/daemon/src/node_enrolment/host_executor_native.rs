@@ -487,6 +487,41 @@ fn renewed_deadline(queue: &Path) -> Option<u64> {
     armed["armed"]["due"].as_u64()
 }
 
+/// A keeper that answers nothing for a while.
+#[derive(Default)]
+enum Silence {
+    #[default]
+    Before,
+    Since(std::time::Instant, u64),
+    /// The last deadline seen, and how many came since the keeper goes on.
+    After(u64, u8),
+}
+
+impl Silence {
+    /// Whether it is over, and the keeper has confirmed `due` since.
+    fn over(&mut self, keeper: &crate::host_keeper::native::Process, due: u64) -> bool {
+        match self {
+            Self::Before => {
+                keeper.pause();
+                *self = Self::Since(std::time::Instant::now(), due);
+            }
+            Self::Since(since, first) if since.elapsed() > Duration::from_secs(10) => {
+                assert!(due > *first, "the executor renewed nothing meanwhile");
+                keeper.resume();
+                *self = Self::After(due, 0);
+            }
+            Self::Since(..) => {}
+            // The first one can still be from before the keeper went on.
+            Self::After(last, renewals) if due > *last => {
+                *last = due;
+                *renewals += 1;
+            }
+            Self::After(..) => {}
+        }
+        matches!(self, Self::After(_, 2))
+    }
+}
+
 /// Watch the only service of a host without an executor until it has ended.
 async fn ends_at_its_deadline(root: &Path, project: ProjectScope, queue: &Path) {
     let events = server_cgroup(root, project).join("cgroup.events");
@@ -1014,7 +1049,7 @@ async fn run(case: Case) {
         use canaverald::container_output::{Read, Slot, Tail};
         let config = configure_worker(&root, local.path(), project, true);
         let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
-        let _keeper = crate::host_keeper::native::keeper(
+        let keeper = crate::host_keeper::native::keeper(
             Path::new(parent.trim()),
             &keeper_socket(local.path()),
         );
@@ -1033,6 +1068,7 @@ async fn run(case: Case) {
             });
             (worker, finish)
         };
+        let mut silence = Silence::default();
         // To kill the executor, it first runs as a process of its own.
         let killed = matches!(case, Case::VolumeAfterRestart | Case::VolumeAfterLoss);
         let (mut worker, mut crashing) = if killed {
@@ -1153,9 +1189,13 @@ async fn run(case: Case) {
                     );
                     refused_in_use = true;
                 }
-                let renewed =
-                    || case != Case::VolumeAfterLoss || renewed_deadline(&queue_path).is_some();
-                if crashing.is_some() && marked() && renewed() {
+                // The service runs on through a short silence of the keeper.
+                let mut ready = || {
+                    case != Case::VolumeAfterLoss
+                        || renewed_deadline(&queue_path)
+                            .is_some_and(|due| silence.over(&keeper, due))
+                };
+                if crashing.is_some() && marked() && ready() {
                     if case == Case::VolumeAfterRestart {
                         // As an executor that ends in the middle of a snapshot.
                         let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();

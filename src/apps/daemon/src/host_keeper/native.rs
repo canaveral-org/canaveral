@@ -1,6 +1,7 @@
 //! The keeper as a process of its own, with real processes to end.
 use super::{Action, HostKeeper};
 use canaveral_container::keeper::{Answer, Call, Client, Entry, Failure, Refusal, Registration};
+use rustix::process::{kill_process, Pid, Signal};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,17 @@ const SOCKET: &str = "CNV_HOST_KEEPER_SOCKET";
 const PARENT: &str = "CNV_HOST_KEEPER_PARENT";
 
 pub(crate) struct Process(Child);
+
+impl Process {
+    /// Keep the process from doing anything, as on a host that is stuck.
+    pub(crate) fn pause(&self) {
+        kill_process(Pid::from_child(&self.0), Signal::STOP).unwrap();
+    }
+
+    pub(crate) fn resume(&self) {
+        kill_process(Pid::from_child(&self.0), Signal::CONT).unwrap();
+    }
+}
 
 impl Drop for Process {
     fn drop(&mut self) {
@@ -249,6 +261,15 @@ fn a_lost_keeper_ends_every_replica_and_its_successor_knows_none() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+
+    // The stop step can come between an executor's own look at a new group and
+    // its registration. A process that started there would hang.
+    let frozen = Replica::new(&parent, 4);
+    parent.end();
+    assert_eq!(
+        client.register(&frozen.registration(now() + 600 * SECOND)),
+        Err(Failure::Refused(Refusal::GroupMismatch))
+    );
 
     // A service that skipped its stop step leaves this to the next keeper.
     let mut orphan = Replica::new(&parent, 3);
