@@ -128,7 +128,7 @@ impl Cluster {
     /// A command of the worker's own daemon program, as the Mac's owner runs it.
     async fn local(&self, args: &[&str]) -> Result<Value, String> {
         let output = timeout(
-            Duration::from_secs(60),
+            Duration::from_secs(120),
             Command::new(BIN)
                 .args(["--output", "json"])
                 .args(args)
@@ -310,21 +310,11 @@ impl Cluster {
     /// A panic is kept until the simulators are gone.
     async fn end(self, outcome: std::thread::Result<()>) {
         if outcome.is_err() {
-            let _worker = self.worker();
-            self.disable().await;
+            self.local(&["simulators", "disable"]).await.unwrap();
         }
         let _ = std::fs::remove_dir_all(&self.storage);
         if let Err(panic) = outcome {
             std::panic::resume_unwind(panic);
-        }
-    }
-
-    /// Ends what is left when an assertion failed, while the worker runs.
-    async fn disable(&self) {
-        self.local(&["simulators", "disable"]).await.unwrap();
-        let began = Instant::now();
-        while !self.simulators().await.is_empty() && began.elapsed() < Duration::from_secs(60) {
-            tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
 }
@@ -617,8 +607,22 @@ async fn lends_a_simulator(cluster: &Cluster) {
         assert!(began.elapsed() < Duration::from_secs(150), "it runs on");
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    let _worker = cluster.worker();
+    worker = cluster.worker();
     cluster.until(&second, "destroyed", END).await;
+    cluster.assert_nothing_left(&udid).await;
+
+    // The owner withdraws while the worker is down, so only the command ends it.
+    let third = cluster.borrow("30").await;
+    cluster.until(&third, "ready", START).await;
+    let udid = cluster.simulators().await.remove(0).0;
+    drop(worker);
+    let began = Instant::now();
+    cluster.local(&["simulators", "disable"]).await.unwrap();
+    println!("withdrawn after {:.1?}", began.elapsed());
+    assert_eq!(cluster.simulators().await, []);
+    assert!(!logs(&udid).exists());
+    let _worker = cluster.worker();
+    cluster.until(&third, "destroyed", END).await;
     cluster.assert_nothing_left(&udid).await;
     assert_eq!(own().await, before, "another simulator changed");
 }

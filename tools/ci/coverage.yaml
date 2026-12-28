@@ -9505,12 +9505,15 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::simulators::tests::simulators_are_off_until_the_owner_turns_them_on
           - canaverald-bin::node_enrolment::simulators::tests::turning_simulators_off_ends_the_borrowed_ones
+          - canaverald-bin::node_enrolment::simulators::tests::turning_simulators_off_needs_no_answer_from_control
+          - canaverald-bin::node_enrolment::simulators::tests::a_mac_that_lends_does_not_become_a_control_node
   - capabilities:
       - feature:ios-simulator-leaves-nothing-behind
     checks:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::simulators::tests::a_borrowed_simulator_goes_with_everything_in_it
+          - canaverald-bin::node_enrolment::simulators::tests::control_and_a_worker_take_a_simulator_from_its_request_to_its_removal
           - canaverald-bin::node_enrolment::simulators::tests::a_restarted_daemon_finds_or_removes_every_simulator_it_started
           - canaverald-bin::node_enrolment::simulators::tests::a_lease_in_its_last_moments_is_left_to_control
           - canaverald-bin::node_enrolment::simulators::tests::a_lease_without_its_simulator_or_a_known_device_fails
@@ -9522,6 +9525,7 @@ coverage:
           - canaverald-bin::node_enrolment::simulators::tests::a_simulator_waits_for_memory_but_not_for_ever
           - canaverald-bin::node_enrolment::simulators::tests::one_offer_starts_one_simulator
           - canaverald-bin::node_enrolment::simulators::tests::a_full_list_of_devices_fits_one_poll
+          - canaverald-bin::node_enrolment::simulators::tests::a_failed_listing_does_not_hide_what_the_mac_lends
   - capabilities:
       - feature:ephemeral-tenant-isolation
       - feature:ephemeral-project-key-action

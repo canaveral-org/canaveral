@@ -168,7 +168,8 @@ canaverald simulators enable
 The command first shows the risk and changes nothing. With `--accept-risk` it
 lends every device the Mac has; `--only iPhone-17e@iOS-27-3` lends one, and
 `canaverald simulators status` lists the names. `canaverald simulators disable`
-stops it and removes what is borrowed. An operator gives the node the role
+stops it and removes what is borrowed, also while the daemon or the control
+node is down. A Mac that lends does not start as a control node. An operator gives the node the role
 `mobile-device`, an ephemeral budget and one organisation of its own.
 
 A simulator starts only while the Mac has 6 GiB free for it and that is left in
