@@ -37,9 +37,9 @@ use gpui_kit::{
 
 use super::{
     geometry::{Place, Rect, GRID},
-    scene::{count, Item, Tip},
+    scene::{count, Dot, Item, Tip},
     view::{CanvasEvent, CanvasView, Drag, Gesture},
-    Refusal,
+    Action, Refusal,
 };
 
 /// How far a pressed pointer moves before it is a drag.
@@ -492,6 +492,12 @@ impl CanvasView {
     /// Starts a line at the first port of the selected block, or moves on to
     /// its next one.
     pub(super) fn start_with_keys(&mut self, cx: &mut Context<Self>) {
+        // One block of a collapsed group may refuse for now while another
+        // does not.
+        let ready = |dot: &Dot| {
+            let answer = || self.canvas.action(dot.block, Action::ConnectFrom);
+            dot.starts && answer().is_ok()
+        };
         let from = match &self.gesture {
             Gesture::Connect(connect) => {
                 let from = connect.from;
@@ -500,7 +506,7 @@ impl CanvasView {
                     dot: (from.dot + step) % count,
                     ..from
                 });
-                let mut others = others.filter(|&tip| self.scene.dot(tip).starts);
+                let mut others = others.filter(|&tip| ready(self.scene.dot(tip)));
                 others.next().unwrap_or(from)
             }
             _ => {
@@ -516,7 +522,8 @@ impl CanvasView {
                     return;
                 }
                 let dots = &self.scene.nodes[node].dots;
-                let Some(dot) = dots.iter().position(|dot| dot.starts) else {
+                let first = dots.iter().position(ready);
+                let Some(dot) = first.or_else(|| dots.iter().position(|dot| dot.starts)) else {
                     let refusal = self.refusal_to_start(&self.scene.nodes[node]);
                     let unknown = || Refusal::new("No line can start at this block.");
                     self.refuse(refusal.unwrap_or_else(unknown));
