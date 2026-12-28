@@ -6993,7 +6993,7 @@ async fn database_http_replay_scope_and_binding_versions() {
             Method::PATCH,
             &service,
             owner,
-            Some(json!({"workload":{"config":{"replicas":2}}})),
+            Some(json!({"spec":{"workload":{"config":{"replicas":2}}}})),
             Some(shown["version"].as_u64().unwrap()),
         )
         .await

@@ -138,6 +138,7 @@ impl Served {
             let _ = remote(&mut self.tx, CONTROL, offer);
         }
         self.release(work.object);
+        confirm_network_cleanup(&mut self.tx, work.object, work.node());
     }
 
     fn place_data(&mut self) {
