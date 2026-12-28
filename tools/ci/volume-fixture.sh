@@ -15,7 +15,7 @@ test_bin=$(cargo test -p canaveral-volume --test snapshot_native --locked --no-r
 fixture=$(sudo -n mktemp -d /run/cnv-volume.XXXXXX)
 images=$(mktemp -d "$HOME/cnv-volume.XXXXXX")
 cleanup() {
-  for mount in ext4 xfs btrfs small promised; do
+  for mount in ext4 xfs btrfs small promised sectors stable; do
     if mountpoint -q "${fixture:?}/${mount:?}"; then
       sudo -n umount "${fixture:?}/${mount:?}"
     fi
@@ -38,11 +38,26 @@ image() {
   sudo -n mkdir "$fixture/$name"
   sudo -n mount -o loop "$images/$name" "$fixture/$name"
 }
+# An image on a disk of its own, for what `mount -o loop` cannot set.
+disk() {
+  local name=$1 device
+  shift
+  truncate -s 112M "$images/$name"
+  device=$(sudo -n losetup --find --show "$@" "$images/$name")
+  sudo -n mkfs.ext4 -q "$device"
+  sudo -n mkdir "$fixture/$name"
+  test "$name" != stable || echo 1 | sudo -n tee "/sys/block/${device#/dev/}/queue/stable_writes" >/dev/null
+  sudo -n mount "$device" "$fixture/$name"
+  # The mount keeps the device until it ends.
+  sudo -n losetup --detach "$device"
+}
 image ext4 512M mkfs.ext4 -q
 image xfs 512M mkfs.xfs -q -m reflink=1
 image btrfs 512M mkfs.btrfs -q
 image small 112M mkfs.ext4 -q -m 0
 image promised 112M mkfs.ext4 -q -m 0
+disk sectors --sector-size 4096
+disk stable
 
 # Volume mounts of the tests stay in a mount namespace of their own.
 sudo -n env CNV_VOLUME_FIXTURE="$fixture" unshare --mount --propagation private \

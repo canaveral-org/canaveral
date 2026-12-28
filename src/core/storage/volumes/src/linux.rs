@@ -18,11 +18,26 @@ pub fn open_mount_root(path: &Path) -> Result<File, Error> {
 /// service, and a service with little memory waits long for its writes.
 ///
 /// Btrfs stays with the page cache: it checks what it stored against a sum,
-/// which can differ when a page changes during a direct write.
+/// which can differ when a page changes during a direct write. So does a disk
+/// that checks sums itself, which the kernel calls stable writes. The loop
+/// device does not pass that on.
 fn takes_direct_io(disk: BorrowedFd<'_>) -> io::Result<bool> {
     const EXT4: u64 = 0xef53;
     const XFS: u64 = 0x5846_5342;
-    Ok(matches!(fs::fstatfs(disk)?.f_type as u64, EXT4 | XFS))
+    if !matches!(fs::fstatfs(disk)?.f_type as u64, EXT4 | XFS) {
+        return Ok(false);
+    }
+    let device = fs::fstat(disk)?.st_dev;
+    let device =
+        Path::new("/sys/dev/block").join(format!("{}:{}", fs::major(device), fs::minor(device)));
+    // A partition has the queue of its disk.
+    let stable = ["queue", "../queue"]
+        .map(|queue| std::fs::read_to_string(device.join(queue).join("stable_writes")).ok());
+    Ok(stable
+        .into_iter()
+        .flatten()
+        .next()
+        .is_some_and(|value| value.trim() == "0"))
 }
 
 /// Bind a Linux loop device to the original locked disk description. The
