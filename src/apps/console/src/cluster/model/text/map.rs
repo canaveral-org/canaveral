@@ -32,6 +32,7 @@ pub const ELSEWHERE: &str = "Machine not known";
 pub const ELSEWHERE_WHY: &str = "The cluster does not say yet on which machine these are.";
 pub const WORK_LOADING: &str = "Looking for what runs…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
+pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
 pub const APPS: &str = "Apps";
 
 fn count(count: usize, one: &str, many: &str) -> String {
