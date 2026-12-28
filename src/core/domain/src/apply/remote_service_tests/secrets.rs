@@ -170,6 +170,10 @@ fn a_start_gets_the_current_values_after_they_are_on_record() {
     let first = start.read(host, 0).unwrap();
     start.report(1, RemoteResult::Accepted);
     assert_eq!(start.read(host, 0).unwrap(), first);
+    // Its executor queues the start and cannot say more yet.
+    start.report(2, RemoteResult::Unknown);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    assert_eq!(start.read(host, 0).unwrap(), first);
     let second = start.read(host, 1).unwrap();
     assert_eq!(first.revisions, [(one.id, 1), (two.id, 1)].into());
     assert_eq!(second.revisions, first.revisions);
@@ -235,9 +239,15 @@ fn only_the_host_of_a_start_that_has_not_run_gets_its_secrets() {
     }
     assert!(start.read(Actor::Node(HOST), 0).is_ok());
 
-    start.report(2, RemoteResult::Started);
-    assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
-    assert_eq!(start.read(Actor::Node(HOST), 0), Err(REFUSED));
+    start.report(2, RemoteResult::Unknown);
+    assert!(start.read(Actor::Node(HOST), 0).is_ok());
+
+    // A host that loses sight of a start that ran gets nothing more for it.
+    for (sequence, result) in [(3, RemoteResult::Started), (4, RemoteResult::Unknown)] {
+        start.report(sequence, result);
+        assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
+        assert_eq!(start.read(Actor::Node(HOST), 0), Err(REFUSED));
+    }
 }
 
 #[test]
