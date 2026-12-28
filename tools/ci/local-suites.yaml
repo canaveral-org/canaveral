@@ -235,6 +235,8 @@ core/container-native:
         (
           source tools/ci/container-fixture.sh
           cargo test -p canaveral-container --features native-fixture --test containerd_native --locked
+          reboot_container_fixture
+          cargo test -p canaveral-container --features native-fixture --test containerd_native --locked -- --after-reboot
           check_container_fixture_cleanup
         )
     - run: cargo test -p canaveral-container --lib --locked resolver_lookup_keeps_absolute_symlinks_under_task_root

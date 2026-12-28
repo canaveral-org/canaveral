@@ -1,7 +1,6 @@
 use super::{digest, valid_digest, ImageProcess, ImageProcessRefusal, PullError, PullLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub(super) const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const DOCKER_INDEX: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
@@ -293,17 +292,17 @@ impl ImageConfiguration {
         Ok(config)
     }
 
-    pub(super) fn chain(&self) -> Result<String, PullError> {
-        let mut ids = self.rootfs.diff_ids.iter();
-        let mut chain = ids.next().ok_or(PullError::InvalidDocument)?.clone();
-        for layer in ids {
-            let mut hash = Sha256::new();
-            hash.update(chain.as_bytes());
-            hash.update(b" ");
-            hash.update(layer.as_bytes());
-            chain = format!("sha256:{:x}", hash.finalize());
+    /// The engine's name for each unpacked layer, lowest first. A name covers
+    /// every layer below it.
+    pub(super) fn chains(&self) -> Vec<String> {
+        let mut chains: Vec<String> = Vec::new();
+        for layer in &self.rootfs.diff_ids {
+            chains.push(match chains.last() {
+                None => layer.clone(),
+                Some(below) => digest(format!("{below} {layer}").as_bytes()),
+            });
         }
-        Ok(chain)
+        chains
     }
 }
 

@@ -54,6 +54,7 @@ fn declared_image_directories_require_each_exact_writable_destination() {
 
 #[path = "../../tests/support/registry.rs"]
 mod fixture;
+mod local;
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
@@ -514,7 +515,7 @@ fn moved_tag_and_index_remain_pinned_to_native_linux_bytes() {
             assert_eq!(image.image_digest(), &pin.image_digest().unwrap());
             assert!(image.image_digest().as_str().ends_with(&digest(&leaf)));
             assert_eq!(calls.load(Ordering::SeqCst), 1);
-            let mut archive = tar::Archive::new(image.archive.try_clone().unwrap());
+            let mut archive = tar::Archive::new(image.archive.unwrap().file);
             let mut staged = BTreeMap::new();
             for entry in archive.entries().unwrap() {
                 let mut entry = entry.unwrap();
@@ -1533,7 +1534,7 @@ fn project_staging_quota_covers_held_archives_and_releases_on_drop() {
         let registry = serve(image.routes());
         let base = client(1, &dir, PullLimits::default());
         let pin = base.resolve(&reference(&registry)).await.unwrap();
-        let exact = base.pull(&pin).await.unwrap().archive_bytes;
+        let exact = base.pull(&pin).await.unwrap().archive.unwrap().bytes;
         for (limit, expected) in [(exact - 1, false), (exact, true)] {
             let quota = client(
                 1,

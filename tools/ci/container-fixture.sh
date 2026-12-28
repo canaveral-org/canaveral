@@ -178,15 +178,31 @@ disabled_plugins = ["io.containerd.cri.v1.images", "io.containerd.cri.v1.runtime
 CONFIG
 # Snapshot root directories need to be traversable by the OCI workload UID.
 # The fixture root and socket directory enforce the outer host boundary.
-# The unprivileged runner owns the diagnostic log, so it opens the redirect.
-# shellcheck disable=SC2024
-sudo -n bash -c 'umask 022; export PATH="$1/bin:$PATH"; exec "$1/bin/containerd" --config "$1/config.toml"' bash "$fixture"   >"$downloads/engine.log" 2>&1 &
-engine=$!
-deadline=$((SECONDS + 30))
-until fixture_ctr version >/dev/null 2>&1; do
-  kill -0 "$engine" && (( SECONDS < deadline )) || exit 1
-done
-sudo chmod 0600 "$socket"
+start_container_engine() {
+  # The unprivileged runner owns the diagnostic log, so it opens the redirect.
+  # shellcheck disable=SC2024
+  sudo -n bash -c 'umask 022; export PATH="$1/bin:$PATH"; exec "$1/bin/containerd" --config "$1/config.toml"' bash "$fixture" >>"$downloads/engine.log" 2>&1 &
+  engine=$!
+  local deadline=$((SECONDS + 30))
+  until fixture_ctr version >/dev/null 2>&1; do
+    kill -0 "$engine" && (( SECONDS < deadline )) || exit 1
+  done
+  sudo chmod 0600 "$socket"
+}
+start_container_engine
+
+# What a reboot does to the images: the engine ends, its runtime state and the
+# page cache of the image store are gone, and the store is mounted again.
+reboot_container_fixture() {
+  sudo -n kill -TERM "$engine"
+  wait "$engine" || true
+  engine=
+  sudo umount -- "$fixture/root"
+  sudo rm -rf --one-file-system -- "$fixture/state" "$socket"
+  sudo install -d -m 0700 -- "$fixture/state"
+  sudo mount -o loop,nodev,nosuid -- "$downloads/cache.ext4" "$fixture/root"
+  start_container_engine
+}
 
 check_container_fixture_cleanup() {
   test -z "$(fixture_ctr tasks list --quiet)"

@@ -653,6 +653,8 @@ async fn run(case: Case) {
         ..object
     };
     let (registry, [server_digest, client_digest]) = fixture_registry(&root);
+    let registry_address = registry.address;
+    let mut registry = Some(registry);
     let clock_store = fixture.store.clone();
     let clock_worker = tokio::spawn(async move {
         crate::config::drive_clock(&clock_store, true, None).await;
@@ -738,7 +740,7 @@ async fn run(case: Case) {
                                 ServiceImage::Registry(RegistryImageRef {
                                     registry: format!(
                                         "registry.canaveral.test:{}",
-                                        registry.address.port()
+                                        registry_address.port()
                                     ),
                                     repository: "host/fixture".into(),
                                     digest: server_digest.clone(),
@@ -870,12 +872,12 @@ async fn run(case: Case) {
             {
                 "project": project,
                 "imageId": image_id,
-                "reference": format!("{}/host/fixture@{server_digest}", registry.address),
+                "reference": format!("{registry_address}/host/fixture@{server_digest}"),
             },
             {
                 "project": project,
                 "imageId": client_image,
-                "reference": format!("{}/host/fixture@{client_digest}", registry.address),
+                "reference": format!("{registry_address}/host/fixture@{client_digest}"),
             },
         ]),
         false,
@@ -992,6 +994,8 @@ async fn run(case: Case) {
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
                     println!("killed the executor of a running service with a mounted volume");
+                    // The next run has only the image this host kept.
+                    drop(registry.take());
                     worker = start.take().map(|start| start());
                 }
                 let passed = host_member
@@ -1047,6 +1051,8 @@ async fn run(case: Case) {
                             } if !exited.contains(&work) => {
                                 assert_eq!(Some(&exit_status), exits.get(exited.len()));
                                 exited.push(work);
+                                // So has the next copy after an exit.
+                                drop(registry.take());
                                 println!(
                                     "managed volume exit {exit_status} on permit {}",
                                     work.permit.id

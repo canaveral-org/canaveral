@@ -211,7 +211,7 @@ impl ImageDigest {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn digest(&self) -> &str {
         self.0.split_once('@').expect("validated digest").1
     }

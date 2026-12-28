@@ -5,6 +5,9 @@ mod native_directories;
 #[path = "support/native_registry.rs"]
 mod native_registry;
 #[cfg(target_os = "linux")]
+#[path = "support/native_reuse.rs"]
+mod native_reuse;
+#[cfg(target_os = "linux")]
 #[path = "support/registry.rs"]
 mod registry_fixture;
 
@@ -29,7 +32,7 @@ mod linux {
     const DEADLINE_CASE: &str = "containerd_cgroup_watchdog_stops_without_engine_call";
     const FIXTURE: &str = "CNV_CONTAINER_FIXTURE";
     const IMAGE: &str =
-        "registry-1.docker.io/library/busybox@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478";
+        "mirror.gcr.io/library/busybox@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478";
     const NAMESPACE: &str = "org-00000000000000000000000000000001";
 
     pub(super) fn require_started(root: &Path, outcome: Result<Outcome, Error>) {
@@ -271,6 +274,8 @@ mod linux {
         if arguments.iter().any(|arg| arg == "--list") {
             println!("{CASE}: test");
             println!("{REGISTRY_CASE}: test");
+            println!("{}: test", crate::native_reuse::CASE);
+            println!("{}: test", crate::native_reuse::REBOOT_CASE);
             println!("{NETWORK_CASE}: test");
             println!("{DEADLINE_CASE}: test");
             println!("{}: test", crate::native_directories::CASE);
@@ -290,28 +295,30 @@ mod linux {
         let root = PathBuf::from(root);
         let registry_only = arguments.iter().any(|arg| arg == "--registry-only");
         let directories_only = arguments.iter().any(|arg| arg == "--directories-only");
+        let reuse_only = arguments.iter().any(|arg| arg == "--reuse-only");
+        let after_reboot = arguments.iter().any(|arg| arg == "--after-reboot");
         if !arguments.iter().any(|arg| arg == "--privileged") {
-            for registry in [true, false] {
-                if directories_only && !registry {
-                    continue;
-                }
+            // The reuse case goes last: it leaves its image for the reboot case.
+            let passes: &[&[&str]] = if directories_only {
+                &[&["--registry-only", "--directories-only"]]
+            } else if after_reboot {
+                &[&["--registry-only", "--after-reboot"]]
+            } else {
+                &[&["--registry-only"], &[], &["--reuse-only"]]
+            };
+            for pass in passes {
                 let mut child = Command::new("sudo");
                 child
                     .args(["-n", "env"])
                     .arg(format!("{FIXTURE}={}", root.display()));
-                if registry {
+                if !pass.is_empty() {
                     child.arg(format!(
                         "SSL_CERT_FILE={}",
                         root.join("registry-ca.pem").display()
                     ));
                 }
                 child.arg(env::current_exe().unwrap()).arg("--privileged");
-                if registry {
-                    child.arg("--registry-only");
-                }
-                if directories_only {
-                    child.arg("--directories-only");
-                }
+                child.args(*pass);
                 assert!(
                     child.status().unwrap().success(),
                     "native containerd acceptance failed"
@@ -377,6 +384,19 @@ mod linux {
             organisation: id(1),
             project: id(8),
         };
+        let reuse_request = |operation| {
+            let mut request = request(operation, 1);
+            request.execution.workload = id(11);
+            request
+        };
+        if after_reboot {
+            crate::native_reuse::after_reboot(&root, project, &reuse_request, open, &floors);
+            return;
+        }
+        if reuse_only {
+            crate::native_reuse::run(&root, project, &reuse_request, open, &floors);
+            return;
+        }
         if registry_only || directories_only {
             let directory_request = |operation| {
                 let mut request = request(operation, 1);

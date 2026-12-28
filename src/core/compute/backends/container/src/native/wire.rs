@@ -9,6 +9,7 @@ pub(super) const SNAPSHOTS: &str = "snapshots.v1.Snapshots";
 pub(super) const TASKS: &str = "tasks.v1.Tasks";
 pub(super) const IMAGES: &str = "images.v1.Images";
 pub(super) const LEASES: &str = "leases.v1.Leases";
+pub(super) const CONTENT: &str = "content.v1.Content";
 pub(super) const VERSION: &str = "version.v1.Version";
 
 #[derive(Message)]
@@ -136,6 +137,8 @@ pub(super) struct SnapshotKey {
 pub(super) struct Snapshot {
     #[prost(string, tag = "1")]
     pub name: String,
+    #[prost(string, tag = "2")]
+    pub parent: String,
     #[prost(int32, tag = "3")]
     pub kind: i32,
     #[prost(btree_map = "string, string", tag = "6")]
@@ -146,6 +149,16 @@ pub(super) struct Snapshot {
 pub(super) struct SnapshotReply {
     #[prost(message, optional, tag = "1")]
     pub info: Option<Snapshot>,
+}
+
+#[derive(Message)]
+pub(super) struct SnapshotUpdate {
+    #[prost(string, tag = "1")]
+    pub snapshotter: String,
+    #[prost(message, optional, tag = "2")]
+    pub info: Option<Snapshot>,
+    #[prost(message, optional, tag = "3")]
+    pub mask: Option<FieldMask>,
 }
 
 #[derive(Clone, Message)]
@@ -249,6 +262,26 @@ pub(super) struct ImageReply {
 }
 
 #[derive(Message)]
+pub(super) struct ImageUpdate {
+    #[prost(message, optional, tag = "1")]
+    pub image: Option<Image>,
+    #[prost(message, optional, tag = "2")]
+    pub mask: Option<FieldMask>,
+}
+
+#[derive(Message)]
+pub(super) struct ReadContent {
+    #[prost(string, tag = "1")]
+    pub digest: String,
+}
+
+#[derive(Message)]
+pub(super) struct ContentPart {
+    #[prost(bytes, tag = "2")]
+    pub data: Vec<u8>,
+}
+
+#[derive(Message)]
 pub(super) struct Descriptor {
     #[prost(string, tag = "2")]
     pub digest: String,
@@ -288,6 +321,14 @@ pub(super) struct Lease {
 pub(super) struct Leases {
     #[prost(message, repeated, tag = "1")]
     pub leases: Vec<Lease>,
+}
+
+#[derive(Message)]
+pub(super) struct DeleteLease {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(bool, tag = "2")]
+    pub sync: bool,
 }
 
 #[derive(Message)]

@@ -1,5 +1,5 @@
 use crate::journal::{Boundary, Journal};
-use crate::registry::{PulledImage, RegistryProject};
+use crate::registry::{LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -159,6 +159,14 @@ pub(crate) trait PrepareImages: Send + Sync {
         execution: Execution,
         images: &[PulledImage],
     ) -> Result<(), Error>;
+    /// Looks for a pinned image this machine has, with no effect on it.
+    fn find(
+        &self,
+        root: Uuid,
+        owner: Execution,
+        project: RegistryProject,
+        pin: &ResolvedImage,
+    ) -> Result<LocalImage, Error>;
 }
 
 /// Unpacks a replica's verified images into the engine before create,
@@ -166,6 +174,7 @@ pub(crate) trait PrepareImages: Send + Sync {
 /// here and unpacked does not import it again, so the runtime is never
 /// held across an unpack that a preparer already did. Best effort: when
 /// preparing fails, create imports as before.
+#[derive(Clone)]
 pub struct ImagePreparer {
     engine: std::sync::Arc<dyn PrepareImages>,
     root: Uuid,
@@ -177,6 +186,17 @@ impl ImagePreparer {
     pub fn prepare(&self, images: &[PulledImage]) -> Result<(), Error> {
         self.engine
             .prepare(self.root, self.owner, self.execution, images)
+    }
+
+    /// The image `project` pinned, if this machine still has it as it was
+    /// fetched for that project. Needs no registry. The first call after the
+    /// runtime opened reads every file of the image, so call it without the
+    /// runtime.
+    pub fn find(&self, project: RegistryProject, pin: &ResolvedImage) -> Result<LocalImage, Error> {
+        if project.organisation != self.execution.organisation {
+            return Ok(LocalImage::Absent);
+        }
+        self.engine.find(self.root, self.owner, project, pin)
     }
 }
 

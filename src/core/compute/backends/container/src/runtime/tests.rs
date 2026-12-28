@@ -84,6 +84,7 @@ struct Fixture {
     require_registry: bool,
     preparer: bool,
     prepared: Vec<(Uuid, Execution, Execution, usize)>,
+    looked_up: Vec<(Uuid, Execution, RegistryProject)>,
     /// The journal root on the organisation namespace, as native labels it.
     namespace: Option<Uuid>,
 }
@@ -2108,6 +2109,18 @@ impl PrepareImages for Fake {
             .push((root, owner, execution, images.len()));
         Ok(())
     }
+
+    fn find(
+        &self,
+        root: Uuid,
+        owner: Execution,
+        project: RegistryProject,
+        _: &ResolvedImage,
+    ) -> Result<LocalImage, Error> {
+        let found = (root, owner, project);
+        self.0.lock().unwrap().looked_up.push(found);
+        Ok(LocalImage::Damaged)
+    }
 }
 
 /// Images unpack before create without the runtime, so another execution
@@ -2138,10 +2151,27 @@ fn images_unpack_outside_the_runtime_only_into_its_owned_namespace() {
     };
     let preparer = runtime.lock().unwrap().image_preparer(second).unwrap();
     let root = runtime.lock().unwrap().root;
+    let project = |organisation| RegistryProject {
+        organisation,
+        project: Id::try_from(Uuid::from_u128(8)).unwrap(),
+    };
+    let pin = crate::registry::fixture_pin();
     {
         // Another execution holds the runtime throughout.
         let _held = runtime.lock().unwrap();
         preparer.prepare(&[]).unwrap();
+        let own = project(second.organisation);
+        assert!(matches!(
+            preparer.find(own, &pin).unwrap(),
+            LocalImage::Damaged
+        ));
+        // Another organisation's images are never looked at.
+        let other = project(Id::try_from(Uuid::from_u128(9)).unwrap());
+        assert!(matches!(
+            preparer.find(other, &pin).unwrap(),
+            LocalImage::Absent
+        ));
+        assert_eq!(fake.0.lock().unwrap().looked_up, [(root, first, own)]);
     }
     assert_eq!(fake.0.lock().unwrap().prepared, [(root, first, second, 0)]);
     let foreign = Execution {

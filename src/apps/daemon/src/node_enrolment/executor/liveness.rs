@@ -292,6 +292,7 @@ mod tests {
             "host_executor_image_process_unsupported",
             "host_executor_launch_phase",
             "host_executor_lease_expired",
+            "host_executor_local_image_unusable",
             "host_executor_local_name_restored",
             "host_executor_local_name_withdrawn",
             "host_executor_namespace_absent",
