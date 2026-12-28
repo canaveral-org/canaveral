@@ -15646,6 +15646,14 @@ coverage:
         tests:
           - canaverald-bin::tests::raft_logs_from_warn_and_the_daemon_from_info
   - capabilities:
+      - feature:daemon-outlives-its-closed-log
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::tests::no_logger_ends_a_process_whose_log_pipe_is_closed
+          - durable::a_daemon_outlives_the_readers_of_its_output
+          - durable::joined_daemon_reports_over_mtls_and_survives_restart
+  - capabilities:
       - feature:daemon-service-names-diagnostic-log
     checks:
       - job: core/foundation
@@ -16553,6 +16561,9 @@ coverage:
           - canaveral_console::canvas::tests::removal::changed_removal_permissions_and_provider_failure_keep_applied_line
           - canaveral_console::canvas::tests::committed_moves_undo_in_order_without_changing_connections
           - canaveral_console::canvas::tests::denied_or_invalid_moves_preserve_position_and_undo_history
+          - canaveral_console::canvas::tests::a_connection_from_the_app_is_real_without_asking_and_can_go_again
+          - canaveral_console::canvas::tests::a_block_the_app_removes_takes_its_lines_group_and_moves_along
+          - canaveral_console::canvas::tests::a_place_from_the_app_needs_no_answer_and_is_not_undone
           - canaveral_console::canvas::tests::revoking_look_blocks_move_and_undo_until_access_returns
           - canaveral_console::canvas::tests::changed_answers_take_effect_during_a_gesture_and_before_submission
           - canaveral_console::canvas::tests::missing_and_failing_providers_do_not_break_other_blocks
@@ -16583,6 +16594,7 @@ coverage:
           - canaveral_console::canvas::tests::view::keys_select_any_of_the_blocks_and_move_them_together
           - canaveral_console::canvas::tests::view::keys_reach_ports_out_of_view_and_a_nudge_keeps_the_choice
           - canaveral_console::canvas::tests::view::a_block_that_breaks_or_is_unknown_leaves_the_rest_working
+          - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 
