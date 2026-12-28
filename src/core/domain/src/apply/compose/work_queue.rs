@@ -576,11 +576,14 @@ pub(in crate::apply) fn first(
         identity,
         projects: BTreeMap::new(),
     };
-    for slot in permanent_line(&judge, &mut Ranks::new(reader)?)? {
+    let mut line = permanent_line(&judge, &mut Ranks::new(reader)?)?;
+    // A copy outside the line has nothing to wait for.
+    let end = line
+        .iter()
+        .position(|slot| (slot.object, slot.replica) == own);
+    line.truncate(end.unwrap_or(0));
+    for slot in line {
         let copy = (slot.object, slot.replica);
-        if copy == own {
-            break;
-        }
         if tried.contains(&copy) {
             continue;
         }
@@ -670,7 +673,15 @@ fn permanent_slots<R: Reader>(
                     continue;
                 }
                 let object = permanent::resource_object(&value);
-                for replica in 0..value.spec.replica_count() {
+                // The extra copies of a service that leaves a draining machine
+                // wait for room like its own copies.
+                let moves = container::moves::moves(judge.reader, object)?;
+                let extra = moves
+                    .standins
+                    .iter()
+                    .filter(|(_, copy)| !container::moves::over(&value, copy))
+                    .map(|(slot, _)| *slot);
+                for replica in (0..value.spec.replica_count()).chain(extra) {
                     let workload = permanent_assignment(object, replica);
                     if mutation::assignment_reserved(judge.reader, workload)? {
                         continue;

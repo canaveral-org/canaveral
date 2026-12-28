@@ -530,7 +530,6 @@ impl PlacementReconciler {
                         Box::pin(self.reconcile_cluster_vm(store, signal, item.object, true))
                             .await?;
                     }
-                    return Ok(true);
                 }
             }
             if let Some(item) = items.first().filter(|item| {
@@ -639,21 +638,20 @@ impl PlacementReconciler {
                     ..
                 }
             );
-            let started = if !vm {
-                let mut visit = Ok(Visit::CleanedUp);
-                for _ in 0..SLOT_VISITS {
-                    if !matches!(visit, Ok(Visit::CleanedUp)) {
-                        break;
-                    }
-                    visit =
-                        Box::pin(self.visit(store, replicated, resolve, signal, first, true)).await;
+            // A VM takes one of two paths, and the other one leaves it alone.
+            let mut started = Ok(Visit::CleanedUp);
+            if vm && self.starts_vms(store, replicated).await {
+                started = Box::pin(self.reconcile_cluster_vm(store, signal, first.0, true))
+                    .await
+                    .map(|_| Visit::CleanedUp);
+            }
+            for _ in 0..SLOT_VISITS {
+                if !matches!(started, Ok(Visit::CleanedUp)) {
+                    break;
                 }
-                visit
-            } else if self.starts_vms(store, replicated).await {
-                Box::pin(self.reconcile_cluster_vm(store, signal, first.0, true)).await
-            } else {
-                Ok(Visit::Done)
-            };
+                started =
+                    Box::pin(self.visit(store, replicated, resolve, signal, first, true)).await;
+            }
             match started {
                 Ok(_) => {}
                 Err(Failure::Api(code)) => {

@@ -3940,6 +3940,50 @@ mod tests {
                 Err(error) => Err(error),
             }
         }
+
+        /// One pass over everything, as on a tick of the scheduler.
+        async fn scan(&self) {
+            let mut reconciler = crate::remote_placement::PlacementReconciler::new(self.controller);
+            for _ in 0..64 {
+                let more = reconciler.step(&self.store, false, None, None).await;
+                if !more.unwrap() {
+                    return;
+                }
+            }
+            panic!("the pass did not end");
+        }
+
+        /// Puts an app on the lowest level.
+        async fn lower(&self, app: Object) {
+            let chosen = propose(
+                self.store.as_ref(),
+                None,
+                self.operator,
+                Mutation::SetWorkPriority {
+                    project: app.collection.project().unwrap(),
+                    work_kind: canaveral_domain::LevelKind::App,
+                    id: app.id,
+                    level: Some(4),
+                },
+                operation(b"low level"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(chosen, Applied::Empty);
+        }
+
+        async fn reserved(&self, object: Object) -> bool {
+            let query = Query {
+                actor: Actor::Node(self.controller),
+                at: 0,
+                kind: QueryKind::PermanentExecution { object, replica: 0 },
+            };
+            let view = self.store.read(query).await.unwrap().unwrap().value;
+            let View::PermanentExecution(view) = view else {
+                panic!("missing workload")
+            };
+            view.reservation.is_some()
+        }
     }
 
     async fn one_host<const N: usize>(ids: [Uuid; N]) -> (OneHost, [Object; N]) {
@@ -3960,6 +4004,7 @@ mod tests {
         let mut inventory = canaverald::inventory(directory.path(), true).await.unwrap();
         inventory.platform = HostPlatform::Linux;
         inventory.architecture = "aarch64".into();
+        inventory.features = [canaveral_domain::LINUX_VM_FEATURE.to_owned()].into();
         let project = ProjectScope {
             organisation_id: Uuid::new_v4(),
             project_id: Uuid::new_v4(),
@@ -4233,48 +4278,77 @@ mod tests {
     /// one. The other one gets it.
     #[tokio::test]
     async fn room_goes_to_the_highest_level_first() {
-        use crate::remote_placement::PlacementReconciler;
-
         let (host, [low, high]) = one_host([Uuid::from_u128(1), Uuid::from_u128(2)]).await;
-        let chosen = propose(
+        host.lower(low).await;
+        host.scan().await;
+        assert!(!host.reserved(low).await);
+        assert!(host.reserved(high).await);
+        let _ = host.stop.send(());
+        host.probe_task.abort();
+    }
+
+    /// The same for a virtual machine that waits behind the service in the
+    /// scan and goes before it in line.
+    #[tokio::test]
+    async fn a_virtual_machine_on_a_higher_level_gets_room_before_an_app() {
+        let (host, [low]) = one_host([Uuid::from_u128(1)]).await;
+        host.lower(low).await;
+        let vm = canaveral_domain::testing::compute::vm_object(
+            low.collection.project().unwrap(),
+            Uuid::from_u128(2),
+        );
+        let mut spec = canaveral_domain::testing::compute::vm_spec("aarch64");
+        let PermanentConfig::Vm(settings) = &mut spec.workload else {
+            unreachable!()
+        };
+        settings.resources.cpu_millicores = 1;
+        let created = propose(
             host.store.as_ref(),
             None,
             host.operator,
-            Mutation::SetWorkPriority {
-                project: low.collection.project().unwrap(),
-                work_kind: canaveral_domain::LevelKind::App,
-                id: low.id,
-                level: Some(4),
+            Mutation::CreatePermanent {
+                object: vm,
+                spec: Box::new(spec),
+                manager: PermanentManager::Direct,
             },
-            operation(b"low level"),
+            operation(b"virtual machine"),
         )
         .await
         .unwrap();
-        assert_eq!(chosen, Applied::Empty);
-        let mut reconciler = PlacementReconciler::new(host.controller);
-        for _ in 0..64 {
-            let more = reconciler.step(&host.store, false, None, None).await;
-            if !more.unwrap() {
-                break;
-            }
-        }
-        for (object, reserved) in [(low, false), (high, true)] {
-            let view = host
-                .store
-                .read(Query {
-                    actor: Actor::Node(host.controller),
-                    at: 0,
-                    kind: QueryKind::PermanentExecution { object, replica: 0 },
-                })
-                .await
-                .unwrap()
-                .unwrap()
-                .value;
-            let View::PermanentExecution(view) = view else {
-                panic!("missing service")
-            };
-            assert_eq!(view.reservation.is_some(), reserved, "{}", object.id);
-        }
+        assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+        let current = cluster(&host.store).await.unwrap();
+        let node = current
+            .nodes
+            .iter()
+            .find(|node| !node.cluster.roles.host.is_empty())
+            .unwrap();
+        let configured = host
+            .store
+            .propose(Command::V2(CommandV2 {
+                actor: host.operator,
+                at: now(),
+                if_match: Some(node.version),
+                operation: operation(b"machine that runs both"),
+                mutation: Mutation::ConfigureNode {
+                    node: NodeActor {
+                        node_id: node.id,
+                        incarnation: node.cluster.incarnation,
+                    },
+                    name: None,
+                    roles: Some(NodeRoles {
+                        control: false,
+                        host: [HostRole::Container, HostRole::Vm].into(),
+                    }),
+                    budgets: None,
+                    tenancy: None,
+                },
+            }))
+            .await
+            .unwrap();
+        assert!(matches!(configured, Outcome::V1(Applied::Resource(_))));
+        host.scan().await;
+        assert!(!host.reserved(low).await);
+        assert!(host.reserved(vm).await);
         let _ = host.stop.send(());
         host.probe_task.abort();
     }

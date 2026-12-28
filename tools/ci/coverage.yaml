@@ -16845,9 +16845,11 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::control::tests::room_goes_to_the_highest_level_first
+          - canaverald-bin::node_enrolment::control::tests::a_virtual_machine_on_a_higher_level_gets_room_before_an_app
       - job: core/foundation-store
         tests:
           - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::an_extra_copy_takes_its_turn_by_level
   - capabilities:
       - feature:a-policy-suppressed-remote-slot-releases-its-reservation
     checks:
