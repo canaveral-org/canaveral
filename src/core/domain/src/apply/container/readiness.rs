@@ -36,29 +36,33 @@ pub(in crate::apply) fn require_ready(
 
 /// Call no copy ready on the word of a host that went silent: routes and
 /// names have stopped using it by then. The stored state stays, because only
-/// its host may change it.
+/// its host may change it. A copy of an earlier generation is being replaced,
+/// and the checks it had to pass are no longer known.
 pub(in crate::apply) fn project_silence(
     reader: &impl Reader,
+    object: Object,
     value: &mut PermanentResource,
 ) -> StorageResult<()> {
-    let PermanentConfig::Service(service) = &value.spec.workload else {
-        return Ok(());
-    };
     let now = maintenance::clock(reader)?.at;
-    for report in &mut value.observed {
-        if report.state != ReplicaState::Ready {
+    for index in 0..value.observed.len() {
+        let report = &value.observed[index];
+        let (replica, permit) = (report.replica, report.permit_id);
+        let slot = slot_resource(reader, object, value, replica)?;
+        let PermanentConfig::Service(service) = &slot.spec.workload else {
+            return Ok(());
+        };
+        if report.state != ReplicaState::Ready || report.generation != slot.generation {
             continue;
         }
-        let health = super::health(&OwnerView::reader(reader), report.permit_id)?;
-        let health = health.unwrap_or_default();
+        let health = super::health(&OwnerView::reader(reader), permit)?.unwrap_or_default();
         if healthy(service, &health, now) {
             continue;
         }
-        report.state = ReplicaState::Uncertain;
         let seen = last_seen(service, &health);
+        value.observed[index].state = ReplicaState::Uncertain;
         value.conditions.push(PermanentCondition {
             reason: "execution_unreported".into(),
-            message: Some(refusal_message(report.replica, report.permit_id)),
+            message: Some(refusal_message(replica, permit)),
             since: (seen > 0).then_some(seen),
             ..PermanentConditionType::HostUncertain.condition()
         });

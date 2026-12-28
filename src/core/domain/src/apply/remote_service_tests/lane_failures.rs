@@ -724,4 +724,20 @@ fn a_silent_hosts_replica_is_not_shown_as_ready() {
     let applied = report(&mut tx, work, 5, probe(true, 2));
     assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
     assert_eq!(status(&tx), Some(ReplicaState::Ready));
+    // Its owner changes the check. The replica still runs the old settings,
+    // and the new ones say nothing about it.
+    let stored = permanent::row(&tx, object).ok().unwrap();
+    let mut containers = match &stored.spec.workload {
+        PermanentConfig::Service(service) => serde_json::to_value(&service.containers).unwrap(),
+        _ => panic!("no service"),
+    };
+    containers[0]["healthCheck"]["successThreshold"] = 5.into();
+    let patch = serde_json::json!({"workload": {"config": {"containers": containers}}});
+    let edited = command(owner, 60, Some(stored.version), patch_spec(object, patch));
+    let edited = resource_reply(at_committed_clock(&mut tx, edited));
+    assert!(edited.generation > stored.generation);
+    let now = maintenance::clock(&tx).unwrap().at;
+    maintenance::advance(&mut tx, now + 60).unwrap();
+    let replaced = shown(&tx, owner, object);
+    assert!((replaced.conditions.iter()).all(|row| row.reason != "execution_unreported"));
 }
