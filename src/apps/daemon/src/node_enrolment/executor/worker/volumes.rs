@@ -59,14 +59,24 @@ impl Sweep {
             self.disk = self.job.take().unwrap().join().ok().flatten();
         }
         let now = std::time::Instant::now();
-        if stopping || !self.idle() || self.next.is_some_and(|next| now < next) {
+        if stopping || !self.idle() {
             return Ok(());
         }
-        self.next = Some(now + Duration::from_secs(1));
+        let due = self.next.is_none_or(|next| now >= next);
+        if !due && host.containers_ended.load(Ordering::Relaxed) == 0 {
+            return Ok(());
+        }
+        let ended = host.containers_ended.swap(0, Ordering::Relaxed);
+        let running = host.publications()?.len();
         let mut disk = self
             .disk
             .take()
             .unwrap_or_else(|| MemberDisk::new(root.clone()));
+        if !disk.containers(running, ended) && !due {
+            self.disk = Some(disk);
+            return Ok(());
+        }
+        self.next = Some(now + Duration::from_secs(1));
         let host = host.clone();
         self.job = Some(
             threads::spawn("host-local-volumes", move || {

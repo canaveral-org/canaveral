@@ -1181,7 +1181,8 @@ impl Default for Admission {
             // web page that opens many at once still gets through.
             clients: MemberWindow::new(128).into(),
             metrics: MemberWindow::new(8).into(),
-            // One poll each second, and up to four while a lease changes.
+            // One poll each second, and up to four while a lease changes. A Mac
+            // that lends simulators polls at most as often.
             microvms: MemberWindow::new(32).into(),
             microvm_agents: MemberWindow::new(64).into(),
             models: MemberWindow::new(32).into(),
@@ -1660,7 +1661,8 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
-    if let Request::OutputPollV1 { retained } = request {
+    let output_session = matches!(request, Request::OutputPollV2 { .. });
+    if let Request::OutputPollV1 { retained } | Request::OutputPollV2 { retained } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
         let (accepted, _) = captured.authenticate(leaf)?;
@@ -1685,14 +1687,20 @@ async fn connection(
             ca.node,
             subject.actor(),
             organisation_id,
-            retained,
+            super::output::Poll {
+                retained,
+                session: output_session,
+            },
         )
         .await;
     }
-    if let Request::MicroVmV1 { poll } = request {
+    if matches!(
+        request,
+        Request::MicroVmV1 { .. } | Request::SimulatorsV1 { .. }
+    ) {
         let reply = match peer {
-            Some(chain) => match microvm_reply(services, captured, &chain, poll).await {
-                Ok(leases) => Reply::MicroVmV1 { leases },
+            Some(chain) => match lease_reply(services, captured, &chain, request).await {
+                Ok(reply) => reply,
                 Err(Failure::Api(code)) => Reply::Rejected { code },
                 Err(_) => Reply::Rejected {
                     code: ErrorCode::Unavailable,
@@ -1707,7 +1715,7 @@ async fn connection(
     if let Request::MicroVmAgentV1 { ticket } = request {
         let chain = peer.ok_or_else(crypto_error)?;
         let budget = &services.limits.microvm_agents;
-        let node = microvm_node(services, captured, &chain, budget).await?;
+        let node = lending_node(services, captured, &chain, budget).await?;
         let Some(waiting) = services.microvms.waiting(node, ticket) else {
             let code = ErrorCode::NotFound;
             return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
@@ -1913,26 +1921,33 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-async fn microvm_reply(
+/// Authenticate a node against current trust and answer its poll for leases.
+async fn lease_reply(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
-    poll: super::microvm::Poll,
-) -> Result<super::microvm::Leases, Failure> {
-    let node = microvm_node(services, captured, chain, &services.limits.microvms).await?;
-    super::microvm::answer(
-        services.store,
-        services.signal,
-        services.microvms,
-        services.ca.node,
-        node,
-        poll,
-    )
-    .await
+    request: Request,
+) -> Result<Reply, Failure> {
+    let node = lending_node(services, captured, chain, &services.limits.microvms).await?;
+    let (store, signal, microvms) = (services.store, services.signal, services.microvms);
+    let controller = services.ca.node;
+    Ok(match request {
+        Request::MicroVmV1 { poll } => Reply::MicroVmV1 {
+            leases: super::microvm::answer(store, signal, microvms, controller, node, poll).await?,
+        },
+        Request::SimulatorsV1 { poll } => {
+            let offers = &microvms.offers;
+            Reply::SimulatorsV1 {
+                leases: super::simulators::answer(store, signal, offers, controller, node, poll)
+                    .await?,
+            }
+        }
+        _ => return Err(Failure::Api(ErrorCode::InvalidRequest)),
+    })
 }
 
-/// Authenticate a node that runs microVMs against current trust.
-async fn microvm_node(
+/// Authenticate a node that runs microVMs or simulators against current trust.
+async fn lending_node(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
@@ -2501,6 +2516,9 @@ async fn placement_reply(
                     || {
                         if let Some(signal) = services.signal {
                             signal.notify();
+                            // A released or attached volume lets its
+                            // service go on.
+                            signal.notify_placement();
                         }
                     },
                 )
@@ -3378,6 +3396,17 @@ fn admitted_learner(current: &Cluster, subject: SubjectId) -> bool {
                 .iter()
                 .any(|voters| voters.contains(&subject.node_id))
     })
+}
+
+/// Whether this control node reports its machine from its own store. Its host
+/// role reports to control, and [`report`] records that only from a voter. A
+/// node that can't tell reports once too often, and control ignores the older
+/// of two reports.
+pub(crate) async fn reports_from_its_store(store: &SqliteStore, node: NodeActor) -> bool {
+    !matches!(
+        store.applied_control_snapshot().await,
+        Ok(Some(applied)) if applied.voters.iter().any(|voters| voters.contains(&node.node_id))
+    )
 }
 
 fn renewed(
@@ -5825,6 +5854,72 @@ pub(super) mod tests {
         (store, operator)
     }
 
+    /// Control as in `fixture`, and a worker with this one role that counts
+    /// as a Mac, whatever these tests run on.
+    pub(in crate::node_enrolment) async fn fixture_with_mac(
+        directory: &Path,
+        db: &Path,
+        role: HostRole,
+    ) -> (Arc<SqliteStore>, Actor, [NodeActor; 2]) {
+        let (store, operator) = fixture(directory, db).await;
+        let ca = control_identity(&store, directory, true, None).await;
+        let ca = ca.unwrap().unwrap();
+        let (endpoint, stop, transport) =
+            test_listener(&store, directory, TestPeers::default()).await;
+        let mut inventory = canaverald::inventory(directory, true).await.unwrap();
+        inventory.platform = canaveral_domain::HostPlatform::Macos;
+        inventory.memory_bytes = 64 << 30;
+        inventory.disk = Some(canaveral_domain::DiskInventory {
+            total_bytes: 64 << 30,
+            available_bytes: 64 << 30,
+        });
+        let trusted = [ca.certificate];
+        let (_, mac) = enrol_host(
+            &store,
+            operator,
+            &inventory,
+            endpoint,
+            &trusted,
+            [21; 32],
+            (role, None),
+        )
+        .await;
+        stop.send(()).unwrap();
+        transport.await.unwrap();
+        (store, operator, [ca.node, mac.subject.actor()])
+    }
+
+    /// A write that a fixture needs before its scenario starts. A busy machine
+    /// can hold up a leader for longer than its lease, and it then refuses
+    /// writes for a moment.
+    pub(super) async fn setup_write(
+        store: &SqliteStore,
+        if_match: Option<u64>,
+        actor: Actor,
+        mutation: Mutation,
+        operation: Option<Operation>,
+    ) -> Applied {
+        let applied = renewal_tests::settle(
+            store,
+            Command::V2(CommandV2 {
+                actor,
+                at: now(),
+                operation,
+                if_match,
+                mutation,
+            }),
+        )
+        .await;
+        match (actor, applied) {
+            // A setup credential works once, also for the same operation. Then
+            // the first attempt was applied and only its reply was lost: the
+            // sign-in that follows needs its account.
+            (Actor::Setup(_), Applied::Rejected(ErrorCode::InvalidCredentials)) => Applied::Empty,
+            (_, Applied::Rejected(code)) => panic!("setup write refused: {code:?}"),
+            (_, applied) => applied,
+        }
+    }
+
     pub(super) async fn bootstrap_operator(store: &SqliteStore, directory: &Path) -> Actor {
         bootstrap_operator_with_loss_policy(store, directory, canaverald::LossBootstrap::default())
             .await
@@ -5850,7 +5945,7 @@ pub(super) mod tests {
             .verifier(&loaded.setup_credential.unwrap())
             .unwrap();
         let account_id = bootstrap.setup_account_id();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Setup(bootstrap),
@@ -5861,12 +5956,11 @@ pub(super) mod tests {
             },
             operation(b"setup"),
         )
-        .await
-        .unwrap();
+        .await;
         let operator_session = CredentialKind::Session
             .verifier(&CredentialKind::Session.generate().unwrap())
             .unwrap();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Internal,
@@ -5879,8 +5973,7 @@ pub(super) mod tests {
             },
             operation(b"session"),
         )
-        .await
-        .unwrap();
+        .await;
         Actor::Session(operator_session)
     }
 

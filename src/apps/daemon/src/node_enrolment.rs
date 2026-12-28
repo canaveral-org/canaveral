@@ -44,10 +44,11 @@ mod output;
 pub(crate) mod placement;
 mod promise;
 mod renewal;
+pub(crate) mod simulators;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
 pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport};
-pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
+pub(crate) use control::{listen, loss_detector, reports_from_its_store, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
 pub(crate) use member::{join, lock_state, run_member, Join, MemberState};
@@ -284,6 +285,10 @@ enum Request {
     OutputPollV1 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    /// The reply is a series of `OutputOfferV2` on this connection.
+    OutputPollV2 {
+        retained: Vec<canaverald::container_output::Slot>,
+    },
     /// Asks for the next client connection to a copy on this host. After an
     /// offer and a `Ready` answer this connection carries its bytes.
     ClientPollV1,
@@ -302,6 +307,9 @@ enum Request {
     ModelsV1 {
         request: models::Request,
     },
+    SimulatorsV1 {
+        poll: simulators::Poll,
+    },
 }
 
 impl Request {
@@ -317,8 +325,10 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
+            | Self::OutputPollV2 { .. }
             | Self::MicroVmAgentV1 { .. }
             | Self::MicroVmV1 { .. }
+            | Self::SimulatorsV1 { .. }
             | Self::ClientPollV1
             | Self::MetricsV1 { .. }
             | Self::ModelsV1 { .. } => Err(crypto_error()),
@@ -392,6 +402,12 @@ enum Reply {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
     },
+    OutputOfferV2 {
+        reads: Vec<canaverald::container_output::Read>,
+        expired: Vec<canaverald::container_output::Slot>,
+        /// Another offer follows once these reads are answered.
+        more: bool,
+    },
     ClientOfferV1 {
         offer: Option<canaverald::client_stream::Offer>,
     },
@@ -407,6 +423,9 @@ enum Reply {
     MicroVmAgentV1 {},
     ModelsV1 {
         reply: models::Reply,
+    },
+    SimulatorsV1 {
+        leases: microvm::Leases,
     },
 }
 

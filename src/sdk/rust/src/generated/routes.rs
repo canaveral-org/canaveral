@@ -748,6 +748,16 @@ pub(crate) const BIND_DATABASE: Route = Route {
     body: true,
 };
 
+/// `listEphemeralChoices`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
+pub(crate) const LIST_EPHEMERAL_CHOICES: Route = Route {
+    operation_id: "listEphemeralChoices",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-choices",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `getProjectEphemeralPolicy`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
 pub(crate) const GET_PROJECT_EPHEMERAL_POLICY: Route = Route {
     operation_id: "getProjectEphemeralPolicy",
@@ -1258,6 +1268,16 @@ pub(crate) const DELETE_SERVICE: Route = Route {
     body: false,
 };
 
+/// `getServiceLogs`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs`
+pub(crate) const GET_SERVICE_LOGS: Route = Route {
+    operation_id: "getServiceLogs",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs",
+    query: &["replica", "cursor"],
+    versioned: false,
+    body: false,
+};
+
 /// `manageService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management`
 pub(crate) const MANAGE_SERVICE: Route = Route {
     operation_id: "manageService",
@@ -1584,6 +1604,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_DATABASE,
     CREATE_DATABASE,
     BIND_DATABASE,
+    LIST_EPHEMERAL_CHOICES,
     GET_PROJECT_EPHEMERAL_POLICY,
     SET_PROJECT_EPHEMERAL_POLICY,
     LIST_EPHEMERAL,
@@ -1635,6 +1656,7 @@ pub(crate) const ROUTES: &[Route] = &[
     CREATE_SERVICE,
     EDIT_SERVICE,
     DELETE_SERVICE,
+    GET_SERVICE_LOGS,
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,

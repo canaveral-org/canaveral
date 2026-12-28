@@ -28,7 +28,8 @@ pub struct Joined {
 fn symbol(thing: Thing) -> Symbol {
     Symbol::Kind(match thing {
         Thing::Route(_) => look::Kind::Address,
-        Thing::Service(_) => look::Kind::Service,
+        Thing::Service(_) | Thing::New => look::Kind::Service,
+        Thing::Vm(_) => look::Kind::Vm,
         Thing::Volume(_) => look::Kind::Volume,
     })
 }

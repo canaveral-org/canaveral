@@ -319,6 +319,29 @@ impl MemberState {
         self.write(directory, replace)
     }
 
+    /// The saved host enrolment beside a control replica of this node. It
+    /// does not depend on which nodes vote now: the member follows them with
+    /// its own pins, as on a host without a replica.
+    pub(super) fn beside_replica(
+        directory: &Path,
+        subject: SubjectId,
+        key: &KeyPair,
+        epoch: u64,
+    ) -> Result<Option<Self>, Failure> {
+        let Some(state) = Self::read(directory)? else {
+            return Ok(None);
+        };
+        let (enrolled, saved_key) = state.local_identity()?;
+        if enrolled != subject
+            || public_key(&saved_key) != public_key(key)
+            || !state.accepts_epoch(Some(epoch))
+        {
+            return Err(local("member enrolment does not match this control node"));
+        }
+        Ok(Some(state))
+    }
+
+    /// Enrols the first voter as a host of its own control.
     pub(super) async fn bootstrap(
         directory: &Path,
         subject: SubjectId,
@@ -326,14 +349,7 @@ impl MemberState {
         checkpoint: Checkpoint,
     ) -> Result<Self, HostEnrolmentFailure> {
         let key = key_from_base64(private_key)?;
-        if let Some(state) = Self::read(directory)? {
-            let (enrolled, saved_key) = state.local_identity()?;
-            if enrolled != subject
-                || public_key(&saved_key) != public_key(&key)
-                || !state.accepts_checkpoint(&checkpoint)
-            {
-                return Err(local("member enrolment does not match the first voter").into());
-            }
+        if let Some(state) = Self::beside_replica(directory, subject, &key, checkpoint.epoch)? {
             return Ok(state);
         }
 
@@ -1113,13 +1129,13 @@ pub(crate) async fn run_member(
         _ = report_inventory(&mut state, directory, key, renew_before, observed, report_soon) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
-            async move { noticed(cut_off, true, contact_mesh(&state?, key, request).await) }
+            async move { noticed(cut_off, contact_mesh(&state?, key, request).await) }
         }) => Ok(()),
         _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
-            let any_voter = voter_read(&request);
-            async move { noticed(cut_off, any_voter, contact_placement(&state?, key, request, probe).await) }
+            async move { contact_placement(&state?, key, request, probe).await }
         }) => Ok(()),
+        _ = super::simulators::drive(directory, subject) => Ok(()),
         _ = async {
             #[cfg(target_os = "linux")]
             vm_sessions::drive(vm_latest, key, subject, vm_probe).await;
@@ -1178,24 +1194,24 @@ pub(super) async fn contact_mesh(
     }
 }
 
-/// Asks for an early report when no voter would answer this host. Only a
-/// request that `any_voter` can answer shows that. The others fail all the
-/// time beside several voters, and would use the early report up.
-fn noticed<T>(
+/// Asks for an early report when no voter would answer this host. Its request
+/// for the network plan shows that, because any voter can answer it. Requests
+/// for work fail all the time beside several voters, and would use the early
+/// report up.
+fn noticed(
     cut_off: &tokio::sync::watch::Sender<()>,
-    any_voter: bool,
-    result: Result<T, Failure>,
-) -> Result<T, Failure> {
+    plan: Result<mesh::Plan, Failure>,
+) -> Result<mesh::Plan, Failure> {
     let cut = matches!(
-        result,
+        plan,
         Err(Failure::Network
             | Failure::Local(CONTROL_ENDPOINT_UNREACHABLE | CONTROL_TLS_INCOMPLETE)
             | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials))
     );
-    if any_voter && cut {
+    if cut {
         cut_off.send_replace(());
     }
-    result
+    plan
 }
 
 /// When a host reports: every interval, and early when it is cut off.
@@ -2049,7 +2065,9 @@ pub(super) async fn exchange(
             | Reply::PlacementV1 { .. }
             | Reply::MicroVmV1 { .. }
             | Reply::MicroVmAgentV1 {}
+            | Reply::SimulatorsV1 { .. }
             | Reply::OutputOfferV1 { .. }
+            | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }
             | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
@@ -2246,6 +2264,30 @@ fn pinned_voter(
     Ok(subject.actor())
 }
 
+/// Which control node, by its advertised address, an output poll goes to and
+/// how. Every control node serves the API, and each one relays reads only to
+/// the nodes that poll it.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) struct OutputPoll<'a> {
+    pub(super) endpoint: usize,
+    /// Serve reads until control ends the session. Without it, serve one
+    /// offer, as a control node on the previous version expects.
+    pub(super) session: bool,
+    /// The control nodes that another address already polls.
+    pub(super) polled: &'a std::sync::Mutex<std::collections::BTreeSet<Uuid>>,
+}
+
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum OutputPolled {
+    Served,
+    /// Control closed the connection on the session request, as one on the
+    /// previous version does. A broken connection looks the same.
+    Closed,
+    /// There is no such address, or its control node is already polled.
+    Unused,
+}
+
 /// Asks one control node about this machine's AI models.
 pub(super) async fn contact_models(
     state: &MemberState,
@@ -2316,9 +2358,9 @@ pub(super) async fn send_metrics(
         .min()
 }
 
-/// Connect to control with this node's certificate, for a process beside the
-/// daemon that reads the enrolment from disk.
-#[cfg(target_os = "linux")]
+/// Connect to control with this node's certificate, for work beside the
+/// daemon's own that reads the enrolment from disk.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,
@@ -2345,53 +2387,116 @@ pub(super) async fn connect_as(
     Ok(stream)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 pub(super) async fn poll_output(
     state: &MemberState,
     expected: SubjectId,
+    poll: OutputPoll<'_>,
     retained: Vec<canaverald::container_output::Slot>,
     read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
     expire: impl Fn(Vec<canaverald::container_output::Slot>),
-) -> Result<(), Failure> {
-    use canaverald::container_output::{Tail, FRAME_BYTES};
-    let mut stream = connect_as(state, expected).await?;
-    write_frame(
-        &mut stream,
-        &Request::OutputPollV1 {
-            retained: retained.clone(),
-        },
-        REQUEST_LIMIT,
-    )
-    .await?;
-    let Reply::OutputOfferV1 { reads, expired } =
-        read_frame(&mut stream, super::output::OFFER_BYTES).await?
-    else {
+) -> Result<OutputPolled, Failure> {
+    struct Polled<'a>(&'a std::sync::Mutex<std::collections::BTreeSet<Uuid>>, Uuid);
+    impl Drop for Polled<'_> {
+        fn drop(&mut self) {
+            self.0.lock().expect("polled control").remove(&self.1);
+        }
+    }
+    let (subject, key) = state.local_identity()?;
+    if subject != expected {
+        return Err(crypto_error());
+    }
+    let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
-    if reads.len() > usize::from(MAX_SERVICE_REPLICAS)
-        || reads.iter().any(|read| !read.slot.valid())
-        || expired.len() > retained.len()
-        || expired.iter().any(|slot| !retained.contains(slot))
+    let Some(endpoint) = state.endpoints.get(poll.endpoint) else {
+        return Ok(OutputPolled::Unused);
+    };
+    let mut stream = connect(
+        std::slice::from_ref(endpoint),
+        &state.authorities,
+        Some((&key, certificate)),
+    )
+    .await?;
+    let control = pinned_voter(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    if !poll
+        .polled
+        .lock()
+        .expect("polled control")
+        .insert(control.node_id)
     {
-        return Err(crypto_error());
+        return Ok(OutputPolled::Unused);
     }
-    expire(expired);
-    for request in reads {
-        let mut tail = read(request);
-        if !tail.valid_host_reply() {
-            tail = Tail::TailGone;
+    let _polled = Polled(poll.polled, control.node_id);
+    serve_output(&mut stream, poll.session, retained, read, expire).await
+}
+
+#[cfg(any(test, target_os = "linux"))]
+pub(super) async fn serve_output(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    session: bool,
+    retained: Vec<canaverald::container_output::Slot>,
+    read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
+    expire: impl Fn(Vec<canaverald::container_output::Slot>),
+) -> Result<OutputPolled, Failure> {
+    use canaverald::container_output::{Tail, FRAME_BYTES};
+    let request = if session {
+        Request::OutputPollV2 {
+            retained: retained.clone(),
         }
-        write_frame(
-            &mut stream,
-            &super::output::Answer {
-                slot: request.slot,
-                tail,
-            },
-            FRAME_BYTES,
-        )
-        .await?;
+    } else {
+        Request::OutputPollV1 {
+            retained: retained.clone(),
+        }
+    };
+    write_frame(stream, &request, REQUEST_LIMIT).await?;
+    let mut first = true;
+    loop {
+        let offer = read_frame(stream, super::output::OFFER_BYTES).await;
+        let (reads, expired, more) = match offer {
+            Ok(Reply::OutputOfferV1 { reads, expired }) if !session => (reads, expired, false),
+            Ok(Reply::OutputOfferV2 {
+                reads,
+                expired,
+                more,
+            }) if session => (reads, expired, more),
+            Err(Failure::Network) if session && first => return Ok(OutputPolled::Closed),
+            Err(error) => return Err(error),
+            Ok(_) => return Err(crypto_error()),
+        };
+        first = false;
+        if reads.len() > usize::from(MAX_SERVICE_REPLICAS)
+            || reads.iter().any(|read| !read.valid())
+            || expired.len() > retained.len()
+            || expired.iter().any(|slot| !retained.contains(slot))
+        {
+            return Err(crypto_error());
+        }
+        expire(expired);
+        for request in reads {
+            let mut tail = read(request);
+            if !tail.valid_host_reply(&request) {
+                tail = Tail::TailGone;
+            }
+            write_frame(
+                stream,
+                &super::output::Answer {
+                    slot: request.slot,
+                    tail,
+                },
+                FRAME_BYTES,
+            )
+            .await?;
+        }
+        if !more {
+            return Ok(OutputPolled::Served);
+        }
     }
-    Ok(())
 }
 
 /// Asks control for one client connection to a copy on this host. The
@@ -3214,7 +3319,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_host_that_is_cut_off_reports_early_once_in_each_interval() {
         let (cut_off, soon) = tokio::sync::watch::channel(());
-        let refused = |code| noticed::<()>(&cut_off, true, Err(Failure::Api(code))).unwrap_err();
+        let refused = |code| noticed(&cut_off, Err(Failure::Api(code))).err().unwrap();
         let start = tokio::time::Instant::now();
         let mut turns = ReportTurns::new(soon);
         // Control would refuse a second report right after the first one.
@@ -3222,7 +3327,6 @@ mod tests {
         turns.next().await;
         assert_eq!(start.elapsed(), Duration::ZERO);
         refused(ErrorCode::NotFound);
-        noticed(&cut_off, true, Ok(())).unwrap();
         turns.next().await;
         assert_eq!(start.elapsed(), REPORT_INTERVAL);
         refused(ErrorCode::Unavailable);
@@ -3239,48 +3343,11 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_request_that_only_one_voter_takes_does_not_use_up_the_early_report() {
-        let (cut_off, soon) = tokio::sync::watch::channel(());
-        let ask = |request: placement::Request| {
-            let refused = Err(Failure::Api(ErrorCode::Unavailable));
-            noticed::<()>(&cut_off, voter_read(&request), refused).unwrap_err();
-        };
-        let nonce = Uuid::from_u128(1);
-        let start = tokio::time::Instant::now();
-        let mut turns = ReportTurns::new(soon);
-        turns.next().await;
-        // A healthy host beside several voters asks for work all the time.
-        let mut polls = tokio::time::interval(Duration::from_secs(2));
-        for reports in 1..=2 {
-            let next = turns.next();
-            tokio::pin!(next);
-            loop {
-                tokio::select! {
-                    biased;
-                    () = &mut next => break,
-                    _ = polls.tick() => ask(placement::Request::Poll { nonce, after: None }),
-                }
-            }
-            assert_eq!(start.elapsed(), REPORT_INTERVAL * reports);
-        }
-        // Then the voter that enrolled it leaves.
-        ask(placement::Request::FenceFloor {
-            nonce,
-            executions: vec![],
-        });
-        turns.next().await;
-        assert_eq!(
-            start.elapsed(),
-            REPORT_INTERVAL * 2 + Duration::from_secs(6)
-        );
-    }
-
     #[test]
     fn a_host_is_cut_off_when_no_voter_would_answer() {
         let (cut_off, mut soon) = tokio::sync::watch::channel(());
         let mut counts = |failure| {
-            noticed::<()>(&cut_off, true, Err(failure)).unwrap_err();
+            noticed(&cut_off, Err(failure)).err().unwrap();
             let counts = soon.has_changed().unwrap();
             soon.mark_unchanged();
             counts
@@ -3585,7 +3652,7 @@ mod tests {
         assert!(matches!(
             MemberState::bootstrap(dir.path(), subject, &private_key, checkpoint).await,
             Err(HostEnrolmentFailure::Stop(Failure::Local(
-                "member enrolment does not match the first voter"
+                "member enrolment does not match this control node"
             )))
         ));
     }

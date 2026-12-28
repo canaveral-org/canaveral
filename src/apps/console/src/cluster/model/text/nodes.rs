@@ -162,7 +162,7 @@ pub fn facts(node: &Node) -> Vec<(&'static str, String)> {
 }
 
 /// The kind of processor, which decides what images run there.
-fn processor(architecture: &str) -> String {
+pub fn processor(architecture: &str) -> String {
     match architecture {
         "x86_64" | "amd64" => "Intel or AMD, 64-bit".into(),
         "aarch64" | "arm64" => "ARM, 64-bit".into(),

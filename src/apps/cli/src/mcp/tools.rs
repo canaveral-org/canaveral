@@ -1,4 +1,7 @@
-use super::client::{Client, Problem, Target};
+use super::{
+    super::simulator::{choose, list as simulators, offered},
+    client::{Client, Problem, Target},
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{Body, ListOptions};
 use serde_json::{json, Map, Value};
@@ -168,6 +171,34 @@ fn build_list() -> Vec<Value> {
             "environment_list",
             "List requests visible in the configured project.",
             &[cursor(), ("limit", integer(1, 50), false)],
+        ),
+        tool(
+            "simulator_list",
+            "List the iPhone and iPad simulators that Macs lend to this project.",
+            &[],
+        ),
+        tool(
+            "simulator_borrow",
+            "Request a new iPhone or iPad simulator on a Mac. Wait for it with environment_wait \
+             and give it back with environment_release; its apps and data go away then or when \
+             its time is up.",
+            &[
+                request_id(),
+                operation(),
+                (
+                    "device",
+                    json!({"type":"string","minLength":1,"maxLength":128,"description":
+                        "iPhone, iPad or a device from simulator_list. Default: iPhone."}),
+                    false,
+                ),
+                (
+                    "ios",
+                    json!({"type":"string","minLength":1,"maxLength":32,"description":
+                        "iOS version, such as 27 or 27.3. Default: the newest there is."}),
+                    false,
+                ),
+                ("minutes", integer(1, 1440), true),
+            ],
         ),
         tool(
             "capabilities_list",
@@ -368,13 +399,12 @@ pub(super) async fn call(client: &Client, params: Value) -> Result<Value, (i32, 
     {
         return Err((-32602, "Invalid tool arguments"));
     }
-    let outcome = if name.starts_with("environment_") {
+    let outcome = if name.starts_with("simulator_") {
+        simulator(client, name, args).await
+    } else if name.starts_with("environment_") {
         environment(client, name, args.clone()).await.map(|value| {
-            if name == "environment_request" && value["state"] == "refused" {
-                let code = value["refusal"].as_str().unwrap_or("api_error");
-                let mut error = tool_error(Problem::local(code));
-                error["structuredContent"]["value"] = value;
-                error
+            if name == "environment_request" {
+                requested(value)
             } else {
                 tool_success(value, false)
             }
@@ -383,6 +413,45 @@ pub(super) async fn call(client: &Client, params: Value) -> Result<Value, (i32, 
         capability(client, name, args.clone()).await
     };
     Ok(outcome.unwrap_or_else(tool_error))
+}
+
+fn requested(value: Value) -> Value {
+    if value["state"] != "refused" {
+        return tool_success(value, false);
+    }
+    let code = value["refusal"].as_str().unwrap_or("api_error");
+    let mut error = tool_error(Problem::local(code));
+    error["structuredContent"]["value"] = value;
+    error
+}
+
+async fn simulator(client: &Client, name: &str, args: &Map<String, Value>) -> ToolValue {
+    let (api, organisation, project) = (&client.api, client.organisation, client.project);
+    let choices = client
+        .environment(api.list_ephemeral_choices(organisation, project), None)
+        .await?;
+    let offered = offered(&choices);
+    if name == "simulator_list" {
+        return Ok(tool_success(json!({"items": simulators(&offered)}), false));
+    }
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    let chosen = match choose(&offered, text("device").unwrap_or("iPhone"), text("ios")) {
+        Ok(chosen) => chosen,
+        Err(answer) => {
+            let details = json!({"code": "simulator_not_available", "message": answer});
+            return Ok(
+                json!({"isError":true,"content":[{"type":"text","text":answer}],
+                "structuredContent":details}),
+            );
+        }
+    };
+    let minutes = args["minutes"].as_u64().expect("validated minutes") as u32;
+    let mut args = args.clone();
+    let request = take_id(&mut args, "requestId").expect("validated request ID");
+    let operation = take_id(&mut args, "operationId");
+    let body = Body::raw(chosen.request(minutes));
+    let call = api.submit_ephemeral(organisation, project, request, body);
+    client.environment(call, operation).await.map(requested)
 }
 
 fn take_id(args: &mut Map<String, Value>, key: &str) -> Option<Uuid> {
