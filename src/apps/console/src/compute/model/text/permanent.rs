@@ -12,10 +12,15 @@ use super::nodes;
 
 pub const ORGANISATION: &str = "Organisation";
 pub const PROJECT: &str = "Project";
-pub const NO_ORGANISATION: &str =
-    "You are not a member of any organisation, so there is no project to show.";
+pub const NO_ORGANISATION: [&str; 2] = [
+    "You are not a member of any organisation, so there is no project to show.",
+    "Ask an owner to invite you, then accept the invitation on the Account screen.",
+];
 pub const LOADING_PROJECTS: &str = "Loading projects…";
-pub const NO_PROJECT: &str = "This organisation has no project that you can see.";
+pub const NO_PROJECT: [&str; 2] = [
+    "This organisation has no project that you can see.",
+    "A project holds what you run. An owner of the organisation makes one on the Projects screen.",
+];
 
 pub const OPEN: &str = "Open";
 pub const CREATE: &str = "Create";

@@ -670,6 +670,81 @@ fn flushes_precede_each_effect_and_receipt() {
     assert_eq!(driver.journal.trace, publication);
 }
 
+/// The supervisor observes each running replica several times a second. An SD
+/// card cannot take a rewritten journal for each look.
+#[test]
+fn an_observation_that_changes_nothing_writes_nothing() {
+    use std::os::unix::fs::MetadataExt;
+    use Boundary::*;
+    let (dir, fake, mut driver) = fixture();
+    advance(&mut driver, 2);
+    let floors = AuthorityFloors::empty();
+    let execution = req(1).execution;
+    let running = driver.observe_current(execution, &floors).unwrap();
+    assert_eq!(running.replica, Lifecycle::Running);
+    // Every publication replaces the file, so it changes the inode.
+    let journal = || {
+        let path = dir.path().join(crate::journal::NAME);
+        (path.metadata().unwrap().ino(), std::fs::read(path).unwrap())
+    };
+    let settled = journal();
+    driver.journal.trace.clear();
+    for _ in 0..50 {
+        let again = driver.observe_current(execution, &floors).unwrap();
+        assert_eq!(again.replica, Lifecycle::Running);
+    }
+    assert_eq!(driver.journal.trace, []);
+    assert_eq!(journal(), settled);
+    // Nor does the first look after a restart.
+    drop(driver);
+    let mut driver = reopen(&dir, &fake);
+    driver.journal.trace.clear();
+    driver.observe_current(execution, &floors).unwrap();
+    assert_eq!(driver.journal.trace, []);
+    assert_eq!(journal(), settled);
+
+    for object in fake.0.lock().unwrap().objects.values_mut() {
+        object.state = EngineMember::Exited(17);
+    }
+    // An exit that cannot be made durable is not reported, and nothing is
+    // served from the journal until it is opened again.
+    driver.journal.cut = Some(1);
+    assert!(matches!(
+        driver.observe_current(execution, &floors),
+        Err(Error::Io(_))
+    ));
+    assert!(matches!(
+        driver.observe_current(execution, &floors),
+        Err(Error::Journal)
+    ));
+    drop(driver);
+    let mut driver = reopen(&dir, &fake);
+    driver.journal.trace.clear();
+    let exited = driver.observe_current(execution, &floors).unwrap();
+    assert!(matches!(
+        exited.replica,
+        Lifecycle::Exited { status: 17, .. }
+    ));
+    assert_eq!(
+        driver.journal.trace,
+        [
+            FileFlushed,
+            StageDirectoryFlushed,
+            WatermarkFlushed,
+            Renamed,
+            PublicationFlushed,
+        ]
+    );
+    assert_ne!(journal(), settled);
+    // The published evidence is what a later owner reads back.
+    drop(driver);
+    let mut driver = reopen(&dir, &fake);
+    driver.journal.trace.clear();
+    let again = driver.observe_current(execution, &floors).unwrap();
+    assert_eq!(again.replica, exited.replica);
+    assert_eq!(driver.journal.trace, []);
+}
+
 #[test]
 fn every_journal_cut_fences_or_recovers_without_redispatch() {
     for (index, effect) in EFFECTS.into_iter().enumerate() {
