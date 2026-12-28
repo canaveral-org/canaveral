@@ -2,8 +2,7 @@
 # A cluster of real daemons loses its control node and gets it back from the
 # copy of a backup that a worker keeps. Each machine is a network and mount
 # namespace with an address of its own on one bridge. Two workers run real
-# containers: a service with a volume and one without on the first, and one
-# without on the second. Needs root, containerd's pinned release and mirror.gcr.io.
+# containers, of a service with a volume and of two without. Needs root, containerd's pinned release and mirror.gcr.io.
 set -Eeuo pipefail
 
 [[ $# == 1 && -x $1/canaverald && -x $1/canaveral ]]
@@ -305,7 +304,7 @@ tasks() { # MACHINE
 newest() { find "$scratch/w2/state/backups" -name '*.canaveral-backup' 2>/dev/null | sort | tail -n 1; }
 # The backup that will be restored: whole, on the second worker, and made
 # after both services ran.
-since=$(($(date +%s) * 1000))
+since=$(date +%s)
 copied() {
   local_status control | jq -e --argjson since "$since" '.backup | .problem == null and .lastCopyAt > $since' >/dev/null &&
     [[ -n $(newest) ]]
