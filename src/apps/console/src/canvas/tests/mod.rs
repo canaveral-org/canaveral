@@ -1,5 +1,8 @@
 mod counter;
+mod geometry;
 mod readout;
+mod removal;
+mod view;
 
 use super::*;
 use std::{fs, path::Path};
@@ -53,6 +56,7 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
         registry.register(
             BlockKind {
                 name: counter::KIND,
+                icon: "",
                 ports: &[]
             },
             Unanswered
@@ -61,6 +65,7 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
     );
     const PORT: Port = Port {
         name: "value",
+        side: Side::Left,
         kind: PortType("number"),
         direction: Direction::Input,
         capacity: None,
@@ -69,6 +74,7 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
         registry.register(
             BlockKind {
                 name: readout::KIND,
+                icon: "",
                 ports: &[PORT, PORT]
             },
             Unanswered
@@ -84,12 +90,12 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
         (Zoom::Normal, Some("Counting".into())),
         (Zoom::Overview, None),
     ] {
+        let Some(BlockView::Known(visual)) = canvas.view(COUNTER, zoom) else {
+            panic!("a registered kind draws its own blocks");
+        };
         assert_eq!(
-            canvas.view(COUNTER, zoom),
-            Some(BlockView::Known(BlockVisual {
-                label: "Counter 1".into(),
-                detail
-            }))
+            (visual.label.as_str(), visual.detail),
+            ("Counter 1", detail)
         );
     }
 }
@@ -264,21 +270,21 @@ fn committed_moves_undo_in_order_without_changing_connections() {
         .unwrap();
     let destination = BlockPosition { x: -12.5, y: 30.0 };
 
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
     canvas.move_block(COUNTER, destination).unwrap();
     canvas.move_block(placed_readout, destination).unwrap();
     canvas.move_block(COUNTER, destination).unwrap();
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
     assert_eq!(canvas.block_position(placed_readout), Some(destination));
 
-    assert_eq!(canvas.undo_move(), Ok(Some(placed_readout)));
+    assert_eq!(canvas.undo_move(), Ok(vec![placed_readout]));
     assert_eq!(canvas.block_position(placed_readout), Some(initial));
-    assert_eq!(canvas.undo_move(), Ok(Some(COUNTER)));
+    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
     assert_eq!(
         canvas.visible_connections().next(),
         Some((
@@ -294,6 +300,136 @@ fn committed_moves_undo_in_order_without_changing_connections() {
 }
 
 #[test]
+fn a_connection_from_the_app_is_real_without_asking_and_can_go_again() {
+    let (mut canvas, counter, _) = fixture();
+    let (start, end) = points();
+    counter.rule_override.replace(Some(None));
+    counter
+        .action_override
+        .replace(Some((Action::ConnectFrom, None)));
+    let line = canvas
+        .observe_connection(start.clone(), end.clone())
+        .unwrap();
+    assert_eq!(canvas.connection_state(line), Some(&ConnectionState::Real));
+    assert!(counter.submissions.borrow().is_empty());
+
+    // The input holds one line, but the app says there are two.
+    let other = endpoint(OTHER_COUNTER, counter::OUTPUT);
+    canvas.observe_connection(other, end.clone()).unwrap();
+    assert_eq!(canvas.visible_connections().count(), 2);
+
+    for (from, to) in [
+        (start.clone(), end.clone()),
+        (end.clone(), start.clone()),
+        (start.clone(), endpoint(BlockId(99), readout::INPUT)),
+        (start.clone(), endpoint(READOUT, "missing")),
+        (start.clone(), endpoint(OTHER_COUNTER, counter::OUTPUT)),
+        (endpoint(COUNTER, counter::OTHER_OUTPUT), end.clone()),
+    ] {
+        assert!(canvas.observe_connection(from, to).is_err());
+    }
+
+    // It can be removed here too, although no provider submitted it.
+    counter.action_override.replace(None);
+    let removal = canvas.draft_removal(line).unwrap();
+    canvas.submit_removal(removal).unwrap();
+    let (submission, (known, block, port, _)) = counter.removal.borrow().unwrap();
+    assert_eq!(
+        (known.connection(), block, port),
+        (line, COUNTER, counter::OUTPUT)
+    );
+
+    // The app sees it go before the provider reports it.
+    canvas.forget_connection(line).unwrap();
+    assert_eq!(canvas.removal_state(removal), None);
+    assert!(canvas.finish_removal(submission, Ok(())).is_err());
+    assert_eq!(canvas.connection_state(line), None);
+    assert!(canvas.forget_connection(line).is_err());
+
+    // A reply for a line that is gone changes nothing.
+    counter.rule_override.replace(None);
+    let spare = endpoint(READOUT, readout::MULTIPLE_INPUT);
+    let busy = canvas
+        .draft_connection(start.clone(), spare.clone())
+        .unwrap();
+    canvas.submit_connection(busy).unwrap();
+    assert!(canvas
+        .observe_connection(start.clone(), spare.clone())
+        .is_err());
+    canvas.forget_connection(busy).unwrap();
+    let submission = counter.submissions.borrow()[0].0;
+    assert!(canvas.finish_connection(submission, Ok(())).is_err());
+    assert_eq!(canvas.visible_connections().count(), 1);
+
+    // Someone else made the line that is still a draft here.
+    let draft = canvas
+        .draft_connection(start.clone(), spare.clone())
+        .unwrap();
+    let real = canvas.observe_connection(spare, start).unwrap();
+    assert_eq!(canvas.connection_state(draft), None);
+    assert_eq!(canvas.connection_state(real), Some(&ConnectionState::Real));
+}
+
+#[test]
+fn a_block_the_app_removes_takes_its_lines_group_and_moves_along() {
+    let (mut canvas, _, _) = fixture();
+    let (start, end) = points();
+    let group = GroupId(1);
+    canvas.create_group(group, "Shelf").unwrap();
+    canvas.set_block_group(COUNTER, Some(group)).unwrap();
+    let line = canvas.observe_connection(start, end.clone()).unwrap();
+    let other = endpoint(OTHER_COUNTER, counter::OUTPUT);
+    let kept = canvas.observe_connection(other, end).unwrap();
+    let place = BlockPosition { x: 10., y: 20. };
+    canvas.move_block(COUNTER, place).unwrap();
+    canvas
+        .move_blocks(&[(COUNTER, BlockPosition::default()), (READOUT, place)])
+        .unwrap();
+    canvas.move_block(COUNTER, place).unwrap();
+
+    canvas.forget_block(COUNTER).unwrap();
+    assert!(canvas.forget_block(COUNTER).is_err());
+    assert_eq!(canvas.block_position(COUNTER), None);
+    assert_eq!(canvas.connection_state(line), None);
+    assert_eq!(canvas.connection_state(kept), Some(&ConnectionState::Real));
+    assert_eq!(canvas.undo_move(), Ok(vec![READOUT]));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
+
+    // A later block with this ID starts anew.
+    canvas.observe_block(COUNTER, counter::KIND).unwrap();
+    canvas.set_group_collapsed(group, true).unwrap();
+    assert!(canvas
+        .display_nodes(Zoom::Normal)
+        .all(|node| matches!(node, DisplayNode::Block { .. })));
+}
+
+#[test]
+fn a_place_from_the_app_needs_no_answer_and_is_not_undone() {
+    let (mut canvas, counter, _) = fixture();
+    let own = BlockPosition { x: 10., y: 20. };
+    let theirs = BlockPosition { x: -30., y: 5. };
+    canvas
+        .move_blocks(&[(COUNTER, own), (READOUT, own)])
+        .unwrap();
+    // The app confirms the move that was just made.
+    canvas.place_block(READOUT, own).unwrap();
+    counter.action_override.replace(Some((Action::Move, None)));
+    canvas.place_block(COUNTER, theirs).unwrap();
+    assert_eq!(canvas.block_position(COUNTER), Some(theirs));
+    assert_eq!(canvas.undo_move(), Ok(vec![READOUT]));
+    assert_eq!(canvas.block_position(COUNTER), Some(theirs));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
+
+    let nowhere = BlockPosition {
+        x: 0.,
+        y: f32::INFINITY,
+    };
+    assert!(canvas.place_block(COUNTER, nowhere).is_err());
+    assert!(canvas.place_block(BlockId(99), own).is_err());
+    assert_eq!(canvas.block_position(COUNTER), Some(theirs));
+}
+
+#[test]
 fn denied_or_invalid_moves_preserve_position_and_undo_history() {
     let (mut canvas, counter, _) = fixture();
     let destination = BlockPosition { x: 8.0, y: 4.0 };
@@ -303,9 +439,11 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
     };
     let unknown = BlockId(9);
     assert!(canvas.move_block(unknown, destination).is_err());
-    assert!(canvas
-        .observe_block_at(unknown, "unknown", invalid)
-        .is_err());
+    let far = BlockPosition { x: 0.0, y: -1e12 };
+    for place in [invalid, far] {
+        assert!(canvas.observe_block_at(unknown, "unknown", place).is_err());
+        assert!(canvas.move_block(COUNTER, place).is_err());
+    }
     assert_eq!(canvas.block_position(unknown), None);
     canvas.observe_block(unknown, "unknown").unwrap();
     assert!(canvas.move_block(unknown, destination).is_err());
@@ -315,7 +453,7 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
 
     counter.action_override.replace(None);
     canvas.move_block(COUNTER, destination).unwrap();
@@ -330,12 +468,12 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
     assert_eq!(canvas.undo_move(), Err(refusal));
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
     counter.action_override.replace(None);
-    assert_eq!(canvas.undo_move(), Ok(Some(COUNTER)));
+    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
 }
 
 #[test]
@@ -357,12 +495,12 @@ fn revoking_look_blocks_move_and_undo_until_access_returns() {
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
 
     counter.action_override.replace(None);
-    assert_eq!(canvas.undo_move(), Ok(Some(COUNTER)));
+    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
 }
 
 #[test]
@@ -419,6 +557,7 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
         .register(
             BlockKind {
                 name: "broken",
+                icon: "",
                 ports: &[],
             },
             PanickingVisual,
@@ -428,6 +567,7 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
         .register(
             BlockKind {
                 name: "unanswered",
+                icon: "",
                 ports: &[],
             },
             Unanswered,

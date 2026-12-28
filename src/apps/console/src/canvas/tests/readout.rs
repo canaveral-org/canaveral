@@ -1,8 +1,9 @@
 //! A second provider consuming the shared number port type.
 
 use super::super::{
-    Action, BlockId, BlockKind, BlockVisual, ConnectionRequest, Direction, Port, PortType,
-    Provider, Refusal, Registry, SubmissionId, Zoom,
+    Action, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest, Direction,
+    Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId, Side, SubmissionId, Tone,
+    Zoom,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -16,26 +17,31 @@ pub(super) const MULTIPLE_INPUT: &str = "values";
 const PORTS: &[Port] = &[
     Port {
         name: INPUT,
+        side: Side::Left,
         kind: PortType("number"),
         direction: Direction::Input,
         capacity: NonZeroUsize::new(1),
     },
     Port {
         name: MULTIPLE_INPUT,
+        side: Side::Left,
         kind: PortType("number"),
         direction: Direction::Input,
         capacity: None,
     },
 ];
 
+type Submission = (SubmissionId, BlockId, &'static str, PortType);
 type Answer = Option<Result<(), Refusal>>;
 
 #[derive(Default)]
 pub(super) struct ReadoutState {
     pub(super) rule_override: RefCell<Option<Answer>>,
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
+    pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
     pub(super) submission: RefCell<Option<SubmissionId>>,
     pub(super) panic_in_overview: Cell<bool>,
+    pub(super) warning: Cell<bool>,
 }
 
 struct Readout(Rc<ReadoutState>);
@@ -46,6 +52,7 @@ pub(super) fn register(registry: &mut Registry) -> Rc<ReadoutState> {
         .register(
             BlockKind {
                 name: KIND,
+                icon: "icons/chart-pie.svg",
                 ports: PORTS,
             },
             Readout(Rc::clone(&state)),
@@ -63,6 +70,22 @@ impl Provider for Readout {
         BlockVisual {
             label: "Readout".into(),
             detail: None,
+            rows: vec![
+                BlockRow::Text {
+                    name: "Highest".into(),
+                    value: "1,204".into(),
+                },
+                BlockRow::Meter {
+                    name: "Full".into(),
+                    value: "72%".into(),
+                    share: 0.72,
+                },
+            ],
+            state: self.0.warning.get().then(|| BlockState {
+                tone: Tone::Warning,
+                text: "Almost full".into(),
+            }),
+            draft: false,
         }
     }
 
@@ -83,6 +106,16 @@ impl Provider for Readout {
 
     fn submit_connection(&self, request: ConnectionRequest<'_>) -> Result<(), Refusal> {
         self.0.submission.replace(Some(request.id));
+        Ok(())
+    }
+
+    fn submit_removal(
+        &self,
+        id: RemovalSubmissionId,
+        line: ConnectionRequest<'_>,
+    ) -> Result<(), Refusal> {
+        let described = (line.id, line.block, line.port.name, line.peer_type);
+        self.0.removal.replace(Some((id, described)));
         Ok(())
     }
 }

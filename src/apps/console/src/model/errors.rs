@@ -968,6 +968,15 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The resource moved or changed while this was sent.",
             "Load it again, then try again.",
         ),
+        // Models.
+        ModelNotFound => w(
+            "The publisher does not offer this model and revision.",
+            "Check the name and the full commit.",
+        ),
+        ModelPublisherUnavailable => w(
+            "The model publisher did not give a usable answer.",
+            TRY_AGAIN,
+        ),
         // Volumes.
         VolumeSizeInvalid => w("This is not a valid volume size.", "Choose another size."),
         VolumeShrink => w(
