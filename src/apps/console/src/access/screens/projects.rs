@@ -328,7 +328,16 @@ impl ProjectsScreen {
                 let cards = cards.map(|(index, project)| {
                     self.card(organisation, project, index < MOST_READ, cx)
                 });
-                kit::large_cards("projects", words::LIST, cards.collect()).into_any_element()
+                let looked_into = projects.iter().take(MOST_READ);
+                let unread = looked_into.filter(|project| {
+                    let seen = self.seen.get(&project.id);
+                    matches!(seen, Some(Seen::Old(_) | Seen::NotRead))
+                });
+                let unread = words::unread(unread.count());
+                div()
+                    .child(kit::large_cards("projects", words::LIST, cards.collect()))
+                    .children(unread.map(|unread| kit::announcement("unread-said", unread)))
+                    .into_any_element()
             },
             cx,
         );
