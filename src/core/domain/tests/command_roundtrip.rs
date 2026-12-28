@@ -1570,7 +1570,11 @@ fn samples() -> Golden {
             Mutation::BindDatabase {
                 object: database,
                 service_id: Some(id),
-                mount: None,
+                mount: Some(DatabaseMount {
+                    path: Some("/files".into()),
+                    container: Some("web".into()),
+                    file: DatabaseFile::default(),
+                }),
             },
         ),
         (

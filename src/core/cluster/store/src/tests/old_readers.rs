@@ -3,7 +3,7 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_database_servers as before_gate, before_service_inputs, before_service_stop,
+    before_database_files as before_gate, before_service_inputs, before_service_stop,
     before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
     VM_DISPATCH_ALPN,
 };
@@ -357,6 +357,83 @@ async fn an_earlier_database_entry_still_only_declares_the_database() {
         panic!("database was refused: {outcome:?}")
     };
     assert_eq!((database.runtime, database.spec.server), (None, None));
+    let rows = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    keep_only_the_log(&replay, &source);
+    set_schema(&replay, before_gate::SCHEMA_VERSION);
+    let store = SqliteStore::open(&replay, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, rows);
+    store.shutdown().await.unwrap();
+}
+
+/// A connection from before SQLite databases had a folder only records the
+/// service, also when a later version replays it. A new one gives the folder.
+#[tokio::test]
+async fn an_earlier_connection_only_records_the_service() {
+    use super::project_roles::{
+        copy_closed, create_service, keep_only_the_log, seed_project, set_schema,
+    };
+    use canaveral_domain::{database_object, DatabaseEngine, DatabaseSpec};
+
+    let dir = tempdir().unwrap();
+    let path = |name| {
+        let parent = dir.path().join(name);
+        fs::create_dir(&parent).unwrap();
+        parent.join("store.db")
+    };
+    let (source, replay) = (path("source"), path("replay"));
+    let store = create(&source).await;
+    bootstrap(&store).await;
+    let project = seed_project(&store).await;
+    let object = database_object(project, Uuid::from_u128(860));
+    let service = create_service(project, 820);
+    let Mutation::CreatePermanent { object: app, .. } = &service else {
+        unreachable!()
+    };
+    let service_id = app.id;
+    let declared = Mutation::CreateDatabase {
+        object,
+        spec: DatabaseSpec {
+            name: "notes".into(),
+            engine: DatabaseEngine::Sqlite,
+            server: None,
+            file: None,
+        },
+        launch: None,
+    };
+    for (seq, create) in [(8200, service), (8201, declared)] {
+        let created = store.propose(command(operator(), seq, None, create)).await;
+        let created = created.unwrap();
+        assert!(
+            matches!(created, Outcome::V1(Applied::Resource(_))),
+            "{created:?}"
+        );
+    }
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+    copy_closed(&source, &replay);
+
+    // The encoding of schema 63, written out.
+    let mut entry = serde_json::to_value(command(operator(), 8202, Some(1), Mutation::SignOut))
+        .expect("command");
+    entry["command"]["mutation"] = serde_json::json!({
+        "kind": "bind_database",
+        "object": object,
+        "serviceId": service_id,
+    });
+    let entry = serde_json::json!({"service_stop": {"command": entry}});
+    let store = SqliteStore::open(&source, marker).await.unwrap();
+    let prepared: crate::raft::Prepared = serde_json::from_value(entry.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&prepared).unwrap(), entry);
+    let written = store.raft.client_write(prepared).await.unwrap();
+    let outcome = written.data.unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Database(database))) = outcome else {
+        panic!("connection was refused: {outcome:?}")
+    };
+    assert_eq!(database.service_id, Some(service_id));
+    assert_eq!((database.spec.file, database.data), (None, None));
     let rows = committed_rows(&store).await;
     store.shutdown().await.unwrap();
 

@@ -475,12 +475,12 @@ fn frame_parser_refuses_predecessor_magic_with_valid_header() {
         ..local
     };
     let current = Envelope::keepalive(local, peer);
-    assert_eq!(&current[..4], b"CNVV");
+    assert_eq!(&current[..4], b"CNVW");
     assert!(Envelope::parse(&current).unwrap().is_keepalive());
     for magic in [
         b"CNV1", b"CNV2", b"CNV3", b"CNV5", b"CNVE", b"CNV4", b"CNV6", b"CNV7", b"CNV8", b"CNV9",
         b"CNVA", b"CNVB", b"CNVC", b"CNVD", b"CNVF", b"CNVG", b"CNVH", b"CNVI", b"CNVJ", b"CNVK",
-        b"CNVL", b"CNVM", b"CNVN", b"CNVP", b"CNVQ", b"CNVR", b"CNVS", b"CNVT", b"CNVU",
+        b"CNVL", b"CNVM", b"CNVN", b"CNVP", b"CNVQ", b"CNVR", b"CNVS", b"CNVT", b"CNVU", b"CNVV",
     ] {
         let mut obsolete = current.clone();
         obsolete[..4].copy_from_slice(magic);
@@ -499,7 +499,7 @@ fn current_frame_golden() {
     // installation, node, incarnation and epoch each.
     // golden:begin store-current-frame
     const KEEPALIVE_FRAME: &str = concat!(
-        "434e5656",                         // CNVV
+        "434e5657",                         // CNVW
         "03",                               // keepalive
         "0000000000000000",                 // id 0
         "00000000000000000000000000000100", // local installation
@@ -512,7 +512,7 @@ fn current_frame_golden() {
         "0000000000000001",                 // epoch 1
     );
     const REQUEST_FRAME: &str = concat!(
-        "434e5656",                         // CNVV
+        "434e5657",                         // CNVW
         "00",                               // request
         "0000000000000007",                 // id 7
         "00000000000000000000000000000100", // local installation
@@ -526,7 +526,7 @@ fn current_frame_golden() {
         "224261727269657222",               // "Barrier"
     );
     const RESPONSE_FRAME: &str = concat!(
-        "434e5656",                         // CNVV
+        "434e5657",                         // CNVW
         "01",                               // response
         "0000000000000007",                 // id 7
         "00000000000000000000000000000100", // peer installation
@@ -547,8 +547,8 @@ fn current_frame_golden() {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
-    assert_eq!(crate::format::ALPN, b"canaveral-store/43");
-    assert_eq!(MAGIC, b"CNVV");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/44");
+    assert_eq!(MAGIC, b"CNVW");
     let local = PeerIdentity {
         installation_id: Uuid::from_u128(0x0100),
         node_id: Uuid::from_u128(0x0200),

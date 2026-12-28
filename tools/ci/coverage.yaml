@@ -12346,6 +12346,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_recorded_connection_gets_its_folder_when_it_is_made_again
           - canaveral_store::snapshot::database_binding_and_receipts_survive_restart_and_snapshot
           - canaveral_store::tests::old_readers::an_earlier_database_entry_still_only_declares_the_database
+          - canaveral_store::tests::old_readers::an_earlier_connection_only_records_the_service
   - capabilities:
       - api:listDatabases
       - api:getDatabase
