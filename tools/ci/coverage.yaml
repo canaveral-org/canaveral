@@ -14617,6 +14617,28 @@ coverage:
         tests:
           - mesh::direct_probes_need_a_current_gate_and_do_not_select_a_path
   - capabilities:
+      - daemon:mesh-link
+      - feature:daemon-mesh-host-socket
+      - feature:daemon-mesh-worker-without-root
+      - feature:daemon-mesh-follows-address-change
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::node_enrolment::mesh::address::tests::an_address_is_fixed_or_followed
+          - canaverald-bin::node_enrolment::mesh::address::tests::a_control_node_takes_its_enrolment_address
+          - canaverald-bin::node_enrolment::mesh::address::tests::a_node_without_a_usable_address_keeps_its_last_one
+      - job: core/linux-mesh-wire
+        tests:
+          - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
+  - capabilities:
+      - feature:linux-mesh-host-created-link
+      - feature:linux-mesh-host-socket-discards-queued-packets
+    checks:
+      - job: core/linux-mesh-wire
+        tests:
+          - canaveral_mesh::linux::host_link::tests::host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued
+  - capabilities:
       - daemon:mesh-worker
       - feature:daemon-mesh-linux-wire
       - feature:daemon-mesh-separate-authority-lane
