@@ -445,6 +445,18 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// Adds what to do to a refusal that came without an explanation.
+    /// `reasons` says it for the codes that mean one thing in this command.
+    fn explained(mut self, reasons: &[(ErrorCode, &str)]) -> Self {
+        if let Self::Api(refusal) = &mut self {
+            let reason = reasons.iter().find(|(code, _)| *code == refusal.code);
+            if let (None, Some((_, reason))) = (&refusal.detail, reason) {
+                refusal.detail = Some((*reason).to_owned());
+            }
+        }
+        self
+    }
+
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Local(_) | Self::Image(_) => 2,

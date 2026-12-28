@@ -9,7 +9,7 @@ use canaveral_sdk::{
         RemotePlacementStep, RouteResource, RouteSpec, ServiceResource, ServiceSpec, VmResource,
         VmSpec, VolumeResource,
     },
-    Body, Call, GetServiceOptions, GetServiceOutput, WatchKind, WatchScope,
+    Body, Call, ErrorCode, GetServiceOptions, GetServiceOutput, WatchKind, WatchScope,
 };
 use clap::{Subcommand, ValueEnum};
 use futures_util::{stream, StreamExt};
@@ -337,6 +337,11 @@ pub(super) fn read_spec(path: &Path) -> Result<Value, Failure> {
     serde_json::from_slice(&buffer).map_err(|_| crate::local("invalid resource spec"))
 }
 
+const WRITE_REFUSED: &[(ErrorCode, &str)] = &[(
+    ErrorCode::VolumeWriterBusy,
+    "a service that has a volume or a SQLite database runs only one copy. Keep replicas at 1",
+)];
+
 impl Command {
     pub(super) fn listing(&self, kind: Kind) -> Option<&'static Listing> {
         matches!(self, Self::List(_)).then_some(match kind {
@@ -370,6 +375,7 @@ impl Command {
             )
         };
         let list = matches!(&self, Self::List(_));
+        let writes = matches!(&self, Self::Create { .. } | Self::Edit { .. });
         let stopping = matches!(&self, Self::Stop { .. });
         let call = match self {
             Self::Create { id, spec, image } => {
@@ -476,7 +482,10 @@ impl Command {
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
-        let mut response = api.send(call).await?;
+        let mut response = api
+            .send(call)
+            .await
+            .map_err(|failure| failure.explained(if writes { WRITE_REFUSED } else { &[] }))?;
         validate_response(&response, kind, list)?;
         if list && api.person {
             explain(api, &mut response, org, project, kind).await?;

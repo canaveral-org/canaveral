@@ -7357,6 +7357,28 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let shown = invoke(call(&["show", &object])).await;
     assert_eq!(shown["status"]["path"], "/queue");
     assert_eq!(shown["spec"]["file"], created["spec"]["file"]);
+    // A refusal says what to do about it.
+    let more = directory.path().join("more.json");
+    std::fs::write(
+        &more,
+        json!({"workload":{"config":{"replicas":2}}}).to_string(),
+    )
+    .unwrap();
+    let mut edit = call(&["service", "edit", &service, "--version", "2", "--spec"]);
+    edit[0] = "permanent".into();
+    edit.push(more.to_str().unwrap().into());
+    let delete = call(&["delete", &object, "--version", "2"]);
+    for (args, code, hint) in [
+        (edit, "volume_writer_busy", "Keep replicas at 1"),
+        (delete, "parent_not_empty", "Disconnect it first"),
+    ] {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let refused = cli_output(&server, &session, &args).await;
+        assert_eq!(refused.status.code(), Some(5));
+        let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(problem["code"], code);
+        assert!(problem["detail"].as_str().unwrap().contains(hint));
+    }
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);

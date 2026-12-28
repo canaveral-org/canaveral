@@ -8,7 +8,7 @@ use canaveral_sdk::{
         DatabaseBinding, DatabaseEngine, DatabaseFile, DatabaseRunning, DatabaseServer,
         DatabaseSpec,
     },
-    Call, CanaveralClient,
+    Call, CanaveralClient, ErrorCode,
 };
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
@@ -99,6 +99,22 @@ pub(super) enum Command {
     },
 }
 
+const CONNECT_REFUSED: &[(ErrorCode, &str)] = &[(
+    ErrorCode::VolumeWriterBusy,
+    "only one copy of a service can have a SQLite database. Set the service's replicas to 1 first",
+)];
+
+const DELETE_REFUSED: &[(ErrorCode, &str)] = &[
+    (
+        ErrorCode::ParentNotEmpty,
+        "a service still uses this database. Disconnect it first",
+    ),
+    (
+        ErrorCode::VolumeWriterBusy,
+        "the service that was disconnected still has the data. Try again when it has let go",
+    ),
+];
+
 /// Asks for a database that runs, or for one that is stopped.
 fn running(
     client: &CanaveralClient,
@@ -115,10 +131,19 @@ static DATABASES: Listing = Listing {
     columns: &[
         ("NAME", |database| Cell::of(&database["spec"]["name"])),
         ("ENGINE", |database| Cell::of(&database["spec"]["engine"])),
+        ("SIZE", |database| {
+            let spec = &database["spec"];
+            let part = if spec["file"].is_null() {
+                &spec["server"]
+            } else {
+                &spec["file"]
+            };
+            Cell::new(render::bytes(&part["sizeBytes"]))
+        }),
         ("STATUS", |database| {
             let phase = &database["status"]["phase"];
             let tone = match phase.as_str() {
-                Some("running") => Tone::Good,
+                Some("running" | "ready") => Tone::Good,
                 Some("starting" | "stopping" | "deleting") => Tone::Waiting,
                 Some("not_ready") => Tone::Bad,
                 _ => Tone::Plain,
@@ -140,6 +165,11 @@ impl Command {
 
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
+        let refused = match &self {
+            Self::Connect { .. } => CONNECT_REFUSED,
+            Self::Delete { .. } => DELETE_REFUSED,
+            _ => &[],
+        };
         let call = match self {
             Self::Create {
                 id,
@@ -209,6 +239,40 @@ impl Command {
             Self::Stop { id, version } => running(client, (org, project, id), version, false),
             Self::Delete { id, version } => client.delete_database(org, project, id, version),
         };
-        api.send(call).await
+        api.send(call)
+            .await
+            .map_err(|failure| failure.explained(refused))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use render::{Format, Style, View};
+    use serde_json::json;
+
+    #[test]
+    fn the_list_shows_the_size_and_the_service_of_every_database() {
+        const SERVICE: &str = "00000000-0000-0000-0000-000000000001";
+        let page = json!({"items": [
+            {"id": "a", "serviceId": SERVICE, "status": {"phase": "ready", "path": "/files"},
+             "spec": {"name": "notes", "engine": "sqlite", "file": {"sizeBytes": 64 << 20}}},
+            {"id": "b", "serviceId": null, "status": {"phase": "running"},
+             "spec": {"name": "orders", "engine": "postgresql",
+                      "server": {"sizeBytes": 10_u64 << 30}}},
+            {"id": "c", "serviceId": null, "status": {"phase": "declared"},
+             "spec": {"name": "old", "engine": "sqlite"}},
+        ]});
+        let shown = View::Listing(&DATABASES).render(&page, Format::Person(Style::default()));
+        let row = |name: &str| {
+            let line = shown.lines().find(|line| line.starts_with(name)).unwrap();
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(
+            row("notes"),
+            format!("notes sqlite 64 MiB ready {SERVICE} a")
+        );
+        assert_eq!(row("orders"), "orders postgresql 10 GiB running - b");
+        assert_eq!(row("old"), "old sqlite - declared - c");
     }
 }
