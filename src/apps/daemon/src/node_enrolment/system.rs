@@ -42,7 +42,7 @@ pub(super) async fn serve(
         return Ok(());
     };
     let answer: Answer = read_frame(stream, ANSWER_BYTES).await?;
-    if matches!(answer, Answer::Status(_)) {
+    if !answer.valid(&job.request) {
         return Err(crypto_error());
     }
     let _ = job.answer.send(answer);
@@ -100,10 +100,13 @@ impl<'a> Machine<'a> {
     /// What the machine said, or nothing when it may have done the request
     /// without saying so.
     async fn carry_out(&self, request: Asked) -> Option<Answer> {
-        tracing::info!(?request, "passing a request to the operating system");
+        let looks = request.looks();
+        if !looks {
+            tracing::info!(?request, "passing a request to the operating system");
+        }
         let answer = ask(self.socket, request).await;
         // The next report shows what the request changed.
-        {
+        if !looks {
             let mut kept = self.kept.lock().expect("machine status");
             kept.changes += 1;
             kept.status = None;

@@ -215,6 +215,11 @@ enum Endpoint {
     UpdateNodeSystem,
     NodeUpdateSettings,
     GoBackNodeSystem,
+    ShutDownNode,
+    NodeServices,
+    RestartNodeService,
+    NodeLog,
+    NodeHardware,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -769,6 +774,8 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::UpdateNodeSystem
             | Endpoint::NodeUpdateSettings
             | Endpoint::GoBackNodeSystem
+            | Endpoint::ShutDownNode
+            | Endpoint::RestartNodeService
     );
     if machine {
         crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
