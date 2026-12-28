@@ -158,6 +158,16 @@ static int file_lock(void) {
     return locked && unlink("/tmp/lock") == 0;
 }
 
+static int truncate_by_path(void) {
+    struct stat info;
+    int file = open("/tmp/dropped", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    int emptied = file >= 0 && write(file, "table", 5) == 5 && truncate("/tmp/dropped", 0) == 0
+        && fstat(file, &info) == 0 && info.st_size == 0;
+    close(file);
+    return emptied && truncate("/isolation", 0) == -1 && (errno == EROFS || errno == EACCES)
+        && unlink("/tmp/dropped") == 0;
+}
+
 // Two processes share it, and it is gone once both have let go.
 static int shared_memory(void) {
     int segment = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
@@ -297,6 +307,7 @@ int main(int argc, char **argv) {
     if (!shared_memory()) return 43;
     if (!timers_and_signals()) return 44;
     if (!scheduler_is_read_only()) return 45;
+    if (!truncate_by_path()) return 46;
     if (!denied(socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_ROUTE))) return 18;
     int uptime = open("/proc/uptime", O_RDONLY | O_CLOEXEC);
     if (uptime < 0) return 19;

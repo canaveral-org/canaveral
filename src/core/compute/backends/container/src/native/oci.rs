@@ -438,6 +438,8 @@ fn render(
             // and counts towards its memory limit.
             "fchdir", "sched_getparam", "sched_getscheduler", "setitimer",
             "signalfd4", "shmat", "shmctl", "shmdt", "shmget",
+            // PostgreSQL empties the file of a dropped table by its path.
+            "truncate",
         ],"action":"SCMP_ACT_ALLOW"}));
         // PR_SET_PDEATHSIG: a child asks to be told when its parent ends.
         rules.push(json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
@@ -703,7 +705,7 @@ mod tests {
             ),
             (
                 Rendering::FileCalls,
-                "5f4124c42ada140e43b4cbdf4f6e803b803b6178b3eb8dce3106617bdec4928e",
+                "0b005af44c57147180e82caa40ec0acdf6497568ae4c676d4f4d4967949afc39",
             ),
         ] {
             assert_eq!(
