@@ -8,8 +8,11 @@
 //! checkpoint and control-request protocols are not part of the contract and
 //! are not served here.
 
+mod direct;
 mod metrics;
 pub(super) mod system;
+
+pub use direct::machine_router;
 
 use super::{body, input::name, input::Decoded, required, Binding, Endpoint, Ids, Read, State};
 use crate::{auth::token_verifier, diagnostics, ApiResult};

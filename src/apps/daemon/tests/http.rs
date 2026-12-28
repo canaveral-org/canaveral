@@ -1689,6 +1689,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
@@ -6055,6 +6056,44 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
             )
             .await;
         hidden.identical_missing(&absent);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_cli_gives_a_service_internet_access_and_takes_it_away() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let auth = f.auth("project_admin");
+    let token = auth.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token, "origin": server.base}).to_string(),
+    );
+    let filename = directory.path().join("spec.json");
+    let spec = permanent_spec(PermanentKind::Service);
+    std::fs::write(&filename, json!(spec).to_string()).unwrap();
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let object = Uuid::new_v4().to_string();
+    let file = filename.to_str().unwrap();
+    for (tail, access) in [
+        (vec!["create", &object, "--spec", file], None),
+        (
+            vec!["internet-access", &object, "on", "--version=1"],
+            Some(true),
+        ),
+        // A read omits the setting while it is off.
+        (vec!["internet-access", &object, "off", "--version=2"], None),
+    ] {
+        let scope = ["--organisation", &org, "--project", &project, "service"];
+        let args = [&["permanent"], &scope[..], &tail[..]].concat();
+        let service = cli(&server, &session, &args).await;
+        assert_eq!(
+            service["spec"]["workload"]["config"].get("internetAccess"),
+            access.map(Value::from).as_ref()
+        );
     }
     server.stop().await;
 }

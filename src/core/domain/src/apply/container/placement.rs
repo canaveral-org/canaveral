@@ -67,6 +67,17 @@ fn source_allowed(
     }
 }
 
+/// Whether this node can give the service the internet access it asks for now.
+/// Only for choosing a node: a copy that has one keeps it.
+fn internet_ready(node: &Node, spec: &PermanentSpec) -> bool {
+    match &spec.workload {
+        PermanentConfig::Service(service) => {
+            !service.internet_access || node.inventory.features.contains(INTERNET_READY_FEATURE)
+        }
+        _ => true,
+    }
+}
+
 fn value_reservation(
     reader: &impl Reader,
     workload_id: Uuid,
@@ -351,6 +362,8 @@ pub(in crate::apply) fn host_request(
         Some(HostOutdated)
     } else if !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
+    } else if !internet_ready(node, &value.spec) {
+        Some(InternetAccessUnavailable)
     } else {
         None
     };
@@ -440,6 +453,34 @@ pub(in crate::apply) fn replica_steps(
     Ok(steps)
 }
 
+/// Where a VM is that the executor path does not place: one that moves between
+/// hosts, or one with a macOS guest. It says so only while the VM holds a
+/// reservation for the current generation, and gives no reason to wait.
+fn other_vm_steps(
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+) -> StorageResult<Vec<ReplicaSteps>> {
+    if value.state != PermanentState::Desired
+        || value.spec.kind() != PermanentKind::Vm
+        || value.spec.stopped()
+        || for_executor(reader, object, value)?
+    {
+        return Ok(Vec::new());
+    }
+    let held = value_reservation(reader, permanent_assignment(object, 0))?;
+    Ok(held
+        .filter(|held| held.generation == value.generation)
+        .map(|held| ReplicaSteps {
+            replica: 0,
+            remote_placement: RemotePlacementStep::Placed {
+                node_id: held.node.node_id,
+            },
+        })
+        .into_iter()
+        .collect())
+}
+
 /// Whether control may place the service at all: this installation runs it,
 /// its registry is allowed and its images are pinned.
 pub(in crate::apply) fn ready(
@@ -490,7 +531,8 @@ fn host_step(
             HostVerdict::Refused(reason) => {
                 use PlacementBlockReason::*;
                 let possible = match reason {
-                    ProjectNetworkPoolExhausted
+                    InternetAccessUnavailable
+                    | ProjectNetworkPoolExhausted
                     | ProjectHostSlicesExhausted
                     | ProjectHostAddressesExhausted
                     | HostProjectNetworkLimit
@@ -560,6 +602,9 @@ pub(in crate::apply) fn project_status(
     project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
+    if value.replica_steps.is_empty() {
+        value.replica_steps = other_vm_steps(reader, object, value)?;
+    }
     project_stopping(reader, object, value)?;
     if let Some((replica, reason)) =
         value

@@ -39,6 +39,7 @@ mod capabilities;
 mod capability_display;
 mod capability_network;
 mod cluster;
+pub use cluster::machine_router;
 mod compute;
 mod container;
 mod environment;
@@ -854,9 +855,7 @@ async fn dispatch<S: Store + 'static>(
         crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
             .await?;
     }
-    let id = auth::single_header(&parts.headers, "operation-id", ErrorCode::InvalidRequest)?
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or(ErrorCode::InvalidRequest)?;
+    let id = operation_id(&parts.headers)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
     }
@@ -1041,6 +1040,12 @@ pub(crate) async fn timing_headers<S: Store>(
         );
     }
     Ok(())
+}
+
+fn operation_id(headers: &axum::http::HeaderMap) -> ApiResult<Uuid> {
+    auth::single_header(headers, "operation-id", ErrorCode::InvalidRequest)?
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| ErrorCode::InvalidRequest.into())
 }
 
 fn version(headers: &axum::http::HeaderMap) -> ApiResult<Option<u64>> {

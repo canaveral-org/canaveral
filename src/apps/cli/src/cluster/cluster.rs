@@ -292,21 +292,29 @@ async fn report(api: &Api, node: Uuid, path: &Path) -> Result<Value, Failure> {
     let mut file = options
         .open(path)
         .map_err(|_| local("could not create the report. The file must not exist yet"))?;
-    // Without the machine itself, nothing below can say anything about it.
-    let machine = match api.send(client.get_node(node)).await {
-        Ok(machine) => machine,
-        Err(failure) => {
-            let _ = std::fs::remove_file(path);
-            return Err(failure);
-        }
-    };
     let part = |result: Result<Value, Failure>| match result {
         Ok(value) => value,
         Err(failure) => json!({ "problem": failure.json() }),
     };
+    // Without an answer to the first question, there is nothing to report. Only
+    // the cluster knows the node, so the machine itself is asked for its state.
+    let system = api.send(client.get_node_system(node));
+    let first = match api.direct {
+        true => match system.await {
+            Err(Failure::Network) => Err(Failure::Network),
+            system => Ok((Value::Null, part(system))),
+        },
+        false => match api.send(client.get_node(node)).await {
+            Ok(machine) => Ok((machine, part(system.await))),
+            Err(failure) => Err(failure),
+        },
+    };
+    let (machine, system) = first.inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })?;
     let report = json!({
         "node": machine,
-        "system": part(api.send(client.get_node_system(node)).await),
+        "system": system,
         "services": part(api.send(client.list_node_services(node)).await),
         "hardware": part(api.send(client.get_node_hardware(node)).await),
         "log": part(api.send(client.read_node_log(node, ReadNodeLogOptions {
@@ -528,6 +536,40 @@ impl Node {
             Self::Maintenance | Self::Upgrade(_) => Some(&super::upgrade::MACHINES),
             _ => None,
         }
+    }
+
+    /// The machine that this is about, for what that machine does itself.
+    fn machine(&self) -> Option<Uuid> {
+        match self {
+            Self::System { node_id }
+            | Self::Services { node_id }
+            | Self::RestartService { node_id, .. }
+            | Self::Log { node_id, .. }
+            | Self::Hardware { node_id }
+            | Self::Report { node_id, .. } => Some(*node_id),
+            Self::Restart(machine)
+            | Self::ShutDown(machine)
+            | Self::UpdateSystem(machine)
+            | Self::UpdateSettings { machine, .. }
+            | Self::GoBack { machine, .. } => Some(machine.node_id),
+            _ => None,
+        }
+    }
+
+    /// Without the cluster.
+    pub(super) async fn run_direct(
+        self,
+        address: SocketAddr,
+        operation_id: Option<Uuid>,
+    ) -> Result<Value, Failure> {
+        let machine = self.machine().ok_or(local(
+            "only the cluster can do this, so it does not work with --direct",
+        ))?;
+        let api = super::direct::open(address, machine, operation_id)?;
+        self.run(&api).await.map_err(|failure| match failure {
+            Failure::Network => Failure::Unreachable(address),
+            failure => failure,
+        })
     }
 
     pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
@@ -804,13 +846,17 @@ mod tests {
                 boot_id,
             })
         };
-        // Control does not answer, or the machine does not.
+        // Control does not answer, the machine does not, or the connection ends.
         let mut id = Uuid::nil();
         for silent in [
-            FakeResponse::problem(503, "unavailable"),
-            receipt("unknown"),
+            Some(FakeResponse::problem(503, "unavailable")),
+            Some(receipt("unknown")),
+            None,
         ] {
-            fake.reply("restartNode", silent);
+            match silent {
+                Some(answer) => fake.reply("restartNode", answer),
+                None => fake.disconnect("restartNode"),
+            }
             let failure = restart(Some(BOOT)).run(&api).await.unwrap_err();
             assert_eq!(failure.exit_code(), 8);
             id = fake.requests().pop().unwrap().operation_id.unwrap();
@@ -948,10 +994,11 @@ mod tests {
             service: service.into(),
             start_id: start_id.map(Into::into),
         };
-        // Control does not answer, or the machine does not.
+        // Control does not answer, the machine does not, or the connection ends.
         for silent in [
-            FakeResponse::problem(503, "unavailable"),
-            receipt("unknown"),
+            Some(FakeResponse::problem(503, "unavailable")),
+            Some(receipt("unknown")),
+            None,
         ] {
             for (service, start) in [("a.service", Some("aa")), ("b.service", None)] {
                 let services = json!({
@@ -959,7 +1006,10 @@ mod tests {
                     "services": [{"name": "a.service", "startId": "aa"}, {"name": "b.service"}],
                 });
                 fake.reply("listNodeServices", FakeResponse::new(200, services));
-                fake.reply("restartNodeService", silent.clone());
+                match silent.clone() {
+                    Some(answer) => fake.reply("restartNodeService", answer),
+                    None => fake.disconnect("restartNodeService"),
+                }
                 api.operation_id = None;
                 let failure = restart(service, None).run(&api).await.unwrap_err();
                 let sent = fake.requests().pop().unwrap();
@@ -985,10 +1035,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_machine_that_is_off_was_asked_nothing() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = port.local_addr().unwrap();
+        drop(port);
+        let keys = canaveral_sdk::MachineKeys {
+            machine: [1; 32],
+            operator: [2; 32].into(),
+        };
+        let api = super::super::direct::open_with(keys, address, None).unwrap();
+        let restart = Node::Restart(Machine {
+            node_id: NODE,
+            boot_id: Some(BOOT),
+        });
+        let failure = restart.run(&api).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 7);
+        assert_eq!(failure.json()["code"], "network_error");
+    }
+
+    #[tokio::test]
     async fn a_report_holds_what_could_be_read_and_replaces_no_file() {
         let fake = FakeApi::new();
         let directory = tempfile::tempdir().unwrap();
-        let api = fake_api(&fake, directory.path());
+        let mut api = fake_api(&fake, directory.path());
         let file = directory.path().join("report.json");
         let answers = |fake: &FakeApi| {
             fake.reply("getNode", FakeResponse::new(200, json!({"id": NODE})));
@@ -1029,6 +1098,19 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         fake.reply("getNode", FakeResponse::problem(404, "not_found"));
         assert_eq!(report().run(&api).await.unwrap_err().exit_code(), 4);
+        assert!(!file.exists());
+
+        // The machine itself does not know its node in the cluster.
+        api.direct = true;
+        answers(&fake);
+        let before = fake.requests().len();
+        report().run(&api).await.unwrap();
+        assert_eq!(fake.requests().len(), before + 4);
+        let read: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(read["node"].is_null() && read["system"]["problem"].is_object());
+        std::fs::remove_file(&file).unwrap();
+        fake.disconnect("getNodeSystem");
+        assert!(report().run(&api).await.is_err());
         assert!(!file.exists());
     }
 
