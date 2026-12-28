@@ -347,7 +347,7 @@ paths:
       description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []

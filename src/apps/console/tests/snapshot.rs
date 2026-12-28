@@ -2,20 +2,31 @@
 //! so this is a program and not a set of `#[test]` functions.
 
 // The test draws two of the fake sessions, and the example offers all of them.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/snapshot/render.rs"]
 mod render;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[allow(dead_code)]
+#[path = "../examples/canvas/render.rs"]
+mod canvas;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[allow(dead_code)]
+#[path = "../examples/canvas/samples/mod.rs"]
+mod samples;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     use std::collections::HashSet;
 
     use canaveral_console::model::{
+        look::{Kind, Tone},
         palette::{Appearance, Palette, Rgb},
         route::Route,
     };
-    use render::{render, FakeSession, Snapshot};
+    use render::{render, render_pieces, FakeService, FakeSession, Snapshot};
 
     let mut images = Vec::new();
     for (appearance, scale, session) in [
@@ -26,9 +37,12 @@ fn main() {
             route: Route::Account,
             appearance,
             session,
+            service: FakeService::Mixed,
+            panel: false,
             size: (800, 600),
             scale,
-            keys: Vec::new(),
+            machines: None,
+            steps: Vec::new(),
         })
         .unwrap();
         let pixels = scale as u32;
@@ -45,10 +59,84 @@ fn main() {
         assert!(shades.len() > 50, "{appearance:?}: {} shades", shades.len());
         images.push(image);
     }
+    // The sheet of shared pieces has every kind and every state on it, each in
+    // the colour that the palette in use gives it.
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let image = render_pieces(&Snapshot {
+            route: Route::Projects,
+            appearance,
+            session: FakeSession::SignedOut,
+            service: FakeService::Mixed,
+            panel: false,
+            size: (1300, 860),
+            scale: 1.,
+            machines: None,
+            steps: Vec::new(),
+        })
+        .unwrap();
+        let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
+        let palette = Palette::of(appearance);
+        let kinds = Kind::ALL.map(|kind| (kind.word(), kind.color(palette)));
+        let tones = Tone::ALL.map(|tone| ("a state", tone.mark(palette)));
+        for (name, Rgb(color)) in kinds.into_iter().chain(tones) {
+            let [_, red, green, blue] = color.to_be_bytes();
+            assert!(
+                shown.contains(&[red, green, blue, 255]),
+                "{appearance:?} does not show {name} in {color:06x}"
+            );
+        }
+        images.push(image);
+    }
     println!("snapshot: drew {} images", images.len());
+    canvas_pictures();
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Two kinds of block and their lines, drawn by the canvas itself.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn canvas_pictures() {
+    use canaveral_console::model::palette::{Appearance, Palette, Rgb};
+    use canvas::Moment;
+
+    let colour = |Rgb(value): Rgb| {
+        let [_, red, green, blue] = value.to_be_bytes();
+        [red, green, blue, 255]
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("canvas.png");
+    for (appearance, scale) in [(Appearance::Light, 1.), (Appearance::Dark, 2.)] {
+        let palette = Palette::of(appearance);
+        let (card, readout) = match appearance {
+            Appearance::Light => (Rgb(0xf0eeea), Rgb(0x99500f)),
+            Appearance::Dark => (Rgb(0x252321), Rgb(0xeda06a)),
+        };
+        for moment in [Moment::Rest, Moment::Fits] {
+            canvas::render(samples::sample(), moment, appearance, (1000, 720), scale)
+                .unwrap()
+                .save(&file)
+                .unwrap();
+            let image = image::open(&file).unwrap().into_rgba8();
+            let pixels = scale as u32;
+            assert_eq!(image.dimensions(), (1000 * pixels, 720 * pixels));
+            let at = |x: u32, y: u32| image.get_pixel(x * pixels, y * pixels).0;
+            let context = format!("{appearance:?} {moment:?}");
+            assert_eq!(at(999, 719), colour(palette.canvas), "{context}");
+            // The first counter and the first readout, right of its name.
+            for (x, y) in [(380, 90), (810, 150)] {
+                let faded = moment == Moment::Fits && x == 380;
+                let card = at(x, y) == colour(card);
+                assert_eq!(card, !faded, "{context} at {x}, {y}");
+            }
+            // The meter of the first readout has the colour of its kind.
+            assert_eq!(at(700, 239), colour(readout), "{context}");
+            // The line that is being drawn leaves the third counter.
+            let drawn = at(450, 490) == colour(palette.accent);
+            assert_eq!(drawn, moment == Moment::Fits, "{context}");
+        }
+    }
+    println!("snapshot: drew the canvas in both appearances");
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
-    println!("snapshot: not run, because the renderer is only tried on macOS");
+    println!("snapshot: not run, because the renderer is only tried on macOS and Linux");
 }

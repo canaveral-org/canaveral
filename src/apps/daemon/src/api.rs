@@ -97,6 +97,15 @@ impl<S: Store> State<S> {
     where
         S: 'static,
     {
+        // Every proposal is written to the log of each control node, also one
+        // that apply then refuses. Settle the caller, the access and a retry
+        // here first, by the same rules, so a refused caller costs a read.
+        // Apply settles again, for what changes in between.
+        if command.actor != Actor::Internal {
+            if let Some(applied) = self.replay(command.clone()).await? {
+                return Ok(applied);
+            }
+        }
         let queued = Arc::clone(&self.proposals)
             .try_acquire_owned()
             .map_err(|_| ErrorCode::Unavailable)?;
@@ -161,6 +170,7 @@ enum Endpoint {
     IngressPublication,
     Installation,
     Diagnostics,
+    ModelLookup,
     Databases,
     Database,
     Volumes,
@@ -209,6 +219,7 @@ enum Endpoint {
     Projects,
     Project,
     ProjectMembers,
+    ProjectRoleChanges,
     ProjectMember,
     GrantCandidates,
     Keys,
@@ -587,6 +598,7 @@ impl Endpoint {
     fn hides_authentication_failure(self) -> bool {
         cluster::HIDES_AUTHENTICATION_FAILURE.contains(&self)
             || identity::HIDES_AUTHENTICATION_FAILURE.contains(&self)
+            || storage::HIDES_AUTHENTICATION_FAILURE.contains(&self)
     }
 
     fn collection(self, ids: &Ids) -> ApiResult<Collection> {
@@ -622,6 +634,9 @@ impl Endpoint {
                 organisation_id: ids.organisation()?,
             },
             Self::ProjectMember | Self::ProjectMembers => Collection::ProjectMembers {
+                project: ids.project()?,
+            },
+            Self::ProjectRoleChanges => Collection::ProjectRoleChanges {
                 project: ids.project()?,
             },
             Self::Key | Self::Keys => Collection::ProjectKeys {
@@ -990,7 +1005,7 @@ async fn get<S: Store>(
         read
     } else if let Some(kind) = network::query(endpoint, ids)? {
         Read::Query(kind)
-    } else if let Some(read) = storage::query(endpoint, ids)? {
+    } else if let Some(read) = storage::query(state, endpoint, ids, actor, query).await? {
         read
     } else if let Some(read) = compute::query(endpoint, ids)? {
         read
@@ -1429,7 +1444,9 @@ mod tests {
                     .await
                     .map(|read| read.is_some()),
                 "network" => network::query(endpoint, &ids).map(|read| read.is_some()),
-                "storage" => storage::query(endpoint, &ids).map(|read| read.is_some()),
+                "storage" => storage::query(state, endpoint, &ids, actor, None)
+                    .await
+                    .map(|read| read.is_some()),
                 "compute" => compute::query(endpoint, &ids).map(|read| read.is_some()),
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
@@ -1528,6 +1545,7 @@ mod tests {
                     "growVolume",
                     "listDatabases",
                     "listVolumes",
+                    "lookUpModel",
                 ],
             ),
             (

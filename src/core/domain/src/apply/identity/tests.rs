@@ -388,16 +388,23 @@ impl World {
     }
 
     fn grant_project(&mut self, owner: Actor, member: Uuid, seat: Uuid, role: ProjectRole) {
-        self.send(
-            owner,
-            None,
-            Mutation::CreateProjectMember {
-                project: PROJECT,
-                member_id: member,
-                organisation_member_id: seat,
-                role,
-            },
-        );
+        let mutation = Mutation::CreateProjectMember {
+            project: PROJECT,
+            member_id: member,
+            organisation_member_id: seat,
+            role,
+        };
+        if role == ProjectRole::Viewer {
+            let seq = self.next();
+            let command = Command::V2(command(owner, seq, None, mutation));
+            let outcome = apply_under(&mut self.tx, command, CommandRules::OwnersBuild).unwrap();
+            assert!(matches!(
+                outcome,
+                Outcome::V1(Applied::Resource(Resource::ProjectMember(_)))
+            ));
+        } else {
+            self.send(owner, None, mutation);
+        }
     }
 
     /// Submits, admits and readies a request for `actor`, then returns the
@@ -737,7 +744,7 @@ fn mutation_rows(world: &World) -> Vec<(&'static str, Mutation, Option<Version>)
             Mutation::EditProjectMember {
                 project: PROJECT,
                 member_id: MEMBER_GRANT,
-                role: ProjectRole::Viewer,
+                role: ProjectRole::Admin,
             },
             Some(version_of(tx, project_grant(PROJECT, MEMBER_GRANT))),
         ),
@@ -868,7 +875,7 @@ redeem-setup                cred      cred   cred    cred    cred  cred  ok     
 accept-setup                ok        dup    dup     dup     cred  cred  cred   cred       cred     ok       cred
 sign-in                     403       403    403     403     403   401   401    401        401      403      ok
 sign-out                    ok        ok     ok      ok      403   401   401    401        401      ok       403
-issue-lease-key             404       404    ok      403     404   401   401    401        401      404      404
+issue-lease-key             404       404    ok      404     404   401   401    401        401      404      404
 ";
 
 #[test]
@@ -1000,7 +1007,7 @@ fn tenant_cases(
             Case::Command(Mutation::EditProjectMember {
                 project,
                 member_id: FOREIGN_GRANT,
-                role: ProjectRole::Owner,
+                role: ProjectRole::Admin,
             }),
             Some(version_of(tx, foreign_grant)),
         ),
@@ -1465,26 +1472,7 @@ fn stale_lease_grants_are_refused() {
         }
     }
 
-    // The submitter demoted to viewer, or removed from the project.
-    let mut demoted = world.tx.clone();
-    let version = version_of(&demoted, project_grant(PROJECT, MEMBER_GRANT));
-    run(
-        &mut demoted,
-        command(
-            world.actor(Who::Owner),
-            910,
-            Some(version),
-            Mutation::EditProjectMember {
-                project: PROJECT,
-                member_id: MEMBER_GRANT,
-                role: ProjectRole::Viewer,
-            },
-        ),
-    );
-    assert_eq!(
-        run(&mut demoted, claim(LEASE, current, None, 96)),
-        Applied::Rejected(ErrorCode::Forbidden)
-    );
+    // Removing access also invalidates the key.
     let mut removed = world.tx.clone();
     let grant_object = project_grant(PROJECT, MEMBER_GRANT);
     let version = version_of(&removed, grant_object);
@@ -1818,7 +1806,7 @@ fn project_membership_is_only_a_persons_own_grant() {
     };
     assert_eq!(
         membership(Who::Owner),
-        Ok((project_grant(PROJECT, OWNER_GRANT), ProjectRole::Owner))
+        Ok((project_grant(PROJECT, OWNER_GRANT), ProjectRole::Admin))
     );
     assert_eq!(
         membership(Who::Member),
@@ -2107,16 +2095,23 @@ fn identity_answers_account_write_only_and_operator_queries() {
 }
 
 /// Identity stages the writes of a project delete and of a setup redeem in
-/// the order it used before its records moved behind its owner view. The
-/// expected key sequences and digests were recorded on the commit before.
+/// original way when replaying an entry acknowledged by an older reader.
 #[test]
 fn identity_staged_writes_keep_their_order() {
     let world = world();
     let tx = &world.tx;
     let staged = |actor: Actor, version: Option<Version>, mutation: Mutation| {
         let command = command(actor, 900, version, mutation);
-        let identity = identify(tx, actor, command.at).unwrap();
-        let plan = prepare(tx, identity, &command).ok().unwrap();
+        let identity = identify_under(tx, actor, command.at, ProjectRules::OwnersBuild).unwrap();
+        let plan = mutation::prepare_under(
+            tx,
+            identity,
+            &command,
+            CommandRules::OwnersBuild,
+            command.at,
+        )
+        .ok()
+        .unwrap();
         let kinds = plan
             .writes
             .iter()

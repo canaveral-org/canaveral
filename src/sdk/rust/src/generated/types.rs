@@ -3922,6 +3922,54 @@ impl Fits for MissingRoomMissing {
     }
 }
 
+pub type ModelCommit = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelFile {
+    #[serde(rename = "path")]
+    pub path: String,
+    #[serde(rename = "sha256")]
+    pub sha256: String,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: u64,
+}
+
+impl Fits for ModelFile {
+    fn fits(&self) -> bool {
+        true
+            && self.path.fits()
+            && self.sha256.fits()
+            && self.size_bytes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelListing {
+    #[serde(rename = "files")]
+    pub files: Vec<ModelFile>,
+    #[serde(rename = "license")]
+    pub license: Option<String>,
+    #[serde(rename = "needsAccount")]
+    pub needs_account: bool,
+    #[serde(rename = "repository")]
+    pub repository: ModelRepository,
+    #[serde(rename = "revision")]
+    pub revision: ModelCommit,
+}
+
+impl Fits for ModelListing {
+    fn fits(&self) -> bool {
+        true
+            && self.files.fits()
+            && self.license.fits()
+            && self.needs_account.fits()
+            && self.repository.fits()
+            && self.revision.fits()
+    }
+}
+
+pub type ModelRepository = String;
+
 pub type Name = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -5846,9 +5894,77 @@ impl Fits for ProjectPut {
 
 string_enum! {
     ProjectRole {
-        Owner => "owner",
+        Admin => "admin",
         Member => "member",
-        Viewer => "viewer",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRoleChange {
+    #[serde(rename = "changedAt")]
+    pub changed_at: Timestamp,
+    #[serde(rename = "changedBy")]
+    pub changed_by: ProjectRoleChangeActor,
+    #[serde(rename = "displayName")]
+    pub display_name: Option<Name>,
+    #[serde(rename = "from")]
+    pub from: Option<ProjectRole>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "organisationMemberId")]
+    pub organisation_member_id: Id,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "to")]
+    pub to: Option<ProjectRole>,
+}
+
+impl Fits for ProjectRoleChange {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.display_name.fits()
+            && self.from.fits()
+            && self.id.fits()
+            && self.organisation_member_id.fits()
+            && self.project.fits()
+            && self.to.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRoleChangeActor {
+    #[serde(rename = "displayName")]
+    pub display_name: Option<Name>,
+    #[serde(rename = "organisationMemberId")]
+    pub organisation_member_id: Id,
+}
+
+impl Fits for ProjectRoleChangeActor {
+    fn fits(&self) -> bool {
+        true
+            && self.display_name.fits()
+            && self.organisation_member_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRoleChangePage {
+    #[serde(rename = "items")]
+    pub items: Vec<ProjectRoleChange>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Fits for ProjectRoleChangePage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
     }
 }
 
@@ -7957,6 +8073,10 @@ pub fn round_trip(
         "Me" => again::<Me>(value),
         "MissingRoom" => again::<MissingRoom>(value),
         "MissingRoomMissing" => again::<MissingRoomMissing>(value),
+        "ModelCommit" => again::<ModelCommit>(value),
+        "ModelFile" => again::<ModelFile>(value),
+        "ModelListing" => again::<ModelListing>(value),
+        "ModelRepository" => again::<ModelRepository>(value),
         "Name" => again::<Name>(value),
         "NamePatch" => again::<NamePatch>(value),
         "NetworkControl" => again::<NetworkControl>(value),
@@ -8072,6 +8192,9 @@ pub fn round_trip(
         "ProjectPage" => again::<ProjectPage>(value),
         "ProjectPut" => again::<ProjectPut>(value),
         "ProjectRole" => again::<ProjectRole>(value),
+        "ProjectRoleChange" => again::<ProjectRoleChange>(value),
+        "ProjectRoleChangeActor" => again::<ProjectRoleChangeActor>(value),
+        "ProjectRoleChangePage" => again::<ProjectRoleChangePage>(value),
         "ProjectScope" => again::<ProjectScope>(value),
         "PublicControlCa" => again::<PublicControlCa>(value),
         "PublicNodeIdentity" => again::<PublicNodeIdentity>(value),

@@ -56,7 +56,7 @@ fn world() -> (MemoryTransaction, Actor, Actor, Uuid) {
     put_tenant(
         &mut tx,
         PROJECT,
-        &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     (tx, operator, owner, account)
 }
@@ -877,7 +877,7 @@ fn ephemeral_fairness_bounds_and_priority_age() {
         put_tenant(
             &mut tx,
             scope,
-            &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
         );
         for job in 0..16 {
             let number = i as u64 * 16 + job + 1;
@@ -920,7 +920,7 @@ fn ephemeral_fairness_bounds_and_priority_age() {
         put_tenant(
             &mut tx,
             scope,
-            &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
         );
         for job in 0..8 {
             let number = if scope == large { job } else { job + 8 };
@@ -1025,7 +1025,7 @@ fn run_generated(seed: u64, turns: u64) {
             put_tenant(
                 &mut tx,
                 scope,
-                &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+                &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
             );
             projects.push(scope);
             for key in EphemeralScope::for_project(scope) {
@@ -1679,7 +1679,7 @@ fn ephemeral_admission_is_deterministic_with_permuted_fixture_order() {
             put_tenant(
                 &mut tx,
                 scopes[i],
-                &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+                &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
             );
         }
         let mut reports = [SECOND, HOST];
@@ -1909,7 +1909,7 @@ fn ephemeral_preemption_is_scoped_minimal_and_cancellable() {
     put_tenant(
         &mut tx,
         foreign,
-        &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     for (n, size) in [(1, 200), (2, 200), (3, 600)] {
         let value = EphemeralSpec {
@@ -2131,7 +2131,7 @@ fn ephemeral_parked_scope_cannot_bank_service_credit() {
         put_tenant(
             &mut tx,
             other,
-            &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
         );
         state(
             send(&mut tx, owner, 1, 10, submit(PROJECT, id(1), blocker())),
@@ -2274,7 +2274,7 @@ fn ephemeral_equal_charge_bounds_hold_for_generated_arrivals() {
                 put_tenant(
                     &mut tx,
                     scope,
-                    &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+                    &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
                 );
                 remaining.insert(scope, 6);
                 for _ in 0..6 {
@@ -2604,7 +2604,7 @@ fn ephemeral_admission_skips_whole_nonfitting_shapes() {
             put_tenant(
                 &mut tx,
                 scope,
-                &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+                &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
             );
         }
         state(
@@ -3384,7 +3384,7 @@ fn ephemeral_fairness_holds_after_service_counters_saturate() {
         put_tenant(
             &mut tx,
             scope,
-            &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
         );
         // Both levels have already done as much work as the counter holds,
         // and the project's turn counter is about to wrap.
@@ -3475,7 +3475,7 @@ fn ephemeral_fencing_writes_each_scope_once() {
         put_tenant(
             &mut tx,
             scope,
-            &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
         );
         for _ in 0..4 {
             op += 1;
@@ -3799,7 +3799,7 @@ fn ephemeral_expired_hold_sweep_keeps_a_replacement_index() {
     put_tenant(
         &mut tx,
         foreign,
-        &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     let template = fixture_node(&tx, HOST);
     let mut hosts = vec![HOST];

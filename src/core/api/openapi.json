@@ -263,7 +263,8 @@
                     "code": {
                       "enum": [
                         "not_found",
-                        "capability_not_found"
+                        "capability_not_found",
+                        "model_not_found"
                       ]
                     },
                     "status": {
@@ -368,6 +369,7 @@
                         "parent_not_empty",
                         "membership_fanout_exceeded",
                         "last_owner",
+                        "last_admin",
                         "stale_incarnation",
                         "last_control_node",
                         "control_membership_required",
@@ -771,7 +773,8 @@
                         "control_quorum_unavailable",
                         "control_leader_required",
                         "control_leader_address_unavailable",
-                        "hostname_wrapping_key_unavailable"
+                        "hostname_wrapping_key_unavailable",
+                        "model_publisher_unavailable"
                       ]
                     },
                     "status": {
@@ -3550,6 +3553,7 @@
           "parent_not_empty",
           "membership_fanout_exceeded",
           "last_owner",
+          "last_admin",
           "cursor_expired",
           "version_conflict",
           "payload_too_large",
@@ -3610,6 +3614,8 @@
           "ephemeral_unsatisfiable",
           "ephemeral_admission_changed",
           "internal",
+          "model_not_found",
+          "model_publisher_unavailable",
           "unavailable",
           "voter_required",
           "mesh_fence_capacity",
@@ -4987,6 +4993,87 @@
           "heldBy"
         ],
         "type": "object"
+      },
+      "ModelCommit": {
+        "description": "The full commit. A branch or tag can move to other files, so it is refused.",
+        "pattern": "^[0-9a-f]{40}$",
+        "type": "string"
+      },
+      "ModelFile": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "sizeBytes",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "ModelListing": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "The GGUF files that have a published checksum. Other files are left out.",
+            "items": {
+              "$ref": "#/components/schemas/ModelFile"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The licence as published, or null when the publisher states none."
+          },
+          "needsAccount": {
+            "description": "Downloading needs an account that has accepted the publisher's terms.",
+            "type": "boolean"
+          },
+          "repository": {
+            "$ref": "#/components/schemas/ModelRepository"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/ModelCommit"
+          }
+        },
+        "required": [
+          "repository",
+          "revision",
+          "license",
+          "needsAccount",
+          "files"
+        ],
+        "type": "object"
+      },
+      "ModelRepository": {
+        "description": "The published name, as owner/name.",
+        "maxLength": 193,
+        "minLength": 3,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$",
+        "type": "string"
       },
       "Name": {
         "maxLength": 128,
@@ -7193,7 +7280,8 @@
         "additionalProperties": false,
         "properties": {
           "firstOwnerId": {
-            "$ref": "#/components/schemas/Id"
+            "$ref": "#/components/schemas/Id",
+            "description": "The membership ID of the project's first admin. The field keeps its name from the first release."
           },
           "name": {
             "$ref": "#/components/schemas/Name"
@@ -7206,12 +7294,136 @@
         "type": "object"
       },
       "ProjectRole": {
+        "description": "Admins build and manage access. Members use what is there. Requests from an earlier client may still say owner for admin and viewer for member.",
         "enum": [
-          "owner",
-          "member",
-          "viewer"
+          "admin",
+          "member"
         ],
         "type": "string"
+      },
+      "ProjectRoleChange": {
+        "additionalProperties": false,
+        "properties": {
+          "changedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "The server's wall clock when it proposed the change."
+          },
+          "changedBy": {
+            "$ref": "#/components/schemas/ProjectRoleChangeActor"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Name"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The display name recorded at the time of the change."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "organisationMemberId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectScope"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "organisationMemberId",
+          "displayName",
+          "changedBy",
+          "from",
+          "to",
+          "changedAt"
+        ],
+        "type": "object"
+      },
+      "ProjectRoleChangeActor": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Name"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The display name recorded at the time of the change."
+          },
+          "organisationMemberId": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "organisationMemberId",
+          "displayName"
+        ],
+        "type": "object"
+      },
+      "ProjectRoleChangePage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRoleChange"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "watchCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "watchCursor"
+        ],
+        "type": "object"
       },
       "ProjectScope": {
         "additionalProperties": false,
@@ -9483,9 +9695,8 @@
             "actors": [
               "operator",
               "organisation_owner",
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "foreign_organisation_owner"
             ],
             "scope": "visible"
@@ -9695,9 +9906,8 @@
               "usable_setup",
               "operator",
               "organisation_owner",
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "foreign_organisation_owner"
             ],
             "scope": "visible"
@@ -11175,9 +11385,8 @@
             "actors": [
               "operator",
               "organisation_owner",
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "foreign_organisation_owner"
             ],
             "scope": "visible"
@@ -11284,15 +11493,87 @@
             "actors": [
               "operator",
               "organisation_owner",
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "foreign_organisation_owner"
             ],
             "scope": "visible"
           }
         ],
         "x-domain-binding": "Mutation::EditMe"
+      }
+    },
+    "/model-lookup": {
+      "get": {
+        "description": "Asks the publisher what one exact revision holds. Nothing is stored and no model file is downloaded. The publisher is huggingface.co.",
+        "operationId": "lookUpModel",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "repository",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ModelRepository"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ModelCommit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelListing"
+                }
+              }
+            },
+            "description": "What the publisher offers"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Look up a published AI model before adding it",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::ModelListing"
       }
     },
     "/nodes": {
@@ -12256,9 +12537,8 @@
             "actors": [
               "operator",
               "organisation_owner",
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "foreign_organisation_owner"
             ],
             "scope": "visible"
@@ -12332,9 +12612,8 @@
             "actors": [
               "operator",
               "organisation_owner",
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "foreign_organisation_owner"
             ],
             "scope": "visible"
@@ -12406,9 +12685,8 @@
             "actors": [
               "operator",
               "organisation_owner",
-              "project_owner",
-              "member",
-              "viewer"
+              "project_admin",
+              "member"
             ],
             "scope": "organisation"
           }
@@ -13584,9 +13862,8 @@
             "action": "list_projects",
             "actors": [
               "organisation_owner",
-              "project_owner",
-              "member",
-              "viewer"
+              "project_admin",
+              "member"
             ],
             "scope": "organisation"
           }
@@ -13735,9 +14012,8 @@
             "action": "read_project",
             "actors": [
               "organisation_owner",
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -13938,7 +14214,7 @@
             "sessionBearer": []
           }
         ],
-        "summary": "Create a project with the caller as first owner",
+        "summary": "Create a project with the caller as first admin",
         "x-authorization": [
           {
             "action": "manage_projects",
@@ -14026,9 +14302,8 @@
           {
             "action": "read_database",
             "actors": [
-              "project_owner",
-              "member",
-              "viewer"
+              "project_admin",
+              "member"
             ],
             "scope": "project"
           }
@@ -14124,9 +14399,8 @@
           {
             "action": "read_database",
             "actors": [
-              "project_owner",
-              "member",
-              "viewer"
+              "project_admin",
+              "member"
             ],
             "scope": "project"
           }
@@ -14260,7 +14534,7 @@
           {
             "action": "write_database",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -14364,7 +14638,7 @@
           {
             "action": "write_database",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -14457,7 +14731,7 @@
           {
             "action": "manage_project_ephemeral",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -14561,7 +14835,7 @@
           {
             "action": "manage_project_ephemeral",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -14668,9 +14942,8 @@
           {
             "action": "read_ephemeral",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -14793,9 +15066,8 @@
           {
             "action": "read_ephemeral",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -14930,7 +15202,7 @@
           {
             "action": "use_ephemeral",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
               "project_key"
             ],
@@ -15068,7 +15340,7 @@
           {
             "action": "use_ephemeral",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
               "project_key"
             ],
@@ -15756,7 +16028,7 @@
           {
             "action": "use_ephemeral",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
               "project_key"
             ],
@@ -15862,9 +16134,8 @@
           {
             "action": "read_ephemeral",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -16001,7 +16272,7 @@
           {
             "action": "use_ephemeral",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
               "project_key"
             ],
@@ -16139,7 +16410,7 @@
           {
             "action": "use_ephemeral",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
               "project_key"
             ],
@@ -16368,7 +16639,7 @@
           {
             "action": "read_project_keys",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -16449,7 +16720,7 @@
           {
             "action": "manage_project_keys",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -16516,7 +16787,7 @@
           {
             "action": "read_project_keys",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -16621,7 +16892,7 @@
           {
             "action": "manage_project_keys",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -16692,7 +16963,7 @@
           {
             "action": "read_project_members",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -16773,7 +17044,7 @@
           {
             "action": "manage_project_members",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -16840,7 +17111,7 @@
           {
             "action": "read_project_members",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -16954,7 +17225,7 @@
           {
             "action": "manage_project_members",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -17048,7 +17319,7 @@
           {
             "action": "manage_project_members",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -17108,7 +17379,7 @@
           {
             "action": "manage_project_members",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -17212,13 +17483,93 @@
           {
             "action": "manage_project_members",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
         ],
         "x-domain-binding": "Mutation::SetIngressPermission"
       }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/role-changes": {
+      "get": {
+        "description": "History starts with this version and has no retention limit. Entries appear in reverse commit order. Each ID is unique within its project.",
+        "operationId": "listProjectRoleChanges",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRoleChangePage"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List project role changes",
+        "x-authorization": [
+          {
+            "action": "read_project_members",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(ProjectRoleChanges)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "$ref": "#/components/parameters/projectId"
+        }
+      ]
     },
     "/organisations/{organisationId}/projects/{projectId}/routes": {
       "get": {
@@ -17298,9 +17649,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -17421,7 +17771,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -17506,9 +17856,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -17538,7 +17887,7 @@
         }
       ],
       "patch": {
-        "description": "Writes normally come from the direct manager. A stack assertion requires a project owner.",
+        "description": "Writes normally come from the direct manager. A stack assertion requires a project admin.",
         "operationId": "editRoute",
         "parameters": [
           {
@@ -17646,7 +17995,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -17655,7 +18004,7 @@
         "x-domain-binding": "Mutation::EditPermanent"
       },
       "put": {
-        "description": "Writes normally come from the direct manager. A stack assertion requires a project owner.",
+        "description": "Writes normally come from the direct manager. A stack assertion requires a project admin.",
         "operationId": "createRoute",
         "parameters": [
           {
@@ -17754,7 +18103,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -17834,7 +18183,7 @@
           {
             "action": "publish_ingress",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -17908,9 +18257,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -18032,7 +18380,7 @@
           {
             "action": "publish_ingress",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -18154,7 +18502,7 @@
           {
             "action": "publish_ingress",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -18282,7 +18630,7 @@
           {
             "action": "manage_permanent",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -18292,7 +18640,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication": {
       "delete": {
-        "description": "Requires the project owner role. An owner can withdraw a claim without a publication grant.",
+        "description": "Requires the project admin role. An admin can withdraw a claim without a publication grant.",
         "operationId": "withdrawIngress",
         "parameters": [
           {
@@ -18362,7 +18710,7 @@
           {
             "action": "publish_ingress",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -18433,9 +18781,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -18470,7 +18817,7 @@
         }
       ],
       "put": {
-        "description": "Requires the project owner role and an explicit publication grant.",
+        "description": "Requires the project admin role and an explicit publication grant.",
         "operationId": "publishIngress",
         "parameters": [
           {
@@ -18557,7 +18904,7 @@
           {
             "action": "publish_ingress",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -18643,9 +18990,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -18766,7 +19112,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -18778,7 +19124,7 @@
         "operationId": "getService",
         "parameters": [
           {
-            "description": "Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output, which members and viewers do not have.",
+            "description": "Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.",
             "in": "query",
             "name": "output",
             "schema": {
@@ -18865,9 +19211,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -18875,7 +19220,7 @@
           {
             "action": "read_service_output",
             "actors": [
-              "project_owner",
+              "project_admin",
               "project_key"
             ],
             "scope": "project"
@@ -18905,7 +19250,7 @@
         }
       ],
       "patch": {
-        "description": "Writes normally come from the direct manager. A stack assertion requires a project owner.",
+        "description": "Writes normally come from the direct manager. A stack assertion requires a project admin.",
         "operationId": "editService",
         "parameters": [
           {
@@ -19013,7 +19358,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -19022,7 +19367,7 @@
         "x-domain-binding": "Mutation::EditPermanent"
       },
       "put": {
-        "description": "Writes normally come from the direct manager. A stack assertion requires a project owner.",
+        "description": "Writes normally come from the direct manager. A stack assertion requires a project admin.",
         "operationId": "createService",
         "parameters": [
           {
@@ -19121,7 +19466,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -19250,7 +19595,7 @@
           {
             "action": "manage_permanent",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -19336,9 +19681,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -19459,7 +19803,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -19544,9 +19888,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -19576,7 +19919,7 @@
         }
       ],
       "patch": {
-        "description": "Writes normally come from the direct manager. A stack assertion requires a project owner.",
+        "description": "Writes normally come from the direct manager. A stack assertion requires a project admin.",
         "operationId": "editVm",
         "parameters": [
           {
@@ -19684,7 +20027,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -19693,7 +20036,7 @@
         "x-domain-binding": "Mutation::EditPermanent"
       },
       "put": {
-        "description": "Writes normally come from the direct manager. A stack assertion requires a project owner.",
+        "description": "Writes normally come from the direct manager. A stack assertion requires a project admin.",
         "operationId": "createVm",
         "parameters": [
           {
@@ -19792,7 +20135,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -19921,7 +20264,7 @@
           {
             "action": "manage_permanent",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -20007,9 +20350,8 @@
           {
             "action": "read_volume",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -20133,7 +20475,7 @@
           {
             "action": "write_volume",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -20218,9 +20560,8 @@
           {
             "action": "read_volume",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -20361,7 +20702,7 @@
           {
             "action": "write_volume",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -20468,7 +20809,7 @@
           {
             "action": "write_volume",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
@@ -20851,9 +21192,8 @@
           {
             "action": "read_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"
@@ -21379,7 +21719,7 @@
             "action": "read_grant_candidates",
             "actors": [
               "organisation_owner",
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -21502,18 +21842,16 @@
             "action": "watch_organisation",
             "actors": [
               "organisation_owner",
-              "project_owner",
-              "member",
-              "viewer"
+              "project_admin",
+              "member"
             ],
             "scope": "organisation"
           },
           {
             "action": "watch_project",
             "actors": [
-              "project_owner",
+              "project_admin",
               "member",
-              "viewer",
               "project_key"
             ],
             "scope": "project"

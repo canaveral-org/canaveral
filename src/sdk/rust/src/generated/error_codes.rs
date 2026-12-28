@@ -174,6 +174,8 @@ pub enum ErrorCode {
     InvalidRequest,
     /// `io`
     Io,
+    /// `last_admin`
+    LastAdmin,
     /// `last_control_node`
     LastControlNode,
     /// `last_owner`
@@ -194,6 +196,10 @@ pub enum ErrorCode {
     MeshFenceCapacity,
     /// `method_not_allowed`
     MethodNotAllowed,
+    /// `model_not_found`
+    ModelNotFound,
+    /// `model_publisher_unavailable`
+    ModelPublisherUnavailable,
     /// `no_eligible_node`
     NoEligibleNode,
     /// `no_role`
@@ -405,6 +411,7 @@ impl ErrorCode {
         Self::InvalidPath,
         Self::InvalidRequest,
         Self::Io,
+        Self::LastAdmin,
         Self::LastControlNode,
         Self::LastOwner,
         Self::LeaseKeyAlreadyIssued,
@@ -415,6 +422,8 @@ impl ErrorCode {
         Self::MembershipFanoutExceeded,
         Self::MeshFenceCapacity,
         Self::MethodNotAllowed,
+        Self::ModelNotFound,
+        Self::ModelPublisherUnavailable,
         Self::NoEligibleNode,
         Self::NoRole,
         Self::NodeAffinityMismatch,
@@ -563,6 +572,7 @@ impl ErrorCode {
             Self::InvalidPath => "invalid_path",
             Self::InvalidRequest => "invalid_request",
             Self::Io => "io",
+            Self::LastAdmin => "last_admin",
             Self::LastControlNode => "last_control_node",
             Self::LastOwner => "last_owner",
             Self::LeaseKeyAlreadyIssued => "lease_key_already_issued",
@@ -573,6 +583,8 @@ impl ErrorCode {
             Self::MembershipFanoutExceeded => "membership_fanout_exceeded",
             Self::MeshFenceCapacity => "mesh_fence_capacity",
             Self::MethodNotAllowed => "method_not_allowed",
+            Self::ModelNotFound => "model_not_found",
+            Self::ModelPublisherUnavailable => "model_publisher_unavailable",
             Self::NoEligibleNode => "no_eligible_node",
             Self::NoRole => "no_role",
             Self::NodeAffinityMismatch => "node_affinity_mismatch",
@@ -724,6 +736,7 @@ impl From<&str> for ErrorCode {
             "invalid_path" => Self::InvalidPath,
             "invalid_request" => Self::InvalidRequest,
             "io" => Self::Io,
+            "last_admin" => Self::LastAdmin,
             "last_control_node" => Self::LastControlNode,
             "last_owner" => Self::LastOwner,
             "lease_key_already_issued" => Self::LeaseKeyAlreadyIssued,
@@ -734,6 +747,8 @@ impl From<&str> for ErrorCode {
             "membership_fanout_exceeded" => Self::MembershipFanoutExceeded,
             "mesh_fence_capacity" => Self::MeshFenceCapacity,
             "method_not_allowed" => Self::MethodNotAllowed,
+            "model_not_found" => Self::ModelNotFound,
+            "model_publisher_unavailable" => Self::ModelPublisherUnavailable,
             "no_eligible_node" => Self::NoEligibleNode,
             "no_role" => Self::NoRole,
             "node_affinity_mismatch" => Self::NodeAffinityMismatch,
