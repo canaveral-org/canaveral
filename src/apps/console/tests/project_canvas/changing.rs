@@ -84,8 +84,8 @@ impl Drawing {
         let id = self.shop.services[service]["id"].as_str().unwrap();
         self.shop.answer_panel(&self.fixture, service);
         self.at(cx, Thing::Service(parsed(id)));
-        // The first point is for addresses, and the next one for volumes.
-        press(cx, self.window, &["c", "c", "right", "enter"]);
+        // No line starts at the point for addresses, so C takes the one for volumes.
+        press(cx, self.window, &["c", "right", "enter"]);
         let tree = self.says(cx);
         assert!(tree.contains("finds the volume in this folder"), "{tree}");
         press(cx, self.window, &["enter"]);
