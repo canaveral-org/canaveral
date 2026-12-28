@@ -154,6 +154,11 @@ impl Screens {
 
     /// The screen of `route`, made now if this is its first visit.
     pub fn content(&mut self, route: Route, window: &mut Window, cx: &mut App) -> AnyElement {
+        if let (Some((_, form)), false) =
+            (&self.new_service, matches!(route, Route::NewService(..)))
+        {
+            form.update(cx, |form, _| form.leave());
+        }
         match route {
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self

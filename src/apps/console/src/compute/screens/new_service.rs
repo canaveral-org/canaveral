@@ -19,6 +19,7 @@ use crate::{
         errors::{self, Wording},
         route::Route,
         service_create::{self as form, ServiceForm, Start},
+        session::Session as State,
         text::{self, new_service as words},
     },
 };
@@ -73,6 +74,8 @@ impl Rest {
 pub struct NewServiceScreen {
     project: (Id, Id),
     session: Entity<Session>,
+    /// Who fills in the form.
+    account: Option<Id>,
     navigate: Navigate,
     field: Field,
     image: Image,
@@ -86,11 +89,25 @@ pub struct NewServiceScreen {
     sent: Option<(MutationId, Id)>,
     /// The service that was made. Its screen is next, once this one shows.
     made: Option<Id>,
+    /// Nobody left since it was drawn last.
+    showing: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl NewServiceScreen {
     pub fn new(
+        project: (Id, Id),
+        navigate: Navigate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Someone who comes here is about to name an image.
+        cx.defer_in(window, |this, window, cx| this.field.focus(window, cx));
+        Self::blank(project, navigate, window, cx)
+    }
+
+    /// The form with nothing filled in.
+    fn blank(
         project: (Id, Id),
         navigate: Navigate,
         window: &mut Window,
@@ -108,18 +125,19 @@ impl NewServiceScreen {
             ports: text("service-ports", words::PORTS_FIELD),
         };
         let command = text("service-command", words::COMMAND_FIELD);
-        // Someone who comes here is about to name an image.
-        cx.defer_in(window, |this, window, cx| this.field.focus(window, cx));
         let mutations = Mutations::global(cx);
         Self {
             _subscriptions: vec![
-                cx.observe(&session, |_, _, cx| cx.notify()),
+                cx.observe_in(&session, window, |this, _, window, cx| {
+                    this.session_changed(window, cx);
+                }),
                 field.on_submit(window, cx, |this, window, cx| this.look_up(window, cx)),
                 cx.observe_in(&mutations, window, |this, _, window, cx| {
                     this.mutation_changed(window, cx);
                 }),
             ],
             project,
+            account: session.read(cx).state().me().map(|me| me.account.id),
             session,
             navigate,
             field,
@@ -132,7 +150,38 @@ impl NewServiceScreen {
             stage: Stage::Editing(None),
             sent: None,
             made: None,
+            showing: false,
         }
+    }
+
+    /// Someone goes to another screen, or closes the panel that this is in. A
+    /// service that was made meanwhile does not take them to its screen.
+    pub fn leave(&mut self) {
+        self.showing = false;
+        self.made = None;
+    }
+
+    /// Starts over with new fields, so that nothing typed before is left, not
+    /// even to undo to.
+    fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget(cx);
+        *self = Self::blank(self.project, self.navigate.clone(), window, cx);
+        cx.notify();
+    }
+
+    /// What one person typed is not for the next, and a change of a session
+    /// that ended cannot be sent again. A sign-out can lead straight to a
+    /// session of someone else.
+    fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.session.read(cx).state();
+        let ended = matches!(state, State::SignedOut(_) | State::Expired);
+        let account = state.me().map(|me| me.account.id);
+        let other = account.is_some() && account != self.account;
+        if self.account.is_some() && (ended || other) {
+            self.start_over(window, cx);
+        }
+        self.account = account.or(self.account);
+        cx.notify();
     }
 
     /// The field that names the image.
@@ -320,9 +369,11 @@ impl NewServiceScreen {
         let state = Mutations::global(cx).read(cx).state(id).cloned();
         match state {
             Some(MutationState::Done(_)) => {
-                self.forget(cx);
-                self.empty(window, cx);
-                self.made = Some(service);
+                // Someone who went elsewhere stays there, also when they come
+                // back for the next service.
+                let showing = self.showing;
+                self.start_over(window, cx);
+                self.made = showing.then_some(service);
             }
             Some(MutationState::Failed(error)) => {
                 let wording = errors::describe_service_change(&error);
@@ -336,18 +387,6 @@ impl NewServiceScreen {
             Some(MutationState::Sending) | None => return,
         }
         cx.notify();
-    }
-
-    /// Empties the form for the next service.
-    fn empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for field in self.fields().into_iter().chain([&self.field]) {
-            field.clear(window, cx);
-        }
-        self.rest.start = Start::default();
-        self.image = Image::Unknown;
-        self.check = true;
-        self.variables.clear();
-        self.stage = Stage::Editing(None);
     }
 
     /// What was found, the versions to choose from, and what may go wrong.
@@ -520,8 +559,7 @@ impl Render for NewServiceScreen {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
-        // Only while this screen shows: someone who went elsewhere while the
-        // service was made stays there.
+        self.showing = true;
         if let Some(service) = self.made.take() {
             let (organisation, project) = self.project;
             let navigate = self.navigate.clone();

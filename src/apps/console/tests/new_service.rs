@@ -4,7 +4,8 @@
 mod common;
 
 use canaveral_console::{
-    model::{errors, route::Route, text::new_service as words},
+    api::Session,
+    model::{errors, route::Route, session::Session as State, text::new_service as words},
     screens::{change_dialog::Stage, new_service::NewServiceScreen},
     shell::Shell,
 };
@@ -351,9 +352,114 @@ async fn a_lost_answer_does_not_make_the_service_twice(cx: &mut TestAppContext) 
     settle(cx);
     spoken(cx, window);
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Connection);
+    // The next service starts with an empty form, not at the one just made.
+    let form = Route::NewService(id(LAB), id(PROJECT));
+    visit(cx, window, &shell, form);
+    spoken(cx, window);
+    settle(cx);
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), form);
+    assert_eq!(fields(cx, &screen), [""; 6]);
     let tries = sent(&fixture, "createService");
     assert_eq!(tries.len(), 3);
     assert!(tries.iter().all(|one| one.path == tries[0].path
         && one.operation_id == tries[0].operation_id
         && one.body == tries[0].body));
+}
+
+fn session(cx: &mut TestAppContext) -> State {
+    cx.update(|cx| Session::global(cx).read(cx).state().clone())
+}
+
+/// Finds an image and types a variable with a value that is nobody else's.
+fn fill_in_a_secret(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    fixture: &Fixture,
+    screen: &Entity<NewServiceScreen>,
+) {
+    answer_image(fixture, json!([version("x86_64", true, &[], json!([]))]));
+    look_up(cx, window, screen, "nginx:1.29");
+    click_far(cx, window, "add-variable");
+    let row = cx.update(|cx| screen.read(cx).variables()[0].map(Clone::clone));
+    retype(cx, window, &row[0], "TOKEN");
+    retype(cx, window, &row[1], "only-for-ada");
+}
+
+fn expect_blank(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) {
+    assert_eq!(fields(cx, screen), [""; 6]);
+    let image = cx.update(|cx| screen.read(cx).image().clone());
+    assert_eq!(value(cx, &image), "");
+    assert!(cx.update(|cx| screen.read(cx).variables().is_empty()));
+    assert_eq!(stage(cx, screen), Stage::Editing(None));
+}
+
+/// Signs out with a filled in form. With a `newer` session of someone else on
+/// this computer, that leads straight to it.
+async fn sign_out_of_a_form(cx: &mut TestAppContext, newer: bool) {
+    let fixture = Fixture::signed_in();
+    let (window, shell, screen) = on_form(cx, &fixture).await;
+    fill_in_a_secret(cx, window, &fixture, &screen);
+    visit(cx, window, &shell, Route::Connection);
+    let signed_out = FakeResponse::new(204, Value::Null);
+    fixture.api.reply("signOut", signed_out);
+    if newer {
+        let origin = fixture.api.client().origin().clone();
+        fixture.save_session_for(&origin);
+        let other = "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f6";
+        let me = common::me().to_string().replace(common::ADA, other);
+        let me = serde_json::from_str(&me).unwrap();
+        fixture.api.reply("getMe", FakeResponse::new(200, me));
+        let organisations = FakeResponse::new(200, common::organisations());
+        fixture.api.reply("listOrganisations", organisations);
+        fixture.answer_services();
+    }
+    click(cx, window, "sign-out");
+    assert_eq!(matches!(session(cx), State::SignedIn(_)), newer);
+    expect_blank(cx, &screen);
+    visit(cx, window, &shell, Route::NewService(id(LAB), id(PROJECT)));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("only-for-ada"), "{tree}");
+    // Nothing of the old form was asked for again.
+    assert_eq!(sent(&fixture, "lookupImage").len(), 1);
+}
+
+#[gpui_kit::test]
+async fn what_someone_typed_is_gone_after_they_sign_out(cx: &mut TestAppContext) {
+    sign_out_of_a_form(cx, false).await;
+}
+
+#[gpui_kit::test]
+async fn what_someone_typed_is_gone_when_another_person_takes_over(cx: &mut TestAppContext) {
+    sign_out_of_a_form(cx, true).await;
+}
+
+#[gpui_kit::test]
+async fn a_form_that_waits_to_retry_is_free_again_after_the_session_ended(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell, screen) = on_form(cx, &fixture).await;
+    fill_in_a_secret(cx, window, &fixture, &screen);
+    fixture.api.disconnect("createService");
+    fixture.api.disconnect("createService");
+    click_far(cx, window, "create");
+    assert!(matches!(stage(cx, &screen), Stage::Uncertain(_)));
+    let ended = FakeResponse::problem(401, "unauthenticated");
+    fixture.api.reply("createService", ended);
+    click_far(cx, window, "retry");
+    assert_eq!(session(cx), State::Expired);
+    expect_blank(cx, &screen);
+
+    // Signed in again, the same form takes the next service.
+    fixture.answer_me();
+    fixture.answer_services();
+    visit(cx, window, &shell, Route::Connection);
+    click(cx, window, "try-again");
+    assert!(matches!(session(cx), State::SignedIn(_)));
+    visit(cx, window, &shell, Route::NewService(id(LAB), id(PROJECT)));
+    answer_image(&fixture, json!([version("x86_64", true, &[], json!([]))]));
+    look_up(cx, window, &screen, "nginx:1.29");
+    fixture.api.reply("createService", made());
+    answer_new_service(&fixture);
+    click_far(cx, window, "create");
+    assert_eq!(sent(&fixture, "createService").len(), 4);
+    assert!(matches!(session(cx), State::SignedIn(_)));
 }

@@ -8186,6 +8186,9 @@ coverage:
           - new_service::another_version_fills_in_what_the_person_left
           - new_service::an_image_that_cannot_start_is_not_created
           - new_service::a_lost_answer_does_not_make_the_service_twice
+          - new_service::what_someone_typed_is_gone_after_they_sign_out
+          - new_service::what_someone_typed_is_gone_when_another_person_takes_over
+          - new_service::a_form_that_waits_to_retry_is_free_again_after_the_session_ended
           - services::a_service_shows_its_image_by_name_and_its_variables
           - services::an_image_that_cannot_be_fetched_says_why
           - canaveral_console::model::service_create::tests::a_found_image_fills_in_the_form
