@@ -33,16 +33,16 @@ fn counters(tx: &MemoryTransaction) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// Drive the slot as the controller does until it hands out a new permit.
+/// Drive the slot as the controller does until it hands out a new permit or
+/// has nothing left to do.
 fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermit> {
     for _ in 0..8 {
-        let View::PermanentExecution(view) = read_as(
-            tx,
-            Actor::Node(CONTROL),
-            QueryKind::PermanentExecution { object, replica: 0 },
-        )
-        .unwrap() else {
-            panic!("no execution view")
+        let query = QueryKind::PermanentExecution { object, replica: 0 };
+        let view = match read_as(tx, Actor::Node(CONTROL), query) {
+            Ok(View::PermanentExecution(view)) => view,
+            // Its deletion is complete.
+            Err(ErrorCode::NotFound) => return None,
+            other => panic!("no execution view: {other:?}"),
         };
         let mut action = plan_visit(&view, None, 0);
         if action == VisitAction::ReadPlacement {
@@ -91,7 +91,8 @@ fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermi
                 generation,
                 node,
             },
-            other => panic!("the controller stops at {other:?}: {view:?}"),
+            VisitAction::Done => return None,
+            VisitAction::ReadPlacement => panic!("the planner asks twice"),
         };
         match remote(tx, CONTROL, action.clone()) {
             Applied::PermanentPermit(permit) => return Some(permit),
@@ -107,7 +108,7 @@ fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermi
             confirm_network_cleanup(tx, object, slice.node);
         }
     }
-    None
+    panic!("the controller never settles")
 }
 
 /// What the backup knew about the service's execution.
@@ -300,5 +301,79 @@ fn a_host_that_used_later_permits_accepts_the_restored_ones() {
     attest(&mut f.tx, SECOND);
     for permit in offer_all(&mut f.tx, services) {
         assert!(permit > floor + MARGIN / 2, "{permit} after {floor}");
+    }
+}
+
+#[test]
+fn a_service_that_finished_does_not_run_again_after_a_restore() {
+    use RestartPolicy::{Always, Never, OnFailure};
+    for (policy, runs_again) in [(Never, false), (OnFailure, false), (Always, true)] {
+        // Whether the exited execution was cleaned up before the backup.
+        for cleaned in [false, true] {
+            let (mut tx, service, _, _) = fixture_with_restart_policy(Some(policy));
+            attest(&mut tx, HOST);
+            resource_reply(remote(
+                &mut tx,
+                CONTROL,
+                RemotePlacement::ResolveImages {
+                    object: service,
+                    generation: 1,
+                    images: Some(images()),
+                },
+            ));
+            assert_eq!(place_replica(&mut tx, service, 0), HOST);
+            let work = dispatch(&tx, HOST, None).0.unwrap().work;
+            let exited = RemoteResult::Exited {
+                container: 0,
+                exit_status: 0,
+            };
+            let results = [RemoteResult::Accepted, RemoteResult::Started, exited];
+            for (sequence, result) in (1..).zip(results) {
+                let progress = RemoteProgress {
+                    work,
+                    sequence,
+                    result,
+                };
+                let report = RemotePlacement::Report {
+                    progress,
+                    enrolment_key: HOST_KEY.into(),
+                };
+                let applied = remote(&mut tx, CONTROL, report);
+                assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+            }
+            if cleaned {
+                assert_eq!(offer_again(&mut tx, service), None);
+            }
+            let superseded = restore(&mut tx);
+            assert_eq!(superseded.executions, u64::from(!cleaned));
+
+            assert_eq!(offer_again(&mut tx, service), None, "{policy:?} {cleaned}");
+            assert_eq!(permanent::report_permit(&tx, service, 0), Ok(None));
+            // The back-off of one that runs again has passed.
+            let later = maintenance::clock(&tx).unwrap().at + 64;
+            maintenance::advance(&mut tx, later).unwrap();
+            attest(&mut tx, HOST);
+            let permit = offer_again(&mut tx, service);
+            assert_eq!(permit.is_some(), runs_again, "{policy:?} {cleaned}");
+            assert!(permit.is_none_or(|permit| permit.generation == 1 + MARGIN));
+        }
+    }
+}
+
+#[test]
+fn a_deleted_service_does_not_stop_a_restore() {
+    let mut f = service_with_volume();
+    let deleted = f.other_service;
+    let version = permanent::row(&f.tx, deleted).ok().unwrap().version;
+    let delete = Mutation::DeletePermanent { object: deleted };
+    resource_reply(run(&mut f.tx, command(f.owner, 40, Some(version), delete)));
+    // Once on its way out, and once gone.
+    let mut leaving = f.tx.clone();
+    restore(&mut leaving);
+    for tx in [&mut f.tx, &mut leaving] {
+        assert_eq!(offer_again(tx, deleted), None);
+        assert!(permanent::row(tx, deleted).is_err());
+        restore(tx);
+        assert!(permanent::row(tx, deleted).is_err());
     }
 }

@@ -1068,6 +1068,25 @@ fn restart_state(
     }
 }
 
+/// Let what the restart policy decided at generation `from` hold at `to`.
+pub(super) fn carry_restart(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    from: Version,
+    to: Version,
+) -> StorageResult<()> {
+    if let Some(restart) = restart_state(reader, object, replica, from)? {
+        let restart = PermanentRestart {
+            generation: to,
+            ..restart
+        };
+        put_restart(plan, object, replica, Some(restart));
+    }
+    Ok(())
+}
+
 /// Whether the restart policy declined another execution of this slot at
 /// this generation. Unlike a timed back-off, nothing at this generation
 /// reuses the slot's reservation.
