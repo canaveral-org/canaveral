@@ -43,7 +43,8 @@ use crate::{
 #[path = "../project_canvas/api/read.rs"]
 mod project_canvas;
 
-pub use project_canvas::{project_things, ProjectThings};
+pub(super) use project_canvas::read_places;
+pub use project_canvas::{project_places, project_things, ProjectThings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
@@ -128,6 +129,12 @@ pub struct Live<T> {
     /// The pending read or the wait before the next one.
     reading: Option<Task<()>>,
     refresh: Refresh,
+    /// Every installation of this version has it, so "not found" means that
+    /// the installation is older.
+    always_there: bool,
+    /// Set when another version of the installation could be why the last read
+    /// failed: [`Session::changes`] at that time.
+    suspected: Option<u64>,
     /// The wait after a read that succeeded.
     every: Duration,
     sight: Option<Sight>,
@@ -150,6 +157,8 @@ impl<T: Send + 'static> Live<T> {
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
+            always_there: false,
+            suspected: None,
             every: REFRESH_INTERVAL,
             sight: None,
             _session: observing,
@@ -180,6 +189,11 @@ impl<T: Send + 'static> Live<T> {
     /// here than on every screen.
     fn described(mut self, describe: fn(&Error) -> Wording) -> Self {
         self.describe = describe;
+        self
+    }
+
+    pub(super) fn always_there(mut self) -> Self {
+        self.always_there = true;
         self
     }
 
@@ -228,8 +242,13 @@ impl<T: Send + 'static> Live<T> {
     }
 
     fn session_changed(&mut self, cx: &mut Context<Self>) {
-        let epoch = self.session.read(cx).epoch();
+        let session = self.session.read(cx);
+        let (epoch, changes) = (session.epoch(), session.changes());
         if epoch == self.epoch {
+            if self.suspected.is_some_and(|before| before != changes) {
+                self.suspected = None;
+                self.reload(cx);
+            }
             return;
         }
         self.epoch = epoch;
@@ -270,6 +289,11 @@ impl<T: Send + 'static> Live<T> {
                         .update(cx, |session, cx| session.report(error, cx));
                     return None;
                 }
+                let listed = this.always_there;
+                this.suspected = answer.as_ref().err().and_then(|error| {
+                    this.session
+                        .update(cx, |session, cx| session.suspect(error, listed, cx))
+                });
                 let delay = this.refresh.next(&answer);
                 if let Some(sight) = &mut this.sight {
                     sight.seen = false;
@@ -324,7 +348,7 @@ fn pages<T: Send + 'static, R: 'static>(
                 .collect()
         })
     });
-    Live::new(read, Vec::is_empty, cx)
+    Live::new(read, Vec::is_empty, cx).always_there()
 }
 
 /// The organisations that the account can see, shared by every screen that
@@ -371,6 +395,7 @@ pub fn installation(cx: &mut App) -> Entity<Live<Installation>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -384,6 +409,7 @@ pub fn diagnostics(cx: &mut App) -> Entity<Live<InstallationDiagnostics>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -467,6 +493,7 @@ pub fn node_defaults(cx: &mut App) -> Entity<Live<NodeDefaults>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -495,6 +522,7 @@ pub fn join_material(cx: &mut App) -> Entity<Live<JoinMaterial>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -508,6 +536,7 @@ pub fn control_set(cx: &mut App) -> Entity<Live<ControlSetReport>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -540,6 +569,7 @@ pub fn placement(query: PlacementQuery, cx: &mut App) -> Entity<Live<PlacementEx
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 

@@ -417,7 +417,7 @@ impl Credential {
         else {
             return None;
         };
-        let voter = member::placement_server(
+        let voter = member::placement_voter(
             &stream,
             self.installation,
             &authorities,

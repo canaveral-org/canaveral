@@ -21,12 +21,16 @@ mod visit;
 
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
-    RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, MAX_ENVIRONMENT_BYTES,
+    MAX_ENVIRONMENT_VARIABLES, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE,
 };
-pub use readiness::{healthy, probe_check, running, valid_until, Health};
+pub use readiness::{healthy, last_seen, observed, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
-pub use visit::{plan_visit, slot_withdrawing, ServiceSlot, VisitAction, VisitPlacement};
+pub use visit::{
+    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, ServiceSlot, VisitAction,
+    VisitPlacement,
+};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -434,6 +438,17 @@ pub fn service_launch_digest(
         serde_json::to_vec(&("container-launch-v1", spec, images)).expect("launch identity");
     Fingerprint::of(&bytes)
 }
+
+/// An image as a project names it: by the digest its services are pinned to.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectImage {
+    pub project_id: Uuid,
+    pub digest: String,
+}
+
+/// How many images a host asks about at once. They fit in one request.
+pub const MAX_PROJECT_IMAGES: usize = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

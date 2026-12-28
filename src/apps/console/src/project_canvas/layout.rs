@@ -1,7 +1,7 @@
 //! A place for every block, the same for everyone who opens the project.
 //!
 //! What is connected stays together, from left to right in the direction of
-//! the traffic: addresses, services, volumes. These groups are stacked beside
+//! the traffic: addresses, services and virtual machines, volumes. These groups are stacked beside
 //! each other in the shape of a window, with what has no line in rows below.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +24,7 @@ const SHAPE: f32 = 1.5;
 fn rank(thing: Thing) -> usize {
     match thing {
         Thing::Route(_) => 0,
-        Thing::Service(_) => 1,
+        Thing::Service(_) | Thing::Vm(_) | Thing::New => 1,
         Thing::Volume(_) => 2,
     }
 }
@@ -275,16 +275,35 @@ fn free(
     thing: Thing,
     start: BlockPosition,
 ) -> BlockPosition {
-    let tall = height(&map.blocks[&thing]);
     let mut place = start;
-    while let Some(bottom) = places
-        .iter()
-        .filter(|(_, at)| (at.x - place.x).abs() < WIDTH)
-        .map(|(other, at)| (at.y, at.y + height(&map.blocks[other])))
-        .find(|(top, bottom)| *top < place.y + tall && place.y < *bottom)
-        .map(|(_, bottom)| bottom)
-    {
+    while let Some(bottom) = covered(map, places, thing, place) {
         place.y = bottom + BELOW;
     }
     place
+}
+
+/// Whether the block would cover one of `places` at `at`.
+pub fn covers(
+    map: &Map,
+    places: &BTreeMap<Thing, BlockPosition>,
+    thing: Thing,
+    at: BlockPosition,
+) -> bool {
+    covered(map, places, thing, at).is_some()
+}
+
+/// The bottom of a block in `places` that this one would cover at `place`.
+fn covered(
+    map: &Map,
+    places: &BTreeMap<Thing, BlockPosition>,
+    thing: Thing,
+    place: BlockPosition,
+) -> Option<f32> {
+    let tall = height(map.blocks.get(&thing)?);
+    places
+        .iter()
+        .filter(|(_, at)| (at.x - place.x).abs() < WIDTH)
+        .filter_map(|(other, at)| Some((at.y, at.y + height(map.blocks.get(other)?))))
+        .find(|(top, bottom)| *top < place.y + tall && place.y < *bottom)
+        .map(|(_, bottom)| bottom)
 }

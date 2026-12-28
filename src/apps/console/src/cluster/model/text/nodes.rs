@@ -159,7 +159,7 @@ pub fn facts(node: &Node) -> Vec<(&'static str, String)> {
 }
 
 /// The kind of processor, which decides what images run there.
-fn processor(architecture: &str) -> String {
+pub fn processor(architecture: &str) -> String {
     match architecture {
         "x86_64" | "amd64" => "Intel or AMD, 64-bit".into(),
         "aarch64" | "arm64" => "ARM, 64-bit".into(),
@@ -486,7 +486,7 @@ mod tests {
             fields[8],
             (
                 "Headroom",
-                "0.5 CPUs, 1 GB memory, 10 GB disk, 0 bytes GPU memory".into()
+                "0.5 CPU, 1 GB memory, 10 GB disk, 0 bytes GPU memory".into()
             )
         );
         assert_eq!(fields[9], ("Ledger revision", "7".into()));

@@ -890,6 +890,11 @@ pub(super) fn clean_retired_remote_run(
         RecordKey::PermanentPermit(work.object, work.replica),
         Record::Pruned,
     );
+    // Control fenced it if it settled the replica of a removed node.
+    plan.put(
+        RecordKey::PermanentExecutionFence(work.permit.id),
+        Record::Pruned,
+    );
     publish(plan, work.object, value)
 }
 
@@ -950,6 +955,41 @@ fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
         Err(Failure::Rejected(ErrorCode::NotFound | ErrorCode::StaleIncarnation)) => Ok(true),
         Err(error) => Err(error),
     }
+}
+
+/// The permit of a service replica when its node can never report it again.
+/// This is no stop proof either: the container runs on until its lease ends.
+pub(super) fn lost_permit(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+) -> Decision<Option<crate::LostPermit>> {
+    let service = matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    );
+    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| service) else {
+        return Ok(None);
+    };
+    let work = PermanentWork {
+        object,
+        replica,
+        permit,
+    };
+    if !obsolete_node(reader, work)? {
+        return Ok(None);
+    }
+    Ok(Some(crate::LostPermit {
+        permit,
+        execution: crate::cluster_records::live_container_execution(
+            &OwnerView::reader(reader),
+            work,
+        )?,
+        attached: storage::has_grants(reader, permit)?,
+    }))
 }
 
 // Loss of host authority is enough to discard tracking, but is not stop proof.
@@ -1158,6 +1198,25 @@ fn restart_state(
         }
         _ => Err(StoreError::Corrupt),
     }
+}
+
+/// Let what the restart policy decided at generation `from` hold at `to`.
+pub(super) fn carry_restart(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    from: Version,
+    to: Version,
+) -> StorageResult<()> {
+    if let Some(restart) = restart_state(reader, object, replica, from)? {
+        let restart = PermanentRestart {
+            generation: to,
+            ..restart
+        };
+        put_restart(plan, object, replica, Some(restart));
+    }
+    Ok(())
 }
 
 /// Whether the restart policy declined another execution of this slot at
@@ -2607,6 +2666,9 @@ pub(super) fn prepare_under(
     {
         required(reader, project_object(project))?;
         validate_spec(kind, spec, *manager)?;
+        if rules.service_secrets() {
+            secrets::authorise_references(reader, identity, project, None, spec)?;
+        }
         if matches!(command.mutation, CreateClusterVm { .. }) {
             if !spec.cluster_vm() {
                 return Err(ErrorCode::InvalidRequest.into());
@@ -2774,6 +2836,9 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::InvalidRequest.into());
             }
             validate_spec(kind, &spec, *manager)?;
+            if rules.service_secrets() {
+                secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;
+            }
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;
             if cluster_vm && !spec.cluster_vm() {

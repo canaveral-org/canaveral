@@ -435,6 +435,7 @@ pub(in crate::apply) fn project_status(
     value: &mut PermanentResource,
 ) -> Decision<()> {
     permanent::strip_retired_conditions(value);
+    super::readiness::project_silence(reader, object, value)?;
     project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
@@ -552,8 +553,8 @@ pub(in crate::apply) fn project_expected_holds(
 }
 
 /// Say how many replicas of a stopped service are left, and which nodes have
-/// to come back before they can confirm that theirs are gone. A node that was
-/// removed cannot.
+/// to come back before they can confirm that theirs are gone. Control confirms
+/// it for a node that was removed, except while a volume is attached there.
 fn project_stopping(
     reader: &impl Reader,
     object: Object,
@@ -569,6 +570,7 @@ fn project_stopping(
     let mut left = 0u16;
     let mut away = std::collections::BTreeSet::new();
     let mut removed = std::collections::BTreeSet::new();
+    let mut attached = std::collections::BTreeSet::new();
     for replica in 0..=last {
         let permit = permanent::report_permit(reader, object, replica)?;
         let held = value_reservation(reader, permanent_assignment(object, replica))?;
@@ -585,7 +587,12 @@ fn project_stopping(
             }
             // It does not come back to confirm anything.
             Ok(_) | Err(Failure::Rejected(_)) => {
-                removed.insert(permit.node.node_id);
+                let nodes = if storage::has_grants(reader, permit)? {
+                    &mut attached
+                } else {
+                    &mut removed
+                };
+                nodes.insert(permit.node.node_id);
             }
             Err(error) => return Err(error),
         }
@@ -607,7 +614,7 @@ fn project_stopping(
         let ids: Vec<_> = nodes.iter().map(Uuid::to_string).collect();
         format!("{noun} {}", ids.join(", "))
     };
-    if !(away.is_empty() && removed.is_empty()) {
+    if !(away.is_empty() && removed.is_empty() && attached.is_empty()) {
         condition.reason = "host_unreachable".into();
     }
     if !away.is_empty() {
@@ -618,8 +625,14 @@ fn project_stopping(
     }
     if !removed.is_empty() {
         message.push_str(&format!(
-            " Nothing can confirm it for {}, which left the cluster.",
+            " Control confirms it for {}, which left the cluster, once nothing can run there any more.",
             named(removed)
+        ));
+    }
+    if !attached.is_empty() {
+        message.push_str(&format!(
+            " An operator first has to give up the volume copy on {}, which left the cluster.",
+            named(attached)
         ));
     }
     condition.message = Some(message);
@@ -959,8 +972,12 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     })
 }
 
+const VOLUME_WORK_PAGE: usize = 32;
+
 /// Walk the same node index as dispatch, without treating a volume request
-/// as permission to start a replica. Each read examines at most one run.
+/// as permission to start a replica. Each read passes over the runs without
+/// volume work, at most a page of them, so a host with many replicas does not
+/// need a request for each to find the one whose volume changes hands.
 pub(in crate::apply) fn volume_work(
     reader: &impl Reader,
     quota: &impl TenantQuota,
@@ -971,46 +988,53 @@ pub(in crate::apply) fn volume_work(
     time: PlacementTime,
 ) -> Decision<View> {
     let (actor, node) = dispatch_host(reader, identity, enrolment_key, controller)?;
-    let Some((index, record)) = reader
-        .objects(Collection::PermanentRuns { node: actor }, after, 1)?
-        .pop()
-    else {
-        return Ok(View::RemoteVolumeWork {
-            step: None,
-            next_after: None,
-        });
-    };
-    let step = match record {
-        Record::PermanentWork(work) if work.node() == actor => match work.object.collection {
+    let page = reader.objects(
+        Collection::PermanentRuns { node: actor },
+        after,
+        VOLUME_WORK_PAGE,
+    )?;
+    let more = page.len() == VOLUME_WORK_PAGE;
+    let mut last = None;
+    for (index, record) in page {
+        last = Some(index.id);
+        let work = match record {
+            Record::PermanentWork(work) if work.node() == actor => work,
+            Record::PermanentCleanupRun { .. } => continue,
+            _ => return Err(StoreError::Corrupt.into()),
+        };
+        if !matches!(
+            work.object.collection,
             Collection::Permanent {
                 resource_kind: PermanentKind::Service,
                 ..
-            } => {
-                let view = permanent::execution(reader, identity, work.object, work.replica)?;
-                // A draining host still has to release a stopped writer.
-                if view.permit != Some(work.permit)
-                    || !serves(&node, view.resource.project)
-                    || !admitted(
-                        reader,
-                        &node,
-                        maintenance::clock(reader)?.at,
-                        controller,
-                        time,
-                    )?
-                {
-                    None
-                } else {
-                    volume_step(reader, quota, work, &view)?
-                }
             }
-            _ => None,
-        },
-        Record::PermanentCleanupRun { .. } => None,
-        _ => return Err(StoreError::Corrupt.into()),
-    };
+        ) {
+            continue;
+        }
+        let view = permanent::execution(reader, identity, work.object, work.replica)?;
+        // A draining host still has to release a stopped writer.
+        if view.permit != Some(work.permit)
+            || !serves(&node, view.resource.project)
+            || !admitted(
+                reader,
+                &node,
+                maintenance::clock(reader)?.at,
+                controller,
+                time,
+            )?
+        {
+            continue;
+        }
+        if let Some(step) = volume_step(reader, quota, work, &view)? {
+            return Ok(View::RemoteVolumeWork {
+                step: Some(Box::new(step)),
+                next_after: last,
+            });
+        }
+    }
     Ok(View::RemoteVolumeWork {
-        step: step.map(Box::new),
-        next_after: Some(index.id),
+        step: None,
+        next_after: last.filter(|_| more),
     })
 }
 
@@ -1511,6 +1535,118 @@ fn retire_admission(
         plan.stage(staged);
     }
     Ok(())
+}
+
+/// End a remote service execution whose lease lapsed with the control node a
+/// restore replaces, as if its host had reported it absent. Cleanup and the
+/// replacement then follow their usual path. An exit that is recorded already
+/// decides now whether the service runs again, as its cleanup would have:
+/// that looks at the generation, which a restore raises. `None` when nothing
+/// is left to record, or when the run is not a remote service's.
+pub(in crate::apply) fn end_lapsed(
+    reader: &impl Reader,
+    run: PermanentRun,
+) -> Decision<Option<Plan>> {
+    let work = run.work;
+    if work.permit.reservation_revision.is_none()
+        || !matches!(
+            work.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Service,
+                ..
+            }
+        )
+    {
+        return Ok(None);
+    }
+    let previous = progress(reader, work)?;
+    let mut value = permanent::row(reader, work.object)?;
+    let mut plan = Plan::new(Applied::Empty);
+    let previous = match previous {
+        // Offered but never acknowledged. The host may have taken it since.
+        None => {
+            permanent::clean_retired_remote_run(&mut plan, reader, value, work, None)?;
+            return Ok(Some(plan));
+        }
+        Some(RemoteProgress {
+            result: RemoteResult::Exited { .. },
+            ..
+        }) if run.resolution != Some(PermanentResolution::Absent) => {
+            permanent::clean_retired_remote_run(&mut plan, reader, value, work, previous)?;
+            return Ok(Some(plan));
+        }
+        Some(RemoteProgress {
+            result:
+                RemoteResult::Exited { .. } | RemoteResult::Refused { .. } | RemoteResult::Absent,
+            ..
+        }) => return Ok(None),
+        Some(previous) => previous,
+    };
+    let next = RemoteProgress {
+        work,
+        sequence: previous
+            .sequence
+            .checked_add(1)
+            .filter(|sequence| *sequence <= MAX_API_INTEGER)
+            .ok_or(StoreError::Corrupt)?,
+        result: RemoteResult::Absent,
+    };
+    if permanent::retire_absent_remote_run(
+        &mut plan,
+        reader,
+        &mut value,
+        work,
+        next.sequence,
+        false,
+    )? {
+        permanent::publish(&mut plan, work.object, value)?;
+    }
+    retire_admission(&mut plan, reader, work)?;
+    plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
+    Ok(Some(plan))
+}
+
+/// Move a service `margin` generations on without changing what it runs. Its
+/// images stay the ones it was resolved to, so a tag that moved since changes
+/// nothing and no registry has to answer. A replica that finished for good
+/// stays finished, and one in back-off waits it out. None is ready until its
+/// host says so. `None` when the service is deleted or on its way out.
+pub(in crate::apply) fn raise_generation(
+    reader: &impl Reader,
+    object: Object,
+    margin: u64,
+) -> Decision<Option<Plan>> {
+    let Some(Record::Resource(Resource::Permanent(value))) =
+        reader.get(&RecordKey::Subject(Subject::Object(object)))?
+    else {
+        return Ok(None);
+    };
+    let mut value = *value;
+    if value.state != PermanentState::Desired {
+        return Ok(None);
+    }
+    let mut plan = Plan::new(Applied::Empty);
+    let raised = value
+        .generation
+        .checked_add(margin)
+        .filter(|generation| *generation <= MAX_API_INTEGER)
+        .ok_or(StoreError::Corrupt)?;
+    if let Some(images) = storage::pinned_images(reader, object, value.generation)? {
+        storage::pin_images(&mut plan, object, raised, images);
+    }
+    for replica in 0..value.spec.replica_count() {
+        permanent::carry_restart(&mut plan, reader, object, replica, value.generation, raised)?;
+    }
+    // Nobody has told the restored node how its replicas are.
+    for report in &mut value.observed {
+        if report.state == ReplicaState::Ready {
+            report.state = ReplicaState::NotReady;
+            report.sequence = report.sequence.checked_add(1).ok_or(StoreError::Corrupt)?;
+        }
+    }
+    value.generation = raised;
+    permanent::publish(&mut plan, object, value)?;
+    Ok(Some(plan))
 }
 
 fn report(

@@ -107,6 +107,12 @@ pub const NOT_SIGNED_IN: Wording = w(
     "Sign in on the Connection screen.",
 );
 
+/// No port of this computer could be opened for a service.
+pub const NO_LOCAL_PORT: Wording = w(
+    "This computer has no port free for the service.",
+    "Close a program that you do not need, then try again.",
+);
+
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
     "The Console has not read this yet.",
@@ -116,7 +122,6 @@ pub const NOT_LOADED: Wording = w(
 /// A name field was left empty.
 pub const NAME_MISSING: Wording = w("A name is needed.", "Enter a name.");
 
-/// The first owner of a new organisation is not an account ID.
 /// A setup credential that an account cannot accept. The API gives a used, an
 /// expired, an unknown credential and one that sets up a new account the same
 /// refusal, and so does the Console.
@@ -172,30 +177,6 @@ pub const NOTHING_CHANGED: Wording = w(
 
 /// A change of a service that changes nothing.
 pub const SERVICE_NOT_CHANGED: Wording = w("Nothing was changed.", "Change something, or cancel.");
-
-/// A number of copies that is not one the contract takes.
-pub const COPIES_INVALID: Wording = w(
-    "The number of copies must be a whole number from 1 to 32.",
-    "Enter how many copies to run.",
-);
-
-/// No copies at all, which would stop the service.
-pub const COPIES_ZERO: Wording = w(
-    "A service has at least one copy.",
-    "Stop the service to run none. It keeps its settings and its number of copies.",
-);
-
-/// More than one copy of a service that writes to a volume.
-pub const COPIES_WITH_VOLUME: Wording = w(
-    "This service uses a volume, and only one copy can write to it.",
-    "Keep it at one copy.",
-);
-
-/// A container that asks for nothing.
-pub const AMOUNTS_ZERO: Wording = w(
-    "A container has to ask for something.",
-    "Enter the CPU and the memory that it needs.",
-);
 
 /// Ports that are not a name and a number each.
 pub const PORTS_INVALID: Wording = w(
@@ -342,7 +323,7 @@ pub const SERVICE_HAS_DATABASE: Wording = w(
 /// The removal of a service that is not under direct management.
 pub const SERVICE_MANAGED: Wording = w(
     "Something else manages this service.",
-    "Change its management to direct changes first, then remove it.",
+    "Change its management to people and keys first, then remove it.",
 );
 
 /// The text for a failed change of a service.
@@ -427,6 +408,12 @@ pub const SIZE_INVALID: Wording = w(
     "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
 );
 
+/// A new project key that may do nothing.
+pub const KEY_ACTION_MISSING: Wording = w(
+    "The key may not do anything yet.",
+    "Tick at least one thing that it may do.",
+);
+
 /// A form that needs one of its choices made, such as a role.
 pub const CHOICE_MISSING: Wording = w("A choice is needed.", "Choose one of the options.");
 
@@ -468,15 +455,15 @@ pub const STACK_ID_INVALID: Wording = w(
 
 /// A spec typed as JSON that is not a JSON object.
 pub const SPEC_NOT_JSON: Wording = w(
-    "The spec is not a JSON object.",
-    "Paste the spec as the command line tool takes it in a file.",
+    "The description is not a JSON object.",
+    "Paste the description as the command line tool takes it in a file.",
 );
 
 /// A new spec typed as JSON that does not match the contract, or that has a
 /// field this version does not know. The command line tool refuses it too.
 pub const SPEC_UNKNOWN: Wording = w(
-    "The spec does not match this kind of resource, or has a field this Console does not know.",
-    "Check the spec against the contract, then try again.",
+    "The description does not match this kind of resource, or has a field this Console does not know.",
+    "Check the description against the contract, then try again.",
 );
 
 /// A database name that is not a DNS label, as the contract asks.
@@ -515,10 +502,28 @@ pub const HOSTNAME_MISSING: Wording = w(
     "Enter a hostname, such as app.example.com.",
 );
 
-/// A backend whose service or ephemeral request ID is not a UUID.
-pub const BACKEND_ID_INVALID: Wording = w(
-    "The backend ID is not a UUID.",
-    "Enter the ID of a service, or of an ephemeral request, of this project.",
+/// A backend whose service is neither a name of one nor an ID.
+pub const SERVICE_UNKNOWN: Wording = w(
+    "This project has no service with that name.",
+    "Enter the name of a service of this project, or its ID.",
+);
+
+/// A service typed by a name that several services have.
+pub const SERVICE_NAME_SHARED: Wording = w(
+    "Several services of this project have that name.",
+    "Enter the ID of the one you mean.",
+);
+
+/// A service typed by its name while the services are not read.
+pub const SERVICES_UNREAD: Wording = w(
+    "The services of this project are not read yet, so the name can't be looked up.",
+    "Try again in a moment, or enter the ID of the service.",
+);
+
+/// A backend whose ephemeral request is not an ID.
+pub const REQUEST_ID_INVALID: Wording = w(
+    "An ephemeral request is found by its ID, and this is not one.",
+    "Enter the ID of an ephemeral request of this project.",
 );
 
 /// A backend without a port.
@@ -1392,6 +1397,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The key that protects certificates is not available.",
             ASK_OPERATOR,
         ),
+        SecretQuota => w(
+            "The project has as many secrets as it may.",
+            "Delete one that no service uses.",
+        ),
+        SecretInUse => w(
+            "A service still uses this secret.",
+            "Remove it from the service first.",
+        ),
+        SecretUnresolved => w(
+            "The service names a secret that this project does not have.",
+            "Choose a secret of this project.",
+        ),
+        SecretsSingleControl => w(
+            "Secrets need a cluster with one control node for now.",
+            ASK_OPERATOR,
+        ),
+        SecretsKeyUnavailable => w(
+            "This control node does not have the key that protects secrets.",
+            ASK_OPERATOR,
+        ),
         SharedWebListenerRequired => w(
             "The node needs a shared web listener for this.",
             "Reserve a shared web listener on the node first.",
@@ -1420,7 +1445,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ClientConnectionLimit => w(
             "Too many connections to services are open.",
-            "Close some, then try again.",
+            "Close some that you no longer need, or try again in a moment.",
         ),
         _ => return None,
     })

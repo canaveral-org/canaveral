@@ -324,8 +324,8 @@ pub(super) fn host_vm(subject: SubjectId, slot: u128) -> Object {
 
 /// Proposes a fixture command, resending the same operation if a busy
 /// replica loses the reply.
-async fn settle(store: &SqliteStore, command: Command) -> Applied {
-    tokio::time::timeout(Duration::from_secs(30), async {
+pub(super) async fn settle(store: &SqliteStore, command: Command) -> Applied {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         let mut retry = tokio::time::interval(Duration::from_millis(20));
         loop {
             retry.tick().await;
@@ -447,7 +447,7 @@ async fn read_settled(
     store: &SqliteStore,
     query: impl Fn() -> Query,
 ) -> canaveral_domain::Versioned<View> {
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         let mut retry = tokio::time::interval(Duration::from_millis(20));
         loop {
             retry.tick().await;
@@ -646,7 +646,7 @@ pub(super) async fn admit_with_permit(
     });
     // Fixture setup can lose a quorum reply. An identical active admission
     // is idempotent. Keep both the original authority and admission position.
-    let receipt = tokio::time::timeout(Duration::from_secs(30), async {
+    let receipt = tokio::time::timeout(SETTLE_LIMIT, async {
         loop {
             match store
                 .propose_leader_command(authority, command.clone())
@@ -1743,7 +1743,7 @@ pub(super) async fn enrol_vm_hosts_with_inventory(
             });
             // Fixture enrolment happens before the measured wave. Reuse the
             // exact operation if a busy replica loses the reply during setup.
-            let outcome = tokio::time::timeout(Duration::from_secs(30), async {
+            let outcome = tokio::time::timeout(SETTLE_LIMIT, async {
                 let mut retry = tokio::time::interval(Duration::from_millis(20));
                 loop {
                     retry.tick().await;

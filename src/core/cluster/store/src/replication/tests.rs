@@ -4435,6 +4435,11 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::RouteRedirects,
         ),
+        (
+            serde_json::json!({"service_secrets": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSecrets,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4457,7 +4462,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceClients, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceSecrets, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4469,6 +4474,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
         serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
         serde_json::json!({"service_clients": {"command": bare, "later": true}}),
+        serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -8551,6 +8557,10 @@ async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
         group.node(0).raft.metrics().borrow_watched().state,
         ServerState::Leader
     );
+    // Another node does not wait for the leader that it still knows.
+    let asked = tokio::time::Instant::now();
+    assert_eq!(read(1).await, ErrorCode::Unavailable);
+    assert!(asked.elapsed() < Duration::from_millis(crate::raft::RPC_DEADLINE_MS));
     assert_eq!(read(0).await, ErrorCode::Unavailable);
     let successor = group.leader(0).await;
     assert!(admitted(read(successor).await));
