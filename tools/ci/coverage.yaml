@@ -8412,11 +8412,12 @@ coverage:
           - databases::loading_empty_and_failed_reads_say_so_and_refresh_reads_again
           - databases::a_failed_read_of_the_databases_is_worded_and_tried_again
           - databases::a_database_is_created_from_the_form
-          - databases::a_database_is_connected_to_a_chosen_service
+          - databases::a_service_gets_a_sqlite_database_in_the_folder_typed
           - databases::a_binding_conflict_requires_reopening_on_the_refreshed_version
           - databases::a_database_is_disconnected_with_an_explicit_null
           - databases::a_database_is_stopped_and_started_again
           - databases::a_database_is_deleted_only_after_its_name_is_typed
+          - databases::a_sqlite_database_is_deleted_once_its_last_service_let_go
           - canaveral_console::model::volumes::tests::a_volume_goes_by_its_folder_and_names_who_uses_it
           - canaveral_console::model::volumes::tests::a_volume_that_goes_or_has_trouble_says_so
           - canaveral_console::model::volumes::tests::a_volume_that_something_else_holds_is_not_called_unused
@@ -8424,9 +8425,11 @@ coverage:
           - canaveral_console::model::databases::tests::a_database_name_is_a_dns_label
           - canaveral_console::model::databases::tests::a_deletion_needs_the_name_typed_out
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
+          - canaveral_console::model::databases::tests::a_folder_is_one_name_below_the_root
           - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
           - canaveral_console::model::text::databases::tests::a_database_with_a_server_says_what_it_does_and_where
+          - canaveral_console::model::text::databases::tests::a_sqlite_database_says_its_size_and_its_folder
           - canaveral_console::model::text::databases::tests::a_database_that_does_not_run_says_why_and_which_version_it_is
   - capabilities:
       - feature:console-app-bundle
@@ -12243,6 +12246,14 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_never_ran_is_deleted_without_a_host
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::the_server_and_data_of_a_database_change_only_through_it
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_was_only_declared_gets_its_server_on_the_first_start
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_connection_gives_a_running_service_the_folder_where_it_runs
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_database_has_one_running_copy_of_one_service
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_new_version_of_the_application_keeps_its_database
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_database_is_deleted_with_its_data_once_no_service_has_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_database_leaves_without_a_node_when_none_has_its_data
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_folder_goes_where_the_other_volumes_of_the_service_are
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_connection_refuses_what_it_cannot_carry_out
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::sqlite::a_recorded_connection_gets_its_folder_when_it_is_made_again
           - canaveral_store::snapshot::database_binding_and_receipts_survive_restart_and_snapshot
           - canaveral_store::tests::old_readers::an_earlier_database_entry_still_only_declares_the_database
   - capabilities:
@@ -17400,6 +17411,13 @@ coverage:
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data
+
+  - capabilities:
+      - feature:sqlite-database
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_keeps_a_sqlite_database_through_crashes_and_a_new_version
 
   - capabilities:
       - feature:enrolled-host-local-volume

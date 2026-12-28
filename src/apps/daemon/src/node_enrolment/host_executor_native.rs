@@ -136,15 +136,19 @@ fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn fixture_registry(root: &Path) -> (Registry, [String; 2]) {
+/// The server and client images of the HTTP program, and the image of the
+/// program that keeps its rows in SQLite.
+fn fixture_registry(root: &Path) -> (Registry, [String; 3]) {
     use serde_json::json;
-    let layer = std::process::Command::new(root.join("tar-header"))
-        .arg("write-pax")
-        .stdin(std::fs::File::open(root.join("host-http")).unwrap())
-        .output()
-        .unwrap();
-    assert!(layer.status.success());
-    let layer = layer.stdout;
+    let layer = |program: &str| {
+        let layer = std::process::Command::new(root.join("tar-header"))
+            .arg("write-pax")
+            .stdin(std::fs::File::open(root.join(program)).unwrap())
+            .output()
+            .unwrap();
+        assert!(layer.status.success());
+        layer.stdout
+    };
     let architecture = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "amd64",
@@ -157,10 +161,15 @@ fn fixture_registry(root: &Path) -> (Registry, [String; 2]) {
     // server's. Only the service spec's declared command and arguments make
     // it fetch, so a dropped override times out.
     let digests = [
-        json!({"Entrypoint": ["/hello", "serve"]}),
-        json!({"Entrypoint": ["/hello"], "Cmd": ["serve"]}),
+        ("host-http", json!({"Entrypoint": ["/hello", "serve"]})),
+        (
+            "host-http",
+            json!({"Entrypoint": ["/hello"], "Cmd": ["serve"]}),
+        ),
+        ("sqlite-app", json!({"Entrypoint": ["/hello"]})),
     ]
-    .map(|process| {
+    .map(|(program, process)| {
+        let layer = layer(program);
         let config = serde_json::to_vec(&json!({
             "architecture": architecture, "os": "linux",
             "rootfs": {"type":"layers","diff_ids":[digest(&layer)]},
@@ -181,12 +190,12 @@ fn fixture_registry(root: &Path) -> (Registry, [String; 2]) {
             format!("/v2/host/fixture/blobs/{}", digest(&config)),
             ("application/octet-stream", config),
         );
+        routes.insert(
+            format!("/v2/host/fixture/blobs/{}", digest(&layer)),
+            ("application/octet-stream", layer),
+        );
         manifest_digest
     });
-    routes.insert(
-        format!("/v2/host/fixture/blobs/{}", digest(&layer)),
-        ("application/octet-stream", layer),
-    );
     // The database case serves the pinned image that the script downloaded.
     if let Ok(files) = std::fs::read_dir(root.join("postgresql")) {
         for file in files {
@@ -251,6 +260,7 @@ enum Case {
     VolumeAfterExit,
     VolumeAfterRestart,
     Database,
+    Sqlite,
 }
 
 fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Case) -> PathBuf {
@@ -513,6 +523,12 @@ async fn enrolled_host_runs_a_postgresql_database_and_keeps_its_data() {
     run(Case::Database).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_host_keeps_a_sqlite_database_through_crashes_and_a_new_version() {
+    run(Case::Sqlite).await;
+}
+
 /// The one volume the fixture's executor has mounted.
 fn mounted_volume(root: &Path) -> Option<PathBuf> {
     // A flush in progress has a file here too.
@@ -537,6 +553,21 @@ fn walk(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The executor of the host, in this process or in one that can be killed.
+enum HostWorker {
+    Thread(tokio::task::JoinHandle<Result<(), Failure>>),
+    Process(FixtureProcess),
+}
+
+impl HostWorker {
+    fn stopped(&mut self) -> bool {
+        match self {
+            Self::Thread(worker) => worker.is_finished(),
+            Self::Process(process) => process.0.try_wait().unwrap().is_some(),
+        }
+    }
+}
+
 /// One enrolled host and its controller, driven until the database of an
 /// owner reaches what the owner asked for.
 struct DatabaseHost<'a> {
@@ -551,7 +582,8 @@ struct DatabaseHost<'a> {
     planner: crate::remote_placement::PlacementReconciler,
     root: &'a Path,
     object: Object,
-    worker: tokio::task::JoinHandle<Result<(), Failure>>,
+    imports: crate::remote_placement::ImageResolver,
+    worker: HostWorker,
 }
 
 impl DatabaseHost<'_> {
@@ -604,20 +636,7 @@ impl DatabaseHost<'_> {
         let began = std::time::Instant::now();
         let mut last = None;
         loop {
-            assert!(!self.worker.is_finished(), "the database worker stopped");
-            let (state, key) = self.identity;
-            let passed = self
-                .member
-                .pass(self.probe, Some(&self.queue), &mut |request, probe| {
-                    contact_placement(state, key, request, probe)
-                })
-                .await
-                .is_ok();
-            // No import catalogue: the database carries its own image.
-            self.planner
-                .step(self.store, true, None, None)
-                .await
-                .unwrap();
+            let passed = self.turn().await;
             let status = self
                 .read()
                 .await
@@ -639,6 +658,26 @@ impl DatabaseHost<'_> {
         }
     }
 
+    /// One round of the host and the controller. Says whether the host got
+    /// its answers.
+    async fn turn(&mut self) -> bool {
+        assert!(!self.worker.stopped(), "the database worker stopped");
+        let (state, key) = self.identity;
+        let passed = self
+            .member
+            .pass(self.probe, Some(&self.queue), &mut |request, probe| {
+                contact_placement(state, key, request, probe)
+            })
+            .await
+            .is_ok();
+        // A server carries the pins of its own image.
+        self.planner
+            .step(self.store, true, Some(&self.imports), None)
+            .await
+            .unwrap();
+        passed
+    }
+
     /// The server's process on the host, from containerd.
     fn pid(&self) -> Option<u32> {
         let tasks = owned_tasks(self.root, self.object.collection.project().unwrap());
@@ -650,13 +689,24 @@ impl DatabaseHost<'_> {
 
     /// What the running server printed since it started.
     async fn log(&self) -> String {
+        self.output()
+            .await
+            .expect("no output of the running server")
+    }
+
+    /// What the running copy of the server or the connected service printed.
+    async fn output(&self) -> Option<String> {
         use canaverald::container_output::{Read, Slot, Tail};
+        let database = self.read().await.unwrap();
         let object = Object {
             collection: Collection::Permanent {
                 project: self.object.collection.project().unwrap(),
                 resource_kind: PermanentKind::Service,
             },
-            id: self.read().await.unwrap().runtime.unwrap().service_id,
+            id: match database.runtime {
+                Some(runtime) => runtime.service_id,
+                None => database.service_id.unwrap(),
+            },
         };
         let subject = self.subject;
         let reply = self
@@ -672,20 +722,20 @@ impl DatabaseHost<'_> {
         let View::PermanentExecution(view) = reply.value else {
             panic!("no execution of the server");
         };
-        let permit = view.permit.unwrap();
+        let permit = view.permit?;
         let slot = Slot {
             object,
             generation: permit.generation,
             replica: 0,
-            reservation_revision: permit.reservation_revision.unwrap(),
+            reservation_revision: permit.reservation_revision?,
         };
         let read = Read {
             slot,
             prefer_exit: false,
         };
         match self.output.read(subject, vec![read]).await.unwrap().pop() {
-            Some(Tail::Running { members }) => members[0].stderr.text.clone(),
-            _ => panic!("no output of the running server"),
+            Some(Tail::Running { members }) => Some(members[0].stderr.text.clone()),
+            _ => None,
         }
     }
 
@@ -715,10 +765,10 @@ impl DatabaseHost<'_> {
     }
 
     /// Tells control what this host's executor can run, once it says so.
-    async fn report_features(&self, daemon: &Path) {
+    async fn report_features(&mut self, daemon: &Path) {
         let until = std::time::Instant::now() + Duration::from_secs(30);
         let inventory = loop {
-            assert!(!self.worker.is_finished(), "the database worker stopped");
+            assert!(!self.worker.stopped(), "the database worker stopped");
             let inventory = canaverald::inventory(daemon, true).await.unwrap();
             if !inventory.features.is_empty() {
                 break inventory;
@@ -742,11 +792,7 @@ impl DatabaseHost<'_> {
         .unwrap();
     }
 
-    async fn check(
-        mut self,
-        daemon: &Path,
-        registry: String,
-    ) -> tokio::task::JoinHandle<Result<(), Failure>> {
+    async fn check(mut self, daemon: &Path, registry: String) -> HostWorker {
         self.report_features(daemon).await;
         let mut launch = postgresql_launch();
         for image in &mut launch.images {
@@ -858,6 +904,258 @@ impl DatabaseHost<'_> {
         self.until(None, None).await;
         self.worker
     }
+
+    /// Sends a change of `object` on its present version.
+    async fn change(&self, object: Object, mutation: Mutation) -> Applied {
+        let version = self
+            .store
+            .read(Query {
+                actor: self.owner,
+                at: 0,
+                kind: QueryKind::Get(Subject::Object(object)),
+            })
+            .await
+            .unwrap()
+            .ok()
+            .map(|view| match view.value {
+                View::Resource(found) => found.version(),
+                other => panic!("not a resource: {other:?}"),
+            });
+        let command = Command::V2(CommandV2 {
+            actor: self.owner,
+            at: 0,
+            operation: Some(Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+            }),
+            if_match: version,
+            mutation,
+        });
+        let Outcome::V1(applied) = self.store.propose(command).await.unwrap();
+        applied
+    }
+
+    /// Runs the host until `version` of the application, in another process
+    /// than `not`, has opened its database and committed 20 more rows. Says
+    /// how many rows were there when it opened, and how many there are now.
+    async fn opened(&mut self, version: &str, not: Option<u32>) -> (u64, u64) {
+        let began = std::time::Instant::now();
+        loop {
+            let passed = self.turn().await;
+            let output = match self.pid() {
+                Some(pid) if Some(pid) != not => self.output().await,
+                _ => None,
+            };
+            let output = output.unwrap_or_default();
+            assert!(!output.contains("failed:"), "{output}");
+            let first = output.lines().find(|line| line.starts_with("opened "));
+            let kept = output
+                .lines()
+                .rev()
+                .find_map(|line| line.strip_prefix("kept ")?.parse().ok());
+            if let (Some(first), Some(kept)) = (first, kept) {
+                let found: BTreeMap<_, _> = first
+                    .split_whitespace()
+                    .filter_map(|part| part.split_once('='))
+                    .collect();
+                assert_eq!(found["check"], "ok", "{first}");
+                // Rows are numbered without a gap, so none was lost between.
+                assert_eq!(found["rows"], found["last"], "{first}");
+                let rows = found["rows"].parse().unwrap();
+                if found["version"] == version && kept >= rows + 20 {
+                    println!("after {:?}: {first}, now {kept}", began.elapsed());
+                    return (rows, kept);
+                }
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(180),
+                "version {version} did not open its database: {output}"
+            );
+            tokio::time::sleep(self.member.next_pause(passed)).await;
+        }
+    }
+
+    /// An application with its rows in SQLite, on an executor that runs as a
+    /// process of its own in `local`.
+    async fn check_sqlite(
+        mut self,
+        daemon: &Path,
+        local: &Path,
+        image: RegistryImageRef,
+    ) -> HostWorker {
+        self.report_features(daemon).await;
+        let object = self.object;
+        let app = Object {
+            collection: Collection::Permanent {
+                project: object.collection.project().unwrap(),
+                resource_kind: PermanentKind::Service,
+            },
+            id: Uuid::new_v4(),
+        };
+        let container = |version: &str, volumes: Vec<ServiceVolumeRef>| ServiceContainer {
+            name: "app".into(),
+            image: ServiceImage::Registry(image.clone()),
+            resources: Resources {
+                cpu_millicores: 100,
+                memory_bytes: 32 << 20,
+                disk_bytes: 8 << 20,
+                gpu_memory_bytes: 0,
+            },
+            ports: vec![],
+            health_check: None,
+            restart_policy: RestartPolicy::Always,
+            volumes,
+            secrets: vec![],
+            command: Some(vec!["/hello".into()]),
+            args: Some(vec!["/files/app.db".into(), version.into()]),
+            environment: None,
+        };
+        let created = Mutation::CreatePermanent {
+            object: app,
+            manager: PermanentManager::Direct,
+            spec: Box::new(PermanentSpec {
+                schema_version: 1,
+                name: "notes".into(),
+                workload: PermanentConfig::Service(ServiceSpec {
+                    architecture: std::env::consts::ARCH.into(),
+                    replicas: 1,
+                    containers: vec![container("1", vec![])],
+                    engine: None,
+                    stopped: true,
+                }),
+            }),
+        };
+        let reply = self.change(app, created).await;
+        assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
+        self.ask(Mutation::CreateDatabase {
+            object,
+            spec: DatabaseSpec {
+                name: "notes".into(),
+                engine: DatabaseEngine::Sqlite,
+                server: None,
+                file: Some(DatabaseFile {
+                    size_bytes: MIN_DATABASE_FILE_BYTES,
+                }),
+            },
+            launch: None,
+        })
+        .await;
+        let connect = |service_id| Mutation::BindDatabase {
+            object,
+            service_id,
+            mount: Some(DatabaseMount {
+                path: Some("/files".into()),
+                container: None,
+                file: DatabaseFile::default(),
+            }),
+        };
+        self.ask(connect(Some(app.id))).await;
+        let edit = |config: serde_json::Value| Mutation::EditPermanent {
+            object: app,
+            manager: PermanentManager::Direct,
+            patch: serde_json::json!({"workload": {"config": config}}),
+        };
+        let reply = self
+            .change(app, edit(serde_json::json!({"stopped": false})))
+            .await;
+        assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
+        let (rows, kept) = self.opened("1", None).await;
+        assert_eq!(rows, 0);
+        let status = self.read().await.unwrap().status.unwrap();
+        assert_eq!(status.phase, DatabasePhase::Ready);
+        assert_eq!(status.path.as_deref(), Some("/files"));
+
+        // A second copy, and a deletion while the service has it.
+        for (target, refused, reason) in [
+            (
+                app,
+                edit(serde_json::json!({"replicas": 2})),
+                ErrorCode::VolumeWriterBusy,
+            ),
+            (
+                object,
+                Mutation::DeleteDatabase { object },
+                ErrorCode::ParentNotEmpty,
+            ),
+        ] {
+            assert_eq!(
+                self.change(target, refused).await,
+                Applied::Rejected(reason)
+            );
+        }
+
+        // The application crashes between two writes.
+        let crashed = self.pid().unwrap();
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(i32::try_from(crashed).unwrap()).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        let (rows, kept) = {
+            let (rows, now) = self.opened("1", Some(crashed)).await;
+            assert!(rows >= kept, "{rows} of {kept} rows were left");
+            (rows, now)
+        };
+        println!("the crash kept all {rows} rows");
+
+        // A new version of the application.
+        let volumes = vec![ServiceVolumeRef {
+            id: object.id,
+            destination: Some("/files".into()),
+        }];
+        let newer = edit(serde_json::json!({"containers": [container("2", volumes)]}));
+        let old = self.pid();
+        let reply = self.change(app, newer).await;
+        assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
+        let (rows, now) = self.opened("2", old).await;
+        assert!(rows >= kept, "{rows} of {kept} rows were left");
+        let kept = now;
+
+        // The node's software dies while the application writes. The next
+        // one ends the copy it finds before it starts another.
+        let old = self.pid();
+        let HostWorker::Process(process) = &mut self.worker else {
+            panic!("the executor is not a process of its own");
+        };
+        process.0.kill().unwrap();
+        process.0.wait().unwrap();
+        self.worker = HostWorker::Process(executor_process(local, None));
+        let (rows, _) = self.opened("2", old).await;
+        assert!(rows >= kept, "{rows} of {kept} rows were left");
+
+        // Disconnected, the data stays until it is deleted.
+        self.ask(Mutation::BindDatabase {
+            object,
+            service_id: None,
+            mount: None,
+        })
+        .await;
+        let reply = self
+            .change(app, Mutation::DeletePermanent { object: app })
+            .await;
+        assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
+        let began = std::time::Instant::now();
+        loop {
+            let passed = self.turn().await;
+            let reply = self
+                .change(object, Mutation::DeleteDatabase { object })
+                .await;
+            match reply {
+                Applied::Rejected(ErrorCode::VolumeWriterBusy) => {}
+                Applied::Resource(_) => break,
+                other => panic!("the database was not deleted: {other:?}"),
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(60),
+                "the last copy did not let go of the database"
+            );
+            assert!(disk_blocks(local) > 0);
+            tokio::time::sleep(self.member.next_pause(passed)).await;
+        }
+        self.until(None, None).await;
+        assert_eq!(disk_blocks(local), 0);
+        self.worker
+    }
 }
 
 /// The space that the data files of all volumes take on the node's disk.
@@ -957,7 +1255,8 @@ async fn run(case: Case) {
     private_file::private_state_dir(&daemon).unwrap();
     // The settings of this case's daemon. The script runs one case at a time.
     let socket = local.path().join("executor.sock");
-    if managed && case != Case::Database {
+    let database = matches!(case, Case::Database | Case::Sqlite);
+    if managed && !database {
         std::env::set_var("CANAVERAL_HOST_EXECUTOR_SOCKET", &socket);
     } else {
         std::env::set_var("CANAVERAL_HOST_EXECUTOR_QUEUE", &queue_path);
@@ -1029,7 +1328,7 @@ async fn run(case: Case) {
         id: Uuid::new_v4(),
         ..object
     };
-    let (registry, [server_digest, client_digest]) = fixture_registry(&root);
+    let (registry, [server_digest, client_digest, sqlite_digest]) = fixture_registry(&root);
     let clock_store = fixture.store.clone();
     let clock_worker = tokio::spawn(async move {
         crate::config::drive_clock(&clock_store, true, None).await;
@@ -1081,6 +1380,7 @@ async fn run(case: Case) {
                         Case::Renewal => 0,
                         Case::VolumeAfterExit | Case::VolumeAfterRestart => VOLUME_BYTES,
                         Case::Database => MIN_DATABASE_BYTES,
+                        Case::Sqlite => MIN_DATABASE_FILE_BYTES,
                     },
                     permanent: Resources {
                         cpu_millicores: resources.cpu_millicores * 4 * scale,
@@ -1180,8 +1480,8 @@ async fn run(case: Case) {
             None,
         ),
     ] {
-        // The database brings its own service.
-        if case == Case::Database && matches!(mutation, Mutation::CreatePermanent { .. }) {
+        // A database brings its own service, or comes with another one.
+        if database && matches!(mutation, Mutation::CreatePermanent { .. }) {
             continue;
         }
         if let (Some(pin), Mutation::CreatePermanent { .. }) = (volume, &mutation) {
@@ -1281,7 +1581,7 @@ async fn run(case: Case) {
         after: None,
     };
     let mut planner = crate::remote_placement::PlacementReconciler::new(controller);
-    if case == Case::Database {
+    if database {
         let config = configure_worker(&root, local.path(), project, case);
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
@@ -1297,21 +1597,36 @@ async fn run(case: Case) {
             planner,
             root: &root,
             object: database_object(project, Uuid::new_v4()),
-            worker: {
+            imports,
+            worker: if case == Case::Sqlite {
+                HostWorker::Process(executor_process(local.path(), None))
+            } else {
                 let daemon = daemon.clone();
-                tokio::task::spawn_blocking(move || {
+                HostWorker::Thread(tokio::task::spawn_blocking(move || {
                     executor::Worker::run_fixture(daemon, queue_path, config, None, ca, control)
-                })
+                }))
             },
         };
         let name = format!("registry.canaveral.test:{}", registry.address.port());
-        let worker = host.check(&daemon, name).await;
+        let worker = if case == Case::Sqlite {
+            let image = RegistryImageRef {
+                registry: name,
+                repository: "host/fixture".into(),
+                digest: sqlite_digest,
+                tag: None,
+            };
+            host.check_sqlite(&daemon, local.path(), image).await
+        } else {
+            host.check(&daemon, name).await
+        };
         drop(finish);
-        tokio::time::timeout(Duration::from_secs(15), worker)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
+        if let HostWorker::Thread(worker) = worker {
+            tokio::time::timeout(Duration::from_secs(15), worker)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        }
         assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 0);
         for left in [root.join("service-mounts"), local.path().join("disks")] {
             let left: Vec<_> = walk(&left);

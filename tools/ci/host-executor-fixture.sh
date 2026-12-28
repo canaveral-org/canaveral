@@ -10,6 +10,15 @@ cc -std=c17 -O2 -Wall -Wextra -Werror -static -o "$downloads/host-http" \
   src/core/compute/backends/container/tests/fixtures/host_http.c
 sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
 
+# An application on SQLite, from the sources that the store is built with.
+sqlite=$(cargo metadata --format-version 1 --locked |
+  jq -er '.packages[] | select(.name == "libsqlite3-sys").manifest_path')
+sqlite=${sqlite%/Cargo.toml}/sqlite3
+cc -O2 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -c -o "$downloads/sqlite3.o" "$sqlite/sqlite3.c"
+cc -std=c17 -O2 -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L -I"$sqlite" -static -o "$downloads/sqlite-app" \
+  src/core/compute/backends/container/tests/fixtures/sqlite_app.c "$downloads/sqlite3.o" -lm
+sudo install -m 0755 -- "$downloads/sqlite-app" "$fixture/sqlite-app"
+
 # The pinned PostgreSQL image, by the digests in the recipe. The fixture's own
 # registry serves it, because the cases run without a way out.
 recipe=src/core/compute/backends/container/domain/src/postgresql.rs
@@ -59,7 +68,8 @@ for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_keeps_a_sqlite_database_through_crashes_and_a_new_version
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -69,6 +79,8 @@ do
       namespace=org-00000000000000000000000000000003 ;;
     *::enrolled_host_runs_a_postgresql_database_and_keeps_its_data)
       namespace=org-00000000000000000000000000000004 ;;
+    *::enrolled_host_keeps_a_sqlite_database_through_crashes_and_a_new_version)
+      namespace=org-00000000000000000000000000000005 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up

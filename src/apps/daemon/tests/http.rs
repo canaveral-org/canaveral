@@ -2458,7 +2458,8 @@ async fn tenant_matrix() {
                             object: database_object(f.project, id(number)),
                             spec: DatabaseSpec {
                                 name: format!("database-{number}"),
-                                engine: DatabaseEngine::Sqlite,
+                                // Without its server it needs no node.
+                                engine: DatabaseEngine::Postgresql,
                                 server: None,
                                 file: None,
                             },
@@ -6774,6 +6775,7 @@ mod reconcile_dispatch;
 async fn database_http_replay_scope_and_binding_versions() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+    let host = seed_database_host(&f).await;
     let server = f.serve().await;
     let owner = f.auth("project_admin");
     let base = format!("{}/databases", f.project_path());
@@ -6793,6 +6795,11 @@ async fn database_http_replay_scope_and_binding_versions() {
     assert_eq!(result.bytes, create().await.bytes);
     assert_eq!(result.headers["etag"], "\"1\"");
     assert_eq!(result.json()["serviceId"], Value::Null);
+    // An absent size becomes the ordinary one, and the reply shows it.
+    assert_eq!(
+        result.json()["spec"]["file"],
+        json!({"sizeBytes": 1_073_741_824})
+    );
     let list = server
         .send(Method::GET, &base, f.auth("viewer"), None, None)
         .await
@@ -6814,13 +6821,19 @@ async fn database_http_replay_scope_and_binding_versions() {
     }
     let mut watch = server.watch(&watch_path("project", &f), owner).await;
     assert_eq!(frame(&mut watch).await["type"], "checkpoint");
-    let bind = json!({"serviceId":id(995)});
+    let bind = json!({"serviceId":id(995), "path":"/library", "container":"web"});
     server
         .send(Method::PATCH, &path, owner, Some(bind.clone()), None)
         .await
         .code(ErrorCode::PreconditionRequired);
     let patch = |body, version| server.send(Method::PATCH, &path, owner, Some(body), Some(version));
-    for malformed in [json!({}), json!({"serviceId":null,"password":"invalid"})] {
+    for malformed in [
+        json!({}),
+        json!({"serviceId":null,"password":"invalid"}),
+        json!({"serviceId":null,"path":"/library"}),
+        json!({"serviceId":id(995),"path":"/var"}),
+        json!({"serviceId":id(995),"container":"absent"}),
+    ] {
         patch(malformed, 1).await.code(ErrorCode::InvalidRequest);
     }
     let updated = patch(bind, 1).await;
@@ -6830,6 +6843,38 @@ async fn database_http_replay_scope_and_binding_versions() {
     let event = frame(&mut watch).await;
     assert_eq!(event["subject"]["kind"], "database");
     assert_eq!(event["resource"], updated.json());
+    assert_eq!(
+        updated.json()["data"],
+        json!({"nodeId": host.node_id, "deleting": false})
+    );
+    let read = server.send(Method::GET, &path, owner, None, None).await;
+    assert_eq!(
+        read.json()["status"],
+        json!({"phase":"starting","path":"/library"})
+    );
+    let service = format!("{}/services/{}", f.project_path(), id(995));
+    let shown = server.send(Method::GET, &service, owner, None, None).await;
+    let shown = shown.json();
+    let config = &shown["spec"]["workload"]["config"];
+    assert_eq!(
+        config["containers"][0]["volumes"],
+        json!([{"id": id(6060), "destination": "/library"}])
+    );
+    // One copy has the database, and it stays while the service has it.
+    server
+        .send(
+            Method::PATCH,
+            &service,
+            owner,
+            Some(json!({"workload":{"config":{"replicas":2}}})),
+            Some(shown["version"].as_u64().unwrap()),
+        )
+        .await
+        .code(ErrorCode::VolumeWriterBusy);
+    server
+        .send(Method::DELETE, &path, owner, None, Some(2))
+        .await
+        .code(ErrorCode::ParentNotEmpty);
     let disconnect = json!({"serviceId":null});
     patch(disconnect.clone(), 1)
         .await
@@ -6838,6 +6883,11 @@ async fn database_http_replay_scope_and_binding_versions() {
     changed.assert_status(200);
     assert_eq!(changed.json()["serviceId"], Value::Null);
     assert_eq!(changed.json()["version"], 3);
+    // No node made the folder yet, so everything is gone at once.
+    server
+        .send(Method::DELETE, &path, owner, None, Some(3))
+        .await
+        .assert_status(204);
     drop(watch);
     server.stop().await;
 }
@@ -6955,6 +7005,7 @@ async fn a_model_is_looked_up_before_anything_is_downloaded() {
 async fn database_cli_connects_and_disconnects_the_project_service() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+    let host = seed_database_host(&f).await.node_id.to_string();
     let server = f.serve().await;
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
@@ -6993,10 +7044,18 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
         }
     };
     let created = invoke(call(&[
-        "create", &object, "--name", "queue", "--engine", "sqlite",
+        "create",
+        &object,
+        "--name",
+        "queue",
+        "--engine",
+        "sqlite",
+        "--disk-mib",
+        "128",
     ]))
     .await;
     assert_eq!(created["spec"]["engine"], "sqlite");
+    assert_eq!(created["spec"]["file"], json!({"sizeBytes": 134_217_728}));
     let mut read = created.clone();
     read["status"] = json!({"phase":"declared"});
     assert_eq!(invoke(call(&["show", &object])).await, read);
@@ -7009,15 +7068,19 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
         "1",
         "--service",
         &service,
+        "--path",
+        "/queue",
     ]))
     .await;
     assert_eq!(connected["serviceId"], service);
+    let shown = invoke(call(&["show", &object])).await;
+    assert_eq!(shown["status"]["path"], "/queue");
+    assert_eq!(shown["spec"]["file"], created["spec"]["file"]);
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
 
     // A PostgreSQL database gets a server on a node that can hold it.
-    let host = seed_database_host(&f).await.node_id.to_string();
     let object = id(6021).to_string();
     let created = invoke(call(&[
         "create",
