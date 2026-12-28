@@ -66,7 +66,7 @@ pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, s
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
-    set_node_defaults, Membership,
+    set_draining, set_node_defaults, Membership,
 };
 pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
