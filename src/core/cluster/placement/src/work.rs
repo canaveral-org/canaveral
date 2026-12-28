@@ -72,7 +72,8 @@ pub enum WaitReason {
     Room,
     /// It is larger than any suitable machine, even an empty one.
     TooLarge,
-    /// No suitable machine is available.
+    /// No machine is available that can run it. For a virtual machine that the
+    /// cluster cannot run at all, this never changes.
     Machine,
 }
 
@@ -185,6 +186,7 @@ pub(crate) mod tests {
             created_at: 1,
             version: 1,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 4,

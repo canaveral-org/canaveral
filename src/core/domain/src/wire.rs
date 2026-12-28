@@ -76,6 +76,11 @@ impl Resource {
             })),
             Self::ProjectKey(value) => serde_json::to_value(value),
             Self::SetupAudit(value) => serde_json::to_value(value),
+            Self::Operator(value) => {
+                let mut body = serde_json::to_value(value)?;
+                body["displayName"] = serde_json::to_value(&value.display_name)?;
+                Ok(body)
+            }
             Self::Account(value) => serde_json::to_value(value),
         }
     }
@@ -189,7 +194,7 @@ impl WatchMessage {
                 _ => return Ok(None),
             },
             Subject::Object(Object {
-                collection: Collection::ProjectRoleChanges { .. },
+                collection: Collection::ProjectRoleChanges { .. } | Collection::Operators,
                 ..
             }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),
@@ -234,6 +239,7 @@ impl From<Object> for WireSubject {
             },
             Collection::Ephemeral { .. } => "ephemeral",
             Collection::ProjectRoleChanges { .. }
+            | Collection::Operators
             | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }

@@ -598,6 +598,173 @@ fn renewal_flushes_intent_and_never_resurrects_an_attachment() {
     }
 }
 
+/// Each attachment renews its deadline every few seconds. An SD card cannot
+/// take three flushed transactions for each half of a renewal.
+#[test]
+fn renewals_leave_both_databases_alone_and_survive_a_restart() {
+    use journal::Boundary::{Dispatch, RenewalKept};
+    let floors = AuthorityFloors::empty();
+    let boundaries = [RenewalKept, Dispatch, RenewalKept];
+    for cut in 0..=boundaries.len() {
+        let dir = directory();
+        let memory = directory();
+        let live = memory.path().join("network");
+        let engine = Fake::default();
+        let open = || {
+            let root = dir.path().canonicalize().unwrap();
+            ProjectNetworks::open_with_live(&root, Some(&live), RANGE, &floors, engine.clone())
+                .unwrap()
+        };
+        let mut driver = open();
+        let id = network(1);
+        run(&mut driver, 1, Command::Ensure(id));
+        let mut requested = spec(id, 12);
+        requested.deadline = Some(now(8_000));
+        let (handle, address) = attach(&mut driver, 2, requested);
+        run(&mut driver, 3, Command::Ready(handle, true));
+        let databases = || {
+            [".network.sqlite", ".network-watermark.sqlite"].map(|name| {
+                let path = dir.path().join(name);
+                let modified = path.metadata().unwrap().modified().unwrap();
+                (fs::read(path).unwrap(), modified)
+            })
+        };
+        let settled = databases();
+        for tick in 8..50 {
+            assert_eq!(
+                driver
+                    .renew_deadline(
+                        handle,
+                        now(tick * 1_000),
+                        now(tick * 1_000 + 1_000),
+                        &floors
+                    )
+                    .unwrap(),
+                Outcome::Updated
+            );
+        }
+        driver.journal.trace.clear();
+        driver.journal.cut = (cut < boundaries.len()).then_some(cut);
+        let result = driver.renew_deadline(handle, now(50_000), now(51_000), &floors);
+        assert_eq!(result.is_err(), cut < boundaries.len());
+        assert_eq!(
+            driver.journal.trace,
+            boundaries[..(cut + 1).min(boundaries.len())]
+        );
+        assert_eq!(databases(), settled);
+        drop(driver);
+
+        // A restarted process recognises what is installed and goes on.
+        let mut driver = open();
+        run(&mut driver, 4, Command::Recover);
+        let name = "web".to_owned().try_into().unwrap();
+        assert_eq!(driver.lookup(id, &name, now(49_999)), [address]);
+        let reached = if cut >= 2 { 51_000 } else { 50_000 };
+        assert_eq!(
+            driver.lookup(id, &name, now(reached - 1)),
+            [address],
+            "cut {cut}"
+        );
+        assert!(driver.lookup(id, &name, now(reached)).is_empty());
+        assert_eq!(
+            driver
+                .renew_deadline(handle, now(reached), now(60_000), &floors)
+                .unwrap(),
+            Outcome::Updated
+        );
+
+        // Any other change is durable and ends the state in memory.
+        let kept = fs::read(&live).unwrap();
+        run(&mut driver, 5, Command::Ready(handle, false));
+        drop(driver);
+        fs::write(&live, kept).unwrap();
+        let mut driver = open();
+        assert!(driver.lookup(id, &name, now(9_000)).is_empty());
+        run(&mut driver, 6, Command::Ready(handle, true));
+        driver
+            .renew_deadline(handle, now(60_000), now(70_000), &floors)
+            .unwrap();
+        drop(driver);
+
+        // Without it, installed deadlines are unexplained and nothing serves.
+        let kept = fs::read(&live).unwrap();
+        fs::remove_file(&live).unwrap();
+        assert!(open().lookup(id, &name, now(9_000)).is_empty());
+        fs::write(&live, &kept[..kept.len() - 1]).unwrap();
+        assert!(open().lookup(id, &name, now(9_000)).is_empty());
+
+        // A power cut takes it with the network, which is then retired.
+        fs::remove_file(&live).unwrap();
+        {
+            let mut engine = engine.0.lock().unwrap();
+            engine.boot = Some(Uuid::from_u128(193));
+            engine.projects.clear();
+        }
+        let driver = open();
+        assert!(driver.state.projects[&id.project].removed);
+        assert_eq!(driver.state.boot, Uuid::from_u128(193));
+    }
+}
+
+/// Without a directory in memory a renewal is saved as any other change.
+#[test]
+fn renewals_stay_durable_without_a_directory_in_memory() {
+    let floors = AuthorityFloors::empty();
+    let dir = directory();
+    let live = dir.path().join("absent").join("network");
+    let engine = Fake::default();
+    let root = dir.path().canonicalize().unwrap();
+    let mut driver =
+        ProjectNetworks::open_with_live(&root, Some(&live), RANGE, &floors, engine.clone())
+            .unwrap();
+    let id = network(1);
+    run(&mut driver, 1, Command::Ensure(id));
+    let mut requested = spec(id, 12);
+    requested.deadline = Some(now(8_000));
+    let (handle, address) = attach(&mut driver, 2, requested);
+    run(&mut driver, 3, Command::Ready(handle, true));
+    driver
+        .renew_deadline(handle, now(8_000), now(9_000), &floors)
+        .unwrap();
+    drop(driver);
+    let name = "web".to_owned().try_into().unwrap();
+    assert_eq!(
+        opened(&dir, &engine, &floors).lookup(id, &name, now(8_999)),
+        [address]
+    );
+}
+
+/// The previous version knows only the durable deadlines. It trusts no
+/// installed port that was renewed since, and cleanup clears each of them.
+#[test]
+fn a_version_without_renewals_in_memory_recovers_by_fencing() {
+    let floors = AuthorityFloors::empty();
+    let (dir, memory) = (directory(), directory());
+    let live = memory.path().join("network");
+    let engine = Fake::default();
+    let root = dir.path().canonicalize().unwrap();
+    let mut driver =
+        ProjectNetworks::open_with_live(&root, Some(&live), RANGE, &floors, engine.clone())
+            .unwrap();
+    let id = network(1);
+    run(&mut driver, 1, Command::Ensure(id));
+    let mut requested = spec(id, 12);
+    requested.deadline = Some(now(8_000));
+    let (handle, _) = attach(&mut driver, 2, requested.clone());
+    run(&mut driver, 3, Command::Ready(handle, true));
+    driver
+        .renew_deadline(handle, now(8_000), now(9_000), &floors)
+        .unwrap();
+    drop(driver);
+
+    let mut previous = opened(&dir, &engine, &floors);
+    assert!(previous.state.projects[&id.project].held);
+    run(&mut previous, 4, Command::Fence(id, requested.assignment));
+    assert!(!previous.state.projects[&id.project].held);
+    detach(&mut previous, 5, handle);
+    attach(&mut previous, 6, spec(id, 13));
+}
+
 #[test]
 fn committed_floors_survive_restoring_both_databases() {
     let dir = directory();

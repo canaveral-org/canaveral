@@ -40,6 +40,8 @@ mod ephemeral_scheduler;
 mod host;
 pub mod ingress;
 mod limits;
+#[doc(hidden)]
+pub mod metrics;
 pub mod openapi;
 // The local reconciler and the workload driver it steps are public only to
 // the integration tests, through the `testing` feature.
@@ -82,7 +84,10 @@ pub use access::{
     SshProvider, SshSecretResolver, SshSocket, SshTransports, SshUnresolved, TargetAdvertisement,
     TargetConnector,
 };
-pub use api::{build, ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver, TxtLookup};
+pub use api::{
+    build, ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver, ImageInspection,
+    ImageRegistry, TxtLookup,
+};
 
 pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};
 pub use host::{

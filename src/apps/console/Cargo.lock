@@ -959,6 +959,7 @@ dependencies = [
  "libc",
  "reqwest",
  "rustix",
+ "rustls",
  "serde",
  "serde_ignored",
  "serde_json",
