@@ -595,8 +595,25 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
     assert!(std::fs::read(&copy).unwrap() == [&data[..], &data].concat());
     let next = saved["nextMutation"].as_u64().unwrap();
 
-    let started = agent.call("commands_run", shell(next, "sleep 600")).await;
+    // It opens a port of a program that keeps running.
+    let echo = "while :; do nc -l -s 127.0.0.1 -p 8000 -e cat; done";
+    let started = agent.call("commands_run", shell(next, echo)).await;
     let command = started.unwrap()["command"].take();
+    let open = on_target(None, json!({"port": 8000}));
+    let opened = agent.call("ports_open", open).await.unwrap();
+    let answer = timeout(Duration::from_secs(30), async {
+        let address = opened["address"].as_str().unwrap();
+        let mut local = tokio::net::TcpStream::connect(address).await.unwrap();
+        tokio::io::AsyncWriteExt::write_all(&mut local, b"hello")
+            .await
+            .unwrap();
+        let mut answer = [0; 5];
+        let read = tokio::io::AsyncReadExt::read_exact(&mut local, &mut answer);
+        read.await.map(|_| answer)
+    })
+    .await
+    .unwrap();
+    assert_eq!(&answer.unwrap(), b"hello", "{opened}");
     let cancel = on_target(Some(next + 1), json!({"command": command}));
     agent.call("commands_cancel", cancel).await.unwrap();
     let inspect = on_target(None, json!({"command": command, "stdout": 0, "stderr": 0}));

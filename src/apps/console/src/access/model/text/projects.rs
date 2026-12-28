@@ -40,12 +40,12 @@ pub const DELETE_INTRO: &str =
     "Deleting a project cannot be undone. The installation refuses while the project still holds anything.";
 pub const DELETE_SUBMIT: &str = "Delete project";
 
-pub const DETAILS_SECTION: &str = "Details";
 pub const PROJECT_LOADING: &str = "Loading the project…";
 pub const PROJECT_ID: &str = "Project ID";
 pub const ORGANISATION_ID: &str = "Organisation ID";
 
-pub const GRANTS_SECTION: &str = "Access";
+pub const GRANTS_SECTION: &str = "People with access";
+pub const PEOPLE: &str = "People";
 pub const GRANTS_LIST: &str = "People with access";
 pub const GRANTS_LOADING: &str = "Loading who has access…";
 pub const GRANTS_EMPTY: &str = "Nobody has access to this project.";
@@ -80,10 +80,9 @@ pub const KEY_ACTIONS: &str = "What the key may do";
 pub const KEY_CREATE: &str = "Create key";
 /// The title of the dialog that shows a new key once.
 pub const KEY_SHOWN: &str = "Project key";
-pub const KEY_DETAILS: &str = "Details";
-pub const KEY_SECTION: &str = "Key";
 pub const KEY_LOADING: &str = "Loading the key…";
 pub const KEY_ID: &str = "Key ID";
+pub const KEY_ALLOWS_NOTHING: &str = "Nothing yet";
 pub const REVOKE: &str = "Revoke";
 pub const REVOKE_TITLE: &str = "Revoke key";
 pub const REVOKE_INTRO: &str = "Programs that use this key stop working. This cannot be undone.";
@@ -133,7 +132,7 @@ pub fn action(action: &KeyAction) -> &'static str {
 /// What a key may do, in a line.
 pub fn actions(actions: &[KeyAction]) -> String {
     if actions.is_empty() {
-        return "Nothing yet".into();
+        return KEY_ALLOWS_NOTHING.into();
     }
     actions.iter().map(action).collect::<Vec<_>>().join(", ")
 }
@@ -186,8 +185,13 @@ pub fn key_row(key: &ProjectKey) -> String {
     format!("{}, {}", key.name, key_detail(key).replace(" · ", ", "))
 }
 
-pub fn key_details_name(key: &ProjectKey) -> String {
-    format!("Details of key {}", key.name)
+/// The name of the button that shows its details, or hides them again.
+pub fn key_details_name(key: &ProjectKey, open: bool) -> String {
+    if open {
+        format!("Hide the details of key {}", key.name)
+    } else {
+        format!("Details of key {}", key.name)
+    }
 }
 
 pub fn revoke_name(key: &ProjectKey) -> String {

@@ -302,6 +302,33 @@ fn a_stopped_service_is_started_only_with_consent() {
     assert_eq!(merged.get("stopped"), None);
 }
 
+/// A file that leaves internet access out takes it away, as its plan shows.
+#[test]
+fn internet_access_is_sent_and_read_back_and_taken_away() {
+    let owner = stack_id(PROJECT, "shop");
+    let web = item("service/web");
+    let mut stack = shop().stack;
+    let without = body("service/web");
+    assert_eq!(
+        without.pointer("/spec/workload/config/internetAccess"),
+        None
+    );
+    stack.services.get_mut("web").unwrap().internet = true;
+    let with = create_body(&stack, owner, &web, &ids()).unwrap();
+    PermanentSpec::decode_write(with["spec"].clone()).unwrap();
+    let (volume, mut service, route) = stored();
+    service["spec"] = with["spec"].clone();
+    let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+    assert_eq!(live.services[0].spec.as_ref(), Ok(&stack.services["web"]));
+
+    for (stack, before, after) in [(&stack, &without, &with), (&shop().stack, &with, &without)] {
+        let mut merged = before["spec"].clone();
+        let patch = change_body(stack, owner, &web, &ids()).unwrap();
+        merge(&mut merged, &patch["spec"]);
+        assert_eq!(merged, after["spec"]);
+    }
+}
+
 /// A hostname passes a file exactly when the API takes it as it is.
 #[test]
 fn hostnames_follow_the_rules_of_the_api() {
@@ -414,13 +441,21 @@ fn a_cluster_says_what_it_can_do_in_its_contract() {
         "PermanentServicePort": {"properties": {"clients": {}}},
         "VolumeSpec": {"properties": {"name": {}}},
         "VolumeResource": {"properties": {"managedBy": {}}},
+        "PermanentServiceConfig": {"properties": {"internetAccess": {}}},
     }}});
     let all = Support::of(&current);
-    assert!(all.images && all.environment && all.volumes && all.clients);
+    assert!(all.images && all.environment && all.volumes);
+    assert!(all.clients && all.internet);
     let older =
         Support::of(&json!({"components": {"schemas": {"VolumeSpec": {"properties": {}}}}}));
-    assert!(!older.images && !older.environment && !older.volumes && !older.clients);
-    assert!(!all.internet && !all.secrets);
+    assert!(!older.images && !older.environment && !older.volumes);
+    assert!(!older.clients && !older.internet);
+    assert!(!all.secrets);
+    // The names above are those of the contract that the daemon serves.
+    let served = include_str!("../../../api/openapi.json");
+    let served = Support::of(&serde_json::from_str(served).unwrap());
+    assert!(served.images && served.environment);
+    assert!(served.clients && served.internet);
 }
 
 /// A port that somebody opened by hand is a change that the plan names, not a
