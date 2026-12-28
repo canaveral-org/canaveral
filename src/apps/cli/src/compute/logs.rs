@@ -246,7 +246,7 @@ fn render(line: &Line, format: Output) -> String {
             "text": entry.text, "partial": entry.partial,
         })
         .to_string(),
-        Output::Text => format!(
+        Output::Text | Output::Table => format!(
             "{} {}/{} {}",
             utc(entry.at_millis),
             line.copy,
