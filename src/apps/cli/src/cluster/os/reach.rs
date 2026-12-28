@@ -113,10 +113,13 @@ impl Reach {
             save_private(&new, &access)?;
             // Any machine can claim this id. If it was not this one, the key
             // of the right one is still there.
-            if !again {
-                match fs::rename(&path, self.place(id, "previous")) {
-                    Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-                    _ => {}
+            if !again && path.exists() {
+                let previous = self.place(id, "previous");
+                remove(&previous)?;
+                // A second name, so that the file is there also when this
+                // program stops here. Not every file system has them.
+                if fs::hard_link(&path, &previous).is_err() {
+                    fs::rename(&path, &previous)?;
                 }
             }
             fs::rename(&new, &path)
@@ -247,6 +250,11 @@ mod tests {
         first.finish().unwrap();
         // This one was cut off halfway.
         fs::write(folder.path().join(format!("{id}.new")), "{").unwrap();
+        fs::hard_link(
+            folder.path().join(format!("{id}.json")),
+            folder.path().join(format!("{id}.previous")),
+        )
+        .unwrap();
         let second = Reach::create(folder.path(), "2").unwrap();
         // A machine that was not installed after all has the key before it.
         let path = second.save(&id, &key, None).unwrap();
@@ -267,6 +275,10 @@ mod tests {
         let third = Reach::create(folder.path(), "4").unwrap();
         third.save(&id, &key, Some("node-1")).unwrap();
         third.finish().unwrap();
+        assert_eq!(fs::read(&previous).unwrap(), b"{\"version\":2}");
+        // Nor is the only one that is left.
+        fs::remove_file(&path).unwrap();
+        third.save(&id, &key, Some("node-1")).unwrap();
         assert_eq!(fs::read(&previous).unwrap(), b"{\"version\":2}");
 
         // On another computer nobody knows the name.

@@ -30,6 +30,8 @@ const AT_ONCE: usize = 48;
 const ASKING: Duration = Duration::from_secs(20);
 /// Time to look at every disk, also one that has to start turning first.
 const DESCRIBING: Duration = Duration::from_secs(30);
+/// The same for a machine that the operator named, which may have many disks.
+const DESCRIBING_ALONE: Duration = Duration::from_secs(300);
 
 #[derive(Serialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
@@ -214,20 +216,38 @@ fn places(
     })
 }
 
-fn ask(record: &Record, address: SocketAddr) -> io::Result<(Link, Description)> {
+fn ask(record: &Record, address: SocketAddr, limit: Duration) -> io::Result<(Link, Description)> {
     let mut link = Link::open(record, address)?;
     link.send(&Request::Describe)?;
-    match link.receive(DESCRIBING)? {
+    let reply = link.receive(limit).map_err(|error| match error.kind() {
+        io::ErrorKind::TimedOut if limit < DESCRIBING_ALONE => io::Error::other(
+            "it still looks at its disks. Name it with --address to give it more time",
+        ),
+        _ => error,
+    })?;
+    match reply {
         Reply::Description(about) => Ok((link, *about)),
         Reply::Problem(refusal) => Err(io::Error::other(refusal.message)),
         Reply::Progress(_) => Err(io::Error::other("it did not say what it is")),
     }
 }
 
+fn patience(named: bool) -> Duration {
+    if named {
+        DESCRIBING_ALONE
+    } else {
+        DESCRIBING
+    }
+}
+
 /// Every machine that proves that it started from one of these media, and what
 /// went wrong at the other addresses. All are asked at the same time, so that
 /// nobody who dawdles hides the others.
-fn look(records: &[Record], places: &[(usize, SocketAddr)]) -> (Vec<Seen>, Vec<String>) {
+fn look(
+    records: &[Record],
+    places: &[(usize, SocketAddr)],
+    limit: Duration,
+) -> (Vec<Seen>, Vec<String>) {
     let end = Instant::now() + ASKING;
     let (next, answers) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|scope| {
@@ -238,7 +258,7 @@ fn look(records: &[Record], places: &[(usize, SocketAddr)]) -> (Vec<Seen>, Vec<S
                     break;
                 };
                 let answer = if Instant::now() < end {
-                    ask(&records[which], address)
+                    ask(&records[which], address, limit)
                 } else {
                     Err(io::Error::other("too many others answered before it"))
                 };
@@ -295,7 +315,7 @@ fn list_at(
     places: &[(usize, SocketAddr)],
     named: bool,
 ) -> Result<Value, Failure> {
-    let (seen, problems) = look(records, places);
+    let (seen, problems) = look(records, places, patience(named));
     if named && seen.is_empty() {
         return Err(problem(format!(
             "no machine of yours answers there. {}",
@@ -375,7 +395,7 @@ fn install_at(
     order: &Order,
 ) -> Result<Value, Failure> {
     let mut found = Vec::new();
-    let (seen, problems) = look(records, places);
+    let (seen, problems) = look(records, places, patience(order.address.is_some()));
     for seen in seen {
         let disk = seen
             .about
@@ -475,7 +495,7 @@ fn install_at(
         release: &about.release,
         data,
     };
-    let lost = |error: io::Error, stage: &str| {
+    let lost = |error: io::Error, stage: &str, unsaved: Option<&str>| {
         let mut message = format!("lost the machine: {error}. ");
         message += if stage.is_empty() {
             "Nobody knows whether it got the order. See with `canaveral os machines` whether it is \
@@ -487,25 +507,31 @@ fn install_at(
         if let Some(path) = &key_file {
             message += &format!(". The recovery key for its data is in {}", path.display());
         }
+        if let Some(unsaved) = unsaved {
+            message += &format!(". Also, {unsaved}");
+        }
         problem(message)
     };
     let mut said = String::new();
     seen.link
         .send(&Request::Install { plan })
-        .map_err(|error| lost(error, &said))?;
+        .map_err(|error| lost(error, &said, None))?;
     let mut known: Option<(String, String)> = None;
-    let mut saved = None;
+    let (mut saved, mut unsaved) = (None, None);
     loop {
         let progress = match seen.link.receive(SILENCE) {
             Ok(Reply::Progress(progress)) => progress,
             Ok(Reply::Problem(refusal)) => return Err(problem(refusal.message)),
             Ok(Reply::Description(_)) => continue,
-            Err(error) => return Err(lost(error, &said)),
+            Err(error) => return Err(lost(error, &said, unsaved.as_deref())),
         };
         if known.is_none() {
             if let (Some(id), Some(key)) = (progress.machine_id, progress.machine_key) {
                 // Now, because it gets the key also when nobody watches the rest.
-                saved = reach.save(&id, &key, name).ok();
+                match reach.save(&id, &key, name) {
+                    Ok(path) => saved = Some(path),
+                    Err(error) => unsaved = Some(error.to_string()),
+                }
                 known = Some((id, key));
             }
         }
@@ -792,6 +818,9 @@ mod tests {
             machines: blocked,
             ..order
         };
+        let (said, _) = run(vec![seen.clone(), named("writing")], &order);
+        let said = said.unwrap_err();
+        assert!(said.contains("lost the machine") && said.contains("cannot save the key"));
         let (said, _) = run(vec![seen, named("restarting")], &order);
         let said = said.unwrap();
         assert!(said["warning"]
@@ -867,6 +896,22 @@ mod tests {
         // One after the other, they would take a minute.
         assert!(before.elapsed() < Duration::from_secs(20));
         machine.join().unwrap();
+    }
+
+    #[test]
+    fn a_machine_that_needs_long_for_its_disks_can_get_more_time() {
+        let (record, medium) = record("aa");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let place = listener.local_addr().unwrap();
+        // It heard the question, and says nothing.
+        let machine = answer(listener, &record, &medium, Vec::new());
+        let (seen, problems) = look(&[record], &[(0, place)], Duration::from_millis(300));
+        assert!(
+            seen.is_empty() && problems[0].contains("--address"),
+            "{problems:?}"
+        );
+        assert_eq!(machine.join().unwrap(), [json!({ "do": "describe" })]);
+        assert!(patience(true) > 2 * patience(false));
     }
 
     #[test]
