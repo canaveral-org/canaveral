@@ -16,6 +16,8 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "access/apps.rs"]
+mod apps;
 #[path = "cluster/cluster.rs"]
 mod cluster;
 #[path = "storage/database.rs"]
@@ -185,6 +187,15 @@ enum Operation {
         organisation: Uuid,
         #[command(subcommand)]
         command: resources::Project,
+    },
+    /// Choose the apps a project shows to its members, and use them.
+    App {
+        #[arg(long)]
+        organisation: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[command(subcommand)]
+        command: apps::Command,
     },
     /// Manage project databases and their service connections.
     Database {
@@ -810,6 +821,11 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             command,
         } => command.run(&api, organisation).await?,
+        Operation::App {
+            organisation,
+            project,
+            command,
+        } => command.run(&api, organisation, project).await?,
         Operation::Database {
             organisation,
             project,

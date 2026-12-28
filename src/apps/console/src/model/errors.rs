@@ -620,6 +620,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
         ),
+        AppLimit => w(
+            "This project already shows as many apps as it can.",
+            "Stop showing another app first.",
+        ),
+        AppTargetInvalid => w(
+            "The app cannot open that.",
+            "Choose a port of this service, or a public address that leads to it.",
+        ),
         MembershipFanoutExceeded => w(
             "Your name appears in too many places to change at once.",
             ASK_OPERATOR,

@@ -1,9 +1,9 @@
-//! The old-reader gate for project role history.
+//! The old-reader gate for the apps a project shows to its members.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_admins_build as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
+    before_shown_apps as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
     SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};

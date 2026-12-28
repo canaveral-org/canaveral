@@ -1,0 +1,571 @@
+//! The apps a project shows to its members (CVRL-309), over the API: who may
+//! see, choose and change what, and what a member can learn besides.
+
+use super::*;
+
+const SHOWN: u128 = 1301;
+const HIDDEN: u128 = 1302;
+
+fn tile(name: &str) -> Value {
+    json!({
+        "name": name,
+        "icon": "chat",
+        "description": "Talk to each other.",
+        "opens": {"kind": "port", "port": "http"},
+    })
+}
+
+fn service(name: &str) -> PermanentSpec {
+    PermanentSpec {
+        name: name.into(),
+        ..permanent_spec(PermanentKind::Service)
+    }
+}
+
+/// A project with a service that members see and one that they do not.
+async fn seed(f: &Fixture, server: &Server) -> String {
+    let base = f.project_path();
+    let admin = f.auth("project_admin");
+    for (n, name) in [(SHOWN, "team-chat"), (HIDDEN, "payroll")] {
+        server
+            .send(
+                Method::PUT,
+                &format!("{base}/services/{}", id(n)),
+                admin,
+                Some(json!({"spec": service(name)})),
+                None,
+            )
+            .await
+            .assert_status(201);
+    }
+    server
+        .send(
+            Method::PUT,
+            &format!("{base}/apps/{}", id(SHOWN)),
+            admin,
+            Some(tile("Team chat")),
+            None,
+        )
+        .await
+        .assert_status(204);
+    base
+}
+
+async fn apps(server: &Server, base: &str, auth: &Auth) -> Value {
+    let reply = server
+        .send(Method::GET, &format!("{base}/apps"), auth, None, None)
+        .await;
+    reply.assert_status(200);
+    reply.json()
+}
+
+/// Each line of "Who may do what", for a member and for an admin.
+#[tokio::test]
+async fn members_use_shown_apps_and_only_admins_choose_them() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let base = seed(&f, &server).await;
+    let (admin, member) = (f.auth("project_admin"), f.auth("member"));
+    let app = |n| format!("{base}/apps/{}", id(n));
+
+    // See and open the shown apps: both. A member learns the tile, its state
+    // and whom to ask, and nothing that only an admin needs.
+    let seen = apps(&server, &base, member).await;
+    let clock = seen["clock"].as_u64().unwrap();
+    assert!(clock > 0);
+    assert_eq!(
+        seen,
+        json!({
+            "items": [{
+                "id": id(SHOWN), "name": "Team chat", "icon": "chat",
+                "description": "Talk to each other.", "state": "starting",
+                "since": null, "url": null, "favourite": false, "reportedAt": null,
+            }],
+            "manages": false,
+            "admins": ["Test account"],
+            "clock": clock,
+        })
+    );
+    let managed = apps(&server, &base, admin).await;
+    assert_eq!(managed["manages"], true);
+    assert_eq!(
+        managed["items"][0]["opens"],
+        json!({"kind": "port", "port": "http"})
+    );
+
+    // See that other services and databases exist: only an admin.
+    for kind in ["services", "vms", "routes", "volumes", "databases"] {
+        let list = format!("{base}/{kind}");
+        server
+            .send(Method::GET, &list, member, None, None)
+            .await
+            .code(ErrorCode::Forbidden);
+        server
+            .send(Method::GET, &list, admin, None, None)
+            .await
+            .assert_status(200);
+    }
+
+    // Choose what is shown, its name and its icon: only an admin.
+    for (method, path, body) in [
+        (Method::PUT, app(HIDDEN), Some(tile("Payroll"))),
+        (Method::PUT, app(SHOWN), Some(tile("Renamed"))),
+        (Method::DELETE, app(SHOWN), None),
+        (Method::DELETE, format!("{}/report", app(SHOWN)), None),
+    ] {
+        server
+            .send(method, &path, member, body, None)
+            .await
+            .code(ErrorCode::Forbidden);
+    }
+    server
+        .send(Method::PUT, &app(SHOWN), admin, Some(tile("Chat")), None)
+        .await
+        .assert_status(204);
+    assert_eq!(
+        apps(&server, &base, member).await["items"][0]["name"],
+        "Chat"
+    );
+
+    // Choose favourites: each for themselves.
+    let favourite = format!("{}/favourite", app(SHOWN));
+    for (auth, chosen) in [(member, true), (admin, false)] {
+        server
+            .send(
+                Method::PUT,
+                &favourite,
+                auth,
+                Some(json!({"favourite": chosen})),
+                None,
+            )
+            .await
+            .assert_status(204);
+    }
+    for (auth, chosen) in [(member, true), (admin, false)] {
+        assert_eq!(
+            apps(&server, &base, auth).await["items"][0]["favourite"],
+            chosen
+        );
+    }
+
+    // Restart or change an app: only an admin.
+    let path = format!("{base}/services/{}", id(SHOWN));
+    let edit = json!({"spec": {"replicas": 2}});
+    server
+        .send(Method::PATCH, &path, member, Some(edit), Some(1))
+        .await
+        .code(ErrorCode::NotFound);
+
+    // Another project's people and keys have no part in it.
+    for (actor, code) in [
+        ("organisation_owner", ErrorCode::Forbidden),
+        ("project_key", ErrorCode::Forbidden),
+        ("foreign_organisation_owner", ErrorCode::NotFound),
+        ("other_project_key", ErrorCode::NotFound),
+        ("operator", ErrorCode::NotFound),
+        ("unauthenticated", ErrorCode::Unauthenticated),
+    ] {
+        for (method, path, body) in [
+            (Method::GET, format!("{base}/apps"), None),
+            (Method::PUT, app(HIDDEN), Some(tile("Payroll"))),
+            (Method::PUT, format!("{}/report", app(SHOWN)), None),
+        ] {
+            let reply = server.send(method, &path, f.auth(actor), body, None).await;
+            assert_eq!(reply.status, code.status(), "{actor} {path}");
+            reply.code(code);
+        }
+    }
+
+    // Hiding takes the tile away at once, with everything it held.
+    server
+        .send(Method::DELETE, &app(SHOWN), admin, None, None)
+        .await
+        .assert_status(204);
+    assert_eq!(apps(&server, &base, member).await["items"], json!([]));
+    server
+        .send(Method::PUT, &app(SHOWN), admin, Some(tile("Chat")), None)
+        .await
+        .assert_status(204);
+    assert_eq!(
+        apps(&server, &base, member).await["items"][0]["favourite"],
+        false
+    );
+    server.stop().await;
+}
+
+/// A tile opens only what its service has, and a project shows at most 50.
+#[tokio::test]
+async fn an_app_opens_a_port_or_public_address_of_its_own_service() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let base = seed(&f, &server).await;
+    let admin = f.auth("project_admin");
+    let route = |n: u128, service: u128, audience: RouteAudience| {
+        let path = format!("{base}/routes/{}", id(n));
+        let spec = PermanentSpec {
+            name: format!("route-{n}"),
+            workload: PermanentConfig::Route(RouteSpec {
+                listener: RouteListener::Https {
+                    hostname: format!("app-{n}.example.com"),
+                },
+                backend: RouteBackend::Service {
+                    service_id: id(service),
+                    port: "http".into(),
+                },
+                audience,
+            }),
+            ..permanent_spec(PermanentKind::Route)
+        };
+        let body = json!({"spec": spec});
+        let server = &server;
+        async move {
+            server
+                .send(Method::PUT, &path, admin, Some(body), None)
+                .await
+                .assert_status(201);
+        }
+    };
+    route(1310, SHOWN, RouteAudience::Public).await;
+    route(1311, HIDDEN, RouteAudience::Public).await;
+    route(1312, SHOWN, RouteAudience::MeshOnly).await;
+    let put = |n: u128, body: Value| {
+        let path = format!("{base}/apps/{}", id(n));
+        let server = &server;
+        async move {
+            server
+                .send(Method::PUT, &path, admin, Some(body), None)
+                .await
+        }
+    };
+    let opening = |opens: Value| {
+        let mut body = tile("Chat");
+        body["opens"] = opens;
+        body
+    };
+    for refused in [
+        json!({"kind": "port", "port": "admin"}),
+        json!({"kind": "address", "routeId": id(1311)}),
+        json!({"kind": "address", "routeId": id(1312)}),
+        json!({"kind": "address", "routeId": id(1399)}),
+    ] {
+        put(SHOWN, opening(refused))
+            .await
+            .code(ErrorCode::AppTargetInvalid);
+    }
+    put(
+        SHOWN,
+        opening(json!({"kind": "address", "routeId": id(1310)})),
+    )
+    .await
+    .assert_status(204);
+    // The address is not published yet, so there is nothing to open.
+    let shown = apps(&server, &base, f.auth("member")).await;
+    assert_eq!(shown["items"][0]["url"], Value::Null);
+    assert_eq!(shown["items"][0]["state"], "starting");
+
+    put(1398, tile("Nothing")).await.code(ErrorCode::NotFound);
+    for (field, value) in [
+        ("name", json!("  ")),
+        ("name", json!("a".repeat(65))),
+        ("description", json!("a".repeat(161))),
+        ("description", json!("two\nlines")),
+        ("icon", json!("https://example.test/icon.png")),
+    ] {
+        let mut body = tile("Chat");
+        body[field] = value;
+        put(SHOWN, body).await.code(ErrorCode::InvalidRequest);
+    }
+    server.stop().await;
+}
+
+/// Telling the admins takes one request, and one report stands for an hour.
+#[tokio::test]
+async fn a_member_tells_the_admins_that_an_app_does_not_work() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let base = seed(&f, &server).await;
+    let (admin, member) = (f.auth("project_admin"), f.auth("member"));
+    let report = format!("{base}/apps/{}/report", id(SHOWN));
+    let tell = |auth| server.send(Method::PUT, &report, auth, None, None);
+
+    tell(member).await.assert_status(204);
+    let told = apps(&server, &base, member).await["items"][0].clone();
+    let at = told["reportedAt"].as_u64().unwrap();
+    assert!(told.get("reportedBy").is_none(), "{told}");
+    let seen = apps(&server, &base, admin).await["items"][0].clone();
+    assert_eq!(seen["reportedAt"], at);
+    assert_eq!(seen["reportedBy"], "Test account");
+
+    testing::advance_memory_fixture_clock(&f.s, at + APP_REPORT_SECONDS - 1);
+    tell(f.auth("multi_org_member")).await.assert_status(204);
+    assert_eq!(
+        apps(&server, &base, member).await["items"][0]["reportedAt"],
+        at
+    );
+    testing::advance_memory_fixture_clock(&f.s, at + APP_REPORT_SECONDS);
+    tell(f.auth("multi_org_member")).await.assert_status(204);
+    assert_eq!(
+        apps(&server, &base, member).await["items"][0]["reportedAt"],
+        at + APP_REPORT_SECONDS
+    );
+
+    server
+        .send(Method::DELETE, &report, admin, None, None)
+        .await
+        .assert_status(204);
+    assert_eq!(
+        apps(&server, &base, member).await["items"][0]["reportedAt"],
+        Value::Null
+    );
+    server.stop().await;
+}
+
+/// The tiles follow the grant: someone who is an admin in one project and a
+/// member in another builds in the first and gets tiles in the second, and
+/// loses them with their access.
+#[tokio::test]
+async fn tiles_follow_a_persons_role_in_each_project() {
+    let f = Fixture::build().await;
+    project_member(
+        &f.s,
+        session_actor(f.auth("organisation_owner")),
+        f.empty_project,
+        3,
+        ProjectRole::Admin,
+    )
+    .await;
+    let server = f.serve().await;
+    let base = seed(&f, &server).await;
+    let person = f.auth("member");
+    let own = format!(
+        "/organisations/{}/projects/{}",
+        f.org, f.empty_project.project_id
+    );
+    server
+        .send(Method::GET, &format!("{own}/services"), person, None, None)
+        .await
+        .assert_status(200);
+    server
+        .send(Method::GET, &format!("{base}/services"), person, None, None)
+        .await
+        .code(ErrorCode::Forbidden);
+    assert_eq!(apps(&server, &own, person).await["items"], json!([]));
+    assert_eq!(
+        apps(&server, &base, person).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    server
+        .send(
+            Method::DELETE,
+            &format!("{base}/members/{}", id(53)),
+            f.auth("project_admin"),
+            None,
+            Some(1),
+        )
+        .await
+        .assert_status(204);
+    server
+        .send(Method::GET, &format!("{base}/apps"), person, None, None)
+        .await
+        .code(ErrorCode::NotFound);
+    server.stop().await;
+}
+
+/// Every operation on a named service, database, volume, route, virtual
+/// machine or app answers a member the same whether it exists or not.
+#[tokio::test]
+async fn a_member_cannot_tell_a_hidden_resource_from_a_missing_one() {
+    let mut f = Fixture::build().await;
+    for kind in [
+        PermanentKind::Vm,
+        PermanentKind::Service,
+        PermanentKind::Route,
+    ] {
+        let object = Object {
+            collection: Collection::Permanent {
+                project: f.project,
+                resource_kind: kind,
+            },
+            id: id(995),
+        };
+        proposal(
+            &f.s,
+            session_actor(f.auth("project_admin")),
+            Mutation::CreatePermanent {
+                object,
+                spec: Box::new(permanent_spec(kind)),
+                manager: PermanentManager::Direct,
+            },
+            None,
+            time(),
+        )
+        .await;
+    }
+    let admin = session_actor(f.auth("project_admin"));
+    for mutation in [
+        Mutation::CreateDatabase {
+            object: database_object(f.project, id(995)),
+            spec: DatabaseSpec {
+                name: "ledger".into(),
+                engine: DatabaseEngine::Sqlite,
+            },
+        },
+        Mutation::CreateVolume {
+            object: volume_object(f.project, id(995)),
+            spec: VolumeSpec {
+                size_bytes: 4096,
+                placement: VolumePlacement::Scheduled,
+            },
+        },
+    ] {
+        proposal(&f.s, admin, mutation, None, time()).await;
+    }
+    f.auth.remove("viewer");
+    let server = f.serve().await;
+    let member = f.auth("member");
+    let mut checked = 0;
+    for (method, template, operation) in operations() {
+        if !template.contains("{resourceId}") {
+            continue;
+        }
+        let name = operation["operationId"].as_str().unwrap();
+        let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
+        let mut case = route_case(template, name, "member", &f);
+        for query in operation["parameters"].as_array().into_iter().flatten() {
+            if query["in"] == "query" && query["required"] == true {
+                case.path.push_str("?output=running");
+            }
+        }
+        // Some cases name another ID so that the operation could succeed.
+        let named = case.path.split('/').nth(6).unwrap().to_owned();
+        let version = (matches!(method, Method::PATCH | Method::DELETE)
+            || name.starts_with("manage")
+            || name == "verifyHostname")
+            .then_some(1);
+        let real = case
+            .path
+            .replace(named.split('?').next().unwrap(), &id(995).to_string());
+        let missing = real.replace(&id(995).to_string(), &id(4242).to_string());
+        let ask = async |path: String| {
+            let body = case.body.clone();
+            let method = method.clone();
+            server.send(method, &path, member, body, version).await
+        };
+        let (real, missing) = (ask(real).await, ask(missing).await);
+        assert!(
+            matches!(real.status, 403 | 404),
+            "{name}: {} {}",
+            real.status,
+            String::from_utf8_lossy(&real.bytes)
+        );
+        real.identical_problem(&missing);
+        checked += 1;
+    }
+    assert!(checked >= 25, "only {checked} operations name a resource");
+    server.stop().await;
+}
+
+/// The project's change stream says nothing to a member about a service, a
+/// volume or an app.
+#[tokio::test]
+async fn a_members_watch_does_not_mention_services() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let mut stream = server
+        .watch(&watch_path("project", &f), f.auth("member"))
+        .await;
+    assert_eq!(frame(&mut stream).await["type"], "checkpoint");
+    let base = seed(&f, &server).await;
+    server
+        .send(
+            Method::PUT,
+            &format!("{base}/volumes/{}", id(1320)),
+            f.auth("project_admin"),
+            Some(json!({"sizeBytes": 4096, "placement": {"kind": "scheduled"}})),
+            None,
+        )
+        .await
+        .assert_status(201);
+    server
+        .send(
+            Method::PATCH,
+            &base,
+            f.auth("organisation_owner"),
+            Some(json!({"name": "Renamed"})),
+            Some(1),
+        )
+        .await
+        .assert_status(200);
+    // The first change that reaches the member is the project's own.
+    let update = frame(&mut stream).await;
+    assert_eq!(update["subject"]["kind"], "project", "{update}");
+    server.stop().await;
+}
+
+/// The CLI gives an admin and a member the same rights as the API.
+#[tokio::test]
+async fn the_cli_shows_lists_and_hides_an_app() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    seed(&f, &server).await;
+    let work = tempfile::tempdir().unwrap();
+    let session = |actor: &str| {
+        let path = work.path().join(actor);
+        let token = f.auth(actor).0.as_deref().unwrap();
+        let token = token.strip_prefix("Bearer ").unwrap();
+        private_test_file(
+            &path,
+            &json!({"token": token, "origin": server.base}).to_string(),
+        );
+        path
+    };
+    let (admin, member) = (session("project_admin"), session("member"));
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let run = |session: PathBuf, args: Vec<String>| {
+        let scope = ["app", "--organisation", &org, "--project", &project];
+        let args: Vec<String> = scope.into_iter().map(str::to_owned).chain(args).collect();
+        let server = &server;
+        async move {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            cli(server, &session, &args).await
+        }
+    };
+    let args = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+    let service = id(HIDDEN).to_string();
+    let shown = args(&[
+        "show",
+        &service,
+        "--name",
+        "Payslips",
+        "--description",
+        "See what you earned.",
+        "--icon",
+        "document",
+        "--port",
+        "http",
+    ]);
+    run(admin.clone(), shown).await;
+    run(member.clone(), args(&["favourite", &service])).await;
+    run(member.clone(), args(&["report", &service])).await;
+    let seen = run(member.clone(), args(&["list"])).await;
+    let tile = &seen["items"][0];
+    assert_eq!(tile["name"], "Payslips");
+    assert_eq!(tile["icon"], "document");
+    assert_eq!(tile["favourite"], true);
+    assert!(tile["reportedAt"].is_u64(), "{seen}");
+
+    run(member.clone(), args(&["favourite", &service, "--remove"])).await;
+    run(admin.clone(), args(&["clear-report", &service])).await;
+    let seen = run(member.clone(), args(&["list"])).await;
+    assert_eq!(seen["items"][0]["favourite"], false);
+    assert_eq!(seen["items"][0]["reportedAt"], Value::Null);
+
+    run(admin, args(&["hide", &service])).await;
+    let seen = run(member, args(&["list"])).await;
+    assert_eq!(seen["items"].as_array().unwrap().len(), 1);
+    assert_eq!(seen["items"][0]["name"], "Team chat");
+    server.stop().await;
+}

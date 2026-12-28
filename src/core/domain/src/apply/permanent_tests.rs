@@ -6324,3 +6324,6 @@ fn repeated_mark_dispatched_keeps_the_first_dispatch_id() {
 
 #[path = "remote_service_tests.rs"]
 mod remote_service_tests;
+
+#[path = "apps_tests.rs"]
+mod apps_tests;

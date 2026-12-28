@@ -9,7 +9,7 @@ paths:
       summary: List databases
       x-authorization:
         - action: read_database
-          actors: [project_admin, member]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -47,7 +47,7 @@ paths:
       summary: Read a database
       x-authorization:
         - action: read_database
-          actors: [project_admin, member]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -175,7 +175,7 @@ paths:
       summary: List volumes
       x-authorization:
         - action: read_volume
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -214,7 +214,7 @@ paths:
       summary: Read volume
       x-authorization:
         - action: read_volume
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []

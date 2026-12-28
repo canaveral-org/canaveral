@@ -393,6 +393,31 @@ fn status(
     Ok(status_with(&claim, reason))
 }
 
+pub(in crate::apply::network) fn public_address(
+    reader: &impl Reader,
+    route: Object,
+    value: &PermanentResource,
+    grants: &impl EndpointGrants,
+) -> Decision<Option<PublicAddress>> {
+    let Some(claim) = claim(reader, route)?.filter(|claim| claim.withdrawal_reason.is_none())
+    else {
+        return Ok(None);
+    };
+    let Some(address) = claim
+        .attachments
+        .iter()
+        .filter(|binding| !binding.withdrawn && !binding.withdrawal_requested)
+        .flat_map(|binding| &binding.addresses)
+        .next()
+    else {
+        return Ok(None);
+    };
+    Ok(Some(PublicAddress {
+        url: format!("http://{}", SocketAddr::new(*address, claim.port)),
+        serving: status(reader, route, value, None, grants)?.state == IngressState::Serving,
+    }))
+}
+
 fn status_with(claim: &IngressClaim, reason: IngressReason) -> IngressStatus {
     IngressStatus {
         route_id: claim.route.id,

@@ -100,6 +100,29 @@ pub fn register_claim_hostname<R: Registrar + ?Sized>(registrar: &mut R, handler
     registrar.add(operation(OperationId::ClaimHostname), call);
 }
 
+/// `clearAppReport`: DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report.
+pub trait ClearAppReport: Send + Sync {
+    fn clear_app_report(&self, cx: &Context, params: ClearAppReportParams) -> impl Future<Output = Result<ClearAppReportResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `clearAppReport`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_clear_app_report<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ClearAppReport + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.clear_app_report(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ClearAppReport), call);
+}
+
 /// `clearVolumeHold`: PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/clear-hold.
 pub trait ClearVolumeHold: Send + Sync {
     fn clear_volume_hold(&self, cx: &Context, params: ClearVolumeHoldParams, body: ClearVolumeHoldRequest) -> impl Future<Output = Result<ClearVolumeHoldResponse, Problem>> + Send;
@@ -1806,6 +1829,29 @@ pub fn register_grow_volume<R: Registrar + ?Sized>(registrar: &mut R, handler: A
     registrar.add(operation(OperationId::GrowVolume), call);
 }
 
+/// `hideApp`: DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}.
+pub trait HideApp: Send + Sync {
+    fn hide_app(&self, cx: &Context, params: HideAppParams) -> impl Future<Output = Result<HideAppResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `hideApp`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_hide_app<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl HideApp + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.hide_app(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::HideApp), call);
+}
+
 /// `invokeCapability`: PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities/{capabilityOperation}.
 pub trait InvokeCapability: Send + Sync {
     fn invoke_capability(&self, cx: &Context, params: InvokeCapabilityParams, body: InvokeCapabilityRequest) -> impl Future<Output = Result<InvokeCapabilityResponse, Problem>> + Send;
@@ -2236,6 +2282,29 @@ pub fn register_list_setup_audit<R: Registrar + ?Sized>(registrar: &mut R, handl
     registrar.add(operation(OperationId::ListSetupAudit), call);
 }
 
+/// `listShownApps`: GET /organisations/{organisationId}/projects/{projectId}/apps.
+pub trait ListShownApps: Send + Sync {
+    fn list_shown_apps(&self, cx: &Context, params: ListShownAppsParams) -> impl Future<Output = Result<ListShownAppsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listShownApps`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_shown_apps<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListShownApps + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_shown_apps(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListShownApps), call);
+}
+
 /// `listVms`: GET /organisations/{organisationId}/projects/{projectId}/vms.
 pub trait ListVms: Send + Sync {
     fn list_vms(&self, cx: &Context, params: ListVmsParams) -> impl Future<Output = Result<ListVmsResponse, Problem>> + Send;
@@ -2548,6 +2617,29 @@ pub fn register_renew_ephemeral<R: Registrar + ?Sized>(registrar: &mut R, handle
     registrar.add(operation(OperationId::RenewEphemeral), call);
 }
 
+/// `reportApp`: PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report.
+pub trait ReportApp: Send + Sync {
+    fn report_app(&self, cx: &Context, params: ReportAppParams) -> impl Future<Output = Result<ReportAppResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `reportApp`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_report_app<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ReportApp + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.report_app(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ReportApp), call);
+}
+
 /// `revokeJoinToken`: DELETE /join-tokens/{joinTokenId}.
 pub trait RevokeJoinToken: Send + Sync {
     fn revoke_join_token(&self, cx: &Context, params: RevokeJoinTokenParams) -> impl Future<Output = Result<RevokeJoinTokenResponse, Problem>> + Send;
@@ -2623,6 +2715,33 @@ pub fn register_rotate_recovery_key<R: Registrar + ?Sized>(registrar: &mut R, ha
         })
     });
     registrar.add(operation(OperationId::RotateRecoveryKey), call);
+}
+
+/// `setAppFavourite`: PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite.
+pub trait SetAppFavourite: Send + Sync {
+    fn set_app_favourite(&self, cx: &Context, params: SetAppFavouriteParams, body: SetAppFavouriteRequest) -> impl Future<Output = Result<SetAppFavouriteResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setAppFavourite`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_app_favourite<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetAppFavourite + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_app_favourite(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetAppFavourite), call);
 }
 
 /// `setHostnameLimits`: PUT /installation/hostname-limits.
@@ -2922,6 +3041,33 @@ pub fn register_set_shared_web_listeners<R: Registrar + ?Sized>(registrar: &mut 
     registrar.add(operation(OperationId::SetSharedWebListeners), call);
 }
 
+/// `showApp`: PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}.
+pub trait ShowApp: Send + Sync {
+    fn show_app(&self, cx: &Context, params: ShowAppParams, body: ShowAppRequest) -> impl Future<Output = Result<ShowAppResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `showApp`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_show_app<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ShowApp + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.show_app(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ShowApp), call);
+}
+
 /// `signIn`: PUT /auth/sessions/{sessionId}.
 pub trait SignIn: Send + Sync {
     fn sign_in(&self, cx: &Context, params: SignInParams, body: SignInRequest) -> impl Future<Output = Result<SignInResponse, Problem>> + Send;
@@ -3089,14 +3235,20 @@ pub fn register_withdraw_ingress<R: Registrar + ?Sized>(registrar: &mut R, handl
 ///
 /// Its WebSocket operations (`StreamCapabilities`) are implemented and registered by
 /// the daemon on their own.
-pub trait AccessApi: GetCapabilities + InvokeCapability {}
+pub trait AccessApi: ClearAppReport + GetCapabilities + HideApp + InvokeCapability + ListShownApps + ReportApp + SetAppFavourite + ShowApp {}
 
-impl<T: ?Sized + GetCapabilities + InvokeCapability> AccessApi for T {}
+impl<T: ?Sized + ClearAppReport + GetCapabilities + HideApp + InvokeCapability + ListShownApps + ReportApp + SetAppFavourite + ShowApp> AccessApi for T {}
 
 /// Registers every `access` operation of `handler`.
 pub fn register_access<R: Registrar + ?Sized, H: AccessApi + 'static>(registrar: &mut R, handler: Arc<H>) {
+    register_clear_app_report(registrar, Arc::clone(&handler));
     register_get_capabilities(registrar, Arc::clone(&handler));
+    register_hide_app(registrar, Arc::clone(&handler));
     register_invoke_capability(registrar, Arc::clone(&handler));
+    register_list_shown_apps(registrar, Arc::clone(&handler));
+    register_report_app(registrar, Arc::clone(&handler));
+    register_set_app_favourite(registrar, Arc::clone(&handler));
+    register_show_app(registrar, Arc::clone(&handler));
 }
 
 /// Every `cluster` operation the API registers: implement each trait and

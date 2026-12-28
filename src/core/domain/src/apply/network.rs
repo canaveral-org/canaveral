@@ -150,6 +150,29 @@ pub(in crate::apply) fn project_status(
     ingress::project_status(reader, object, value, grants)
 }
 
+/// Where a published route answers people.
+pub(in crate::apply) struct PublicAddress {
+    pub url: String,
+    /// A node serves it now.
+    pub serving: bool,
+}
+
+/// The address of a route, while it is published and not being withdrawn.
+pub(in crate::apply) fn public_address(
+    reader: &impl Reader,
+    route: Object,
+    value: &PermanentResource,
+    grants: &impl EndpointGrants,
+) -> Decision<Option<PublicAddress>> {
+    let PermanentConfig::Route(spec) = &value.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    match spec.listener {
+        RouteListener::Https { .. } => hostname::public_address(reader, route),
+        RouteListener::Tcp { .. } => ingress::public_address(reader, route, value, grants),
+    }
+}
+
 /// Refuse to edit or delete a route that is still published or claimed.
 pub(in crate::apply) fn require_route_unclaimed(
     reader: &impl Reader,

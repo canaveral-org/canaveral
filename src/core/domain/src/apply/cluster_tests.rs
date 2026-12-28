@@ -1976,6 +1976,11 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
         | Mutation::CreateVolume { .. }

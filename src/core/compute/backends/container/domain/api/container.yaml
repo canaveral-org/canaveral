@@ -9,7 +9,7 @@ paths:
       summary: List service resources
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -48,7 +48,7 @@ paths:
       summary: Read service resource
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
         - action: read_service_output
           actors: [project_admin, project_key]

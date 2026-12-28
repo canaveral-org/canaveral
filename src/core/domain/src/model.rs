@@ -217,6 +217,31 @@ pub enum Mutation {
         time: crate::PlacementTime,
         action: Box<crate::RemotePlacement>,
     },
+    /// Create or replace the tile of a service on the members' dashboard.
+    ShowApp {
+        project: ProjectScope,
+        service_id: Uuid,
+        tile: crate::AppTile,
+    },
+    HideApp {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
+    /// The caller's own choice.
+    SetAppFavourite {
+        project: ProjectScope,
+        service_id: Uuid,
+        favourite: bool,
+    },
+    /// Tell the project's admins that an app does not work.
+    ReportApp {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
+    ClearAppReport {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
     CreateDatabase {
         object: Object,
         spec: crate::DatabaseSpec,

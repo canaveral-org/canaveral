@@ -1,5 +1,5 @@
 use super::{
-    body, cluster, compute, container, environment, identity, network, storage, Endpoint, Ids,
+    apps, body, cluster, compute, container, environment, identity, network, storage, Endpoint, Ids,
 };
 use crate::ApiResult;
 use axum::{extract::Request, http::Method};
@@ -78,6 +78,10 @@ pub(super) async fn mutation(
         Err(request) => *request,
     };
     let request = match environment::mutation(endpoint, method, &ids, request).await {
+        Ok(mutation) => return mutation,
+        Err(request) => *request,
+    };
+    let request = match apps::mutation(endpoint, method, &ids, request).await {
         Ok(mutation) => return mutation,
         Err(request) => *request,
     };

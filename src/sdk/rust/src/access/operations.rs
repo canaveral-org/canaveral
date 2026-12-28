@@ -130,6 +130,42 @@ crate::operations::operations! {
     delete_project: DELETE_PROJECT
         (organisation_id, project_id) if_match [version]
         -> ();
+    /// List the apps a project shows to its members.
+    ///
+    /// `listShownApps`: `GET /organisations/{organisationId}/projects/{projectId}/apps`
+    list_shown_apps: LIST_SHOWN_APPS
+        (organisation_id, project_id)
+        -> crate::types::ShownApps;
+    /// Show a service to the project's members.
+    ///
+    /// `showApp`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
+    show_app: SHOW_APP
+        (organisation_id, project_id, resource_id) json [body: crate::types::AppTile]
+        -> ();
+    /// Stop showing a service to the project's members.
+    ///
+    /// `hideApp`: `DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
+    hide_app: HIDE_APP
+        (organisation_id, project_id, resource_id)
+        -> ();
+    /// Choose whether an app is one of your favourites.
+    ///
+    /// `setAppFavourite`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite`
+    set_app_favourite: SET_APP_FAVOURITE
+        (organisation_id, project_id, resource_id) json [body: crate::types::AppFavourite]
+        -> ();
+    /// Tell the project's admins that an app does not work.
+    ///
+    /// `reportApp`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
+    report_app: REPORT_APP
+        (organisation_id, project_id, resource_id)
+        -> ();
+    /// Clear the report about an app.
+    ///
+    /// `clearAppReport`: `DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
+    clear_app_report: CLEAR_APP_REPORT
+        (organisation_id, project_id, resource_id)
+        -> ();
     /// Discover a lease's target capabilities.
     ///
     /// `getCapabilities`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities`

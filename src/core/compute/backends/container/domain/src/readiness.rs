@@ -93,6 +93,11 @@ pub fn probe_check(
 }
 
 impl Health {
+    /// When a host last vouched for the execution, if one ever did.
+    pub fn observed_at(&self) -> Option<Timestamp> {
+        (self.observed_at != 0).then_some(self.observed_at)
+    }
+
     /// Record a lifecycle sample and project service readiness.
     pub fn observe(
         &mut self,

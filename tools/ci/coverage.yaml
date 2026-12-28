@@ -16255,7 +16255,7 @@ coverage:
         tests:
           - canaveral_domain_identity::policy::tests::project_owners_build_and_members_use
           - canaveral_domain::apply::cluster_tests::project_role_tests::a_role_builds_in_its_own_project_only
-          - canaveral_domain::apply::cluster_tests::project_role_tests::members_use_apps_and_borrow_environments_without_reading_output
+          - canaveral_domain::apply::cluster_tests::project_role_tests::members_borrow_environments_without_seeing_what_was_built
           - canaveral_domain::apply::cluster_tests::project_role_tests::a_role_change_counts_from_the_next_command_and_keeps_what_was_built
           - canaveral_domain::apply::cluster_tests::project_role_tests::an_entry_logged_under_the_earlier_rule_keeps_its_result
           - canaveral_store::tests::project_roles::an_upgrade_keeps_a_members_work_and_ends_their_right_to_build
@@ -16288,6 +16288,54 @@ coverage:
           - http::project_permissions::legacy_viewer_uses_member_access_without_invalidating_its_watch
           - http::project_permissions::role_history_lists_committed_changes_for_project_admins_only
           - http::capability_routes::lease_keys_and_open_sessions_follow_current_owner_access
+
+  - capabilities:
+      - api:listShownApps
+      - api:showApp
+      - api:hideApp
+      - api:setAppFavourite
+      - api:reportApp
+      - api:clearAppReport
+      - error:app_limit
+      - error:app_target_invalid
+      - feature:shown-apps
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_works_until_its_service_stops_and_says_since_when
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_on_a_silent_host_stopped_when_the_host_was_last_heard
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_is_an_update_for_a_while_and_then_broken
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_that_never_worked_starts_for_a_while_and_is_then_broken
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::hiding_an_app_or_deleting_its_service_leaves_nothing
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_report_stands_for_an_hour_and_names_who_sent_it_to_admins_only
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_favourite_is_ones_own_and_goes_with_the_person
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_project_shows_no_more_than_fifty_apps
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_snapshot_takes_only_a_well_formed_tile_under_its_own_key
+          - canaveral_store::tests::old_readers::the_formats_change_together_at_the_old_reader_gate
+          - canaveral_store::tests::replay::schema_upgrade_reseals_the_first_release_snapshot
+      - job: core/foundation
+        tests:
+          - http::openapi_conformance
+          - http::tenant_matrix
+          - http::apps::members_use_shown_apps_and_only_admins_choose_them
+          - http::apps::an_app_opens_a_port_or_public_address_of_its_own_service
+          - http::apps::a_member_tells_the_admins_that_an_app_does_not_work
+          - http::apps::tiles_follow_a_persons_role_in_each_project
+          - http::apps::a_member_cannot_tell_a_hidden_resource_from_a_missing_one
+          - http::apps::a_members_watch_does_not_mention_services
+          - canaverald::api::tests::apps_adapter_serves_every_app_operation
+  - capabilities:
+      - cli:app
+      - cli:app list
+      - cli:app show
+      - cli:app hide
+      - cli:app favourite
+      - cli:app report
+      - cli:app clear-report
+    checks:
+      - job: core/foundation
+        tests:
+          - http::apps::the_cli_shows_lists_and_hides_an_app
 
   - capabilities:
       - feature:console-canvas-engine

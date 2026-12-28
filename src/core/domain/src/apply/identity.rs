@@ -20,7 +20,8 @@ use records::{
 // Pruning Identity's expired records, for the receipt sweep and the
 // coordinator.
 pub(super) use grant::{
-    authorize, organisation_active, project_member_role, project_membership, require_project, Grant,
+    authorize, in_project, organisation_active, project_admin_names, project_member_role,
+    project_membership, require_project, Grant,
 };
 pub(super) use prune::{bootstrap_setup_active, prune_session, prune_setup, prune_target};
 pub(super) mod session;

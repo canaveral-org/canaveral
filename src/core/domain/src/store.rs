@@ -186,6 +186,10 @@ pub enum QueryKind {
         limit: u16,
     },
     Get(Subject),
+    /// The apps a project shows, as the caller may see them.
+    ShownApps {
+        project: ProjectScope,
+    },
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
     List {
@@ -400,6 +404,7 @@ pub enum View {
         copy: Option<Box<crate::VolumeCopy>>,
     },
     Resource(Resource),
+    ShownApps(crate::ShownApps),
     Me(Me),
     SetupUsable,
     PermanentReconcile {

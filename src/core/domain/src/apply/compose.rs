@@ -8,6 +8,7 @@
 
 use super::*;
 
+pub(super) mod apps;
 pub(super) mod cluster;
 mod rejoin;
 mod replace_vm;
