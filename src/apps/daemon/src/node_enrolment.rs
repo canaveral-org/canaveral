@@ -34,6 +34,9 @@ pub(crate) use lab_proof10::{
 mod member;
 pub(crate) mod mesh;
 pub(crate) mod metrics;
+pub(crate) mod microvm;
+#[cfg(target_os = "linux")]
+mod microvm_host;
 mod output;
 pub(crate) mod placement;
 mod promise;
@@ -279,6 +282,9 @@ enum Request {
         /// The machine's own clock, in Unix seconds.
         now: u64,
     },
+    MicroVmV1 {
+        poll: microvm::Poll,
+    },
 }
 
 impl Request {
@@ -294,7 +300,8 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
-            | Self::MetricsV1 { .. } => Err(crypto_error()),
+            | Self::MetricsV1 { .. }
+            | Self::MicroVmV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -370,6 +377,9 @@ enum Reply {
         after: u64,
         /// And call again after this long.
         seconds: u64,
+    },
+    MicroVmV1 {
+        leases: microvm::Leases,
     },
 }
 

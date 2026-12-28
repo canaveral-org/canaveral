@@ -478,6 +478,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             ],
         ),
         AdmitEphemeral { .. }
+        | AdmitOfferedEphemeral { .. }
         | ReadyEphemeral { .. }
         | ExpireEphemeral { .. }
         | NoticeEphemeralPreemption { .. }

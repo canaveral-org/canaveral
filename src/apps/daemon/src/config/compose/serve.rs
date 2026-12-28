@@ -762,6 +762,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let hub = Arc::clone(&enrolment.metrics);
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
+        let microvms = Arc::clone(&enrolment.microvms);
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -939,6 +940,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     if control && replication.is_some() && ordinary_renewal.enabled() => Err(local("protected VM dispatch activation stopped")),
                 () = node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile),
                     if control && replication.is_some() => Err(local("protected host detector stopped")),
+                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
                 () = drive_clock(&store, replication.is_some(), change_signal.as_ref()), if control => Err(local("clock driver stopped")),
             };
             let _ = stop_enrolment.send(());

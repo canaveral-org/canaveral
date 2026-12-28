@@ -6,6 +6,9 @@ use canaveral_domain::{
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "durable/microvm_host.rs"]
+mod microvm_host;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 

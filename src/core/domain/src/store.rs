@@ -272,6 +272,12 @@ pub enum QueryKind {
         request_id: Uuid,
     },
     PlanEphemeralAdmission,
+    /// The next request to admit among the nodes that made these offers.
+    PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// Every request that still holds capacity on this node.
+    NodeEphemerals {
+        node: crate::NodeActor,
+    },
     ScanEphemeralExpiry(EphemeralExpiryCursor),
     NodeDefaults,
     /// The registered installation recovery key's fingerprint.
@@ -464,6 +470,7 @@ pub enum View {
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
+    NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     PlacementDecision(crate::PlacementDecision),
