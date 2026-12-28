@@ -4778,6 +4778,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_second_restore_moves_on_from_the_first
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_host_that_used_later_permits_accepts_the_restored_ones
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_restore_lets_go_of_a_replica_that_control_had_just_settled
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_restored_linux_vm_starts_again_beside_its_disk
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_restored_linux_vm_that_was_turned_off_stays_off
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_restored_lease_ends_although_its_node_saw_it_renewed
           - canaveral_store::backup::tests::a_restored_node_continues_past_everything_the_lost_one_did
           - canaveral_store::backup::tests::an_image_holds_applied_state_only

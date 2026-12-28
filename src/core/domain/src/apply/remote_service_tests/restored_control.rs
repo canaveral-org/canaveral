@@ -4,7 +4,7 @@ use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement};
 use crate::persistence::supersede_predecessor;
 
-const MARGIN: u64 = 1 << 40;
+pub(super) const MARGIN: u64 = 1 << 40;
 
 pub(super) fn restore(tx: &mut MemoryTransaction) -> crate::persistence::Superseded {
     let keys = tx.rows().keys().cloned().collect();
