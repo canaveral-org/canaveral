@@ -3,9 +3,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
-    point, px, test::TestWindowExt as _, App, AppContext as _, Entity, Focusable as _, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput,
-    Point, ScrollDelta, ScrollEvent, TestAppContext, Window,
+    point, px, size, test::TestWindowExt as _, App, AppContext as _, Entity, Focusable as _,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext, Window,
 };
 
 use super::{super::view::Gesture, *};
@@ -13,17 +13,26 @@ use crate::kit;
 
 const FAR: BlockId = BlockId(9);
 
-struct Stage {
-    view: Entity<CanvasView>,
-    counter: Rc<counter::CounterState>,
-    readout: Rc<readout::ReadoutState>,
+pub(super) struct Stage {
+    pub(super) view: Entity<CanvasView>,
+    pub(super) counter: Rc<counter::CounterState>,
+    pub(super) readout: Rc<readout::ReadoutState>,
 }
 
 /// A counter left of a readout, and another counter below it. Returns what
 /// the view told its host, which GPUI delivers after the test is done.
-fn stage(
+pub(super) fn stage(
     cx: &mut TestAppContext,
     test: impl FnOnce(&Stage, &mut Window, &mut App),
+) -> Vec<CanvasEvent> {
+    stage_twice(cx, test, |_, _, _| {})
+}
+
+/// The second part starts once GPUI has delivered the events of the first.
+pub(super) fn stage_twice(
+    cx: &mut TestAppContext,
+    first: impl FnOnce(&Stage, &mut Window, &mut App),
+    second: impl FnOnce(&Stage, &mut Window, &mut App),
 ) -> Vec<CanvasEvent> {
     let mut registry = Registry::default();
     let counter = counter::register(&mut registry);
@@ -43,6 +52,11 @@ fn stage(
     let events = Rc::new(RefCell::new(Vec::new()));
     let window = cx.add_window(|window, cx| CanvasView::new(canvas, window, cx));
     let view = window.root(cx).unwrap();
+    let stage = Stage {
+        view: view.clone(),
+        counter,
+        readout,
+    };
     cx.update_window(window.into(), |_, window, cx| {
         let seen = events.clone();
         cx.subscribe(&view, move |_, event: &CanvasEvent, _| {
@@ -51,33 +65,30 @@ fn stage(
         .detach();
         window.focus(&view.focus_handle(cx), cx);
         window.render_frame(cx);
-        let stage = Stage {
-            view,
-            counter,
-            readout,
-        };
-        test(&stage, window, cx);
+        first(&stage, window, cx);
     })
     .unwrap();
+    cx.update_window(window.into(), |_, window, cx| second(&stage, window, cx))
+        .unwrap();
     events.take()
 }
 
 impl Stage {
     /// A place on a block, from its top left corner.
-    fn on(&self, id: BlockId, x: f32, y: f32, cx: &App) -> Point<Pixels> {
+    pub(super) fn on(&self, id: BlockId, x: f32, y: f32, cx: &App) -> Point<Pixels> {
         let bounds = self.view.read(cx).block_bounds(id).unwrap();
         bounds.origin + point(px(x), px(y))
     }
 
-    fn refresh(&self, cx: &mut App) {
+    pub(super) fn refresh(&self, cx: &mut App) {
         self.view.update(cx, |view, cx| view.refresh(cx));
     }
 
-    fn selection(&self, cx: &App) -> Vec<BlockId> {
+    pub(super) fn selection(&self, cx: &App) -> Vec<BlockId> {
         self.view.read(cx).selection().collect()
     }
 
-    fn position(&self, id: BlockId, cx: &App) -> (f32, f32) {
+    pub(super) fn position(&self, id: BlockId, cx: &App) -> (f32, f32) {
         let position = self.view.read(cx).canvas().block_position(id).unwrap();
         (position.x, position.y)
     }
@@ -89,13 +100,13 @@ impl Stage {
             .map(|(refusal, _)| refusal.reason.clone())
     }
 
-    fn notice(&self, cx: &App) -> Option<String> {
+    pub(super) fn notice(&self, cx: &App) -> Option<String> {
         let notice = &self.view.read(cx).notice;
         notice.as_ref().map(|refusal| refusal.reason.clone())
     }
 
     /// Whether the ports of the readout fit the line that is being drawn.
-    fn fits(&self, cx: &App) -> Vec<bool> {
+    pub(super) fn fits(&self, cx: &App) -> Vec<bool> {
         let view = self.view.read(cx);
         let Gesture::Connect(connect) = &view.gesture else {
             return Vec::new();
@@ -105,11 +116,11 @@ impl Stage {
             .into()
     }
 
-    fn drafts(&self, cx: &App) -> Vec<ConnectionId> {
+    pub(super) fn drafts(&self, cx: &App) -> Vec<ConnectionId> {
         let lines = &self.view.read(cx).scene.lines;
         let drafts = lines
             .iter()
-            .filter(|line| line.state == ConnectionState::Draft);
+            .filter(|line| line.removal.is_none() && line.drawn == ConnectionState::Draft);
         drafts.map(|line| line.id).collect()
     }
 }
@@ -149,12 +160,32 @@ fn release(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     window.render_frame(cx);
 }
 
-fn click(at: Point<Pixels>, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
+pub(super) fn click(at: Point<Pixels>, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
     press(at, modifiers, window, cx);
     release(at, window, cx);
 }
 
-fn keys(keys: &[&str], window: &mut Window, cx: &mut App) {
+pub(super) fn right_click(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let event = MouseDownEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    window.dispatch_event(PlatformInput::MouseDown(event), cx);
+    window.render_frame(cx);
+    let event = MouseUpEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    };
+    window.dispatch_event(PlatformInput::MouseUp(event), cx);
+    window.render_frame(cx);
+}
+
+pub(super) fn keys(keys: &[&str], window: &mut Window, cx: &mut App) {
     for key in keys {
         window.press(key, cx);
         window.render_frame(cx);
@@ -692,6 +723,111 @@ fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
         assert_eq!(drawn(window, cx), before);
         keys(&["f"], window, cx);
         assert!(drawn(window, cx) > before);
+    });
+}
+
+#[gpui_kit::test]
+fn the_selected_block_stays_in_sight_when_the_view_gets_smaller(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let whole = window.viewport_size();
+        let resize = |width: Pixels, window: &mut Window, cx: &mut App| {
+            window.resize(size(width, whole.height));
+            window.bounds_changed(cx);
+            window.render_frame(cx);
+        };
+        let readout = |cx: &App| stage.view.read(cx).block_bounds(READOUT).unwrap();
+        let first = readout(cx);
+        let narrow = first.right() - px(100.);
+
+        // Nothing is selected, so nothing moves.
+        resize(narrow, window, cx);
+        assert_eq!(readout(cx), first);
+        resize(whole.width, window, cx);
+
+        let select = |cx: &mut App| {
+            stage
+                .view
+                .update(cx, |view, cx| view.select(Some(READOUT), cx));
+        };
+        select(cx);
+        resize(narrow, window, cx);
+        assert!(readout(cx).right() <= narrow);
+        assert_eq!(readout(cx).size, first.size);
+        let moved = readout(cx);
+        resize(narrow - px(1.), window, cx);
+        resize(whole.width, window, cx);
+        assert!((readout(cx).left() - moved.left()).abs() <= px(1.));
+
+        // A drag has the block in hand, and one that was out of sight stays.
+        let from = stage.on(READOUT, 60., 30., cx);
+        press(from, Modifiers::none(), window, cx);
+        glide(from, from + point(px(40.), px(0.)), window, cx);
+        let held = readout(cx);
+        resize(held.right() - px(100.), window, cx);
+        assert_eq!(readout(cx), held);
+        keys(&["escape"], window, cx);
+        resize(whole.width, window, cx);
+        select(cx);
+        let away = ScrollEvent {
+            position: from,
+            delta: ScrollDelta::Pixels(point(whole.width * 2., px(0.))),
+            ..Default::default()
+        };
+        window.dispatch_event(PlatformInput::Scroll(away), cx);
+        window.render_frame(cx);
+        let away = readout(cx);
+        resize(narrow, window, cx);
+        assert_eq!(readout(cx), away);
+    });
+}
+
+#[gpui_kit::test]
+fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let drawn = |window: &mut Window, cx: &mut App| {
+            window.render_frame(cx);
+            window.painted_quads().len()
+        };
+        let rest = drawn(window, cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        let both = drawn(window, cx) - rest;
+        assert!(both > 0);
+        stage.refresh(cx);
+        assert_eq!(drawn(window, cx), rest + both, "new data hides nothing");
+        window.simulate_mouse_move(stage.on(COUNTER, 240., 28., cx), cx);
+        stage.refresh(cx);
+        assert!(stage.view.read(cx).hovered_port.is_some());
+        window.simulate_mouse_move(stage.on(COUNTER, 300., 150., cx), cx);
+        assert_eq!(drawn(window, cx), rest);
+
+        stage.view.update(cx, |view, cx| {
+            let (start, end) = points();
+            view.update(cx, |canvas| canvas.observe_connection(start, end))
+                .unwrap();
+        });
+        assert!(drawn(window, cx) > rest, "the line and both its ports");
+        let connected = drawn(window, cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        assert_eq!((drawn(window, cx) - connected) * 2, both, "one is left");
+    });
+}
+
+#[gpui_kit::test]
+fn copies_are_drawn_one_by_one_until_there_are_too_many(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.readout.warning.set(true);
+        let mut drawn = |copies| {
+            stage.readout.copies.set(copies);
+            stage.refresh(cx);
+            window.render_frame(cx);
+            window.painted_quads().len()
+        };
+        let none = drawn(0);
+        let one = drawn(1) - none;
+        assert!(one > 0);
+        assert_eq!(drawn(3), none + 3 * one);
+        assert_eq!(drawn(8), none + 8 * one);
+        assert_eq!(drawn(9), none);
     });
 }
 

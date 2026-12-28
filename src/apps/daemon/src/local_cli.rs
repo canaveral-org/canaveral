@@ -64,12 +64,20 @@ enum Operation {
     },
     #[command(about = "Run the native mesh worker inside its provisioned Linux network namespace")]
     MeshWorker(crate::node_enrolment::mesh::Worker),
+    #[command(
+        about = "Create or remove the WireGuard link a host gives its mesh network namespace"
+    )]
+    MeshLink(crate::node_enrolment::mesh::Link),
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
     #[command(
         about = "Remove the container namespace a previous executor journal left behind, with the executor stopped"
     )]
     HostExecutorClearNamespace(crate::node_enrolment::executor::ClearNamespace),
+    #[command(
+        about = "Accept this host's control nodes for an executor that serves its daemon on a socket"
+    )]
+    HostExecutorTrustControl(crate::node_enrolment::executor::TrustControl),
     #[command(about = "Replace this node's local mesh key while the daemon is stopped")]
     MeshRotateLocal {
         #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
@@ -189,7 +197,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             worker.run().await?;
             Ok(None)
         }
+        Operation::MeshLink(link) => link.run().map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
+        Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
             worker.run().await?;
             Ok(None)
@@ -262,8 +272,10 @@ mod tests {
             "control-request",
             "setup-credential",
             "mesh-worker",
+            "mesh-link",
             "host-executor",
             "host-executor-clear-namespace",
+            "host-executor-trust-control",
             "mesh-rotate-local",
             "vm-placement",
             "status",

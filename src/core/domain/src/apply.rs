@@ -643,6 +643,7 @@ impl CollectionAccess for Collection {
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
             Self::Projects { .. } => route(OperationId::GetProject),
+            Self::ProjectRoleChanges { .. } => return Action::Internal,
             Self::ProjectMembers { .. } => route(OperationId::GetProjectMember),
             Self::ProjectKeys { .. } => route(OperationId::GetProjectKey),
             Self::SetupCredentials { .. } => route(OperationId::GetSetupAudit),
@@ -675,6 +676,7 @@ impl CollectionAccess for Collection {
             Self::Organisations => route(OperationId::ListOrganisations),
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
             Self::Projects { .. } => route(OperationId::ListProjects),
+            Self::ProjectRoleChanges { .. } => route(OperationId::ListProjectRoleChanges),
             Self::ProjectMembers { .. } => route(OperationId::ListProjectMembers),
             Self::ProjectKeys { .. } => route(OperationId::ListProjectKeys),
             Self::SetupCredentials { .. } => route(OperationId::ListSetupAudit),
@@ -806,61 +808,62 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
-    /// An owner edit that recognizes a route's HTTP redirect choice.
-    RouteEdit,
+    AdminsBuild,
+    /// Also recognizes registry images and environment variables in an edit.
+    ServiceInputs,
+    /// Also recognizes a route's HTTP redirect choice in an edit.
+    RouteRedirects,
 }
 
 impl CommandRules {
-    /// Only edits carry an untyped patch. Creates already have a typed spec.
-    pub fn current(Command::V2(command): &Command) -> Self {
-        Self::for_mutation(command)
+    pub const CURRENT: Self = Self::RouteRedirects;
+
+    fn service_volume_destinations(self) -> bool {
+        match self {
+            Self::MembersBuild | Self::OwnersBuild => false,
+            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs | Self::RouteRedirects => {
+                true
+            }
+        }
     }
 
-    fn for_mutation(command: &CommandV2) -> Self {
-        match command.mutation {
-            Mutation::EditPermanent { object, .. }
-                if matches!(
-                    object.collection,
-                    Collection::Permanent {
-                        resource_kind: PermanentKind::Service,
-                        ..
-                    }
-                ) =>
-            {
-                Self::ServiceEdit
-            }
-            Mutation::EditPermanent { object, .. }
-                if matches!(
-                    object.collection,
-                    Collection::Permanent {
-                        resource_kind: PermanentKind::Route,
-                        ..
-                    }
-                ) =>
-            {
-                Self::RouteEdit
-            }
-            _ => Self::OwnersBuild,
+    fn service_inputs(self) -> bool {
+        match self {
+            Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
+            Self::ServiceInputs | Self::RouteRedirects => true,
+        }
+    }
+
+    fn route_redirects(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs => false,
+            Self::RouteRedirects => true,
         }
     }
 
     fn project_rules(self) -> ProjectRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
-            Self::OwnersBuild | Self::ServiceEdit | Self::RouteEdit => ProjectRules::OwnersBuild,
+            Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
+            Self::AdminsBuild | Self::ServiceInputs | Self::RouteRedirects => {
+                ProjectRules::AdminsBuild
+            }
         }
     }
 }
 
 pub fn apply(tx: &mut impl Transaction, command: Command) -> StorageResult<Outcome> {
-    let rules = CommandRules::current(&command);
-    apply_under(tx, command, rules)
+    apply_under(tx, command, CommandRules::CURRENT)
 }
 
 /// Applies a logged command under the rules it was logged with, so an
 /// entry gives the result it was acknowledged with whenever it is replayed.
 /// `rules` must come from the log entry alone: every voter has to choose the
-/// same one. New proposals use [`CommandRules::current`].
+/// same one. New proposals use [`CommandRules::CURRENT`].
 pub fn apply_under(
     tx: &mut impl Transaction,
     Command::V2(mut command): Command,
@@ -897,10 +900,13 @@ pub fn apply_under(
     ) && tx
         .get(&RecordKey::Subject(Subject::Installation))?
         .is_none();
+    // History records the clock stamped on the proposal. All other decisions
+    // continue to use the committed clock.
+    let proposed_at = command.at;
     if !initialising {
         command.at = at;
     }
-    let decision = apply_command(tx, &command, rules);
+    let decision = apply_command(tx, &command, rules, proposed_at);
     match decision {
         Ok(outcome) => Ok(outcome),
         Err(Failure::Rejected(code)) => Ok(Applied::Rejected(code).into()),
@@ -1067,9 +1073,17 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
 /// asks before refusing new work, so a retry of a committed operation still
 /// gets its outcome while the work itself would be refused.
 fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>> {
-    Ok(match settle(reader, command, ProjectRules::OwnersBuild)? {
+    Ok(match settle(reader, command, ProjectRules::CURRENT)? {
         Settled::Replay(outcome) => Some(outcome),
-        Settled::New { .. } => None,
+        Settled::New { receipt_key, .. } => {
+            if let Some(key) = receipt_key {
+                let budget = receipt_budget(reader, key.principal, &command.mutation)?;
+                if !maintenance::has_room(reader, budget, command.at)? {
+                    return Err(ErrorCode::ReceiptQuotaExceeded.into());
+                }
+            }
+            None
+        }
     })
 }
 
@@ -1077,6 +1091,7 @@ fn apply_command(
     tx: &mut impl Transaction,
     command: &CommandV2,
     rules: CommandRules,
+    proposed_at: Timestamp,
 ) -> Decision<Outcome> {
     let (identity, receipt_key, binding_replay) = match settle(tx, command, rules.project_rules())?
     {
@@ -1110,7 +1125,7 @@ fn apply_command(
     let command = normalised.as_ref().unwrap_or(command);
     let mut plan = match binding_replay {
         Some(Outcome::V1(applied)) => Plan::new(applied),
-        None => match mutation::prepare_under(tx, identity, command, rules) {
+        None => match mutation::prepare_under(tx, identity, command, rules, proposed_at) {
             Ok(plan) => plan,
             // A stale claim must leave its operation ID available for re-proposal.
             Err(
@@ -1384,6 +1399,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
+            container::placement::architectures(reader, identity, project)?,
+        ),
         QueryKind::ServicePlacement {
             object,
             replica,
@@ -1878,6 +1896,7 @@ fn list(
     let watch = match collection {
         Collection::Nodes => Some(WatchScope::Installation),
         Collection::JoinTokens
+        | Collection::ProjectRoleChanges { .. }
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
         | Collection::EphemeralTerminal

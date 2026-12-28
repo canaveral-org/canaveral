@@ -272,6 +272,18 @@ pub fn create_link(name: &str, nonce: u32) -> Vec<u8> {
     bytes
 }
 
+/// The group of a link the host created for the mesh namespace. It tells such
+/// a link from one the adapter created inside, whose group is a random nonce.
+pub const HOST_LINK_GROUP: u32 = 0x6376_6c68;
+
+/// Create the link in the network namespace behind `namespace` while its
+/// WireGuard sockets stay in the caller's.
+pub fn create_host_link(name: &str, namespace: i32) -> Vec<u8> {
+    let mut bytes = create_link(name, HOST_LINK_GROUP);
+    attr(&mut bytes, 28, &namespace.to_ne_bytes()); // IFLA_NET_NS_FD
+    bytes
+}
+
 pub fn set_link_alias(index: u32, owner: &str) -> Vec<u8> {
     let mut bytes = link_request(index, None);
     string(&mut bytes, 20, owner);

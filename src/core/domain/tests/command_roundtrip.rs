@@ -24,6 +24,7 @@ fn samples() -> Golden {
     let version = 1;
     let expires_at = 1000;
     let inventory = NodeInventory {
+        features: Default::default(),
         platform: HostPlatform::Linux,
         architecture: "aarch64".to_owned(),
         disk: None,
@@ -350,6 +351,7 @@ fn samples() -> Golden {
             observed: time,
         }),
         remote(RemotePlacement::ResolveImages {
+            failure: None,
             object: remote_service,
             generation: 1,
             images: Some(
@@ -1128,7 +1130,7 @@ fn samples() -> Golden {
             containers: vec![
                 ServiceContainer {
                     name: "web".into(),
-                    image: ImageRef { id },
+                    image: ImageRef { id }.into(),
                     resources: Resources {
                         cpu_millicores: 100,
                         ..Default::default()
@@ -1149,10 +1151,11 @@ fn samples() -> Golden {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 },
                 ServiceContainer {
                     name: "client".into(),
-                    image: ImageRef { id },
+                    image: ImageRef { id }.into(),
                     resources: Resources {
                         cpu_millicores: 100,
                         ..Default::default()
@@ -1168,6 +1171,7 @@ fn samples() -> Golden {
                         "-O-".into(),
                         "http://svc.cvl:8080/".into(),
                     ]),
+                    environment: None,
                 },
             ],
         }),
@@ -1703,7 +1707,7 @@ fn samples() -> Golden {
             project,
             organisation_member_id: id,
             display_name: None,
-            role: ProjectRole::Owner,
+            role: ProjectRole::Admin,
             created_at: at,
             version,
         }),

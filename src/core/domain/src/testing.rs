@@ -295,6 +295,7 @@ pub async fn store_conformance_at_with_clock<S: Store>(
         installation_name: "Test installation".into(),
         node_name: "Test node".into(),
         inventory: NodeInventory {
+            features: Default::default(),
             platform: HostPlatform::Linux,
             architecture: "aarch64".into(),
             logical_cpus: 1,
@@ -664,7 +665,7 @@ pub async fn store_conformance_at_with_clock<S: Store>(
     );
     assert_eq!(
         send(store, at, owner_a, 106, Some(1), delete(owners, id(1))).await,
-        Applied::Rejected(ErrorCode::LastOwner)
+        Applied::Rejected(ErrorCode::LastAdmin)
     );
     assert_eq!(
         send(store, at, owner_a, 107, Some(2), delete(a_members, id(1))).await,
@@ -2642,7 +2643,7 @@ async fn verify_cluster_tenant_roles(store: &impl Store, at: Timestamp, operator
                 project,
                 member_id: id(2),
                 organisation_member_id: id(2),
-                role: ProjectRole::Viewer,
+                role: ProjectRole::Member,
             }
         )
         .await,
@@ -2667,7 +2668,7 @@ async fn verify_cluster_tenant_roles(store: &impl Store, at: Timestamp, operator
             Mutation::EditProjectMember {
                 project,
                 member_id: id(2),
-                role: ProjectRole::Member,
+                role: ProjectRole::Admin,
             }
         )
         .await,
@@ -2946,7 +2947,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
             replicas: 2,
             containers: vec![ServiceContainer {
                 name: "web".into(),
-                image: ImageRef { id: id(1) },
+                image: ImageRef { id: id(1) }.into(),
                 resources: Resources {
                     cpu_millicores: 10,
                     ..Default::default()
@@ -2967,6 +2968,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                 secrets: Vec::new(),
                 command: None,
                 args: None,
+                environment: None,
             }],
         }),
     };

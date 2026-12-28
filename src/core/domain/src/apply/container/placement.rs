@@ -3,9 +3,18 @@ use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
 use canaveral_domain_container::eligible;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
+const MAX_RESOLUTION_FAILURE_BYTES: usize = 512;
+
+/// Whether the software this node reports carries out the whole spec.
+fn supported(node: &Node, spec: &PermanentSpec) -> bool {
+    match &spec.workload {
+        PermanentConfig::Service(service) => service.supported_by(&node.inventory.features),
+        _ => true,
+    }
+}
 
 fn value_reservation(
     reader: &impl Reader,
@@ -89,6 +98,27 @@ fn choose(
     Ok(crate::cluster::summarize_spread(candidates.into_iter()))
 }
 
+pub(in crate::apply) fn architectures(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+) -> Decision<BTreeSet<String>> {
+    check(
+        reader,
+        identity,
+        route(OperationId::LookupImage).action(),
+        Target::Project(project),
+    )?;
+    required(reader, project_object(project))?;
+    Ok(nodes(reader)?
+        .into_iter()
+        .filter(|node| eligible(node, project))
+        // An earlier host would only refuse the service.
+        .filter(|node| node.inventory.features.contains(SERVICE_IMAGE_FEATURE))
+        .map(|node| node.inventory.architecture)
+        .collect())
+}
+
 fn nodes(reader: &impl Reader) -> StorageResult<Vec<Node>> {
     let mut nodes = Vec::new();
     let mut after = None;
@@ -167,6 +197,8 @@ pub(in crate::apply) fn host_verdict(
         Some(HostNotEnrolled)
     } else if required.is_some_and(|required| required != actor) {
         Some(VolumeHostMismatch)
+    } else if !supported(node, &value.spec) {
+        Some(HostOutdated)
     } else if !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
     } else {
@@ -857,8 +889,11 @@ pub(in crate::apply) fn dispatch(
                     | RemoteResult::Unknown
             )
         });
+    // A host that accepted this work keeps its dispatch, whatever it reports now.
+    let readable = supported(&node, &view.resource.spec);
     let dispatch = if (retiring
-        || (view.runnable
+        || ((readable || previous.is_some())
+            && view.runnable
             && view.volumes.access == VolumeAccess::Ready
             && registry_allowed(reader, quota, view.resource.project)?))
         && view.permit == Some(work.permit)
@@ -875,11 +910,19 @@ pub(in crate::apply) fn dispatch(
         } else {
             storage::pinned_images(reader, work.object, work.generation())?
         };
+        let mut spec = view.resource.spec;
+        // The desired spec can be newer than this permit. An earlier host
+        // that could not read it would never finish cleaning up.
+        if let PermanentConfig::Service(service) = &mut spec.workload {
+            if cleanup_only && !readable {
+                *service = service.for_earlier_host();
+            }
+        }
         images.map(|images| {
             Box::new(RemoteDispatch {
                 work,
                 assignment_id: permanent_assignment(work.object, work.replica),
-                spec: view.resource.spec,
+                spec,
                 images,
                 progress: previous,
             })
@@ -958,6 +1001,7 @@ pub(in crate::apply) fn prepare(
             object,
             generation,
             ref images,
+            ref failure,
         } => {
             let (mut value, spec) = service(reader, object)?;
             if value.generation != generation || value.state != PermanentState::Desired {
@@ -975,10 +1019,15 @@ pub(in crate::apply) fn prepare(
                 let ids: std::collections::BTreeSet<_> = spec
                     .containers
                     .iter()
-                    .map(|container| container.image.id)
+                    .map(|container| container.image.key())
                     .collect();
                 if !registry_allowed(reader, quota, value.project)?
                     || !images.keys().copied().eq(ids)
+                    || !spec.containers.iter().all(|container| {
+                        images
+                            .get(&container.image.key())
+                            .is_some_and(|pin| container.image.is_pinned_by(pin))
+                    })
                     || images
                         .values()
                         .any(|image| !image.valid(&spec.architecture))
@@ -990,16 +1039,23 @@ pub(in crate::apply) fn prepare(
                     .conditions
                     .retain(|condition| condition.reason != reason);
                 permanent::publish(&mut plan, object, value)?;
-            } else if !value
-                .conditions
-                .iter()
-                .any(|condition| condition.reason == reason)
-            {
-                value.conditions.push(PermanentCondition {
+            } else {
+                if failure
+                    .as_ref()
+                    .is_some_and(|text| text.len() > MAX_RESOLUTION_FAILURE_BYTES)
+                {
+                    return Err(ErrorCode::InvalidRequest.into());
+                }
+                let condition = PermanentCondition {
                     reason: reason.into(),
+                    message: failure.clone(),
                     ..PermanentConditionType::ReferenceUnresolved.condition()
-                });
-                permanent::publish(&mut plan, object, value)?;
+                };
+                if !value.conditions.contains(&condition) {
+                    value.conditions.retain(|known| known.reason != reason);
+                    value.conditions.push(condition);
+                    permanent::publish(&mut plan, object, value)?;
+                }
             }
         }
         Reserve {
@@ -1085,6 +1141,7 @@ pub(in crate::apply) fn prepare(
             let target = standing(reader, node)?;
             if value.generation != generation
                 || !eligible(&target, value.project)
+                || !supported(&target, &value.spec)
                 || storage::pinned_images(reader, object, generation)?.is_none()
                 || !admitted(reader, &target, clock, controller, time)?
                 || !registry_allowed(reader, quota, value.project)?
