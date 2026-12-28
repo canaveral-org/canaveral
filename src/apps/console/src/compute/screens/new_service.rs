@@ -3,28 +3,28 @@
 //! rest. Once the service is made, its own screen shows it start.
 
 use canaveral_sdk::{
-    types::{Id, ImageLookup, ImagePlatform},
+    types::{Id, ImageLookup, ImagePlatform, Node},
     Error,
 };
-use gpui_kit::{
-    div, AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window,
-};
+use gpui_kit::{App, Context, Entity, Pixels, Subscription, Task, Window};
 
 use crate::{
-    api::{self, Kind, MutationId, MutationState, Mutations, Session},
-    kit::{self, Field},
+    api::{self, Kind, Live, MutationId, MutationState, Mutations, Session},
+    kit::Field,
     model::{
         errors::{self, Wording},
-        route::Route,
-        service_create::{self as form, ServiceForm, Start},
+        service_create::{
+            self as form, Machines, Part, Port, ServiceEntry, ServiceForm, Size, Start,
+        },
         session::Session as State,
-        text::{self, new_service as words},
+        text::new_service as words,
     },
 };
 
 use super::{change_dialog::Stage, permanent, Navigate};
+
+#[path = "new_service_view.rs"]
+mod view;
 
 /// What is known of the image that the person named.
 enum Image {
@@ -35,7 +35,7 @@ enum Image {
         /// What the field held when it was looked up.
         asked: String,
         found: Box<ImageLookup>,
-        /// The version chosen, of those offered.
+        /// The version chosen.
         chosen: usize,
     },
     Failed(Wording),
@@ -48,27 +48,10 @@ struct Variable {
     value: Field,
 }
 
-/// The fields that an image fills in, and what it filled in.
-struct Rest {
-    start: Start,
-    name: Field,
-    copies: Field,
-    cpu: Field,
-    memory: Field,
-    ports: Field,
-}
-
-impl Rest {
-    /// Each field with its part of `start`.
-    fn parts<'a>(&'a self, start: &'a Start) -> [(&'a Field, &'a str); 5] {
-        [
-            (&self.name, &start.name),
-            (&self.copies, &start.copies),
-            (&self.cpu, &start.cpu),
-            (&self.memory, &start.memory),
-            (&self.ports, &start.ports),
-        ]
-    }
+/// The machines there are, for whoever may know.
+struct Known {
+    nodes: Entity<Live<Vec<Node>>>,
+    _observing: Subscription,
 }
 
 pub struct NewServiceScreen {
@@ -79,11 +62,25 @@ pub struct NewServiceScreen {
     navigate: Navigate,
     field: Field,
     image: Image,
-    rest: Rest,
+    machines: Option<Known>,
+    name: Field,
+    /// What the image filled in.
+    start: Start,
+    copies: u64,
+    size: Size,
+    cpu: Field,
+    memory: Field,
+    ports: Vec<Port>,
+    /// The port that is being added, and why it cannot be.
+    port_name: Field,
+    port_number: Field,
+    port_problem: Option<Wording>,
     check: bool,
     command: Field,
     variables: Vec<Variable>,
     next_row: usize,
+    /// The part of the settings that is open for a change.
+    open: Option<Part>,
     stage: Stage,
     /// The change on its way, and the service that it makes.
     sent: Option<(MutationId, Id)>,
@@ -91,6 +88,8 @@ pub struct NewServiceScreen {
     made: Option<Id>,
     /// Nobody left since it was drawn last.
     showing: bool,
+    /// How wide the form is, once it was drawn.
+    width: Option<Pixels>,
     /// Whose session ended before it was known whether their service was made.
     lost: Option<Id>,
     _subscriptions: Vec<Subscription>,
@@ -118,14 +117,13 @@ impl NewServiceScreen {
         let session = Session::global(cx);
         let field = Field::new("image", words::IMAGE_FIELD, false, window, cx);
         let mut text = |id, label| Field::new(id, label, false, window, cx);
-        let rest = Rest {
-            start: Start::default(),
-            name: text("service-name", words::NAME_FIELD),
-            copies: text("service-copies", words::COPIES_FIELD),
-            cpu: text("service-cpu", words::CPU_FIELD),
-            memory: text("service-memory", words::MEMORY_FIELD),
-            ports: text("service-ports", words::PORTS_FIELD),
-        };
+        let name = text("service-name", words::NAME_FIELD);
+        let [cpu, memory] = [
+            text("service-cpu", words::CPU_FIELD),
+            text("service-memory", words::MEMORY_FIELD),
+        ];
+        let port_number = text("port-number", words::PORT_NUMBER);
+        let port_name = text("port-name", words::PORT_NAME);
         let command = text("service-command", words::COMMAND_FIELD);
         let mutations = Mutations::global(cx);
         Self {
@@ -134,6 +132,8 @@ impl NewServiceScreen {
                     this.session_changed(window, cx);
                 }),
                 field.on_submit(window, cx, |this, window, cx| this.look_up(window, cx)),
+                port_number.on_submit(window, cx, |this, window, cx| this.add_port(window, cx)),
+                port_name.on_submit(window, cx, |this, window, cx| this.add_port(window, cx)),
                 cx.observe_in(&mutations, window, |this, _, window, cx| {
                     this.mutation_changed(window, cx);
                 }),
@@ -144,15 +144,27 @@ impl NewServiceScreen {
             navigate,
             field,
             image: Image::Unknown,
-            rest,
+            machines: None,
+            name,
+            start: Start::default(),
+            copies: 1,
+            size: Size::default(),
+            cpu,
+            memory,
+            ports: Vec::new(),
+            port_name,
+            port_number,
+            port_problem: None,
             check: true,
             command,
             variables: Vec::new(),
             next_row: 0,
+            open: None,
             stage: Stage::Editing(None),
             sent: None,
             made: None,
             showing: false,
+            width: None,
             lost: None,
         }
     }
@@ -203,18 +215,25 @@ impl NewServiceScreen {
         &self.field
     }
 
-    /// The fields that the image fills in: name, copies, CPUs, memory and
-    /// ports, then the command.
+    /// The other fields: the name, the CPUs and memory of a size of one's own,
+    /// the number and name of a port to add, and the command.
     pub fn fields(&self) -> [&Field; 6] {
-        let rest = &self.rest;
         [
-            &rest.name,
-            &rest.copies,
-            &rest.cpu,
-            &rest.memory,
-            &rest.ports,
+            &self.name,
+            &self.cpu,
+            &self.memory,
+            &self.port_number,
+            &self.port_name,
             &self.command,
         ]
+    }
+
+    pub fn copies(&self) -> u64 {
+        self.copies
+    }
+
+    pub fn ports(&self) -> &[Port] {
+        &self.ports
     }
 
     /// The name and the value of each variable.
@@ -250,8 +269,8 @@ impl NewServiceScreen {
                 this.image = match answer {
                     Ok(found) => Image::Found {
                         asked,
+                        chosen: form::first(&found),
                         found: Box::new(found),
-                        chosen: 0,
                     },
                     Err(wording) => Image::Failed(wording),
                 };
@@ -266,8 +285,7 @@ impl NewServiceScreen {
         let Image::Found { found, chosen, .. } = &self.image else {
             return None;
         };
-        let platform = form::offered(found).get(*chosen).copied()?;
-        Some((found, platform))
+        Some((found, found.platforms.get(*chosen)?))
     }
 
     /// Fills in the fields for the version chosen. What the person changed
@@ -278,20 +296,126 @@ impl NewServiceScreen {
             return;
         };
         let start = form::start(found, platform);
-        let (before, now) = (self.rest.parts(&self.rest.start), self.rest.parts(&start));
-        for ((field, before), (_, now)) in before.into_iter().zip(now) {
-            if before != now && field.value(cx) == before {
-                field.set(now, window, cx);
-            }
+        if self.name.value(cx) == self.start.name {
+            self.name.set(&start.name, window, cx);
         }
-        self.rest.start = start;
+        if self.ports == self.start.ports {
+            self.ports.clone_from(&start.ports);
+        }
+        self.start = start;
+        self.count_machines(cx);
     }
 
-    /// Chooses version `index` of those offered, as a click on it does.
+    /// Reads the machines, which only an operator may.
+    fn count_machines(&mut self, cx: &mut Context<Self>) {
+        let me = self.session.read(cx).state().me();
+        if self.machines.is_none() && me.is_some_and(|me| me.account.operator) {
+            let nodes = api::live::nodes(cx);
+            self.machines = Some(Known {
+                _observing: cx.observe(&nodes, |_, _, cx| cx.notify()),
+                nodes,
+            });
+        }
+    }
+
+    /// The machines of the kind that `platform` is for, if they are known.
+    fn machines(&self, platform: &ImagePlatform, cx: &App) -> Option<Machines> {
+        let nodes = self.machines.as_ref()?.nodes.read(cx).state().loaded()?;
+        let organisation = self.project.0;
+        Some(Machines::of(
+            nodes,
+            platform.architecture.as_str(),
+            organisation,
+        ))
+    }
+
+    /// The machines that the service would be on.
+    fn chosen_machines(&self, cx: &App) -> Machines {
+        let machines = self
+            .chosen()
+            .and_then(|(_, platform)| self.machines(platform, cx));
+        machines.unwrap_or_default()
+    }
+
+    /// Chooses version `index` of the image, as a click on it does.
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let (true, Image::Found { chosen, .. }) = (self.editing(), &mut self.image) {
             *chosen = index;
             self.fill_in(window, cx);
+        }
+    }
+
+    /// Opens a part of the settings, or closes the one that is open.
+    fn toggle(&mut self, part: Part, cx: &mut Context<Self>) {
+        self.open = (self.open != Some(part)).then_some(part);
+        cx.notify();
+    }
+
+    fn step(&mut self, more: bool, cx: &mut Context<Self>) {
+        if let (true, Some(copies)) = (self.editing(), form::step(self.copies, more)) {
+            self.copies = copies;
+            cx.notify();
+        }
+    }
+
+    /// Takes a step of the size. One's own starts at the step before it.
+    fn resize(&mut self, size: Size, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing() {
+            return;
+        }
+        if let (Size::Own, Some([cpu, memory])) = (size, self.size.amounts()) {
+            self.cpu.set(cpu, window, cx);
+            self.memory.set(memory, window, cx);
+        }
+        self.size = size;
+        cx.notify();
+    }
+
+    /// The CPUs and memory of each copy, as they would be typed.
+    fn amounts(&self, cx: &App) -> [String; 2] {
+        match self.size.amounts() {
+            Some(amounts) => amounts.map(Into::into),
+            None => [&self.cpu, &self.memory].map(|field| field.value(cx)),
+        }
+    }
+
+    /// The port in the fields for a new one, unless there is none.
+    fn typed_port(&self, cx: &App) -> Option<Result<Port, Wording>> {
+        let [name, number] = [&self.port_name, &self.port_number].map(|field| field.value(cx));
+        let typed = !(name.trim().is_empty() && number.trim().is_empty());
+        typed.then(|| form::port(&name, &number, &self.ports))
+    }
+
+    /// The ports that the service gets. One that was typed and not added yet is
+    /// meant as well.
+    fn all_ports(&self, cx: &App) -> Vec<Port> {
+        let typed = self.typed_port(cx).and_then(Result::ok);
+        self.ports.iter().cloned().chain(typed).collect()
+    }
+
+    fn add_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing() {
+            return;
+        }
+        self.port_problem = match self.typed_port(cx) {
+            Some(Ok(port)) => {
+                self.ports.push(port);
+                self.port_name.clear(window, cx);
+                self.port_number.clear(window, cx);
+                None
+            }
+            Some(Err(wording)) => Some(wording),
+            None => Some(errors::PORT_NOT_ADDED),
+        };
+        self.port_number.focus(window, cx);
+        cx.notify();
+    }
+
+    fn remove_port(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.editing() && index < self.ports.len() {
+            self.ports.remove(index);
+            self.port_problem = None;
+            cx.notify();
         }
     }
 
@@ -315,31 +439,61 @@ impl NewServiceScreen {
         matches!(&self.image, Image::Found { asked, .. } if self.field.value(cx).trim() != asked)
     }
 
-    fn send(&mut self, cx: &mut Context<Self>) -> Result<(MutationId, Id), Wording> {
+    /// The service as the form describes it, or all that is in the way and in
+    /// which part, from the top of the form.
+    fn entry(&self, cx: &App) -> Result<ServiceEntry, Vec<(Option<Part>, Wording)>> {
         if self.renamed(cx) {
-            return Err(errors::IMAGE_RENAMED);
+            return Err(vec![(None, errors::IMAGE_RENAMED)]);
         }
         let Some((found, platform)) = self.chosen() else {
-            return Err(errors::IMAGE_MISSING);
+            let wording = match &self.image {
+                Image::Failed(wording) => wording.clone(),
+                _ if self.field.value(cx).trim().is_empty() => errors::IMAGE_MISSING,
+                _ => errors::IMAGE_NOT_LOOKED_UP,
+            };
+            return Err(vec![(None, wording)]);
         };
-        let [name, copies, cpu, memory, ports, command] =
-            self.fields().map(|field| field.value(cx));
+        if !form::blocking(platform).is_empty() {
+            return Err(vec![(None, errors::IMAGE_BLOCKED)]);
+        }
         let variables: Vec<_> = self
             .variables
             .iter()
             .map(|one| (one.name.value(cx), one.value.value(cx)))
             .collect();
+        let [cpu, memory] = self.amounts(cx);
         let form = ServiceForm {
-            name: &name,
-            copies: &copies,
+            name: &self.name.value(cx),
+            copies: self.copies,
             cpu: &cpu,
             memory: &memory,
-            ports: &ports,
+            ports: &self.all_ports(cx),
             check: self.check,
-            command: &command,
+            command: &self.command.value(cx),
             variables: &variables,
         };
-        let entry = form::service(&form, found, platform)?;
+        let mut wrong = Vec::new();
+        if form::size(&cpu, &memory).is_ok_and(|size| !self.chosen_machines(cx).fit(size)) {
+            wrong.push((Part::Size, errors::NO_MACHINE_FITS));
+        }
+        if let Some(Err(wording)) = self.typed_port(cx) {
+            wrong.push((Part::Ports, wording));
+        }
+        match form::service(&form, found, platform) {
+            Ok(entry) if wrong.is_empty() => return Ok(entry),
+            Ok(_) => {}
+            Err(more) => wrong.extend(more),
+        }
+        wrong.sort_by_key(|(part, _)| *part);
+        let wrong = wrong.into_iter();
+        Err(wrong.map(|(part, wording)| (Some(part), wording)).collect())
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) -> Result<(MutationId, Id), Wording> {
+        let entry = self.entry(cx).map_err(|wrong| {
+            let first = wrong.into_iter().next();
+            first.map_or(errors::IMAGE_MISSING, |(_, wording)| wording)
+        })?;
         let (organisation, project) = self.project;
         let reload = permanent::reload_list(Kind::Service, organisation, project);
         api::create_service(self.project, &entry, move |cx| reload(cx), cx)
@@ -401,247 +555,5 @@ impl NewServiceScreen {
             Some(MutationState::Sending) | None => return,
         }
         cx.notify();
-    }
-
-    /// What was found, the versions to choose from, and what may go wrong.
-    fn found(&self, found: &ImageLookup, chosen: usize, cx: &Context<Self>) -> AnyElement {
-        let offered = form::offered(found);
-        let screen = cx.entity().downgrade();
-        let choice = (offered.len() > 1).then(|| {
-            let options = offered
-                .iter()
-                .map(|one| (one.architecture.as_str().to_owned(), words::version(one)))
-                .collect();
-            kit::choice(
-                "architecture",
-                words::MACHINES,
-                options,
-                Some(chosen),
-                move |index, window, cx| {
-                    let _ = screen.update(cx, |this, cx| this.choose(index, window, cx));
-                },
-                cx,
-            )
-        });
-        let platform = offered.get(chosen).copied();
-        let note = |id, texts: Vec<String>| {
-            (!texts.is_empty()).then(|| kit::note(id, texts, cx).into_any_element())
-        };
-        let problems = platform.map(words::problems).unwrap_or_default();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(kit::fields("image-fields", words::found(found), cx))
-            .children(choice)
-            .children(note("image-problems", problems))
-            .into_any_element()
-    }
-
-    fn variable_rows(&self, cx: &Context<Self>) -> AnyElement {
-        let rows = self.variables.iter().enumerate().map(|(index, variable)| {
-            let row = variable.row;
-            let name = words::variable(index + 1);
-            let remove = cx.listener(move |this, _, _, cx| {
-                if this.editing() {
-                    this.variables.retain(|one| one.row != row);
-                    cx.notify();
-                }
-            });
-            div()
-                .id(("variable", row))
-                .role(Role::Group)
-                .aria_label(SharedString::from(name))
-                .flex()
-                .items_end()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(variable.name.render(cx)))
-                .child(div().flex_1().min_w_0().child(variable.value.render(cx)))
-                .child(kit::action(
-                    ("remove-variable", row),
-                    words::REMOVE_VARIABLE,
-                    Some(words::remove_variable(index + 1)),
-                    true,
-                    remove,
-                ))
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(kit::paragraphs(
-                "variables-intro",
-                words::variables_intro(),
-                cx,
-            ))
-            .children(rows)
-            .child(kit::action(
-                "add-variable",
-                words::ADD_VARIABLE,
-                None,
-                self.variables.len() < form::MAX_VARIABLES,
-                cx.listener(|this, _, window, cx| this.add_variable(window, cx)),
-            ))
-            .into_any_element()
-    }
-
-    /// The rest of the form, once the image is known.
-    fn settings(&self, platform: &ImagePlatform, cx: &Context<Self>) -> AnyElement {
-        let screen = cx.entity().downgrade();
-        let [name, copies, cpu, memory, ports, command] = self.fields();
-        let check = kit::check(
-            "service-check",
-            words::CHECK_FIELD,
-            self.check,
-            move |checked, _, cx| {
-                let _ = screen.update(cx, |this, cx| {
-                    this.check = checked;
-                    cx.notify();
-                });
-            },
-        );
-        let fields = [name, copies, cpu, memory, ports].map(|field| field.render(cx));
-        let settings = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .children(fields)
-            .child(check)
-            .child(command.render(cx))
-            .child(kit::paragraphs(
-                "command-default",
-                vec![words::command_default(platform)],
-                cx,
-            ));
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .child(kit::section(
-                "settings",
-                words::SETTINGS_SECTION,
-                settings,
-                cx,
-            ))
-            .child(kit::section(
-                "variables",
-                words::VARIABLES_SECTION,
-                self.variable_rows(cx),
-                cx,
-            ))
-            .into_any_element()
-    }
-
-    fn actions(&self, cx: &Context<Self>) -> AnyElement {
-        let ready = self.editing()
-            && !self.renamed(cx)
-            && self
-                .chosen()
-                .is_some_and(|(_, platform)| form::blocking(platform).is_empty());
-        let main = match self.stage {
-            Stage::Uncertain(_) => kit::action(
-                "retry",
-                text::TRY_AGAIN,
-                None,
-                true,
-                cx.listener(|this, _, _, cx| this.retry(cx)),
-            )
-            .into_any_element(),
-            _ => kit::action(
-                "create",
-                if self.editing() {
-                    words::CREATE
-                } else {
-                    text::dialogs::SENDING
-                },
-                None,
-                ready,
-                cx.listener(|this, _, _, cx| this.create(cx)),
-            )
-            .into_any_element(),
-        };
-        let navigate = self.navigate.clone();
-        let cancel = kit::action("cancel", text::CANCEL, None, true, move |_, window, cx| {
-            navigate(Route::Services, window, cx);
-        });
-        kit::row("actions", vec![main, cancel.into_any_element()]).into_any_element()
-    }
-}
-
-impl Render for NewServiceScreen {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.session.read(cx).state().me().is_none() {
-            return super::signed_out(&self.session, cx);
-        }
-        self.showing = true;
-        if let Some(service) = self.made.take() {
-            let (organisation, project) = self.project;
-            let navigate = self.navigate.clone();
-            window.defer(cx, move |window, cx| {
-                navigate(Route::Service(organisation, project, service), window, cx);
-            });
-        }
-        let looking = matches!(self.image, Image::Looking(_));
-        let look_up = kit::action(
-            "look-up",
-            words::LOOK_UP,
-            None,
-            self.editing() && !looking,
-            cx.listener(|this, _, window, cx| this.look_up(window, cx)),
-        );
-        let problem = |id: &'static str, wording: &Wording| {
-            div()
-                .id(id)
-                .child(kit::paragraphs(
-                    "text",
-                    text::wording_paragraphs(wording),
-                    cx,
-                ))
-                .child(kit::announcement("announcement", wording.what.clone()))
-                .into_any_element()
-        };
-        let (image, settings) = match &self.image {
-            Image::Unknown => (None, None),
-            Image::Looking(_) => (
-                Some(
-                    kit::paragraphs("looking", vec![words::LOOKING.into()], cx).into_any_element(),
-                ),
-                None,
-            ),
-            Image::Failed(wording) => (Some(problem("image-problem", wording)), None),
-            Image::Found { .. } if self.renamed(cx) => {
-                (Some(problem("image-problem", &errors::IMAGE_RENAMED)), None)
-            }
-            Image::Found { found, chosen, .. } => (
-                Some(self.found(found, *chosen, cx)),
-                self.chosen()
-                    .map(|(_, platform)| self.settings(platform, cx)),
-            ),
-        };
-        let failed = match &self.stage {
-            Stage::Editing(Some(wording)) | Stage::Uncertain(wording) => {
-                Some(problem("problem", wording))
-            }
-            _ => None,
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .max_w_128()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(kit::paragraphs("intro", words::intro(), cx))
-                    .child(self.field.render(cx))
-                    .child(look_up)
-                    .children(image),
-            )
-            .children(settings)
-            .children(failed)
-            .child(self.actions(cx))
-            .into_any_element()
     }
 }
