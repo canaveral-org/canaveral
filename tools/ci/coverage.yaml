@@ -6865,6 +6865,15 @@ coverage:
         tests:
           - canaveral_mesh::linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again
   - capabilities:
+      - feature:installer-container-keeper
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::a_container_host_starts_its_runtime_and_takes_everything_back
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::host_keeper::native::the_installed_service_ends_every_replica_when_its_keeper_stops
+  - capabilities:
       - installer-cli:install --adopt
       - installer-cli:uninstall --give-back
       - trait:Host.rename
@@ -15794,6 +15803,7 @@ coverage:
       - daemon:host-keeper
       - container-operation:StopWatchdog.group
       - feature:host-keeper-ends-containers-without-an-executor
+      - feature:host-keeper-silence-ends-no-container
       - feature:host-keeper-loss-ends-every-container
     checks:
       - job: core/foundation

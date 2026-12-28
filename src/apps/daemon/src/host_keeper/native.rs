@@ -2,7 +2,7 @@
 use super::{Action, HostKeeper};
 use canaveral_container::keeper::{Answer, Call, Client, Entry, Failure, Refusal, Registration};
 use rustix::process::{kill_process, Pid, Signal};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 const SOCKET: &str = "CNV_HOST_KEEPER_SOCKET";
 const PARENT: &str = "CNV_HOST_KEEPER_PARENT";
+const ACTION: &str = "CNV_HOST_KEEPER_ACTION";
+const PROCESS: &str = "host_keeper::native::keeper_process";
 
 pub(crate) struct Process(Child);
 
@@ -39,10 +41,9 @@ pub(crate) fn keeper(parent: &Path, socket: &Path) -> Process {
         .mode(0o700)
         .create(socket.parent().unwrap())
         .unwrap();
-    let case = "host_keeper::native::keeper_process";
     Process(
         Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", case, "--ignored", "--nocapture"])
+            .args(["--exact", PROCESS, "--ignored", "--nocapture"])
             .env(SOCKET, socket)
             .env(PARENT, parent)
             .spawn()
@@ -57,12 +58,65 @@ fn keeper_process() {
         return;
     };
     HostKeeper {
-        action: Action::Run,
+        action: match std::env::var(ACTION).as_deref() {
+            Ok("end") => Action::End,
+            _ => Action::Run,
+        },
         cgroup_parent: std::env::var_os(PARENT).unwrap().into(),
         socket: socket.into(),
     }
     .run()
     .unwrap();
+}
+
+fn systemctl(arguments: &[&str]) {
+    let status = Command::new("systemctl").args(arguments).status().unwrap();
+    assert!(status.success(), "systemctl {arguments:?}: {status}");
+}
+
+/// The service as the installer writes it, with this test program in the
+/// place of the daemon.
+struct Service(PathBuf);
+
+impl Service {
+    const NAME: &str = "canaveral-keeper.service";
+
+    fn start(parent: &Parent, directory: &Path) -> Self {
+        let installed = Path::new("/etc/systemd/system").join(Self::NAME);
+        assert!(!installed.exists(), "this host has a keeper of its own");
+        let daemon = directory.join("canaverald");
+        let script = format!(
+            "#!/bin/sh\ntest \"$1\" = host-keeper || exit 2\n\
+             exec env {ACTION}=\"$2\" {SOCKET}={} {PARENT}={} {} --exact {PROCESS} --ignored --nocapture\n",
+            super::SOCKET,
+            parent.0.display(),
+            std::env::current_exe().unwrap().display(),
+        );
+        std::fs::write(&daemon, script).unwrap();
+        std::fs::set_permissions(&daemon, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let binary = canaveral_install::Platform::Linux.layout().binary;
+        let definition = canaveral_install::testing::keeper_definition();
+        assert_eq!(definition.matches(binary).count(), 2, "{definition}");
+        let service = Self(Path::new("/run/systemd/system").join(Self::NAME));
+        std::fs::write(
+            &service.0,
+            definition.replace(binary, daemon.to_str().unwrap()),
+        )
+        .unwrap();
+        systemctl(&["daemon-reload"]);
+        systemctl(&["start", Self::NAME]);
+        service
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        for arguments in [&["stop", Self::NAME][..], &["reset-failed", Self::NAME]] {
+            let _ = Command::new("systemctl").args(arguments).status();
+        }
+        let _ = std::fs::remove_file(&self.0);
+        let _ = Command::new("systemctl").arg("daemon-reload").status();
+    }
 }
 
 /// A group for replicas that goes with this test.
@@ -281,4 +335,34 @@ fn a_lost_keeper_ends_every_replica_and_its_successor_knows_none() {
     assert!(orphan.runs());
     let _third = keeper(&parent.0, &socket);
     orphan.ended();
+}
+
+#[test]
+#[ignore = "requires root, systemd and a writable cgroup hierarchy"]
+fn the_installed_service_ends_every_replica_when_its_keeper_stops() {
+    let (parent, directory) = (Parent::new(), tempfile::tempdir().unwrap());
+    let _service = Service::start(&parent, directory.path());
+    let client = Client::open(super::SOCKET.into()).unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o777;
+    let socket = Path::new(super::SOCKET);
+    assert_eq!(mode(socket), 0o600);
+    assert_eq!(mode(socket.parent().unwrap()), 0o700);
+
+    // systemd runs the stop step and starts the next keeper by itself.
+    let mut first = Replica::new(&parent, 1);
+    client
+        .register(&first.registration(now() + 600 * SECOND))
+        .unwrap();
+    first.start();
+    systemctl(&["kill", "--kill-whom=main", "--signal=KILL", Service::NAME]);
+    first.ended();
+    assert!(entries(&client).is_empty());
+
+    let mut second = Replica::new(&parent, 2);
+    client
+        .register(&second.registration(now() + 600 * SECOND))
+        .unwrap();
+    second.start();
+    systemctl(&["stop", Service::NAME]);
+    second.ended();
 }

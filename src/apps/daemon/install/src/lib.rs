@@ -1518,6 +1518,10 @@ pub mod testing {
     //! Fake account and service-manager operations for integration tests.
     pub use crate::tests::{Fake, FixtureDaemon};
 
+    pub fn keeper_definition() -> String {
+        crate::Platform::Linux.layout().keeper_definition()
+    }
+
     pub fn supervisor_definition() -> String {
         crate::Platform::Linux
             .layout()

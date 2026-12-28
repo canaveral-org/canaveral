@@ -82,6 +82,8 @@ sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --tes
 # The keeper as root, with groups and processes of its own.
 sudo -n "$test_bin" host_keeper::native::the_keeper_ --ignored
 sudo -n "$test_bin" host_keeper::native::a_lost_keeper_ --ignored
+# With the guest's own systemd.
+sudo -n "$test_bin" host_keeper::native::the_installed_service_ --ignored
 
 # The executor as root, with callers under other accounts.
 sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored

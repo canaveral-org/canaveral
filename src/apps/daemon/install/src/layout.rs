@@ -211,6 +211,12 @@ impl Layout {
     ///
     /// The network wants what needs it, and so does containerd: one that only
     /// comes up at its second attempt has already cancelled their first start.
+    #[cfg(feature = "testing")]
+    pub(crate) fn keeper_definition(self) -> String {
+        let [(_, keeper), ..] = self.container_units();
+        keeper
+    }
+
     fn mesh_units(self, containers: bool) -> [(Self, String); 2] {
         let network = format!(
             "{} host-network %s --state-dir {} --daemon-account {}",
