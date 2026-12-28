@@ -16339,6 +16339,7 @@ coverage:
         tests:
           - canaverald::compute::microvm::tests::a_guest_is_ready_only_once_its_agent_answers
           - canaverald::compute::microvm::tests::a_guest_whose_agent_never_answers_is_removed
+          - canaverald::compute::microvm::tests::slow_preparation_or_a_restart_leaves_the_guest_its_whole_boot_time
   - capabilities:
       - feature:linux-microvm-pinned-engine-install
     checks:

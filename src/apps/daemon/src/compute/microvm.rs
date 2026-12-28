@@ -190,7 +190,10 @@ struct Cutoff {
 enum Phase {
     Preparing,
     Starting(InstanceHandle),
-    Resuming(RunRef),
+    Resuming {
+        run: RunRef,
+        resumed_at: ContinuousInstant,
+    },
     Running {
         run: RunRef,
         startup: Duration,
@@ -205,7 +208,7 @@ enum Phase {
 impl Phase {
     fn generation(&self) -> Option<Uuid> {
         match self {
-            Self::Resuming(run) | Self::Running { run, .. } => Some(run.generation),
+            Self::Resuming { run, .. } | Self::Running { run, .. } => Some(run.generation),
             Self::Removing { generation, .. } => *generation,
             _ => None,
         }
@@ -214,7 +217,7 @@ impl Phase {
     fn instance(&self) -> Option<InstanceHandle> {
         match self {
             Self::Starting(instance) => Some(instance.clone()),
-            Self::Resuming(run) | Self::Running { run, .. } => Some(run.instance.clone()),
+            Self::Resuming { run, .. } | Self::Running { run, .. } => Some(run.instance.clone()),
             Self::Removing { instance, .. } => instance.clone(),
             Self::Preparing | Self::Removed => None,
         }
@@ -449,7 +452,9 @@ impl LinuxMicroVm {
                 self.recover_start(&*driver, &path, &mut record, instance)
             }
             Phase::Starting(instance) => self.recover_start(&*driver, &path, &mut record, instance),
-            Phase::Resuming(run) => self.confirm_running(&*driver, &path, &mut record, run),
+            Phase::Resuming { run, resumed_at } => {
+                self.confirm_running(&*driver, &path, &mut record, run, resumed_at)
+            }
             Phase::Running { run, startup } => {
                 let observed = driver.observe(&run.instance)?;
                 if observed.generation == Some(run.generation) && observed.state == VmState::Running
@@ -560,10 +565,16 @@ impl LinuxMicroVm {
                 generation,
             };
             self.arm(driver, path, record, &run)?;
-            record.phase = Phase::Resuming(run.clone());
+            // Preparing the disk can take longer than a boot, so the guest's
+            // own time starts here.
+            let resumed_at = self.clock_sample()?;
+            record.phase = Phase::Resuming {
+                run: run.clone(),
+                resumed_at,
+            };
             journal::save(path, record)?;
             driver.resume(&run)?;
-            return self.confirm_running(driver, path, record, run);
+            return self.confirm_running(driver, path, record, run, resumed_at);
         }
         self.finish_inactive(path, record, observed.state)
     }
@@ -574,6 +585,7 @@ impl LinuxMicroVm {
         path: &Path,
         record: &mut Record,
         run: RunRef,
+        resumed_at: ContinuousInstant,
     ) -> Result<LeaseProgress, LeaseError> {
         let observed = driver.observe(&run.instance)?;
         if observed.generation != Some(run.generation) || observed.state != VmState::Running {
@@ -586,17 +598,15 @@ impl LinuxMicroVm {
         }
         self.arm(driver, path, record, &run)?;
         let answered = self.provider.connect_agent(&run.instance, AGENT_TIMEOUT);
-        let startup = self
-            .clock_sample()?
-            .elapsed()
-            .saturating_sub(record.started_at.elapsed());
+        let now = self.clock_sample()?.elapsed();
         if answered.is_err() {
-            if startup < BOOT_LIMIT {
+            if now.saturating_sub(resumed_at.elapsed()) < BOOT_LIMIT {
                 return Ok(LeaseProgress::Pending);
             }
             self.remove(path, record)?;
             return Ok(LeaseProgress::Failed);
         }
+        let startup = now.saturating_sub(record.started_at.elapsed());
         record.phase = Phase::Running { run, startup };
         journal::save(path, record)?;
         Ok(LeaseProgress::Ready { startup })

@@ -14,6 +14,8 @@ struct FakeProvider {
     engine: MemoryDriver,
     kvm: bool,
     agent: Arc<AtomicBool>,
+    /// How long preparing the disk takes.
+    staging: Duration,
     preparation: Arc<Mutex<Option<(VmSpec, u64, SupervisorToken)>>>,
 }
 
@@ -45,6 +47,7 @@ impl Provider for FakeProvider {
         disk_bytes: u64,
     ) -> canaveral_vm::Result<InstanceHandle> {
         let prepared = self.engine.scoped(owner).prepare(id, spec)?;
+        self.engine.advance(self.staging);
         *self.preparation.lock().unwrap() = Some((spec.clone(), disk_bytes, *owner));
         Ok(prepared.instance)
     }
@@ -132,6 +135,7 @@ impl Fixture {
                 engine: MemoryDriver::new(Uuid::new_v4()),
                 kvm: true,
                 agent: Arc::new(AtomicBool::new(true)),
+                staging: Duration::ZERO,
                 preparation: Default::default(),
             },
             request: EphemeralRequest {
@@ -332,6 +336,48 @@ fn a_guest_is_ready_only_once_its_agent_answers() {
     };
     assert!(startup >= Duration::from_secs(3));
     assert!(runtime.connect_agent(lease).is_ok());
+}
+
+#[test]
+fn slow_preparation_or_a_restart_leaves_the_guest_its_whole_boot_time() {
+    for restart in [false, true] {
+        let mut fx = Fixture::new();
+        let lease = fx.request.lease.as_mut().unwrap();
+        lease.deadline = 10 + 10 * BOOT_LIMIT.as_secs();
+        lease.max_deadline = lease.deadline;
+        fx.provider.agent.store(false, Ordering::Relaxed);
+        if !restart {
+            fx.provider.staging = 2 * BOOT_LIMIT;
+        }
+        let mut waited = Duration::ZERO;
+        let mut runtime = fx.runtime();
+        if restart {
+            // The node process ends after the launch and before the resume.
+            let lost = DriverError::OutcomeUnknown(ErrorCode::ScriptedFailure);
+            fx.provider
+                .engine
+                .inject(Operation::StartPaused, Injection::After, lost);
+            assert!(matches!(
+                apply(&runtime, &fx.request, 10),
+                Err(LeaseError::Driver(error)) if error == lost
+            ));
+            fx.provider.engine.advance(2 * BOOT_LIMIT);
+            waited = 2 * BOOT_LIMIT;
+            runtime = fx.runtime();
+        }
+        assert_eq!(
+            apply(&runtime, &fx.request, 10 + waited.as_secs()).unwrap(),
+            LeaseProgress::Pending
+        );
+        assert_eq!(fx.observe().state, VmState::Running);
+        fx.provider.agent.store(true, Ordering::Relaxed);
+        let LeaseProgress::Ready { startup } =
+            apply(&runtime, &fx.request, 10 + 2 * BOOT_LIMIT.as_secs()).unwrap()
+        else {
+            panic!("the agent answered in time");
+        };
+        assert!(startup >= 2 * BOOT_LIMIT);
+    }
 }
 
 #[test]
