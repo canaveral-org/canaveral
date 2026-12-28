@@ -656,8 +656,9 @@ fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&st
 ///
 /// A started copy first gets an extra copy elsewhere, and stops once that one
 /// is ready. A slot where nothing runs just moves. Without room elsewhere a
-/// copy stays where it is and the drain waits. A copy that ended for good covers
-/// nothing, and a slot that did needs no cover. A service with volumes stays with
+/// copy stays where it is and the drain waits. A slot that ended
+/// for good needs no cover, and if the extra copy did without an error, the
+/// copy moves without one. After an error it stays: elsewhere it may fail too. A service with volumes stays with
 /// them: it stops once no service that can move is left on the host, and
 /// comes back when the host does.
 fn due_move(
@@ -701,9 +702,19 @@ fn due_move(
     };
     // The restart policy starts nothing more in this slot.
     let ended = |slot| permanent::restart_suppressed(reader, object, slot, value.generation);
-    // Every other copy is ready, and none of them was told to leave.
+    let finished = |slot| -> Decision<bool> {
+        Ok(ended(slot)?
+            && super::progress(&OwnerView::reader(reader), object, slot)?.is_some_and(|last| {
+                last.work.generation() == value.generation
+                    && matches!(last.result, RemoteResult::Exited { exit_status: 0, .. })
+            }))
+    };
+    // Every other copy that still runs is ready, and none was told to leave.
     let others_stay = |replica| -> Decision<bool> {
         for slot in (0..value.spec.replica_count()).filter(|slot| *slot != replica) {
+            if ended(slot)? {
+                continue;
+            }
             if reported(slot) != Some(ReplicaState::Ready)
                 || moves::slot(reader, object, value, slot)?.withdrawn
             {
@@ -769,7 +780,7 @@ fn due_move(
             // an extra copy that is up and unhealthy too.
             !over
                 && (settled(slot)?
-                    || (ended(slot)? && fits(replica)?)
+                    || (finished(slot)? && fits(replica)?)
                     || (reported(slot).is_some() && reported(replica) != Some(ReplicaState::Ready)))
         } else if permanent::report_permit(reader, object, replica)?.is_none() {
             // Nothing runs, so there is nothing to cover.

@@ -273,9 +273,19 @@ impl Cluster {
         });
     }
 
-    /// The program in this slot of the first service ends without an error, if
-    /// it runs.
-    fn finish(&mut self, slot: u16) -> bool {
+    /// From here on the program of the first service runs once.
+    fn run_once(&mut self) {
+        let mut spec = permanent::row(&self.tx, self.service()).ok().unwrap().spec;
+        let PermanentConfig::Service(config) = &mut spec.workload else {
+            panic!("not a service")
+        };
+        config.containers[0].restart_policy = RestartPolicy::Never;
+        self.edit(serde_json::json!({"workload": {"config": config}}));
+        self.settle(0);
+    }
+
+    /// The program in this slot of the first service ends, if it runs.
+    fn end(&mut self, slot: u16, exit_status: u32) -> bool {
         let progress =
             container::progress(&OwnerView::reader(&self.tx), self.service(), slot).unwrap();
         let Some(work) = progress
@@ -288,7 +298,7 @@ impl Cluster {
             work,
             RemoteResult::Exited {
                 container: 0,
-                exit_status: 0,
+                exit_status,
             },
         );
         true
@@ -569,20 +579,14 @@ fn a_copy_that_ends_for_good_does_not_hold_up_the_drain() {
         for finishing in [0, 31] {
             let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
             let service = cluster.service();
-            let mut spec = permanent::row(&cluster.tx, service).ok().unwrap().spec;
-            let PermanentConfig::Service(config) = &mut spec.workload else {
-                panic!("not a service")
-            };
-            config.containers[0].restart_policy = RestartPolicy::Never;
-            cluster.edit(serde_json::json!({"workload": {"config": config}}));
-            cluster.settle(0);
+            cluster.run_once();
             let from = cluster.serving(service)[0].1;
             cluster.drain(from, true);
             for _ in 0..passes {
                 cluster.control();
                 cluster.hosts();
             }
-            let ended = cluster.finish(finishing);
+            let ended = cluster.end(finishing, 0);
             cluster.settle(0);
             let label = format!("slot {finishing} after {passes}");
             assert_eq!(cluster.reserved(from), 0, "{label}");
@@ -592,6 +596,39 @@ fn a_copy_that_ends_for_good_does_not_hold_up_the_drain() {
             assert_eq!(slots, expected, "{label}");
         }
     }
+}
+
+/// An extra copy that fails says that the program may not run elsewhere. The
+/// healthy copy then keeps serving on the draining host, and an undrain
+/// clears up.
+#[test]
+fn an_extra_copy_that_fails_for_good_does_not_stop_the_last_one() {
+    let mut waited = 0;
+    for passes in 0..12 {
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+        let service = cluster.service();
+        cluster.run_once();
+        let from = cluster.serving(service)[0].1;
+        cluster.drain(from, true);
+        for _ in 0..passes {
+            cluster.control();
+            cluster.check(1, "after control");
+            cluster.hosts();
+            cluster.check(1, "after the hosts");
+        }
+        let covered = cluster.reserved(from) == 1 && cluster.moves().withdrawn.is_empty();
+        let failed = cluster.end(31, 1);
+        if failed && covered {
+            waited += 1;
+            cluster.settle(1);
+            assert_eq!(cluster.serving(service), [(0, from)], "after {passes}");
+        }
+        cluster.drain(from, false);
+        cluster.settle(0);
+        assert_eq!(cluster.serving(service).len(), 1, "after {passes}");
+        assert_eq!(cluster.moves(), ServiceMoves::default(), "after {passes}");
+    }
+    assert!(waited > 0, "the extra copy failed while it covered");
 }
 
 /// No slot number is left for an extra copy, so the others keep serving
@@ -607,13 +644,17 @@ fn a_service_with_every_slot_in_use_moves_one_copy_at_a_time() {
         cluster.serving(cluster.service()).len(),
         usize::from(MAX_SERVICE_REPLICAS)
     );
+    // One of them ends for good. It serves no more and holds nothing up.
+    cluster.run_once();
+    assert!(cluster.end(5, 0));
+    cluster.settle(MAX_SERVICE_REPLICAS - 1);
     assert!(cluster.reserved(HOST) > 1);
     cluster.drain(HOST, true);
-    cluster.settle(MAX_SERVICE_REPLICAS - 1);
+    cluster.settle(MAX_SERVICE_REPLICAS - 2);
     assert_eq!(cluster.reserved(HOST), 0);
     assert_eq!(
         cluster.serving(cluster.service()).len(),
-        usize::from(MAX_SERVICE_REPLICAS)
+        usize::from(MAX_SERVICE_REPLICAS - 1)
     );
     assert_eq!(cluster.moves(), ServiceMoves::default());
 }

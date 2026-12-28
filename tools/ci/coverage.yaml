@@ -15359,6 +15359,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::an_extra_copy_moves_on_when_its_own_host_drains
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::undraining_at_any_moment_leaves_no_extra_copy
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_reboot_at_any_moment_does_not_change_the_outcome
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::an_extra_copy_that_fails_for_good_does_not_stop_the_last_one
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_copy_that_ends_for_good_does_not_hold_up_the_drain
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_service_with_every_slot_in_use_moves_one_copy_at_a_time
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::changing_a_service_during_a_drain_finishes_both
