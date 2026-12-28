@@ -166,7 +166,6 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
         (
             None,
             Mutation::CreateVolume {
-                snapshot_id: None,
                 manager: Default::default(),
                 object: volume,
                 spec: VolumeSpec {
@@ -191,9 +190,7 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
                 spec: DatabaseSpec {
                     name: "app".into(),
                     engine: DatabaseEngine::Sqlite,
-                    server: None,
                 },
-                launch: None,
             },
         ),
         (
@@ -233,7 +230,6 @@ fn borrow(project: ProjectScope, number: u128) -> Mutation {
             duration_seconds: 100,
             access: BTreeSet::new(),
             priority: 1,
-            level: None,
             preemptible: true,
             queue_deadline: AT + 100_000,
         },

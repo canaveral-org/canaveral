@@ -23,6 +23,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot, watch};
 
 mod authority;
+mod carried;
 mod dispatch;
 mod grant;
 mod session;
@@ -33,6 +34,7 @@ pub use authority::fake::{EmptyState, FakeTargetAuthority};
 pub(crate) use authority::CommittedTargetAuthority;
 pub use authority::{check_local, monitor};
 pub use authority::{ClockProgress, CommittedState, LocalCluster, TargetAuthority, TargetCheck};
+pub use carried::{Answer, Ask, CarriedConnector, CarriedTargets, Carrier, Job};
 pub use grant::{TargetGrant, TargetKey};
 use session::{AdvertisementAdmission, LifecycleCall, Sessions};
 // The test modules below reach these through `use super::*`, as they did
@@ -92,6 +94,12 @@ pub struct AgentConnection {
 
 pub trait TargetConnector: Send + Sync {
     fn connect(&self, target: LeaseTarget) -> CapabilityFuture<'_, AgentConnection>;
+
+    /// Whether `connect` reaches targets on `node`, which may be another
+    /// node than this one.
+    fn reaches(&self, _node: NodeActor) -> bool {
+        false
+    }
 
     /// The live private agent attachment for a platform-managed execution.
     /// The supervisor must provide an execution-private staging parent on
@@ -240,6 +248,17 @@ impl LocalCapabilityHop {
             sessions: Arc::default(),
             advertisements: AdvertisementAdmission::default(),
         }
+    }
+}
+
+impl LocalCapabilityHop {
+    /// Whether this node serves `target`: it runs here, or the connector
+    /// reaches the node that runs it.
+    pub fn check_target(&self, target: LeaseTarget) -> CapabilityResult<()> {
+        if self.connector.reaches(target.node) {
+            return Ok(());
+        }
+        check_local(self.node, target)
     }
 }
 

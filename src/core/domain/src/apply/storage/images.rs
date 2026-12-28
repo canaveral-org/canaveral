@@ -19,6 +19,15 @@ pub(in crate::apply) fn pinned_images(
         .map(|pins| pins.images))
 }
 
+/// The images `object` was last pinned to, for whichever generation.
+pub(in crate::apply) fn latest_images(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Option<ServiceImages>> {
+    let pins = view(reader).get(&PinsKey(object))?.flatten();
+    Ok(pins.map(|pins| pins.images))
+}
+
 /// Pins `images` for `generation` of `object`.
 pub(in crate::apply) fn pin_images(
     plan: &mut Plan,

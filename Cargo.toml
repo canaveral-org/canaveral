@@ -1,5 +1,5 @@
 [workspace]
-members = ["src/core/compute/backends/vm/boot", "src/core/api", "src/core/compute/backends/mobile/native", "src/core/compute/backends/mobile", "src/core/compute/backends/vm/providers/apple/ownership", "src/core/domain", "src/core/access", "src/core/cluster/placement", "src/core/compute/domain", "src/core/compute/backends/container/domain", "src/core/compute/environments", "src/core/foundation", "src/core/access/identity", "src/core/networking/domain", "src/core/storage/domain", "src/core/cluster/store", "src/apps/daemon", "src/apps/cli", "src/core/compute/backends/vm", "src/core/cluster/mesh", "src/core/compute/supervisor", "src/core/access/capabilities", "src/core/compute/backends/vm/guest-agent/protocol", "src/core/compute/backends/vm/guest-agent", "tools/build/api-gen", "src/core/api/tests/contract-probe", "src/core/compute/backends/container", "src/apps/daemon/install", "src/core/storage/volumes", "src/core/compute/images", "src/core/compute/stack", "src/core/networking/workloads", "tools/build/sdk-codegen", "src/sdk/rust"]
+members = ["src/core/compute/backends/vm/boot", "src/core/api", "src/core/compute/backends/mobile/native", "src/core/compute/backends/mobile/control", "src/core/compute/backends/mobile", "src/core/compute/backends/vm/providers/apple/ownership", "src/core/domain", "src/core/access", "src/core/cluster/placement", "src/core/compute/domain", "src/core/compute/backends/container/domain", "src/core/compute/environments", "src/core/foundation", "src/core/access/identity", "src/core/networking/domain", "src/core/storage/domain", "src/core/cluster/store", "src/apps/daemon", "src/apps/cli", "src/core/compute/backends/vm", "src/core/cluster/mesh", "src/core/compute/supervisor", "src/core/access/capabilities", "src/core/compute/backends/vm/guest-agent/protocol", "src/core/compute/backends/vm/guest-agent", "tools/build/api-gen", "src/core/api/tests/contract-probe", "src/core/compute/backends/container", "src/apps/daemon/install", "src/core/storage/volumes", "src/core/compute/images", "src/core/compute/stack", "src/core/networking/workloads", "tools/build/sdk-codegen", "src/sdk/rust"]
 # The Console is its own workspace: GPUI needs a newer toolchain than the core,
 # and a daemon build never compiles it.
 exclude = ["src/apps/console"]
@@ -19,9 +19,21 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 uuid = { version = "1", features = ["serde"] }
 
+# The bundled SQLite is C code. The store tests spend most of their time in it.
+# Set it for both profiles so builds and tests share one compiled copy.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
 # The installer tests repeatedly hash the real daemon image on both platforms.
 # Optimize the digest implementation while retaining the test profile's checks.
 [profile.test.package.sha2]
+opt-level = 3
+
+# Sign-in tests hash passwords with the production Argon2id cost.
+[profile.test.package.argon2]
+opt-level = 3
+
+[profile.test.package.blake2]
 opt-level = 3
 
 # Exercise the 100,000-request scheduler benchmark with optimized domain

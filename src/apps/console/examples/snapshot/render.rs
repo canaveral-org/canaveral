@@ -16,7 +16,11 @@ mod pieces;
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
-    model::{palette::Appearance, route::Route},
+    model::{
+        palette::{Appearance, Contrast},
+        route::Route,
+        text::new_service as words,
+    },
     screens::Navigate,
     service_panel::{self, ServicePanel},
     shell::Shell,
@@ -25,12 +29,12 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use fixture::Fixture;
 use gpui_kit::{
-    div, platform, px, size,
+    div, platform, point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
     HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Result, Styled as _, Window,
-    WindowBounds,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, Styled as _,
+    Window, WindowBounds,
 };
 use image::RgbaImage;
 
@@ -58,6 +62,10 @@ pub enum Step {
     Press(String),
     /// Clicks the last control with this name.
     Click(String),
+    /// Opens the menu of what is at this point.
+    RightClick(f32, f32),
+    /// Creates the service of the form beside the canvas.
+    Create,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
     Type(String),
@@ -69,6 +77,8 @@ pub enum FakeService {
     /// One copy does well, one starts, one is broken and one has no node.
     Mixed,
     Healthy,
+    /// Its one copy does well, and it has a volume.
+    Single,
     Starting,
     Broken,
     /// No node can take its copies.
@@ -84,6 +94,14 @@ impl FakeService {
         match self {
             Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
             Self::Healthy => [fixture::healthy_service(), fixture::healthy_service()],
+            Self::Single => {
+                let volume =
+                    serde_json::json!([{ "id": fixture::UPLOADS, "destination": "/data" }]);
+                [
+                    fixture::single_service(volume.clone()),
+                    fixture::single_service(volume),
+                ]
+            }
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
@@ -99,8 +117,9 @@ impl FakeService {
             Self::Healthy => fixture::healthy_use(),
             Self::Starting => fixture::first_use(),
             Self::Broken => fixture::ended_use(),
-            // One that is stopped has no copies, so the API names none.
-            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
+            // One that is stopped has no copies, so the API names none. Of the
+            // single one nothing is measured.
+            Self::Single | Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
         }
     }
 }
@@ -109,6 +128,7 @@ impl FakeService {
 pub struct Snapshot {
     pub route: Route,
     pub appearance: Appearance,
+    pub contrast: Contrast,
     pub session: FakeSession,
     pub service: FakeService,
     /// Draw only the panel of the service, as it is beside a canvas.
@@ -119,11 +139,17 @@ pub struct Snapshot {
     pub scale: f32,
     /// Shows a cluster of so many machines, for the Cluster screen.
     pub machines: Option<usize>,
+    /// Shows so many projects of all sizes, for the Projects screen.
+    pub projects: Option<usize>,
     /// What to do on the screen first, to show the focus or a dialog for
     /// example.
     pub steps: Vec<Step>,
     /// How many blocks the project has on its canvas.
     pub blocks: usize,
+    /// The virtual machines beside them.
+    pub vms: usize,
+    /// Also a service without a volume, and a volume that nothing uses.
+    pub lone: bool,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -186,6 +212,18 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 }
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let mut shop = shop::Shop::new(snapshot.blocks);
+    if snapshot.lone {
+        shop.service("notes", 1);
+        shop.free_volume();
+    }
+    for (name, state) in VMS.into_iter().cycle().take(snapshot.vms) {
+        shop.vm(name, state, None);
+    }
+    let creates = snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Create));
     let fixture = match snapshot.session {
         FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
@@ -207,14 +245,38 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.answer_machine(count, &id.to_string());
             }
             fixture.answer_cluster(count);
+            if snapshot.route == Route::Home {
+                // Its project cards read what is in the projects once more.
+                fixture.answer_cluster(count);
+                for _ in 0..2 {
+                    let routes = FakeResponse::new(200, fixture::routes());
+                    fixture.api.reply("listRoutes", routes);
+                }
+                let claim = FakeResponse::new(200, fixture::hostname());
+                fixture.api.reply("getHostname", claim);
+                let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
+                fixture.api.reply("getProjectCanvas", places);
+            }
+        }
+        FakeSession::SignedIn if snapshot.projects.is_some() => {
+            answer_projects(&fixture, snapshot.projects.unwrap_or(1));
         }
         FakeSession::SignedIn => {
             fixture.answer_operator();
             if matches!(snapshot.route, Route::ProjectCanvas(..)) {
-                let shop = shop::Shop::new(snapshot.blocks);
                 shop.answer(&fixture);
-                // The arrow to the right selects this service first.
-                shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+                // Only the shop answers for a service that is made, first
+                // without it.
+                if !creates && !shop.services.is_empty() {
+                    // The arrow to the right selects this service first.
+                    shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+                }
+                // A move is not saved, which is the only outcome that shows. The
+                // places are read again before.
+                let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
+                fixture.api.reply("getProjectCanvas", places);
+                let failure = FakeResponse::problem(403, "forbidden");
+                fixture.api.reply("placeCanvasBlocks", failure);
             }
             fixture.api.reply(
                 "getOrganisation",
@@ -223,25 +285,45 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
+            // The details of a key and of an invitation, once someone opens them.
+            for (operation, body) in [
+                ("getProjectKey", &fixture::project_keys()["items"][0]),
+                ("getSetupAudit", &fixture::setup_audit()["items"][0]),
+            ] {
+                let answer = FakeResponse::new(200, body.clone());
+                fixture.api.reply(operation, answer);
+            }
+            if snapshot.route == Route::Projects {
+                fixture.answer_empty_projects();
+            }
             // The workloads of Example Website, for whichever screen is drawn. Two
             // screens read the services, each with other made-up ones.
             if snapshot.route == Route::Databases {
                 fixture.answer_databases();
             }
-            fixture.answer_services();
-            for answer in snapshot.service.answers() {
+            if !creates {
+                fixture.answer_services();
+                for answer in snapshot.service.answers() {
+                    fixture
+                        .api
+                        .reply("getService", FakeResponse::new(200, answer));
+                }
                 fixture
                     .api
-                    .reply("getService", FakeResponse::new(200, answer));
+                    .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+                fixture.api.reply(
+                    "getServiceMetrics",
+                    FakeResponse::new(200, snapshot.service.used()),
+                );
+                fixture.answer_routes();
+                fixture
+                    .api
+                    .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
-            fixture
-                .api
-                .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
-            fixture.api.reply(
-                "getServiceMetrics",
-                FakeResponse::new(200, snapshot.service.used()),
-            );
-            if matches!(snapshot.route, Route::NewService(..)) {
+            if matches!(
+                snapshot.route,
+                Route::NewService(..) | Route::ProjectCanvas(..)
+            ) {
                 // One machine of each kind that the image is for.
                 let mut nodes = fixture::nodes();
                 nodes["items"][0]["inventory"]["architecture"] = "x86_64".into();
@@ -263,19 +345,21 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
-            fixture.answer_routes();
-            fixture.answer_databases();
+            if !creates {
+                fixture.answer_databases();
+            }
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
+            // The Console asks for it when it does not understand an answer.
+            fixture
+                .api
+                .reply("getOpenApi", FakeResponse::problem(503, "unavailable"));
             fixture
                 .api
                 .reply("getVm", FakeResponse::new(200, fixture::builder()));
             fixture
                 .api
                 .reply("getRoute", FakeResponse::new(200, fixture::web()));
-            fixture
-                .api
-                .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             fixture.api.reply(
                 "getEphemeral",
                 FakeResponse::new(200, fixture::waiting_request()),
@@ -324,11 +408,22 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     settle(&mut cx);
     // A step acts on what is on screen, such as a button that a read brought.
     for step in &snapshot.steps {
+        let created =
+            matches!(step, Step::Create).then(|| fixture.api.reply_later("createService"));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             take(step, window, cx);
             window.render_frame(cx);
         })?;
+        if let Some(answer) = created {
+            cx.run_until_parked();
+            shop.create(&fixture, answer);
+            // The form leaves when it is drawn again, and then all is read.
+            for _ in 0..2 {
+                settle(&mut cx);
+                cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+            }
+        }
         settle(&mut cx);
     }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
@@ -338,6 +433,66 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
+}
+
+/// So many projects in Example Lab, from an empty one to a large shop. The
+/// seventh may not be looked into.
+/// Virtual machines and how they do.
+const VMS: [(&str, &str); 3] = [
+    ("builder", "ready"),
+    ("desktop", "starting"),
+    ("tester", "stopped"),
+];
+
+fn answer_projects(fixture: &Fixture, count: usize) {
+    const NAMES: [&str; 8] = [
+        "Website",
+        "Docs",
+        "Shop",
+        "Tools",
+        "Status page",
+        "Reports",
+        "Archive",
+        "Playground",
+    ];
+    const BLOCKS: [usize; 8] = [12, 3, 40, 0, 2, 7, 1, 5];
+    fixture.answer_operator();
+    let projects: Vec<_> = (0..count)
+        .map(|index| {
+            let mut project = fixture::project();
+            project["id"] = format!("9b000000-0000-4000-8000-{:012}", index + 1).into();
+            project["name"] = format!("Example {}", NAMES[index % NAMES.len()]).into();
+            project
+        })
+        .collect();
+    let projects = serde_json::json!({ "items": projects, "nextCursor": null });
+    let reply = |operation, answer| fixture.api.reply(operation, answer);
+    reply("listProjects", FakeResponse::new(200, projects));
+    for index in 0..count.min(12) {
+        if index == 6 {
+            reply("listRoutes", FakeResponse::problem(403, "forbidden"));
+        } else {
+            let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
+            if index % 4 == 1 {
+                shop.vm("builder", "ready", None);
+            }
+            if shop.services.is_empty() {
+                // There is nothing to place, so nobody asks for the places.
+                shop.answer_lists(fixture);
+                continue;
+            }
+            // Somebody put the services of every other project under each other.
+            if index % 2 == 0 {
+                let below = |(row, service): (usize, &serde_json::Value)| {
+                    serde_json::json!({
+                        "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
+                    })
+                };
+                shop.places = shop.services.iter().enumerate().map(below).collect();
+            }
+            shop.answer(fixture);
+        }
+    }
 }
 
 /// The root of the window: the shell, or a panel alone.
@@ -371,7 +526,7 @@ fn open<V: Render>(
 ) -> Result<(HeadlessAppContext, AnyWindowHandle, Entity<V>)> {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
-        Arc::new(gpui_kit::assets::Assets),
+        Arc::new(kit::Assets),
         platform::current_headless_renderer,
     );
     // The SDK's runtime has threads of its own.
@@ -397,7 +552,10 @@ fn open<V: Render>(
     settle(&mut cx);
 
     cx.simulate_window_scale_factor_change(window, snapshot.scale);
-    cx.update(|cx| kit::theme::apply(snapshot.appearance, cx));
+    cx.update(|cx| {
+        kit::system::set_contrast(snapshot.contrast, cx);
+        kit::theme::apply(snapshot.appearance, cx);
+    });
     Ok((cx, window, view))
 }
 
@@ -411,42 +569,48 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
                 window.input(text.trim_end(), cx);
             }
         },
+        Step::RightClick(x, y) => {
+            click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
+        }
+        Step::Create => take(&Step::Click(words::CREATE.into()), window, cx),
         Step::Click(name) => {
             let target = window
                 .elements()
                 .into_iter()
                 .rfind(|element| element.label() == Some(name) && element.visible())
                 .unwrap_or_else(|| panic!("no control is named {name}"));
-            let position = target.bounds().center();
-            let modifiers = Modifiers::default();
-            let button = MouseButton::Left;
-            for event in [
-                MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers,
-                }
-                .to_platform_input(),
-                MouseDownEvent {
-                    button,
-                    position,
-                    modifiers,
-                    click_count: 1,
-                    first_mouse: false,
-                }
-                .to_platform_input(),
-                MouseUpEvent {
-                    button,
-                    position,
-                    modifiers,
-                    click_count: 1,
-                }
-                .to_platform_input(),
-            ] {
-                window.dispatch_event(event, cx);
-                window.render_frame(cx);
-            }
+            click(MouseButton::Left, target.bounds().center(), window, cx);
         }
+    }
+}
+
+fn click(button: MouseButton, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let modifiers = Modifiers::default();
+    for event in [
+        MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        }
+        .to_platform_input(),
+        MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        }
+        .to_platform_input(),
+    ] {
+        window.dispatch_event(event, cx);
+        window.render_frame(cx);
     }
 }
 

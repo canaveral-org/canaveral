@@ -128,6 +128,15 @@ pub(in crate::apply) fn draining(reader: &impl Reader, node: NodeActor) -> Decis
     }
 }
 
+/// Whether `node` was removed from the cluster and never comes back as itself.
+pub(in crate::apply) fn gone(reader: &impl Reader, node: NodeActor) -> Decision<bool> {
+    match mutation::cluster_view::node_at(reader, node) {
+        Ok(node) => Ok(node.cluster.state == NodeState::Removed),
+        Err(Failure::Rejected(_)) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 /// The slot number the next extra copy takes: the highest one free, counted
 /// down from the last slot every host version accepts, so a small scale-up
 /// does not run into it. `None` when the service leaves no number free.

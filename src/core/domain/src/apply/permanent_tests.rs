@@ -31,11 +31,10 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     command: None,
                     args: None,
                     environment: None,
-                    temporary_folders: None,
                 })
                 .collect(),
-            engine: None,
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Tcp { port: 8080 },
@@ -101,123 +100,6 @@ fn create(object: Object, spec: PermanentSpec, manager: PermanentManager) -> Mut
         object,
         spec: Box::new(spec),
         manager,
-    }
-}
-
-/// A create logged before schema 75 was refused for these values. It keeps
-/// that answer when it is replayed, and a new one is accepted.
-#[test]
-fn a_create_replays_the_folder_rule_of_its_entry() {
-    type Change = fn(&mut ServiceContainer);
-    let changes: [Change; 2] = [
-        |container| container.temporary_folders = Some(vec!["/var/cache/web".into()]),
-        |container| container.command = Some(vec!["server".into()]),
-    ];
-    for change in changes {
-        let (mut tx, _, owner, project) = fixture_with_project();
-        let object = object(project, PermanentKind::Service, 995);
-        let mut service = spec(PermanentKind::Service, 10);
-        let PermanentConfig::Service(config) = &mut service.workload else {
-            unreachable!()
-        };
-        change(&mut config.containers[0]);
-        for container in &mut config.containers {
-            container.secrets.clear();
-        }
-        let mut logged = |sequence, rules| {
-            let mutation = create(object, service.clone(), PermanentManager::Direct);
-            let entry = Command::V2(command(owner, sequence, None, mutation));
-            let Outcome::V1(outcome) = apply_under(&mut tx, entry, rules).unwrap();
-            outcome
-        };
-        assert_eq!(
-            logged(9001, CommandRules::ServiceInputs),
-            Applied::Rejected(ErrorCode::InvalidRequest)
-        );
-        resource_reply(logged(9002, CommandRules::CURRENT));
-    }
-}
-
-/// An edit logged before schema 75 keeps the exact refusal it got then, also
-/// when it has another fault that the earlier version found first.
-#[test]
-fn an_edit_replays_the_exact_refusal_of_its_entry() {
-    use ErrorCode::{InvalidRequest, VolumeWriterBusy};
-    let earlier = [
-        CommandRules::AdminsBuild,
-        CommandRules::ServiceInputs,
-        CommandRules::ServiceStop,
-        CommandRules::RouteRedirects,
-        CommandRules::ServiceClients,
-        CommandRules::ServiceSecrets,
-        CommandRules::VmSettings,
-        CommandRules::HostDrain,
-        CommandRules::LevelOrder,
-    ];
-    // The changed field, and the refusal with two replicas and with one.
-    let changes = [
-        (
-            "temporaryFolders",
-            serde_json::json!(["/var/cache/web"]),
-            InvalidRequest,
-            InvalidRequest,
-        ),
-        (
-            "temporaryFolders",
-            serde_json::json!(null),
-            InvalidRequest,
-            InvalidRequest,
-        ),
-        (
-            "command",
-            serde_json::json!(["server"]),
-            VolumeWriterBusy,
-            InvalidRequest,
-        ),
-        (
-            "volumes",
-            serde_json::json!([{"id": id(996), "destination": "/var/lib/web"}]),
-            VolumeWriterBusy,
-            InvalidRequest,
-        ),
-    ];
-    let (mut tx, _, owner, project) = fixture_with_project();
-    let object = object(project, PermanentKind::Service, 995);
-    let mut service = spec(PermanentKind::Service, 10);
-    let PermanentConfig::Service(config) = &mut service.workload else {
-        unreachable!()
-    };
-    for container in &mut config.containers {
-        container.secrets.clear();
-    }
-    let created = create(object, service.clone(), PermanentManager::Direct);
-    let created = Command::V2(command(owner, 9001, None, created));
-    let Outcome::V1(created) = apply(&mut tx, created).unwrap();
-    let created = resource_reply(created);
-    let mut sequence = 9001;
-    for (field, value, two, one) in changes {
-        for (replicas, expected) in [(2, two), (1, one)] {
-            let mut merged = serde_json::to_value(&service).unwrap();
-            let config = &mut merged["workload"]["config"];
-            config["replicas"] = serde_json::json!(replicas);
-            config["containers"][0]["volumes"] = serde_json::json!([{"id": id(996)}]);
-            config["containers"][0][field] = value.clone();
-            let mutation = Mutation::EditPermanent {
-                object,
-                manager: PermanentManager::Direct,
-                patch: serde_json::json!({"workload": {"config": config}}),
-            };
-            for rules in earlier {
-                sequence += 1;
-                let edit = command(owner, sequence, Some(created.version), mutation.clone());
-                let Outcome::V1(outcome) = apply_under(&mut tx, Command::V2(edit), rules).unwrap();
-                assert_eq!(
-                    outcome,
-                    Applied::Rejected(expected),
-                    "{field} {replicas} {rules:?}"
-                );
-            }
-        }
     }
 }
 
@@ -506,6 +388,93 @@ fn cluster_vm_planning_requires_recent_contact_and_linux_host_only_capacity() {
         condition.kind == PermanentConditionType::PlacementBlocked
             && condition.reason == "no_eligible_host"
     }));
+}
+
+#[test]
+fn a_vm_that_can_move_or_has_a_macos_guest_says_which_node_it_is_on() {
+    for macos in [false, true] {
+        let (mut tx, _, owner, project) = fixture_with_project();
+        let object = object(project, PermanentKind::Vm, 995);
+        let mut vm = spec(PermanentKind::Vm, 10);
+        if let PermanentConfig::Vm(vm) = &mut vm.workload {
+            vm.secrets.clear();
+            if macos {
+                vm.boot = VmBoot::Macos {
+                    image: ImageRef { id: id(990) },
+                };
+            }
+        }
+        let create = if macos {
+            create(object, vm, PermanentManager::Direct)
+        } else {
+            Mutation::CreateClusterVm {
+                object,
+                spec: Box::new(vm),
+                manager: PermanentManager::Direct,
+            }
+        };
+        let created = resource_reply(run(&mut tx, command(owner, 50, None, create)));
+        let shown = |tx: &MemoryTransaction| {
+            let reply = read_view(
+                tx,
+                Query {
+                    actor: owner,
+                    at: 100,
+                    kind: QueryKind::Get(Subject::Object(object)),
+                },
+            );
+            let View::Resource(Resource::Permanent(vm)) = reply.unwrap().unwrap().value else {
+                panic!("missing VM detail");
+            };
+            vm.replica_steps
+        };
+        // It waits, and nothing says for which node.
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+        // One that moves never goes to a node that runs the cluster.
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.roles.control = false;
+        if macos {
+            host.inventory.platform = HostPlatform::Macos;
+        }
+        put_node(&mut tx, host.clone());
+        let assigned = run(
+            &mut tx,
+            command(
+                Actor::Node(CONTROL),
+                51,
+                None,
+                Mutation::AssignPermanent {
+                    object,
+                    replica: 0,
+                    generation: created.generation,
+                    node: HOST,
+                    expected_revision: host.cluster.ledger_revision,
+                },
+            ),
+        );
+        assert!(
+            matches!(assigned, Applied::Resource(Resource::Node(_))),
+            "macOS: {macos}, {assigned:?}"
+        );
+        let placed = ReplicaSteps {
+            replica: 0,
+            remote_placement: RemotePlacementStep::Placed {
+                node_id: HOST.node_id,
+            },
+        };
+        assert_eq!(shown(&tx), [placed], "macOS: {macos}");
+        assert!(stored(&tx, object).replica_steps.is_empty());
+
+        // The place of an earlier version says nothing about this one.
+        let mut edited = stored(&tx, object);
+        edited.generation += 1;
+        put_resource(
+            &mut tx,
+            Subject::Object(object),
+            Resource::Permanent(Box::new(edited)),
+        );
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+    }
 }
 
 #[test]
@@ -1579,7 +1548,6 @@ fn permanent_and_ephemeral_compete_for_the_same_held_quota() {
                     duration_seconds: 50,
                     access: BTreeSet::new(),
                     priority: 1,
-                    level: None,
                     preemptible: false,
                     queue_deadline: 500,
                 },
@@ -4952,9 +4920,6 @@ fn service_volume_destinations_are_scoped_to_each_member_on_create_and_edit() {
     service.containers[1].volumes = vec![reference(991, "/data")];
     let longest = format!("/{}", "v".repeat(63));
     service.containers[1].volumes.push(reference(992, &longest));
-    service.containers[1]
-        .volumes
-        .push(reference(994, "/var/lib/mysql"));
     for path in [
         "",
         "/",
@@ -4963,15 +4928,10 @@ fn service_volume_destinations_are_scoped_to_each_member_on_create_and_edit() {
         "/etc",
         "/var",
         "/run",
-        "/data/inside",
-        "/proc/self",
-        "/run/secrets",
-        "/etc/resolv.conf",
-        "/var/",
-        "/var//lib",
-        "/var/../proc",
-        "/with space",
+        "/Data",
+        "/0",
         "data",
+        "/a/b",
         "/..",
         "/a\0",
         &format!("{longest}a"),

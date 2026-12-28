@@ -180,7 +180,6 @@ fn sandbox() -> EphemeralSpec {
         duration_seconds: 100,
         access: BTreeSet::new(),
         priority: 1,
-        level: None,
         preemptible: false,
         queue_deadline: AT + 500,
     }

@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 #![doc = include_str!("../README.md")]
 
+pub mod backup;
 mod database;
 mod format;
 mod raft;
@@ -689,6 +690,13 @@ impl SqliteStore {
         }
     }
 
+    /// Returns once Raft has ended in this process, after a failed read or write
+    /// or a refused change. Every later request then fails. Only a new process
+    /// can go on, from what the store holds after it opened and checked it.
+    pub async fn stopped(&self) {
+        raft::stopped(&self.raft).await;
+    }
+
     /// Reports local persistence state. This is diagnostic and takes no Raft barrier.
     pub async fn health(&self) -> StorageResult<StoreHealth> {
         let (last_applied, schema_version, size_bytes, snapshot_size_bytes, snapshot_last_index) =
@@ -904,7 +912,11 @@ impl Store for SqliteStore {
             return Ok(Err(ErrorCode::ServiceClockUnavailable));
         }
         // The lookup before a proposal names the same remedy as the proposal.
-        if let (Some(lane), QueryKind::Replay(command)) = (&self.replication, &query.kind) {
+        if let (
+            Some(lane),
+            QueryKind::Replay(command) | QueryKind::ReplayWithRoom { command, .. },
+        ) = (&self.replication, &query.kind)
+        {
             use replication::ProposalRoute;
             let command = Command::V2(command.as_ref().clone());
             let route = replication::timeout(lane, lane.proposal_route(&command)).await?;

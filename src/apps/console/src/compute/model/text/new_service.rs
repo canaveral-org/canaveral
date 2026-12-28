@@ -21,9 +21,9 @@ pub const SIZE: &str = "Size";
 pub const COPIES: &str = "Copies";
 pub const FEWER: &str = "One copy less";
 pub const MORE: &str = "One copy more";
-pub const EACH: &str = "Each copy gets";
 pub const PROCESSOR: &str = "Processor";
 pub const MEMORY: &str = "Memory";
+pub const ONE_COPY: &str = "It uses a volume, and only one copy can write to that.";
 pub const OWN_SIZE: &str = "You say how much";
 pub const TOO_LARGE: &str = "Fits on no machine here";
 pub const CPU_FIELD: &str = "CPUs";
@@ -85,6 +85,19 @@ fn cpus(typed: &str) -> String {
     format!("{typed} CPU{}", if several { "s" } else { "" })
 }
 
+/// What the sizes are of: a copy, or one container of it.
+pub fn each(container: Option<&str>) -> String {
+    match container {
+        Some(name) => format!("{} gets in each copy", self::container(name)),
+        None => "Each copy gets".into(),
+    }
+}
+
+/// What tells the fields of several containers apart.
+pub fn container(name: &str) -> String {
+    format!("Container {name}")
+}
+
 /// A step of the size to choose.
 pub fn step(size: Size) -> &'static str {
     match size {
@@ -102,7 +115,7 @@ pub fn amounts(size: Size) -> Option<[String; 2]> {
 }
 
 /// A size in bytes, in the units that a machine has on the map of the cluster.
-fn amount(bytes: u64) -> String {
+pub fn amount(bytes: u64) -> String {
     const MIB: f64 = (1_u64 << 20) as f64;
     let mib = (bytes as f64 / MIB).round().max(1.);
     if mib < 1024. {
@@ -112,10 +125,12 @@ fn amount(bytes: u64) -> String {
     format!("{} GB", gib.trim_end_matches(".0"))
 }
 
-/// What the bars of the sizes are held against.
-pub fn largest((cpu, memory): (u64, u64)) -> String {
+/// What the bars of the sizes are held against. They are those of a container
+/// when a copy has `several`.
+pub fn largest((cpu, memory): (u64, u64), several: bool) -> String {
+    let what = if several { "a container" } else { "a copy" };
     format!(
-        "The bars show how much of the largest machine a copy takes: {} and {}.",
+        "The bars show how much of the largest machine {what} takes: {} and {}.",
         format::cpu(cpu),
         amount(memory)
     )
@@ -131,8 +146,8 @@ pub fn variables(count: usize) -> String {
 }
 
 /// The name of a kind of machine.
-pub fn architecture(platform: &ImagePlatform) -> String {
-    match platform.architecture.as_str() {
+pub fn architecture(name: &str) -> String {
+    match name {
         "x86_64" => "Intel or AMD, 64-bit".into(),
         "aarch64" => "ARM, 64-bit".into(),
         other => format!("Other ({other})"),

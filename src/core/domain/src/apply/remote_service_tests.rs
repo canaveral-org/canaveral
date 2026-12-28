@@ -171,6 +171,7 @@ fn placement(tx: &MemoryTransaction, object: Object, replica: u16) -> View {
 
 fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> NodeActor {
     let node = reserve_replica(tx, object, replica);
+    let generation = permanent::row(tx, object).ok().unwrap().generation;
     assert!(matches!(
         remote(
             tx,
@@ -178,7 +179,7 @@ fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> No
             RemotePlacement::Offer {
                 object,
                 replica,
-                generation: 1,
+                generation,
                 node,
             }
         ),
@@ -246,7 +247,7 @@ fn dispatch(
 }
 
 #[test]
-fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
+fn the_controller_must_find_a_local_pin_to_a_member() {
     let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST], 1, None);
     let project = service.collection.project().unwrap();
     let tenant = project.organisation_id;
@@ -260,7 +261,6 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     put_node(&mut tx, node.clone());
     let object = volume_object(project, id(1403));
     let create = Mutation::CreateVolume {
-        snapshot_id: None,
         manager: Default::default(),
         object,
         spec: VolumeSpec {
@@ -357,6 +357,14 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
     let query = scan(HOST, HOST_KEY, tenant, SAMPLE, cursor);
     assert!(read_as(&tx, Actor::Node(HOST), query).is_err());
+
+    // The host becomes a control node and leaves its volumes to its executor.
+    let mut promoted = node.clone();
+    promoted.cluster.roles.control = true;
+    let features = &mut promoted.inventory.features;
+    features.insert(EXECUTOR_VOLUMES_FEATURE.into());
+    put_node(&mut tx, promoted);
+    assert_eq!(page(&tx, cursor).as_ref(), Ok(&candidate));
     for disable in [
         |n: &mut Node| n.cluster.roles.control = true,
         |n: &mut Node| {
@@ -401,10 +409,12 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
 }
 
-#[path = "remote_service_tests/databases.rs"]
-mod databases;
 #[path = "remote_service_tests/vm.rs"]
 mod vm;
+
+#[path = "remote_service_tests/restored_control.rs"]
+mod restored_control;
+
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
@@ -412,6 +422,12 @@ mod volume_cleanup;
 mod stop;
 #[path = "remote_service_tests/volume_move.rs"]
 mod volume_move;
+
+#[path = "remote_service_tests/internet.rs"]
+mod internet;
+
+#[path = "remote_service_tests/lost_node.rs"]
+mod lost_node;
 
 struct ServiceWithVolume {
     tx: MemoryTransaction,
@@ -495,7 +511,6 @@ fn provision_service_volume(
                 seq,
                 None,
                 Mutation::CreateVolume {
-                    snapshot_id: None,
                     manager: Default::default(),
                     object: volume,
                     spec: VolumeSpec {
@@ -3948,6 +3963,29 @@ fn every_placement_block_reason_is_reachable_and_shown() {
     );
     shows(&newer, HostOutdated);
     reached.insert(HostOutdated);
+    let mut closed = host.clone();
+    closed.inventory.features = [SERVICE_INTERNET_FEATURE.into()].into();
+    let mut asking = value.clone();
+    let PermanentConfig::Service(service) = &mut asking.spec.workload else {
+        panic!("not a service")
+    };
+    service.internet_access = true;
+    let clock = maintenance::clock(&tx).unwrap().at;
+    let verdict = host_verdict(
+        &tx,
+        &environment::Holds,
+        &closed,
+        &asking,
+        permanent_assignment(object, 0),
+        None,
+        clock,
+        Gate::Committed,
+    );
+    assert_eq!(
+        verdict.ok(),
+        Some(HostVerdict::Refused(InternetAccessUnavailable))
+    );
+    reached.insert(InternetAccessUnavailable);
 
     // A volume on another host: the only qualified host is the wrong one.
     let clock = maintenance::clock(&tx).unwrap().at;

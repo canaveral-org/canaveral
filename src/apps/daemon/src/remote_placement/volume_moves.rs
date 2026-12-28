@@ -30,6 +30,7 @@ fn overdue(since: Instant, now: Instant, downtime_seconds: u64) -> bool {
 }
 
 impl Moves {
+    /// For the controller that leads. One that does not starts over.
     pub(crate) async fn step(
         &mut self,
         store: &SqliteStore,
@@ -37,10 +38,6 @@ impl Moves {
         replicated: bool,
         signal: Option<&ChangeSignal>,
     ) -> Result<(), Failure> {
-        if replicated && store.leader_command_authority().await.is_err() {
-            self.finishing.clear();
-            return Ok(());
-        }
         let mut seen = BTreeSet::new();
         let mut after = None;
         loop {

@@ -11,6 +11,7 @@ use canaveral_domain_cluster::{
     PlacementDecision, ReportPermit,
 };
 use canaveral_domain_foundation::{PermanentState, Version};
+use uuid::Uuid;
 
 /// Facts of one service slot at a committed revision.
 pub struct ServiceSlot<R> {
@@ -54,6 +55,10 @@ pub enum VisitAction {
     Release {
         withdrawing: bool,
     },
+    /// The slot is being withdrawn, but its permit may still run. Its host
+    /// says when it no longer does. A node that was removed for good never
+    /// will; [`plan_lost`] is for that one.
+    AwaitReport,
     /// The next decision needs the slot's placement facts.
     ReadPlacement,
     /// Resolve and pin the service's images; replica 0 does this for all.
@@ -151,7 +156,7 @@ pub fn plan_visit(
                 permit,
                 withdrawing,
             },
-            Some(_) => VisitAction::Done,
+            Some(_) => VisitAction::AwaitReport,
             // The span contracts from the highest replica down.
             None if view.retiring_replica == Some(replica)
                 || view.standin
@@ -219,6 +224,65 @@ pub fn plan_visit(
         }
     } else {
         VisitAction::Done
+    }
+}
+
+/// What the permit of a slot left on a node that can never report it again,
+/// because the node was removed or has enrolled anew since. A node that is
+/// only silent leaves none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LostPermit {
+    pub permit: ReportPermit,
+    /// The execution whose lease is still on record.
+    pub execution: Option<Uuid>,
+    /// The copy of a volume on that node is still attached to the permit. Only
+    /// an operator gives up a copy.
+    pub attached: bool,
+}
+
+/// The one step that settles a slot whose permit was lost with its node.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LostAction {
+    /// Commit that the permit can run nothing any more, then give the slot's
+    /// room on `node` back.
+    Release { node: NodeActor },
+    /// Forget an extra copy, which has given its room back.
+    Forget,
+    /// End the highest slot of a service that was scaled down or stopped.
+    FinishScaleDown,
+    /// Remove the deleted service.
+    ConfirmRemoval,
+    /// Another slot or an operator goes first.
+    Wait,
+}
+
+/// What to do with a withdrawn slot that lost its permit with its node. Only
+/// for a caller that has waited until every lease the node could still hold
+/// has ended: losing the node does not stop its containers.
+pub fn plan_lost(
+    view: &ServiceSlot<impl AsRef<[PermanentRun]>>,
+    lost: &LostPermit,
+    replica: u16,
+) -> LostAction {
+    if slot_withdrawing(view, replica) != Some(true)
+        || view.permit != Some(lost.permit)
+        || lost.attached
+    {
+        return LostAction::Wait;
+    }
+    if let Some(reservation) = view.reservation {
+        return LostAction::Release {
+            node: reservation.node,
+        };
+    }
+    if view.standin {
+        LostAction::Forget
+    } else if view.retiring_replica == Some(replica) {
+        LostAction::FinishScaleDown
+    } else if view.state == PermanentState::Deleting && replica + 1 == view.replicas {
+        LostAction::ConfirmRemoval
+    } else {
+        LostAction::Wait
     }
 }
 
