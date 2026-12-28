@@ -5,6 +5,7 @@
 //! | Scroll, or drag an empty spot | Move around |
 //! | Pinch, or scroll with Command or Control | Zoom around the pointer |
 //! | Click, with Shift for more than one | Select |
+//! | Double click | Open the block, or show the blocks of a group |
 //! | Drag with Shift | Select an area |
 //! | Drag a block, with Command or Control to not snap | Move |
 //! | Drag from a port, or click it and then another | Draw a line |
@@ -21,6 +22,7 @@
 //! | Enter | Connect, or open the block |
 //! | L | Select the next line of the block |
 //! | Delete | Take back a draft line, or propose to remove a line |
+//! | G | Collapse the group of the block, or show its blocks again |
 //! | M, or Shift with F10 | Open the menu of what is selected |
 //! | Escape | Stop, or select nothing |
 //! | F, and Command or Control with 0, + and - | Show all, 100%, zoom |
@@ -33,9 +35,9 @@ use gpui_kit::{
 
 use super::{
     geometry::{Place, Rect, GRID},
-    scene::Tip,
+    scene::{count, Item, Tip},
     view::{CanvasEvent, CanvasView, Drag, Gesture},
-    BlockId, ConnectionState, Refusal,
+    ConnectionState, Refusal,
 };
 
 /// How far a pressed pointer moves before it is a drag.
@@ -376,6 +378,7 @@ impl CanvasView {
                 }
             }
             ("a", _) if command => self.select_all(cx),
+            ("g", _) if !command && !connecting => self.fold_with_keys(cx),
             ("m", _) if !command && !connecting => self.open_menu_with_keys(window, cx),
             ("f10", _) if shift && !connecting => self.open_menu_with_keys(window, cx),
             ("menu", _) if !connecting => self.open_menu_with_keys(window, cx),
@@ -399,11 +402,12 @@ impl CanvasView {
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
         self.selection = self.scene.nodes.iter().map(|node| node.id).collect();
         self.selected_line = None;
-        self.say(format!("{} blocks selected.", self.selection.len()));
+        let selected = count(self.selected_blocks().count());
+        self.say(format!("{selected} selected."));
         cx.emit(CanvasEvent::Selected);
     }
 
-    pub(super) fn only_selected(&self) -> Option<BlockId> {
+    pub(super) fn only_selected(&self) -> Option<Item> {
         (self.selection.len() == 1).then(|| *self.selection.first().expect("one block"))
     }
 
@@ -443,7 +447,7 @@ impl CanvasView {
             .min_by(|a, b| a.1.total_cmp(&b.1));
         match next {
             Some((id, _)) if extend => self.choose(id, true, cx),
-            Some((id, _)) => self.select(Some(id), cx),
+            Some((id, _)) => self.select_item(Some(id), cx),
             None => {}
         }
     }

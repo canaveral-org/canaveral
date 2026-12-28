@@ -179,8 +179,8 @@ pub const COPIES_INVALID: Wording = w(
 
 /// No copies at all, which would stop the service.
 pub const COPIES_ZERO: Wording = w(
-    "A service always runs at least one copy.",
-    "The installation cannot stop a service yet. Remove it if you no longer need it.",
+    "A service has at least one copy.",
+    "Stop the service to run none. It keeps its settings and its number of copies.",
 );
 
 /// More than one copy of a service that writes to a volume.
@@ -207,6 +207,18 @@ pub const PORTS_TWICE: Wording = w(
     "Give each port its own. The containers of a service share their ports.",
 );
 
+/// A copy of a new service that is larger than any machine it is for.
+pub const NO_MACHINE_FITS: Wording = w(
+    "This size fits on no machine here.",
+    "Choose a smaller size, or ask an operator to set aside more on a machine.",
+);
+
+/// A port of a new service that cannot be added to it.
+pub const PORT_NOT_ADDED: Wording = w(
+    "This port cannot be added.",
+    "Enter a number from 1 to 65535. Its name may have small letters, digits and hyphens, and a service has at most 8 ports.",
+);
+
 /// A health check of a port that the container does not have.
 pub const CHECK_PORT_UNKNOWN: Wording = w(
     "The health check needs one of the ports above.",
@@ -223,6 +235,18 @@ pub const CHECK_INVALID: Wording = w(
 pub const IMAGE_MISSING: Wording = w(
     "No image is named yet.",
     "Enter the image to run, such as nginx:1.29, then look it up.",
+);
+
+/// The field names an image that nobody asked about yet.
+pub const IMAGE_NOT_LOOKED_UP: Wording = w(
+    "The image has not been looked up yet.",
+    "Look it up, to see what it is and fill in the rest.",
+);
+
+/// An image with a problem that the form cannot solve.
+pub const IMAGE_BLOCKED: Wording = w(
+    "This image cannot start with this form.",
+    "Choose another image, or create the service from JSON.",
 );
 
 /// The field names another image than the one that was found.
@@ -246,7 +270,7 @@ pub const CPUS_INVALID: Wording = w(
 /// An amount of memory that is not a size.
 pub const MEMORY_INVALID: Wording = w(
     "The amount of memory is not possible.",
-    "Enter a number and a unit, such as 256 MiB or 1 GiB.",
+    "Enter a number and a unit, such as 256 MB or 1 GB.",
 );
 
 /// A command that the contract does not take.
@@ -1349,6 +1373,27 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
         ),
+        // Settings.
+        SettingUnknown => w(
+            "The installation does not know this setting.",
+            "Load the settings again. If it is still there, check that the Console and the installation are up to date.",
+        ),
+        SettingLevel => w(
+            "This setting cannot be changed here.",
+            "Change it for the whole cluster instead.",
+        ),
+        SettingType => w(
+            "This is not the kind of value that the setting takes.",
+            "Read what is allowed, then enter it again.",
+        ),
+        SettingOutOfRange => w(
+            "The value is outside what the setting allows.",
+            "Read what is allowed, then enter a value within it.",
+        ),
+        SettingOutsideLimits => w(
+            "The value is outside what the cluster allows here.",
+            "Choose a value within the limits, or ask the operator to change them.",
+        ),
         _ => return None,
     })
 }
@@ -1456,6 +1501,10 @@ mod tests {
             variable_value("A"),
             CHANGE_UNCERTAIN,
             SERVICE_MAY_EXIST,
+            NO_MACHINE_FITS,
+            PORT_NOT_ADDED,
+            IMAGE_BLOCKED,
+            IMAGE_NOT_LOOKED_UP,
             CHOICE_MISSING,
             CREDENTIAL_UNAVAILABLE,
             PROJECT_NOT_EMPTY,

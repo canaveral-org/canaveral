@@ -196,10 +196,22 @@ crate::operations::operations! {
     change_project_setting: CHANGE_PROJECT_SETTING
         (organisation_id, project_id) if_match [version] json [body: crate::types::SettingPatch]
         -> ();
+    /// Read what runs and what waits for room in a project.
+    ///
+    /// `getProjectWorkQueue`: `GET /organisations/{organisationId}/projects/{projectId}/work-queue`
+    get_project_work_queue: GET_PROJECT_WORK_QUEUE
+        (organisation_id, project_id)
+        -> crate::types::WorkQueue;
     /// Explain placement for an operator-supplied request.
     ///
     /// `explainPlacement`: `GET /placement`
     explain_placement: EXPLAIN_PLACEMENT
         () query [options: ExplainPlacementOptions]
         -> crate::types::PlacementExplanation;
+    /// Read what runs and what waits for room.
+    ///
+    /// `getWorkQueue`: `GET /work-queue`
+    get_work_queue: GET_WORK_QUEUE
+        ()
+        -> crate::types::WorkQueue;
 }
