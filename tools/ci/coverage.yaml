@@ -17202,6 +17202,7 @@ coverage:
           - canaveral_console::project_canvas::tests::a_hostname_does_as_its_claim_says
           - canaveral_console::project_canvas::tests::the_worst_copy_decides_how_a_service_does
           - canaveral_console::project_canvas::tests::a_service_that_someone_stopped_is_not_shown_as_broken
+          - canaveral_console::project_canvas::tests::an_address_of_a_stopped_service_is_not_shown_as_broken
           - canaveral_console::project_canvas::tests::a_volume_says_the_worst_of_what_is_wrong_with_it
           - canaveral_console::project_canvas::tests::the_layout_is_the_same_each_time_and_covers_no_block
           - canaveral_console::project_canvas::tests::saved_places_stay_and_new_blocks_find_a_free_one

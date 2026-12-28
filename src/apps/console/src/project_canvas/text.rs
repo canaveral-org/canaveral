@@ -20,7 +20,7 @@ use crate::{
 
 pub use crate::model::text::routes::audience;
 
-pub const NODE: &str = "Node";
+pub const NODE: &str = "Machine";
 pub const PORT: &str = "Port";
 pub const AUDIENCE: &str = "Open to";
 pub const SENDS_TO: &str = "Sends to";
@@ -68,7 +68,7 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
             let node = known.iter().find(|node| node.id == *id)?;
             Some(node.name.clone())
         }
-        (_, others) => Some(format!("{} nodes", others + 1)),
+        (_, others) => Some(format!("{} machines", others + 1)),
     }
 }
 
@@ -90,9 +90,9 @@ pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
     )
 }
 
-/// A volume of this size, such as "Volume, 20 GiB".
+/// A volume of this size, such as "Volume, 20 GB".
 pub fn volume_of(bytes: u64) -> String {
-    let size = format::bytes(bytes).replace(".0 ", " ");
+    let size = format::bytes(bytes).replace(".0 ", " ").replace("iB", "B");
     format!("{VOLUME}, {size}")
 }
 
@@ -168,10 +168,10 @@ fn copy_state(copy: &CopyState) -> (u8, BlockState) {
         CopyState::Unreported => (1, state(Tone::Idle, "Not reported yet")),
         CopyState::Other(other) => (1, state(Tone::Idle, format!("Other state ({other})"))),
         CopyState::Starting => (2, state(Tone::Busy, "Starting")),
-        CopyState::Waiting => (2, state(Tone::Busy, "Choosing a node")),
+        CopyState::Waiting => (2, state(Tone::Busy, "Choosing a machine")),
         CopyState::Replacing => (2, state(Tone::Busy, "Replacing the old version")),
         CopyState::Unhealthy => (3, state(Tone::Warning, "Not healthy yet")),
-        CopyState::Uncertain => (4, state(Tone::Warning, "Its node does not answer")),
+        CopyState::Uncertain => (4, state(Tone::Warning, "Its machine does not answer")),
         CopyState::Blocked(reason) => {
             let mut reason = permanent::block_reason(reason);
             reason[..1].make_ascii_uppercase();
@@ -199,24 +199,29 @@ pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
 fn condition(condition: &VolumeCondition) -> (u8, BlockState) {
     use VolumeCondition::*;
     match condition {
-        AllocationPending => (1, state(Tone::Busy, "Choosing a node")),
+        AllocationPending => (1, state(Tone::Busy, "Choosing a machine")),
         ProvisionPending => (1, state(Tone::Busy, "Being made")),
         AttachmentPending => (1, state(Tone::Busy, "Being attached")),
         GrowthPending => (2, state(Tone::Busy, "Growing")),
         DeletionPending => (3, removing()),
-        DetachUnconfirmed => (4, state(Tone::Warning, "Its old node still holds it")),
-        StaleCopy => (4, state(Tone::Warning, "An old copy is left on a node")),
+        DetachUnconfirmed => (4, state(Tone::Warning, "Its old machine still holds it")),
+        StaleCopy => (4, state(Tone::Warning, "An old copy is left on a machine")),
         Unavailable => (5, state(Tone::Danger, "Not available")),
-        EngineRefused => (5, state(Tone::Danger, "The node refused it")),
+        EngineRefused => (5, state(Tone::Danger, "The machine refused it")),
         Unknown(other) => (0, state(Tone::Idle, format!("Other state ({other})"))),
     }
 }
 
 const NOT_PUBLISHED: &str = "Not published";
 
+/// Nothing is wrong with an address when someone stopped what is behind it.
+fn service_stopped() -> BlockState {
+    state(Tone::Idle, "Its service is stopped")
+}
+
 /// Whether a TCP address takes traffic, or what it waits for. One without a
-/// status was never published.
-pub fn port_state(status: Option<&IngressStatus>) -> BlockState {
+/// status was never published. `stopped` says that someone stopped its service.
+pub fn port_state(status: Option<&IngressStatus>, stopped: bool) -> BlockState {
     use IngressStatusReason::*;
     let Some(status) = status else {
         return state(Tone::Idle, NOT_PUBLISHED);
@@ -237,15 +242,16 @@ pub fn port_state(status: Option<&IngressStatus>) -> BlockState {
         ListenerPending | ConnectionSharePending => (Tone::Busy, "Being opened"),
         WithdrawalPending => (Tone::Busy, "Being closed"),
         BackendUnresolved => (Tone::Warning, "Its service is not found yet"),
+        NoReadyReplica if stopped => return service_stopped(),
         NoReadyReplica => (Tone::Warning, "No healthy copy to send to"),
-        NodeUnavailable => (Tone::Warning, "Its node does not answer"),
+        NodeUnavailable => (Tone::Warning, "Its machine does not answer"),
         NodeBindingWithdrawn | BindAddressRevoked | DelegationRevoked => {
             (Tone::Danger, "Its port was taken back")
         }
         ProjectConnectionShareExhausted | NodeConnectionLimitExhausted => {
             (Tone::Danger, "Full, new visitors are refused")
         }
-        DescriptorLimitInsufficient => (Tone::Danger, "The node has no room for it"),
+        DescriptorLimitInsufficient => (Tone::Danger, "The machine has no room for it"),
         ListenerAddressInUse => (Tone::Danger, "Its port is already in use"),
         Serving => (Tone::Busy, "Being opened"),
         Unknown(other) => return state(Tone::Idle, format!("Other state ({other})")),
@@ -273,8 +279,9 @@ pub const KNOWN: &str = "Known of it";
 pub const JOINED: &str = "Joined to";
 pub const OPEN: &str = "Open";
 pub const SHOW: &str = "Show";
-/// Whether a hostname takes traffic, or what it waits for.
-pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
+/// Whether a hostname takes traffic, or what it waits for. `stopped` says that
+/// someone stopped its service.
+pub fn hostname_state(claim: Option<&HostnameStatus>, stopped: bool) -> BlockState {
     use HostnameCertificateStatusState::*;
     let Some(claim) = claim else {
         return state(Tone::Idle, NOT_PUBLISHED);
@@ -310,12 +317,13 @@ pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
     }
     let (ready, all) = (claim.ready_nodes.len(), claim.nodes.len());
     match (ready, &claim.state) {
-        (0, HostnameState::Active) => state(Tone::Danger, "No node takes its traffic"),
+        (0, HostnameState::Active) => state(Tone::Danger, "No machine takes its traffic"),
         (0, _) => state(Tone::Busy, "Being opened"),
         _ if ready < all => state(
             Tone::Warning,
-            format!("{ready} of {all} nodes take its traffic"),
+            format!("{ready} of {all} machines take its traffic"),
         ),
+        _ if stopped => service_stopped(),
         _ => state(Tone::Active, "Published"),
     }
 }
