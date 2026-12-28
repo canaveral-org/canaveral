@@ -14248,7 +14248,11 @@ coverage:
           - canaverald::control_proof::tests::sole_pin_authorizes_expansion_and_a_fork_preserves_the_anchor
           - canaverald::control_proof::tests::signer_requires_matching_evidence_at_the_requested_position
           - canaverald-bin::node_enrolment::control::tests::checkpoint_budget_leaves_room_for_reports
+          # A departing voter signs without a quorum read, and only steps
+          # that it applied.
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::departing_signers::departing_voter_signs_the_step_it_cannot_read_from_a_quorum
           - durable::joined_daemon_reports_over_mtls_and_survives_restart
+          - durable::three_daemons_grow_and_fence_lost_quorum
   - capabilities:
       - membership-op:applied_control_snapshot
       - membership-op:read_control_snapshot
