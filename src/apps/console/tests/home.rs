@@ -11,6 +11,7 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use common::{click, machine_id, open, settle, spoken, visit, Fixture, LAB, PROJECT};
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use serde_json::json;
 
 async fn at_home(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
     let (window, shell) = open(cx, fixture.connection()).await;
@@ -35,8 +36,12 @@ fn cluster() -> Fixture {
         let routes = FakeResponse::new(200, common::routes());
         fixture.api.reply("listRoutes", routes);
     }
-    let claim = FakeResponse::new(200, common::hostname());
-    fixture.api.reply("getHostname", claim);
+    for (operation, body) in [
+        ("getHostname", common::hostname()),
+        ("getProjectCanvas", json!({ "places": [] })),
+    ] {
+        fixture.api.reply(operation, FakeResponse::new(200, body));
+    }
     fixture
 }
 

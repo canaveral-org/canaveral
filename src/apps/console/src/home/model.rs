@@ -95,16 +95,32 @@ fn blocks(work: &Work) -> Map {
 fn things(work: &Work) -> Vec<Concern> {
     let blocks = blocks(work).blocks;
     let services = work.services.iter();
-    let services = services.map(|it| (Thing::Service(it.id), &it.project));
+    let services = services.map(|it| {
+        let place = &it.project;
+        (
+            Thing::Service(it.id),
+            place.organisation_id,
+            place.project_id,
+        )
+    });
     let volumes = work.volumes.iter();
-    let volumes = volumes.map(|it| (Thing::Volume(it.id), &it.project));
+    let volumes = volumes.map(|it| {
+        let place = &it.project;
+        (
+            Thing::Volume(it.id),
+            place.organisation_id,
+            place.project_id,
+        )
+    });
     let routes = work.routes.iter();
-    let routes = routes.map(|it| (Thing::Route(it.id), &it.project));
+    let routes = routes.map(|it| {
+        let place = &it.project;
+        (Thing::Route(it.id), place.organisation_id, place.project_id)
+    });
     let all = services.chain(volumes).chain(routes);
-    all.filter_map(|(thing, place)| {
+    all.filter_map(|(thing, organisation, project)| {
         let block = blocks.get(&thing)?;
         let state = block.state.as_ref().filter(|it| needs_a_look(it.tone))?;
-        let (organisation, project) = (place.organisation_id, place.project_id);
         let (kind, id, opens) = match thing {
             Thing::Service(id) => (Kind::Service, id, Route::Service(organisation, project, id)),
             Thing::Route(id) => (
@@ -321,7 +337,7 @@ mod tests {
     /// An address of the service of [`api`], and what its claim says.
     fn site(port: &str, claim: &str) -> Work {
         let of = json!({ "organisationId": ONE, "projectId": ONE });
-        let mut service = api(vec![on(TWO)], vec![(0, "running", 0)], json!([]));
+        let mut service = api(vec![on(TWO)], vec![(0, "ready", 0)], json!([]));
         let ports = json!([{ "name": "http", "port": 8080 }]);
         service.spec.workload.config.containers[0].ports = serde_json::from_value(ports).unwrap();
         let route = json!({

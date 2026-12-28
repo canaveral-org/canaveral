@@ -227,6 +227,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 }
                 let claim = FakeResponse::new(200, fixture::hostname());
                 fixture.api.reply("getHostname", claim);
+                let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
+                fixture.api.reply("getProjectCanvas", places);
             }
         }
         FakeSession::SignedIn if snapshot.projects.is_some() => {
