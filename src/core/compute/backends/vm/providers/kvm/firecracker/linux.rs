@@ -1,4 +1,4 @@
-use super::{engine_pin, AGENT_PORT, REST_PORT};
+use super::{engine_pin, SandboxRemains, AGENT_PORT, REST_PORT};
 use crate::{
     qemu::{self, wire},
     Architecture, ContinuousInstant, Driver, DriverError, ErrorCode, InstanceHandle, Limits,
@@ -154,6 +154,12 @@ impl FirecrackerDriver {
     /// `start_sandbox_paused` starts it again.
     pub fn keep_sandbox(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> Result<()> {
         self.0.keep_sandbox(instance, owner)
+    }
+
+    /// Look at what is left of a sandbox. This proves nothing about who owns
+    /// it, and changes nothing.
+    pub fn sandbox_remains(&self, id: Uuid) -> Result<SandboxRemains> {
+        self.0.sandbox_remains(id)
     }
 
     fn connect(

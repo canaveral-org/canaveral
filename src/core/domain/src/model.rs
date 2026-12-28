@@ -713,6 +713,8 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
         lease_id: Uuid,
+        /// The node does not find that disk now.
+        files_missing: bool,
     },
     /// Gives a resuming environment its room back on the node of its disk.
     AdmitResumedEphemeral {

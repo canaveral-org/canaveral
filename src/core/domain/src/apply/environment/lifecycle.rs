@@ -144,6 +144,7 @@ pub(in crate::apply) fn bind(
             request_id,
             generation,
             lease_id,
+            ..
         } => {
             let Identity::Node(actor) = identity else {
                 return Err(ErrorCode::Unauthenticated.into());
@@ -439,6 +440,7 @@ pub(in crate::apply) fn prepare(
                 fenced: false,
                 kept_until: None,
                 resumed_until: None,
+                pause_problem: None,
             };
             plan = mutation::ephemeral_assign(
                 reader,
@@ -600,6 +602,7 @@ pub(in crate::apply) fn prepare(
             request_id,
             generation,
             lease_id,
+            files_missing,
         } => {
             let mut value = live(reader, *project, *request_id, *generation)?;
             let mut lease = value.lease.ok_or(StoreError::Corrupt)?;
@@ -614,7 +617,13 @@ pub(in crate::apply) fn prepare(
                 crate::cluster::settings::PAUSED_MICROVM_RETENTION.default * 86_400,
             )
             .ok_or(ErrorCode::InvalidRequest)?;
-            lease.kept_until = Some(lease.resumed_until.take().unwrap_or(until));
+            let resumed = lease.resumed_until.take();
+            lease.kept_until = Some(resumed.unwrap_or(until));
+            lease.pause_problem = if *files_missing {
+                Some(PauseProblem::FilesMissing)
+            } else {
+                resumed.map(|_| PauseProblem::StartFailed)
+            };
             let before = value.held();
             value.lease = Some(lease);
             value.state = EphemeralState::Paused;
@@ -666,6 +675,7 @@ pub(in crate::apply) fn prepare(
             lease.max_deadline =
                 issuer_deadline(at, max_lifetime.into()).ok_or(ErrorCode::InvalidRequest)?;
             lease.resumed_until = lease.kept_until.take();
+            lease.pause_problem = None;
             exchange_held(&mut plan, reader, *project, before, value.held())?;
             value.state = EphemeralState::Admitted;
             put_request(&mut plan, value)?;
@@ -909,10 +919,51 @@ fn pause_fits(reader: &impl Reader, value: &EphemeralRequest) -> Decision<bool> 
         / 100;
     let paused = on_node(reader, lease.node)?
         .iter()
-        .filter(|other| pausing_or_paused(other))
+        .filter(|other| {
+            // One that starts again is paused once more if it cannot.
+            let resumed = other
+                .lease
+                .is_some_and(|lease| lease.resumed_until.is_some());
+            pausing_or_paused(other) || resumed
+        })
         .map(|other| u128::from(other.spec.resources.disk_bytes))
         .sum::<u128>();
     Ok(paused + u128::from(value.spec.resources.disk_bytes) <= limit)
+}
+
+/// The paused environments that can start again now, with their node: the first
+/// submitted of each node. This looks at every node, so that a new request
+/// never takes the room that a paused environment already waited for.
+pub(super) fn resuming(
+    reader: &impl Reader,
+    at: Timestamp,
+) -> Decision<Vec<(EphemeralRequest, NodeActor)>> {
+    let mut found = Vec::new();
+    for (node, ledger) in super::queue::nodes(reader)? {
+        let mut waiting = Vec::new();
+        for (id, reservation) in &ledger.reservations {
+            // Only an environment without its programs holds no processor.
+            if reservation.bucket != Bucket::Ephemeral || reservation.resources.cpu_millicores != 0
+            {
+                continue;
+            }
+            waiting.extend(
+                assigned(reader, *id)?.filter(|value| value.state == EphemeralState::Resuming),
+            );
+        }
+        waiting.sort_by_key(|value| value.sequence);
+        for value in waiting {
+            let actor = value.lease.ok_or(StoreError::Corrupt)?.node;
+            if actor.node_id == node.id
+                && !lease_lapsed(&value, at)?
+                && resumption(reader, at, &value)?.is_ok()
+            {
+                found.push((value, actor));
+                break;
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The assignment that gives a resuming environment its room back, or why its

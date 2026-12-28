@@ -4,8 +4,9 @@
 
 use canaveral_sdk::types::{
     EphemeralCapacity, EphemeralImageSource, EphemeralKind, EphemeralLease, EphemeralLeaseEndedAs,
-    EphemeralNetworkAccessItem, EphemeralPlacement, EphemeralPlacementReason, EphemeralPolicy,
-    EphemeralRequest, EphemeralRequestRefusal, EphemeralSpecWorkloadKind, EphemeralState,
+    EphemeralLeasePauseProblem, EphemeralNetworkAccessItem, EphemeralPlacement,
+    EphemeralPlacementReason, EphemeralPolicy, EphemeralRequest, EphemeralRequestRefusal,
+    EphemeralSpecWorkloadKind, EphemeralState,
 };
 
 use super::{nodes, permanent};
@@ -70,6 +71,7 @@ pub const DEADLINE: &str = "Deadline";
 pub const MAX_DEADLINE: &str = "Longest deadline";
 pub const NOTICE: &str = "Preemption notice until";
 pub const KEPT: &str = "Files kept until";
+pub const PAUSE_PROBLEM: &str = "Problem";
 pub const FENCED: &str = "Fenced";
 pub const ENDED: &str = "Ended";
 
@@ -247,6 +249,18 @@ pub fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
     if let Some(until) = lease.kept_until {
         details.push((KEPT, format::moment(until)));
     }
+    if let Some(problem) = &lease.pause_problem {
+        let text = match problem {
+            EphemeralLeasePauseProblem::FilesMissing => {
+                "Its machine does not find its files now. Check the disks of that machine.".into()
+            }
+            EphemeralLeasePauseProblem::StartFailed => {
+                "It did not start in time, and is paused again. Its files are kept.".into()
+            }
+            EphemeralLeasePauseProblem::Unknown(other) => format!("Other ({other})"),
+        };
+        details.push((PAUSE_PROBLEM, text));
+    }
     details.push((FENCED, yes_no(lease.fenced)));
     if let Some(how) = &lease.ended_as {
         details.push((ENDED, ended(how)));
@@ -331,5 +345,27 @@ mod tests {
             reason: Some(EphemeralPlacementReason::EphemeralQuota),
         };
         assert!(placement(&held)[0].contains("quota"));
+    }
+
+    #[test]
+    fn a_paused_lease_that_did_not_start_says_why() {
+        let mut paused = serde_json::json!({
+            "id": "2f000000-0000-4000-8000-000000000001", "admittedAt": 100,
+            "deadline": 200, "maxDeadline": 300, "noticeDeadline": null,
+            "fenced": false, "endedAs": null, "keptUntil": 900,
+        });
+        let problem = |value: &serde_json::Value| {
+            let read: EphemeralLease = serde_json::from_value(value.clone()).unwrap();
+            let details = lease(&read);
+            let found = details.iter().find(|(name, _)| *name == PAUSE_PROBLEM);
+            found.map(|(_, text)| text.clone())
+        };
+        assert_eq!(problem(&paused), None);
+        paused["pauseProblem"] = "files_missing".into();
+        assert!(problem(&paused)
+            .unwrap()
+            .contains("does not find its files"));
+        paused["pauseProblem"] = "start_failed".into();
+        assert!(problem(&paused).unwrap().contains("did not start in time"));
     }
 }

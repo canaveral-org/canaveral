@@ -3674,6 +3674,8 @@ pub struct EphemeralLease {
     #[serde(deserialize_with = "validate::present")]
     pub notice_deadline: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_problem: Option<EphemeralLeasePauseProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
 }
 
@@ -3688,6 +3690,7 @@ impl Validate for EphemeralLease {
         self.kept_until.validate().map_err(|e| e.within("keptUntil"))?;
         self.max_deadline.validate().map_err(|e| e.within("maxDeadline"))?;
         self.notice_deadline.validate().map_err(|e| e.within("noticeDeadline"))?;
+        self.pause_problem.validate().map_err(|e| e.within("pauseProblem"))?;
         validate::field(&self.resumed_until, "resumedUntil", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.resumed_until.validate().map_err(|e| e.within("resumedUntil"))?;
         Ok(())
@@ -3721,6 +3724,32 @@ impl EphemeralLeaseEndedAs {
 }
 
 impl Validate for EphemeralLeaseEndedAs {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EphemeralLeasePauseProblem {
+    #[serde(rename = "files_missing")]
+    FilesMissing,
+    #[serde(rename = "start_failed")]
+    StartFailed,
+}
+
+impl EphemeralLeasePauseProblem {
+    pub const ALL: &'static [Self] = &[Self::FilesMissing, Self::StartFailed];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FilesMissing => "files_missing",
+            Self::StartFailed => "start_failed",
+        }
+    }
+}
+
+impl Validate for EphemeralLeasePauseProblem {
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }

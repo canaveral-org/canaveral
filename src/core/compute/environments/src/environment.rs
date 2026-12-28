@@ -304,6 +304,18 @@ pub struct EphemeralLease {
     /// it is paused again until this time and not wiped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<Timestamp>,
+    /// Why it is paused although nobody asked for that, or without its files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_problem: Option<PauseProblem>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseProblem {
+    /// Its node does not find its disk.
+    FilesMissing,
+    /// It was resumed, and did not start in time.
+    StartFailed,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

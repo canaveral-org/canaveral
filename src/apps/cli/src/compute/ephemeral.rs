@@ -105,6 +105,15 @@ fn policy(path: &Path) -> Result<Body<EphemeralPolicy>, Failure> {
     Ok(Body::raw(value))
 }
 
+/// The state of a request, and why a paused one did not start.
+fn state(request: &Value) -> String {
+    let state = render::words(&request["state"]);
+    match request["lease"].get("pauseProblem") {
+        Some(problem) => format!("{state} ({})", render::words(problem)),
+        None => state,
+    }
+}
+
 static ENVIRONMENTS: Listing = Listing {
     columns: &[
         ("KIND", |request| {
@@ -119,7 +128,8 @@ static ENVIRONMENTS: Listing = Listing {
                 Some("refused" | "deadline_passed" | "preempted") => Tone::Bad,
                 _ => Tone::Plain,
             };
-            Cell::toned(render::words(&request["state"]), tone)
+            let problem = request["lease"].get("pauseProblem").is_some();
+            Cell::toned(state(request), if problem { Tone::Bad } else { tone })
         }),
         ("IMAGE", |request| Cell::of(&request["spec"]["image"])),
         ("ENDS", |request| {
@@ -228,5 +238,22 @@ impl OrgPolicy {
                 .untyped(),
         };
         api.send(call).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paused_environment_that_did_not_start_says_why() {
+        assert_eq!(
+            state(&json!({"state": "waiting", "lease": null})),
+            "waiting"
+        );
+        let mut request = json!({"state": "paused", "lease": {"keptUntil": 9}});
+        assert_eq!(state(&request), "paused");
+        request["lease"]["pauseProblem"] = json!("files_missing");
+        assert_eq!(state(&request), "paused (files missing)");
     }
 }

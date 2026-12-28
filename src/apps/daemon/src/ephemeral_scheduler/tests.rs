@@ -267,6 +267,7 @@ impl<S: Store> Fixture<S> {
                     request_id,
                     generation,
                     lease_id,
+                    files_missing: false,
                 },
             ),
             (

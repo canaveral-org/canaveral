@@ -3209,6 +3209,13 @@
               }
             ]
           },
+          "pauseProblem": {
+            "description": "Why a paused environment did not start, or could not keep its files. files_missing means that its node does not find its disk now. start_failed means that it was resumed and did not start in time. Resuming it tries again.",
+            "enum": [
+              "files_missing",
+              "start_failed"
+            ]
+          },
           "resumedUntil": {
             "description": "Present while a resumed environment starts. If it cannot start, it is paused again until this time.",
             "maximum": 9007199254740991,

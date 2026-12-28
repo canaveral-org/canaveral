@@ -1590,7 +1590,7 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
         "ephemeral_key",
     ] {
         // Only who submitted a request may resume it.
-        let submitter = if operation == "resumeEphemeral" && f.auth.contains_key(role) {
+        let submitter = if operation == "resumeEphemeral" {
             role
         } else {
             "project_admin"
@@ -1650,6 +1650,7 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
                 request_id,
                 generation,
                 lease_id,
+                files_missing: false,
             };
             let steps = [
                 (Actor::Node(node), ready),
@@ -2681,6 +2682,12 @@ async fn tenant_matrix() {
                 )
                 .await;
             }
+        }
+        if name == "resumeEphemeral" {
+            // This key resumes the request that it submitted itself.
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 1471, vec![KeyAction::EphemeralUse]).await;
+            f.auth.insert("ephemeral_key", Auth::key(&token));
         }
         seed_ephemeral_matrix(&f, name).await;
         access_table::add_callers(&mut f).await;

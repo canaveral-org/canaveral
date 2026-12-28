@@ -11554,6 +11554,11 @@ coverage:
       - job: core/vm-firecracker
         tests: [firecracker_native::jailed_lifecycle_and_network]
   - capabilities:
+      - feature:firecracker-kept-sandbox-outlives-its-engine
+    checks:
+      - job: core/vm-firecracker
+        tests: [firecracker_native::a_kept_sandbox_outlives_its_engine]
+  - capabilities:
       - feature:firecracker-supervised-ownership
     checks:
       - job: core/vm-firecracker
@@ -18197,6 +18202,9 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_resumed_environment_that_cannot_start_keeps_its_files
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::only_who_started_an_environment_resumes_it_and_its_key_ends_with_a_pause
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_environments_share_a_part_of_the_disk_of_their_node
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_starting_environment_keeps_its_part_of_the_disk_for_paused_ones
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_paused_environment_is_found_at_once_among_many_others
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::only_a_linux_sandbox_can_be_paused
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_paused_environment_ends_when_its_time_is_over_or_when_it_is_released
           - command_roundtrip::command_roundtrip
       - job: core/foundation
@@ -18205,6 +18213,9 @@ coverage:
           - canaverald::compute::microvm::tests::a_paused_microvm_keeps_its_disk_and_starts_again_after_its_first_deadline
           - canaverald::compute::microvm::tests::a_resumed_microvm_that_does_not_start_keeps_its_disk
           - canaverald::compute::microvm::tests::a_paused_microvm_is_removed_at_its_end_and_never_replaced_by_a_new_one
+          - canaverald::compute::microvm::tests::a_paused_microvm_outlives_a_time_without_its_journal
+          - canaveral-bin::compute::ephemeral::tests::a_paused_environment_that_did_not_start_says_why
+          - canaverald::compute::microvm::tests::a_pause_ends_when_the_files_of_the_microvm_are_lost
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart]
   - capabilities:

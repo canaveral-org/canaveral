@@ -128,7 +128,7 @@ pub struct EphemeralExpiryTarget {
 pub struct EphemeralExpiryPage {
     pub examined: usize,
     pub due: Vec<EphemeralExpiryTarget>,
-    /// Environments on this page that can start again now, with their node.
+    /// Paused environments that can start again now, at most one for each node.
     pub resuming: Vec<(EphemeralExpiryTarget, crate::NodeActor)>,
     pub next: EphemeralExpiryCursor,
 }

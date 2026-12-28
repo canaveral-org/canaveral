@@ -56,6 +56,8 @@ pub(super) enum LeaseOutcome {
     Removed,
     /// The microVM is stopped, and its disk is kept.
     Paused,
+    /// The microVM is stopped, and the node does not find its disk now.
+    PausedWithoutFiles,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -97,11 +99,12 @@ impl Report {
                 generation,
                 lease_id,
             },
-            LeaseOutcome::Paused => Mutation::PausedEphemeral {
+            LeaseOutcome::Paused | LeaseOutcome::PausedWithoutFiles => Mutation::PausedEphemeral {
                 project,
                 request_id,
                 generation,
                 lease_id,
+                files_missing: outcome == LeaseOutcome::PausedWithoutFiles,
             },
         }
     }

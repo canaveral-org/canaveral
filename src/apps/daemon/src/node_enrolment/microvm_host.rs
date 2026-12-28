@@ -437,6 +437,13 @@ fn step(
         Ok(LeaseProgress::Failed) => Some(LeaseOutcome::Failed),
         Ok(LeaseProgress::Removed) => Some(LeaseOutcome::Removed),
         Ok(LeaseProgress::Kept) => (!request.state.paused()).then_some(LeaseOutcome::Paused),
+        Ok(LeaseProgress::Lost) => {
+            if request.state.paused() {
+                return None;
+            }
+            tracing::warn!(condition = "microvm_host_files_missing", request = %request.id, "this node does not find the disk of a paused microVM");
+            Some(LeaseOutcome::PausedWithoutFiles)
+        }
         Ok(LeaseProgress::Pending) => None,
         // Nothing of the lease is on this host after these.
         Err(

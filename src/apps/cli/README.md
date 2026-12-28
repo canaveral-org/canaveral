@@ -121,6 +121,9 @@ canaveral environment --organisation ID --project ID pause REQUEST
 canaveral environment --organisation ID --project ID resume REQUEST
 ```
 
+Only its own node can start it again, when that node has room. If that fails, it
+stays paused and `show` names the problem.
+
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
