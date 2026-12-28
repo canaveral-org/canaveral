@@ -44,10 +44,11 @@ impl ServiceWriters {
         {
             return Err(HELD);
         }
-        ServiceMount::checked_root(&root).map_err(|_| HELD)?;
+        let mount = ServiceMount { root, mkfs };
+        mount.resume_left().map_err(|_| HELD)?;
         Ok(Self {
             host,
-            mount: ServiceMount { root, mkfs },
+            mount,
             slots: Mutex::default(),
             held: Mutex::default(),
         })

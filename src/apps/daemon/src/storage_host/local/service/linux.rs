@@ -16,7 +16,7 @@ use canaveral_domain::{
     permanent_assignment, NodeActor, Object, PermanentWork, Store, VolumeCopy, VolumeEngineFloor,
     VolumeEvent,
 };
-use canaveral_volume::{linux, Attachment, CopyFloor, Outcome};
+use canaveral_volume::{linux, snapshot, Attachment, CopyFloor, Outcome};
 use rustix::{
     fs::{self, AtFlags, Mode, OFlags, StatxFlags},
     mount::{self, MountFlags, UnmountFlags},
@@ -243,6 +243,38 @@ impl ServiceMount {
         Ok(parent_mount)
     }
 
+    /// Let writes to every mounted volume continue. An executor that ended
+    /// during a snapshot left one paused, and the kernel keeps it that way:
+    /// its service hangs and it cannot be released. Run this before anything
+    /// else touches a volume.
+    pub(crate) fn resume_left(&self) -> io::Result<()> {
+        let parent_mount = Self::checked_root(&self.root)?;
+        let info = std::fs::read_to_string("/proc/self/mountinfo")?;
+        for (id, name, _) in volume_mounts(&info, parent_mount) {
+            // One that cannot be resumed must not keep the others paused.
+            match self.resume(id, name) {
+                Ok(false) => {}
+                Ok(true) => {
+                    tracing::warn!(%name, "resumed a volume that an earlier executor left paused");
+                }
+                Err(error) => tracing::error!(%name, %error, "could not resume a paused volume"),
+            }
+        }
+        Ok(())
+    }
+
+    fn resume(&self, id: u64, name: &str) -> io::Result<bool> {
+        let directory = open_directory(&self.root.join(name))?;
+        if mount_id(&directory)? != id {
+            return Err(invalid("service volume mount identity changed"));
+        }
+        match linux::thaw(directory.as_fd()) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Unmount what an earlier executor left mounted for this data file. A
     /// process that still has it open here keeps the mount. One in another
     /// mount namespace keeps the disk lock, which the caller checks again.
@@ -293,7 +325,9 @@ impl ServiceVolume {
                 .ok_or_else(|| invalid("writer released"))?
                 .try_clone_to_owned()?,
         );
-        let uuid = Uuid::from(self.attachment.identity().copy);
+        // A restored volume keeps the filesystem of the copy it came from.
+        let copy = snapshot::origin(&disk).map_err(io::Error::other)?;
+        let uuid = Uuid::from(copy.unwrap_or(self.attachment.identity().copy));
         prepare_ext4(&disk, uuid, || format_ext4(&disk, uuid, mkfs))?;
         let device = linux::loop_device(disk.as_fd())?;
         let target = tempfile::Builder::new()
@@ -471,26 +505,177 @@ mod native {
         VolumeFault,
     };
     use canaveral_container::VerifiedTool;
+    use canaveral_volume::{
+        linux,
+        snapshot::{Freeze, SnapshotId, Snapshots},
+        Exposure, Floors, Identity, Limits, Outcome, Request,
+    };
+    use ring::digest::{digest, SHA256};
     use rustix::mount::{self, UnmountFlags};
     use std::{
         fs::File,
-        os::unix::fs::{MetadataExt, PermissionsExt},
-        path::Path,
+        io,
+        num::NonZeroU64,
+        os::{
+            fd::AsFd,
+            unix::fs::{MetadataExt, PermissionsExt},
+        },
+        path::{Path, PathBuf},
+        sync::atomic::AtomicBool,
+        time::Duration,
     };
     use uuid::Uuid;
 
     const MIB: u64 = 1 << 20;
 
+    fn mkfs() -> VerifiedTool {
+        let path = Path::new("/usr/sbin/mke2fs").canonicalize().unwrap();
+        let hash = digest(&SHA256, &std::fs::read(&path).unwrap());
+        let hash = hash.as_ref().iter().map(|byte| format!("{byte:02x}"));
+        VerifiedTool::new(path, hash.collect()).unwrap()
+    }
+
+    /// Private roots for the disks and for their mounts.
+    fn roots() -> (tempfile::TempDir, [PathBuf; 2]) {
+        let home = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
+        let path = home.path().canonicalize().unwrap();
+        let roots = ["disks", "mounts"].map(|name| path.join(name));
+        for root in &roots {
+            std::fs::create_dir(root).unwrap();
+            std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        (home, roots)
+    }
+
+    fn numbers(volume: &ServiceVolume) -> (u64, u64) {
+        let disk = volume.attachment.disk().unwrap();
+        let file = File::from(disk.try_clone_to_owned().unwrap());
+        file.metadata()
+            .map(|file| (file.dev(), file.ino()))
+            .unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires root and a private mount namespace"]
+    fn a_volume_left_paused_by_a_lost_executor_takes_writes_again() {
+        let (_home, [disks, root]) = roots();
+        let (node, work, dispatch, floor) = fixture();
+        let attach = attach_request(node, work, dispatch, floor).unwrap();
+        let (_engine, attachment) = attach_in(&disks, attach, floor, 64 * MIB);
+        let mut volume = ServiceVolume {
+            object: work.object,
+            work,
+            attachment,
+            mount: None,
+        };
+        volume.mount(&root, &mkfs()).unwrap();
+        let (path, disk) = (volume.mounted_path().unwrap().to_owned(), numbers(&volume));
+        let directory = File::open(&path).unwrap();
+        linux::freeze(directory.as_fd()).unwrap();
+        drop(volume);
+
+        let (written, is_written) = std::sync::mpsc::channel();
+        let file = path.join("data");
+        std::thread::spawn(move || {
+            std::fs::write(file, b"waited").unwrap();
+            written.send(()).unwrap();
+        });
+        let wait = |millis| is_written.recv_timeout(Duration::from_millis(millis));
+        assert!(wait(300).is_err(), "the volume was not paused");
+        let left = ServiceMount { root, mkfs: mkfs() };
+        left.resume_left().unwrap();
+        let resumed = wait(10_000);
+        if resumed.is_err() {
+            // A paused filesystem would keep this process from ending.
+            linux::thaw(directory.as_fd()).unwrap();
+        }
+        resumed.unwrap();
+        // Nothing is paused at most starts.
+        left.resume_left().unwrap();
+        drop(directory);
+        left.release_left(disk).unwrap();
+        assert!(!path.exists());
+    }
+
+    /// Nothing writes to the volume, so there is nothing to hold back.
+    struct Unmounted;
+
+    impl Freeze for Unmounted {
+        fn flush(&self) -> io::Result<()> {
+            Ok(())
+        }
+        fn freeze(&self) -> io::Result<()> {
+            Ok(())
+        }
+        fn thaw(&self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[ignore = "requires root and a private mount namespace"]
+    fn a_restored_volume_is_mounted_beside_the_one_it_came_from() {
+        let (_home, [disks, root]) = roots();
+        let (node, work, dispatch, floor) = fixture();
+        let attach = attach_request(node, work, dispatch, floor).unwrap();
+        let (engine, attachment) = attach_in(&disks, attach, floor, 64 * MIB);
+        let service = |attachment| ServiceVolume {
+            object: work.object,
+            work,
+            attachment,
+            mount: None,
+        };
+        let mut first = service(attachment);
+        first.mount(&root, &mkfs()).unwrap();
+        std::fs::write(first.mounted_path().unwrap().join("data"), b"kept").unwrap();
+        first.unmount().unwrap();
+
+        let no_floors = Floors::unplaced();
+        let limits = Limits {
+            max_volumes: 2,
+            max_receipts: 16,
+            max_logical_bytes: 64 * MIB,
+        };
+        let snapshots = Snapshots::open(&disks, limits).unwrap();
+        let id = SnapshotId::try_from(Uuid::from_u128(20)).unwrap();
+        let source = engine.snapshot_source(attach.identity, &no_floors).unwrap();
+        let (minute, run) = (Duration::from_secs(60), AtomicBool::new(false));
+        snapshots
+            .create(id, &source, 1, Some(&Unmounted), minute, &run)
+            .unwrap();
+
+        let request = |operation, epoch| Request {
+            operation: NonZeroU64::new(operation).unwrap(),
+            identity: Identity {
+                volume: Uuid::from_u128(16).try_into().unwrap(),
+                copy: Uuid::from_u128(17).try_into().unwrap(),
+                epoch: NonZeroU64::new(epoch).unwrap(),
+                ..attach.identity
+            },
+        };
+        let made = engine.provision(request(50, 1), 64 * MIB, &no_floors);
+        assert!(matches!(made, Ok(Outcome::Provisioned(..))), "{made:?}");
+        let target = engine.restore_target(request(50, 1).identity, &no_floors);
+        snapshots.restore(id, &target.unwrap(), &run).unwrap();
+        let writer = engine
+            .attach(request(51, 2), Exposure::Path, &no_floors)
+            .unwrap();
+        let mut restored = service(writer.attachment.unwrap());
+
+        // Both filesystems have the same identity.
+        first.mount(&root, &mkfs()).unwrap();
+        restored.mount(&root, &mkfs()).unwrap();
+        let data = |volume: &ServiceVolume| volume.mounted_path().unwrap().join("data");
+        std::fs::write(data(&first), b"later").unwrap();
+        assert_eq!(std::fs::read(data(&restored)).unwrap(), b"kept");
+        for mut volume in [first, restored] {
+            volume.unmount().unwrap();
+        }
+    }
+
     #[test]
     #[ignore = "requires root and a private mount namespace"]
     fn a_volume_that_lost_writes_stays_mounted_for_every_executor() {
-        use ring::digest::{digest, SHA256};
-        let mkfs = || {
-            let path = Path::new("/usr/sbin/mke2fs").canonicalize().unwrap();
-            let hash = digest(&SHA256, &std::fs::read(&path).unwrap());
-            let hash = hash.as_ref().iter().map(|byte| format!("{byte:02x}"));
-            VerifiedTool::new(path, hash.collect()).unwrap()
-        };
         // Whether the executor that wrote or a new one meets the full disk.
         for restarted in [false, true] {
             let home = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
@@ -530,18 +715,7 @@ mod native {
             };
             volume.mount(&root, &mkfs()).unwrap();
             let path = volume.mounted_path().unwrap().to_owned();
-            let disk = File::from(
-                volume
-                    .attachment
-                    .disk()
-                    .unwrap()
-                    .try_clone_to_owned()
-                    .unwrap(),
-            );
-            let disk = disk
-                .metadata()
-                .map(|file| (file.dev(), file.ino()))
-                .unwrap();
+            let disk = numbers(&volume);
             std::fs::write(path.join("data"), vec![7; 48 * MIB as usize]).unwrap();
 
             let left = ServiceMount { root, mkfs: mkfs() };
