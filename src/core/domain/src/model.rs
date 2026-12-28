@@ -29,9 +29,35 @@ pub enum Resource {
     OrganisationMember(OrganisationMember),
     Project(Project),
     ProjectMember(ProjectMember),
+    ProjectRoleChange(ProjectRoleChange),
     ProjectKey(ProjectKey),
     SetupAudit(SetupAudit),
     Account(Account),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRoleChange {
+    pub id: Uuid,
+    pub project: ProjectScope,
+    pub project_member_id: Uuid,
+    pub organisation_member_id: Uuid,
+    pub account_id: Uuid,
+    pub changed_by: ProjectRoleChangeActor,
+    pub from: Option<ProjectRole>,
+    pub to: Option<ProjectRole>,
+    pub changed_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRoleChangeActor {
+    pub organisation_member_id: Uuid,
+    pub account_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
 }
 
 impl Resource {
@@ -49,6 +75,7 @@ impl Resource {
             Self::OrganisationMember(value) => value.version,
             Self::Project(value) => value.version,
             Self::ProjectMember(value) => value.version,
+            Self::ProjectRoleChange(_) => 1,
             Self::ProjectKey(value) => value.version,
             Self::SetupAudit(value) => value.version,
             Self::Account(value) => value.version,
@@ -69,6 +96,7 @@ impl Resource {
             Self::OrganisationMember(value) => value.version = version,
             Self::Project(value) => value.version = version,
             Self::ProjectMember(value) => value.version = version,
+            Self::ProjectRoleChange(_) => unreachable!("role changes are append-only"),
             Self::ProjectKey(value) => value.version = version,
             Self::SetupAudit(value) => value.version = version,
             Self::Account(value) => value.version = version,
@@ -154,7 +182,7 @@ pub enum Mutation {
         challenge_ack: Option<Version>,
         /// The node serves HTTPS, so its hostnames get backend access. The
         /// entry decides: without it, apply gives the result it gave before
-        /// schema 60.
+        /// schema 62.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         serves_https: bool,
     },

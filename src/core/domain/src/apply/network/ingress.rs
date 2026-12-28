@@ -980,10 +980,7 @@ pub(in crate::apply::network) fn prepare(
         }
         Mutation::SetIngressPermission { member, allowed } => {
             let role = ports::member_role(reader, *member)?;
-            let may_hold = match identity.rules() {
-                ProjectRules::OwnersBuild => role == ProjectRole::Owner,
-                ProjectRules::MembersBuild => role != ProjectRole::Viewer,
-            };
+            let may_hold = identity.rules().may_hold_publication(role);
             if *allowed && !may_hold {
                 return Err(ErrorCode::IngressInvalid.into());
             }
@@ -1278,7 +1275,7 @@ mod tests {
             (GrantActor::Internal, Action::PublishIngress) => Ok(()),
             _ => Err(ErrorCode::NotFound),
         }))
-        .with_member(Uuid::from_u128(11), member(21, ProjectRole::Owner))
+        .with_member(Uuid::from_u128(11), member(21, ProjectRole::Admin))
         .with_member(Uuid::from_u128(12), member(22, ProjectRole::Member));
         let decide = |identity: Identity, permitted: bool, withdrawing: bool| {
             let grant =

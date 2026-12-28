@@ -92,6 +92,9 @@ pub enum Collection {
     ProjectMembers {
         project: ProjectScope,
     },
+    ProjectRoleChanges {
+        project: ProjectScope,
+    },
     ProjectKeys {
         project: ProjectScope,
     },
@@ -128,6 +131,7 @@ impl Collection {
             | Self::Projects { organisation_id }
             | Self::SetupCredentials { organisation_id } => Some(organisation_id),
             Self::ProjectMembers { project }
+            | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
@@ -142,6 +146,7 @@ impl Collection {
     pub fn project(self) -> Option<ProjectScope> {
         match self {
             Self::ProjectMembers { project }
+            | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
@@ -196,11 +201,17 @@ errors! {
     FirstOwnerSetupComplete => ("first_owner_setup_complete", 409, "First owner setup is complete"),
     ParentNotEmpty => ("parent_not_empty", 409, "Parent has remaining children"),
     MembershipFanoutExceeded => ("membership_fanout_exceeded", 409, "Too many member rows to rename in one operation"),
+    LastAdmin => ("last_admin", 409, "At least one project admin is required"),
     LastOwner => ("last_owner", 409, "At least one owner is required"),
     CursorExpired => ("cursor_expired", 410, "Cursor expired"),
     VersionConflict => ("version_conflict", 412, "Resource version changed"),
     PayloadTooLarge => ("payload_too_large", 413, "Request body too large"),
     UnsupportedMediaType => ("unsupported_media_type", 415, "Unsupported media type"),
+    ImageNameInvalid => ("image_name_invalid", 400, "Not an image name"),
+    ImageNotFound => ("image_not_found", 404, "The registry has no such image"),
+    ImageAccessDenied => ("image_access_denied", 409, "The image does not exist or needs a login"),
+    ImageUnsupported => ("image_unsupported", 409, "The image has no version that Canaveral runs"),
+    ImageRegistryUnavailable => ("image_registry_unavailable", 503, "The image registry could not be reached"),
     UpgradeRequired => ("upgrade_required", 426, "WebSocket upgrade required"),
     PreconditionRequired => ("precondition_required", 428, "If-Match required"),
     ReceiptQuotaExceeded => ("receipt_quota_exceeded", 429, "Operation receipt quota reached"),

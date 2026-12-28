@@ -17,6 +17,7 @@ pub(super) async fn initialise_linux(store: &MemoryStore) -> String {
             installation_name: "Canaveral".into(),
             node_name: "Ingress node".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,
@@ -88,7 +89,7 @@ pub(super) async fn seed_hostnames(f: &Fixture, claim: bool) {
     )
     .await;
     if claim {
-        let owner = session_actor(f.auth("project_owner"));
+        let owner = session_actor(f.auth("project_admin"));
         for number in [995, 996, 997] {
             proposal(
                 &f.s,
@@ -107,7 +108,7 @@ pub(super) async fn seed_hostnames(f: &Fixture, claim: bool) {
 }
 
 async fn seed_routes(f: &Fixture, withdraw: bool, https: bool) {
-    let owner = session_actor(f.auth("project_owner"));
+    let owner = session_actor(f.auth("project_admin"));
     let View::Resource(Resource::Node(host)) =
         f.s.read(Query {
             actor: Actor::Internal,
@@ -251,11 +252,11 @@ async fn publication_rechecks_permission_before_replay() {
     let f = Fixture::build_with_ingress(true).await;
     seed(&f, false).await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let member = f.auth("member");
     let base = format!("/organisations/{}/projects/{}", f.org, f.project.project_id);
     let permission = format!("{base}/members/{}/ingress-permission", id(52));
-    let route = format!("{base}/routes/{}/publication", actor_route("project_owner"));
+    let route = format!("{base}/routes/{}/publication", actor_route("project_admin"));
     let request = publish_body(f.node);
     // A member can neither publish nor be given the permission to.
     server
@@ -345,10 +346,10 @@ async fn revoking_publication_permission_keeps_a_live_publication() {
     let f = Fixture::build_with_ingress(true).await;
     seed(&f, false).await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let base = format!("/organisations/{}/projects/{}", f.org, f.project.project_id);
     let permission = format!("{base}/members/{}/ingress-permission", id(52));
-    let route = format!("{base}/routes/{}/publication", actor_route("project_owner"));
+    let route = format!("{base}/routes/{}/publication", actor_route("project_admin"));
     let request = publish_body(f.node);
 
     // The publisher must be a person with a membership of the project.

@@ -1,10 +1,10 @@
-//! The old-reader gate for hostname backend access and route redirects.
+//! The old-reader gate, and edits logged by the versions before it.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_hostname_backends as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
-    SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_hostname_backends as before_gate, before_service_inputs, before_volume_destinations,
+    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -84,8 +84,57 @@ async fn an_earlier_binary_refuses_a_store_and_snapshot_of_a_new_epoch() {
     assert!(!earlier_binary_installs(&bytes));
 }
 
+/// A pre-upgrade edit was rejected because the field was unknown. Losing
+/// the applied rows must not turn it into a successful request on restart.
 #[tokio::test]
 async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
+    // Schema 58 stored a raw patch inside the owners_build envelope.
+    service_edits_replay(
+        "owners_build",
+        before_volume_destinations::SCHEMA_VERSION,
+        |container| container.volumes[0].destination = Some("/data".into()),
+    )
+    .await;
+}
+
+/// The same for the image and variables that schema 61 added.
+#[tokio::test]
+async fn service_image_and_environment_edits_replay_the_rule_of_the_original_entry() {
+    use canaveral_domain::{EnvironmentVariable, RegistryImageRef, ServiceImage};
+
+    service_edits_replay(
+        "admins_build",
+        before_service_inputs::SCHEMA_VERSION,
+        |container| {
+            container.image = ServiceImage::Registry(RegistryImageRef {
+                registry: "docker.io".into(),
+                repository: "library/nginx".into(),
+                digest: format!("sha256:{}", "a".repeat(64)),
+                tag: Some("1.29".into()),
+            });
+        },
+    )
+    .await;
+    service_edits_replay(
+        "admins_build",
+        before_service_inputs::SCHEMA_VERSION,
+        |container| {
+            container.environment = Some(vec![EnvironmentVariable {
+                name: "LOG_LEVEL".into(),
+                value: "info".into(),
+            }]);
+        },
+    )
+    .await;
+}
+
+/// `envelope` is the log encoding of a raw patch at `schema`, the last
+/// format that refused what `change` writes.
+async fn service_edits_replay(
+    envelope: &str,
+    schema: u32,
+    change: impl FnOnce(&mut canaveral_domain::ServiceContainer),
+) {
     use canaveral_domain::{PermanentConfig, ServiceVolumeRef};
 
     let mut create = super::project_roles::create_service(PROJECT, 820);
@@ -100,17 +149,16 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
         destination: None,
     });
     let mut containers = service.containers.clone();
-    containers[0].volumes[0].destination = Some("/data".into());
+    change(&mut containers[0]);
     let patch = serde_json::json!({"workload":{"config":{"containers":containers}}});
-    // Schema 58 did not know the destination.
-    let schema = before_volume_destinations::SCHEMA_VERSION;
-    let updated = raw_edit_replays(vec![create], patch, schema).await;
+    let updated = raw_edit_replays(envelope, vec![create], patch, schema).await;
     let PermanentConfig::Service(service) = updated else {
         unreachable!()
     };
     assert_eq!(service.containers, containers);
 }
 
+/// The same for the redirect choice that schema 62 added.
 #[tokio::test]
 async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
     use canaveral_domain::{
@@ -158,9 +206,8 @@ async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
         manager: PermanentManager::Direct,
     };
     let patch = serde_json::json!({"workload":{"config":{"listener":{"redirectHttp":false}}}});
-    // Schema 59 did not know the redirect choice.
     let schema = before_gate::SCHEMA_VERSION;
-    let updated = raw_edit_replays(vec![service, route], patch, schema).await;
+    let updated = raw_edit_replays("service_inputs", vec![service, route], patch, schema).await;
     let PermanentConfig::Route(route) = updated else {
         unreachable!()
     };
@@ -173,10 +220,10 @@ async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
     );
 }
 
-/// A pre-upgrade edit was rejected because the field was unknown. Losing
-/// the applied rows must not turn it into a successful request on restart.
-/// Edits the last of `creates` and returns what the new rule makes of it.
+/// Replays a refused edit of the last of `creates`, logged in `envelope`, and
+/// returns what the new rule makes of the same edit.
 async fn raw_edit_replays(
+    envelope: &str,
     creates: Vec<Mutation>,
     patch: serde_json::Value,
     schema: u32,
@@ -222,9 +269,8 @@ async fn raw_edit_replays(
     copy_closed(&source, &lost);
     copy_closed(&source, &replay);
 
-    // Earlier schemas stored a raw patch inside the owners_build envelope.
     let store = SqliteStore::open(&source, marker).await.unwrap();
-    let old = serde_json::json!({"owners_build":{"command":edit(8101)}});
+    let old = serde_json::json!({envelope:{"command":edit(8101)}});
     let entry: crate::raft::Prepared = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(serde_json::to_value(&entry).unwrap(), old);
     let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
