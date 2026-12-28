@@ -405,26 +405,83 @@ impl FirstPlacement {
 #[derive(Eq, PartialEq)]
 pub struct FileStore {
     path: PathBuf,
+    /// The directory to continue in when a write beside `path` fails.
+    fallback: Option<PathBuf>,
 }
 
 impl FileStore {
     /// Use an absolute path under a trusted, owner-only local directory.
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            fallback: None,
+        }
+    }
+
+    /// Continue in `directory` once a write fails, for a store in memory that
+    /// can fill up. A cut during that move can leave the files in both places,
+    /// so this is only for a record that no later process reads.
+    pub fn with_fallback(self, directory: PathBuf) -> Self {
+        Self {
+            fallback: Some(directory),
+            ..self
+        }
     }
 
     /// Atomically create the first record without replacing an existing one.
     pub fn provision(&mut self, placement: FirstPlacement) -> Result<(), RecordError> {
+        let bytes = placement.initial_record().encode()?;
+        match (self.create(&bytes), &self.fallback) {
+            (Err(RecordError::Io(error)), Some(directory))
+                if error.kind() != io::ErrorKind::AlreadyExists =>
+            {
+                *self = self.beside(directory)?;
+                self.create(&bytes)
+            }
+            (result, _) => result,
+        }
+    }
+
+    fn beside(&self, directory: &std::path::Path) -> Result<Self, RecordError> {
+        let name = self.path.file_name().ok_or(RecordError::Malformed)?;
+        Ok(Self::new(directory.join(name)))
+    }
+
+    /// Tries once more in the fallback directory when `write` fails here. A
+    /// supervisor stops its workload when a record cannot be saved, which a
+    /// full memory file system alone must not cause.
+    fn or_fall_back(
+        &mut self,
+        write: impl Fn(&Self) -> Result<(), RecordError>,
+    ) -> Result<(), RecordError> {
+        match (write(self), &self.fallback) {
+            (Err(RecordError::Io(_)), Some(directory)) => {
+                let next = self.beside(directory)?;
+                let name = self.path.file_name().ok_or(RecordError::Malformed)?;
+                for entry in self.directory()?.read_dir()? {
+                    let file = entry?.file_name();
+                    if file.as_encoded_bytes().starts_with(name.as_encoded_bytes()) {
+                        let bytes = std::fs::read(self.directory()?.join(&file))?;
+                        next.write(&directory.join(&file), &bytes, true)?;
+                    }
+                }
+                *self = next;
+                write(self)
+            }
+            (result, _) => result,
+        }
+    }
+
+    fn create(&self, bytes: &[u8]) -> Result<(), RecordError> {
         match std::fs::symlink_metadata(&self.path) {
             Ok(_) => return Err(io::Error::from(io::ErrorKind::AlreadyExists).into()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let bytes = placement.initial_record().encode()?;
         // The receipt commits the exact current record before that record
         // can become authority. A crash between writes requires reconciliation.
-        self.write(&self.receipt(), &Sha256::digest(&bytes), false)?;
-        self.write(&self.path, &bytes, false)
+        self.write(&self.receipt(), &Sha256::digest(bytes), false)?;
+        self.write(&self.path, bytes, false)
     }
 
     fn directory(&self) -> Result<&std::path::Path, RecordError> {
@@ -552,33 +609,13 @@ impl Store for FileStore {
     }
 
     fn save(&mut self, record: &Record) -> Result<(), RecordError> {
-        self.save_with(record, |path, data| self.write(path, data, true))
+        self.or_fall_back(|store| {
+            store.save_with(record, |path, data| store.write(path, data, true))
+        })
     }
 
     fn save_expiry(&mut self, expiry: ProtectedLeaseExpired) -> Result<(), RecordError> {
-        if self
-            .expiry_cursor()?
-            .is_some_and(|cursor| expiry_order(expiry) <= expiry_order(cursor))
-        {
-            return Ok(());
-        }
-        let mut name = self.expiry_prefix()?;
-        name.push(expiry.execution.to_string());
-        let directory = self.directory()?;
-        let path = directory.join(name);
-        let bytes = serde_json::to_vec(&expiry).map_err(|_| RecordError::Malformed)?;
-        match self.write(&path, &bytes, false) {
-            Err(RecordError::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
-                if Self::read_expiry(&path)? != expiry {
-                    return Err(RecordError::ReceiptMismatch);
-                }
-                // A previous attempt may have made the name visible before
-                // failing its directory sync.
-                File::open(directory)?.sync_all()?;
-                Ok(())
-            }
-            result => result,
-        }
+        self.or_fall_back(|store| store.write_expiry(expiry))
     }
 
     fn load_expiries(&self) -> Result<Vec<ProtectedLeaseExpired>, RecordError> {
@@ -604,6 +641,38 @@ impl Store for FileStore {
     }
 
     fn acknowledge_expiries(&mut self, through: ProtectedLeaseExpired) -> Result<(), RecordError> {
+        self.or_fall_back(|store| store.compact_expiries(through))
+    }
+}
+
+impl FileStore {
+    fn write_expiry(&self, expiry: ProtectedLeaseExpired) -> Result<(), RecordError> {
+        if self
+            .expiry_cursor()?
+            .is_some_and(|cursor| expiry_order(expiry) <= expiry_order(cursor))
+        {
+            return Ok(());
+        }
+        let mut name = self.expiry_prefix()?;
+        name.push(expiry.execution.to_string());
+        let directory = self.directory()?;
+        let path = directory.join(name);
+        let bytes = serde_json::to_vec(&expiry).map_err(|_| RecordError::Malformed)?;
+        match self.write(&path, &bytes, false) {
+            Err(RecordError::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if Self::read_expiry(&path)? != expiry {
+                    return Err(RecordError::ReceiptMismatch);
+                }
+                // A previous attempt may have made the name visible before
+                // failing its directory sync.
+                File::open(directory)?.sync_all()?;
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    fn compact_expiries(&self, through: ProtectedLeaseExpired) -> Result<(), RecordError> {
         let cutoff = expiry_order(through);
         if self
             .expiry_cursor()?
@@ -840,6 +909,110 @@ mod tests {
             FileStore::new(path).load_expiries().unwrap(),
             [previous, current]
         );
+    }
+
+    /// Memory can fill up while the disk is healthy. A record that cannot be
+    /// saved stops its workload, so every write then continues on the disk.
+    #[test]
+    fn a_store_that_cannot_write_continues_in_its_fallback_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let expiry = |number: u64| ProtectedLeaseExpired {
+            execution: Uuid::from_u128(number.into()),
+            origin: ClockOrigin {
+                boot: Uuid::from_u128(2),
+                supervisor: 3,
+            },
+            due: Instant(number),
+        };
+        let first = |owner| {
+            FirstPlacement::from_verified_new_placement(
+                AppliedPlacement {
+                    target: Target {
+                        installation: Uuid::from_u128(1),
+                        host: Uuid::from_u128(2),
+                        workload: Uuid::from_u128(3),
+                    },
+                    placement: Placement {
+                        epoch: 2,
+                        incarnation: 2,
+                        generation: 2,
+                    },
+                },
+                owner,
+            )
+        };
+        let mode = |dir: &tempfile::TempDir, mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let names = |dir: &tempfile::TempDir| {
+            let mut names: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let owner = SupervisorToken::issue();
+        for step in 0..4 {
+            let (memory, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let path = memory.path().join("authority");
+            let mut store = FileStore::new(path.clone()).with_fallback(disk.path().to_owned());
+            if step == 0 {
+                mode(&memory, 0o500);
+                assert!(
+                    tempfile::tempfile_in(memory.path()).is_err(),
+                    "runs as root"
+                );
+            }
+            store.provision(first(owner)).unwrap();
+            let mut record = store.load().unwrap();
+            if step > 0 {
+                store.save_expiry(expiry(5)).unwrap();
+                record.process_counter = 7;
+                store.save(&record).unwrap();
+                assert_eq!(names(&disk), [""; 0]);
+                mode(&memory, 0o500);
+            }
+            match step {
+                1 => {
+                    record.process_counter = 8;
+                    store.save(&record).unwrap();
+                }
+                2 => store.save_expiry(expiry(6)).unwrap(),
+                3 => store.acknowledge_expiries(expiry(5)).unwrap(),
+                _ => {}
+            }
+            // Nothing is lost on the way, and the store stays on the disk.
+            assert_eq!(store.load().unwrap(), record, "step {step}");
+            let kept: &[_] = match step {
+                1 => &[expiry(5)],
+                2 => &[expiry(5), expiry(6)],
+                _ => &[],
+            };
+            assert_eq!(store.load_expiries().unwrap(), kept, "step {step}");
+            mode(&memory, 0o700);
+            std::fs::remove_dir_all(memory.path()).unwrap();
+            record.process_counter = 9;
+            store.save(&record).unwrap();
+            let reopened = FileStore::new(disk.path().join("authority"));
+            assert_eq!(reopened.load().unwrap(), record);
+        }
+
+        // An existing record is never replaced, and without a second
+        // directory a failed write stays a failure.
+        let (memory, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let path = memory.path().join("authority");
+        FileStore::new(path.clone())
+            .provision(first(owner))
+            .unwrap();
+        let mut again = FileStore::new(path.clone()).with_fallback(disk.path().to_owned());
+        assert!(again.provision(first(owner)).is_err());
+        assert_eq!(names(&disk), [""; 0]);
+        let mut store = FileStore::new(path);
+        let record = store.load().unwrap();
+        mode(&memory, 0o500);
+        assert!(store.save(&record).is_err());
+        mode(&memory, 0o700);
     }
 
     #[test]

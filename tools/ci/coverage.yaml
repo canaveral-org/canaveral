@@ -3995,6 +3995,28 @@ coverage:
           - canaveral_vm::qemu::args::tests::firmware_tcg_arguments
           - canaveral_vm::qemu::args::tests::rejects_options_and_artifact_collisions
   - capabilities:
+      - feature:vm-linux-lasting-disk
+    checks:
+      - job: core/vm-linux
+        tests:
+          - canaveral_vm::qemu::args::tests::lasting_kvm_arguments
+          - canaveral_vm::qemu::args::tests::a_lasting_guest_needs_its_own_directory_and_a_sender_address
+          - linux_driver::lasting disk survives its instances
+  - capabilities:
+      - feature:vm-linux-network-namespace
+    checks:
+      - job: core/vm-linux
+        tests:
+          - canaveral_vm::qemu::args::tests::lasting_kvm_arguments
+          - linux_driver::missing network refuses the launch
+  - capabilities:
+      - feature:vm-first-boot-settings
+    checks:
+      - job: core/vm-driver
+        tests:
+          - canaveral_vm::first_boot::tests::settings_disk_holds_exactly_the_given_values
+          - canaveral_vm::first_boot::tests::settings_that_a_guest_would_misread_are_refused
+  - capabilities:
       - apple-message:Request.Hello
       - apple-message:Request.Attach
       - apple-message:Request.Configure
@@ -8250,6 +8272,14 @@ coverage:
       - job: core/console
         tests:
           - canaveral_console::update::tests::a_build_says_its_version_number_and_commit
+  - capabilities:
+      - feature:console-debian-package
+    checks:
+      - job: core/tools
+        tests:
+          - release::a package is complete, depends on what the Console uses and runs
+          - release::a newer build replaces an older one and leaves the sign-ins alone
+          - release::a package that is incomplete or wrong is refused
   - capabilities:
       - feature:release-reproducible-packages
     checks:
@@ -15099,6 +15129,31 @@ coverage:
           - canaverald-bin::node_enrolment::executor::liveness::tests::started_receipt_counts_from_the_last_observation_not_the_write
           - canaverald-bin::node_enrolment::executor::liveness::tests::observation_anchor_never_follows_the_tick
           - canaverald-bin::node_enrolment::executor::liveness::tests::a_healthy_receipt_never_lapses_between_reads_and_a_frozen_one_does
+  - capabilities:
+      - feature:host-executor-steady-task-writes-nothing-durable
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::a_task_that_keeps_running_leaves_the_disk_alone
+  - capabilities:
+      - feature:host-executor-steady-reports-and-probes-write-nothing-durable
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::placement::tests::reports_that_a_replica_still_runs_leave_the_disk_alone
+          - canaverald-bin::node_enrolment::executor::probes::tests::health_checks_leave_the_disk_alone
+  - capabilities:
+      - feature:host-executor-lease-renewals-write-nothing-durable
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::lease_renewals_leave_the_disk_alone
+  - capabilities:
+      - feature:supervisor-record-continues-on-disk-when-memory-is-full
+    checks:
+      - job: core/host-supervisor
+        tests:
+          - canaveral_supervisor::record::tests::a_store_that_cannot_write_continues_in_its_fallback_directory
   - capabilities:
       - feature:host-executor-natural-exit-is-not-lease-expiry
     checks:
