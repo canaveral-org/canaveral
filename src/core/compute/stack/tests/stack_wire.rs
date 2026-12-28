@@ -13,6 +13,7 @@ const PROJECT: Uuid = Uuid::from_u128(1);
 const VOLUME: Uuid = Uuid::from_u128(10);
 const SERVICE: Uuid = Uuid::from_u128(11);
 const ROUTE: Uuid = Uuid::from_u128(12);
+const SECRET: Uuid = Uuid::from_u128(13);
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn shop() -> File {
@@ -33,6 +34,7 @@ services:
         health: {{ port: http, successes: 1 }}
         restart: on-failure
         volumes: {{ uploads: /data }}
+        secrets: [mail-password]
       helper:
         image: ghcr.io/example/helper@{DIGEST}
         memory: 64MiB
@@ -49,7 +51,16 @@ fn ids() -> Ids {
     Ids {
         volumes: [("uploads".into(), VOLUME)].into(),
         services: [("web".into(), SERVICE)].into(),
+        secrets: [("mail-password".into(), SECRET)].into(),
     }
+}
+
+/// The API's list of secrets.
+fn secrets() -> [Value; 1] {
+    [json!({
+        "id": SECRET, "name": "mail-password", "version": 2,
+        "project": {"organisationId": PROJECT, "projectId": PROJECT},
+    })]
 }
 
 fn body(name: &str) -> Value {
@@ -82,7 +93,7 @@ fn stored() -> (Value, Value, Value) {
 #[test]
 fn what_is_sent_reads_back_as_the_same_stack() {
     let (volume, service, route) = stored();
-    let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+    let live = Live::from_api(&[volume], &[service], &[route], Some(&secrets())).unwrap();
     let stack = shop().stack;
     let owner = Manager::Stack(stack_id(PROJECT, "shop"));
     assert_eq!(live.volumes[0].spec.as_ref(), Ok(&stack.volumes["uploads"]));
@@ -97,8 +108,32 @@ fn what_is_sent_reads_back_as_the_same_stack() {
 }
 
 #[test]
+fn a_service_names_its_secrets_by_id() {
+    let web = &body("service/web")["spec"]["workload"]["config"]["containers"];
+    let secrets = |name: &str| {
+        let mut rows = web.as_array().unwrap().iter();
+        rows.find(|row| row["name"] == name).unwrap()["secrets"].clone()
+    };
+    assert_eq!(secrets("web"), json!([{"id": SECRET}]));
+    assert_eq!(secrets("helper"), json!([]));
+
+    // Without the names of the secrets the rest of the project is known.
+    let (volume, service, route) = stored();
+    let live = Live::from_api(&[volume], &[service], &[route], None).unwrap();
+    let why = live.services[0].spec.as_ref().unwrap_err();
+    assert!(why.contains("you may not see its name"), "{why}");
+    assert!(live.volumes[0].spec.is_ok() && live.routes[0].spec.is_ok());
+    assert_eq!(live.secrets, None);
+}
+
+#[test]
 fn a_reference_without_an_id_gives_no_body() {
     let stack = shop().stack;
+    let owner = stack_id(PROJECT, "shop");
+    let mut unknown = ids();
+    unknown.secrets.clear();
+    let web = item("service/web");
+    assert_eq!(create_body(&stack, owner, &web, &unknown), None);
     for name in ["service/web", "route/site", "service/other"] {
         let owner = stack_id(PROJECT, "shop");
         assert_eq!(
@@ -113,7 +148,7 @@ fn what_a_file_cannot_hold_is_kept_with_the_reason() {
     let reason = |change: &dyn Fn(&mut Value, &mut Value)| {
         let (volume, mut service, mut route) = stored();
         change(&mut service, &mut route);
-        let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+        let live = Live::from_api(&[volume], &[service], &[route], Some(&secrets())).unwrap();
         let service = live.services[0].spec.clone().err();
         service.or(live.routes[0].spec.clone().err()).unwrap()
     };
@@ -125,7 +160,14 @@ fn what_a_file_cannot_hold_is_kept_with_the_reason() {
     };
     let cases = [
         (reason(&set("image", json!({"id": VOLUME}))), "by its ID"),
-        (reason(&set("secrets", json!([{"id": VOLUME}]))), "secrets"),
+        (
+            reason(&set("secrets", json!([{"id": VOLUME}]))),
+            "a secret that is not in this project",
+        ),
+        (
+            reason(&set("secrets", json!([{"id": SECRET, "later": 1}]))),
+            "does not know",
+        ),
         (reason(&set("later", json!(1))), "does not know"),
         (
             reason(&set(
@@ -174,7 +216,7 @@ fn a_resource_says_who_has_it_and_whether_it_can_change() {
     route["managedBy"] = json!({"kind": "gitops", "id": VOLUME});
     route["drift"] = json!({"kind": "direct"});
     let services = [service];
-    let live = Live::from_api(&[volume], &services, &[route]).unwrap();
+    let live = Live::from_api(&[volume], &services, &[route], Some(&secrets())).unwrap();
     // Before volumes had names, all of them were a person's.
     assert_eq!(
         live.volumes[0].name,
@@ -188,7 +230,7 @@ fn a_resource_says_who_has_it_and_whether_it_can_change() {
         (route.manager, route.drift),
         (Manager::Other, Some(Manager::Direct))
     );
-    assert_eq!(Live::from_api(&[], &[], &services), None);
+    assert_eq!(Live::from_api(&[], &[], &services, Some(&secrets())), None);
 }
 
 /// Names are not unique, so a reference can look right and be wrong.
@@ -201,7 +243,13 @@ fn a_reference_to_something_else_with_the_same_name_is_not_taken_for_it() {
     let backend = "/spec/workload/config/backend/serviceId";
     let read = |route: &Value| {
         let services = [service.clone(), other.clone()];
-        let live = Live::from_api(from_ref(&volume), &services, from_ref(route)).unwrap();
+        let live = Live::from_api(
+            from_ref(&volume),
+            &services,
+            from_ref(route),
+            Some(&secrets()),
+        )
+        .unwrap();
         live.routes[0].spec.clone()
     };
     assert_eq!(read(&route).unwrap(), shop().stack.routes["site"]);
@@ -269,13 +317,13 @@ fn a_stopped_service_is_started_only_with_consent() {
     let (volume, mut service, route) = stored();
     service["spec"]["workload"]["config"]["stopped"] = json!(true);
     service["drift"] = json!({"kind": "direct"});
-    let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+    let live = Live::from_api(&[volume], &[service], &[route], Some(&secrets())).unwrap();
     let support = Support {
         images: true,
         volumes: true,
         environment: true,
         internet: false,
-        secrets: false,
+        secrets: true,
     };
     let plan = plan(&shop(), PROJECT, &live, support, &Choices::default());
     let [change] = plan.steps[0].changes.as_slice() else {
@@ -411,11 +459,12 @@ fn a_cluster_says_what_it_can_do_in_its_contract() {
         "PermanentContainer": {"properties": {"environment": {}}},
         "VolumeSpec": {"properties": {"name": {}}},
         "VolumeResource": {"properties": {"managedBy": {}}},
+        "SecretResource": {"properties": {"name": {}}},
     }}});
     let all = Support::of(&current);
-    assert!(all.images && all.environment && all.volumes);
+    assert!(all.images && all.environment && all.volumes && all.secrets);
     let older =
         Support::of(&json!({"components": {"schemas": {"VolumeSpec": {"properties": {}}}}}));
-    assert!(!older.images && !older.environment && !older.volumes);
-    assert!(!all.internet && !all.secrets);
+    assert!(!older.images && !older.environment && !older.volumes && !older.secrets);
+    assert!(!all.internet);
 }

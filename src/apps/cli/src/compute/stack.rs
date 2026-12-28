@@ -4,7 +4,7 @@ use super::{
 };
 use canaveral_sdk::stack::{
     export, read, stack_id, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done,
-    Exported, File, Finish, Item, Kind, Listener, Live, Plan, State, Step,
+    Exported, File, Finish, Item, Kind, Listener, Live, Plan, Reason, State, Step,
 };
 use canaveral_sdk::Error;
 use clap::{Args, Subcommand};
@@ -464,6 +464,9 @@ impl fmt::Display for Text<'_> {
 fn advice(blocker: &Blocker) -> String {
     let Blocker { kind, name, .. } = blocker;
     let name = safe(name);
+    if blocker.reason == Reason::NoSecret {
+        return ", with canaveral secret create".into();
+    }
     match blocker.consent {
         Some(Consent::Overwrite) => format!(". To do it, add --overwrite {kind}/{name}"),
         Some(Consent::TakeOver) => {
@@ -477,7 +480,7 @@ fn advice(blocker: &Blocker) -> String {
 mod tests {
     use super::*;
     use canaveral_sdk::{
-        stack::{plan, resource_id, stack_id, Audience, Live, Manager, Support},
+        stack::{plan, resource_id, stack_id, Audience, Live, Manager, Secret, Support},
         testing::{FakeApi, FakeResponse},
     };
     use clap::Parser;
@@ -563,8 +566,13 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
 
     #[test]
     fn a_blocked_plan_says_where_and_what_to_add() {
-        let live =
-            Live::from_api(&[], &[service("web", json!({"kind": "direct"}), 1)], &[]).unwrap();
+        let live = Live::from_api(
+            &[],
+            &[service("web", json!({"kind": "direct"}), 1)],
+            &[],
+            None,
+        )
+        .unwrap();
         let text = shown(&live, &Choices::default());
         assert!(
             text.contains(
@@ -574,7 +582,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             "{text}"
         );
         let owner = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
-        let mut live = Live::from_api(&[], &[service("web", owner, 3)], &[]).unwrap();
+        let mut live = Live::from_api(&[], &[service("web", owner, 3)], &[], None).unwrap();
         live.services[0].drift = Some(Manager::Direct);
         let text = shown(&live, &Choices::default());
         assert!(text.contains("\n    replicas: 3 -> 1\n"), "{text}");
@@ -591,7 +599,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
     fn text_from_the_cluster_cannot_control_the_terminal() {
         let owner = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
         let old = service("\u{1b}[2J", owner.clone(), 1);
-        let mut live = Live::from_api(&[], &[service("web", owner, 1), old], &[]).unwrap();
+        let mut live = Live::from_api(&[], &[service("web", owner, 1), old], &[], None).unwrap();
         live.services[0].spec = Err("an image \u{9b}2J".into());
         let text = shown(&live, &Choices::default());
         assert!(!text.contains(['\u{1b}', '\u{9b}']), "{text:?}");
@@ -726,7 +734,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         let file = read(&shop()).unwrap();
         let owner = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
         let rows = [service("web", owner.clone(), 1), service("old", owner, 1)];
-        let live = Live::from_api(&[], &rows, &[]).unwrap();
+        let live = Live::from_api(&[], &rows, &[], None).unwrap();
         let support = Support::of(&json!({}));
         let plan = plan(&file, PROJECT, &live, support, &Choices::default());
         assert_eq!(
@@ -746,12 +754,12 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
                 "spec": {"name": name, "sizeBytes": 4096, "placement": {"kind": "scheduled"}},
             })
         };
-        let mut live = Live::from_api(&[volumes("before")], &[], &[]).unwrap();
+        let mut live = Live::from_api(&[volumes("before")], &[], &[], None).unwrap();
         let mut web = file.stack.services["web"].clone();
         let mounts = &mut web.containers.get_mut("web").unwrap().volumes;
         *mounts = [("before".to_owned(), "/data".to_owned())].into();
         let owner = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
-        live.services = Live::from_api(&[], &[service("web", owner, 1)], &[])
+        live.services = Live::from_api(&[], &[service("web", owner, 1)], &[], None)
             .unwrap()
             .services;
         live.services[0].spec = Ok(web);
@@ -786,7 +794,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         let mut row = service("old", json!({"kind": "direct"}), 1);
         let id = resource_id(stack_id(PROJECT, "shop"), Kind::Service, "old", 0);
         row["id"] = json!(id);
-        let live = Live::from_api(&[], &[row], &[]).unwrap();
+        let live = Live::from_api(&[], &[row], &[], None).unwrap();
         let text = shown(&live, &Choices::default());
         let line = format!("service old ({id}). To delete it, add --remove service/old\n");
         assert!(text.contains(&line), "{text}");
@@ -854,7 +862,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
                 service("taken", other, 1),
             ];
             services[1]["state"] = json!("deleting");
-            let mut live = Live::from_api(&[], &services, &[]).unwrap();
+            let mut live = Live::from_api(&[], &services, &[], None).unwrap();
             let mut web = read(&shop()).unwrap().stack.services["web"].clone();
             web.containers.get_mut("web").unwrap().volumes.clear();
             for row in &mut live.services {
@@ -900,15 +908,49 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             volumes: true,
             environment: true,
             internet: false,
-            secrets: false,
+            secrets: true,
         };
-        let plan = plan(&file, PROJECT, &Live::default(), all, &Choices::default());
+        let live = Live {
+            secrets: Some(vec![Secret {
+                id: Uuid::from_u128(5),
+                name: "mail-password".into(),
+            }]),
+            ..Live::default()
+        };
+        let plan = plan(&file, PROJECT, &live, all, &Choices::default());
         assert!(plan.ready(), "{:#?}", plan.blockers);
         // The guide says how to publish the route, and no other kind can be.
         assert_eq!(file.stack.routes["site"].audience, Audience::Public);
         let kinds: Vec<_> = plan.steps.iter().map(|step| step.kind).collect();
         let service = Kind::Service;
         assert_eq!(kinds, [Kind::Volume, service, service, Kind::Route]);
+    }
+
+    #[test]
+    fn a_missing_secret_comes_with_the_command_that_stores_it() {
+        let text = shop().replace("256MiB\n", "256MiB\n        secrets: [mail]\n");
+        let live = Live {
+            secrets: Some(Vec::new()),
+            ..Live::default()
+        };
+        let support = Support {
+            secrets: true,
+            ..Support::of(&json!({}))
+        };
+        let file = read(&text).unwrap();
+        let plan = plan(&file, PROJECT, &live, support, &Choices::default());
+        let text = Text {
+            plan: &plan,
+            file: "app.yaml",
+        }
+        .to_string();
+        assert!(
+            text.contains(
+                "app.yaml:9: service \"web\" names the secret \"mail\", which this project does \
+                 not have. Store its value first, with canaveral secret create\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

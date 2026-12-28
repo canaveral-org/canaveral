@@ -57,6 +57,13 @@ pub struct Resource<T> {
     pub spec: Result<T, String>,
 }
 
+/// A password or key that the project keeps. No request returns its value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Secret {
+    pub id: Uuid,
+    pub name: String,
+}
+
 /// Everything in the project, also what other stacks and people manage, so
 /// that a plan can see that a name is taken.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -64,6 +71,8 @@ pub struct Live {
     pub volumes: Vec<Resource<Volume>>,
     pub services: Vec<Resource<Service>>,
     pub routes: Vec<Resource<Route>>,
+    /// `None` when the caller may not see which ones there are.
+    pub secrets: Option<Vec<Secret>>,
 }
 
 /// The identity of a stack in a project. It follows from the name, so nothing

@@ -116,7 +116,8 @@ impl CanaveralClient {
         project: Uuid,
     ) -> Result<StackProject, Error> {
         let contract = self.get_open_api().untyped().send().await?;
-        let mut live = self.stack_live(organisation, project).await?;
+        let support = Support::of(contract.json());
+        let mut live = self.stack_live(organisation, project, support).await?;
         for route in &mut live.routes {
             route.published = self
                 .is_published(organisation, project, route.id, &route.spec)
@@ -127,7 +128,7 @@ impl CanaveralClient {
             organisation,
             project,
             live,
-            support: Support::of(contract.json()),
+            support,
         })
     }
 
@@ -162,7 +163,12 @@ impl CanaveralClient {
         Ok(false)
     }
 
-    async fn stack_live(&self, organisation: Uuid, project: Uuid) -> Result<Live, Error> {
+    async fn stack_live(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        support: Support,
+    ) -> Result<Live, Error> {
         let page = |cursor| ListOptions {
             cursor,
             limit: None,
@@ -179,12 +185,49 @@ impl CanaveralClient {
         // The resources that others refer to come last, so that a reference
         // to something new is found.
         let (routes, services, volumes) = (routes.await?, services.await?, volumes.await?);
-        Live::from_api(&volumes.items, &services.items, &routes.items).ok_or(
-            Error::InvalidResponse(InvalidResponseError {
-                status: 200,
-                retry_after: None,
-            }),
+        let secrets = match support.secrets {
+            true => self.secret_names(organisation, project).await?,
+            false => None,
+        };
+        Live::from_api(
+            &volumes.items,
+            &services.items,
+            &routes.items,
+            secrets.as_deref(),
         )
+        .ok_or(Error::InvalidResponse(InvalidResponseError {
+            status: 200,
+            retry_after: None,
+        }))
+    }
+
+    /// `None` when the API says that the caller may not see them. Somebody
+    /// who may read the rest can still plan a stack without secrets.
+    async fn secret_names(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+    ) -> Result<Option<Vec<Value>>, Error> {
+        let client = self.clone();
+        let secrets = collect_pages(move |cursor| {
+            let page = ListOptions {
+                cursor,
+                limit: None,
+            };
+            client.list_secrets(organisation, project, page)
+        });
+        match secrets.await {
+            Ok(secrets) => Ok(Some(secrets.items)),
+            Err(Error::Api(error))
+                if matches!(
+                    error.problem.code,
+                    ErrorCode::Forbidden | ErrorCode::NotFound
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -571,9 +614,9 @@ impl Run<'_> {
             organisation,
             project,
             live,
-            ..
+            support,
         } = self.on;
-        let mut now = client.stack_live(*organisation, *project).await?;
+        let mut now = client.stack_live(*organisation, *project, *support).await?;
         if held.stopped {
             // That it is stopped is this run's own change.
             let services = now.services.iter_mut().filter(|row| row.id == held.id);

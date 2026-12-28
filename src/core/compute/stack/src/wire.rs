@@ -2,7 +2,7 @@
 //! cluster can do, and the bodies that create and change resources.
 
 use crate::{
-    live::{stack_id, Kind, Live, Manager, Resource},
+    live::{stack_id, Kind, Live, Manager, Resource, Secret},
     Architecture, Audience, Bytes, Container, Cpu, Health, Image, Item, Listener, Restart, Route,
     Service, Stack, Support, Volume,
 };
@@ -16,6 +16,7 @@ use uuid::Uuid;
 pub struct Ids {
     pub volumes: BTreeMap<String, Uuid>,
     pub services: BTreeMap<String, Uuid>,
+    pub secrets: BTreeMap<String, Uuid>,
 }
 
 impl Ids {
@@ -43,6 +44,12 @@ impl Ids {
         Self {
             volumes: known(owner, &stack.volumes, &live.volumes),
             services: known(owner, &stack.services, &live.services),
+            secrets: live
+                .secrets
+                .iter()
+                .flatten()
+                .map(|secret| (secret.name.clone(), secret.id))
+                .collect(),
         }
     }
 
@@ -65,9 +72,9 @@ impl Support {
             images: schemas.get("RegistryImageRef").is_some(),
             environment: has("PermanentContainer", "environment"),
             volumes: has("VolumeSpec", "name") && has("VolumeResource", "managedBy"),
-            // The API has no form for these yet.
+            secrets: has("SecretResource", "name"),
+            // The API has no form for this yet.
             internet: false,
-            secrets: false,
         }
     }
 }
@@ -161,7 +168,7 @@ fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
         health,
         restart,
         volumes,
-        secrets: _,
+        secrets,
     } = container;
     let (registry, repository) = image.repository.split_once('/')?;
     let mut reference = json!({
@@ -175,6 +182,10 @@ fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
         .map(|(name, directory)| {
             Some(json!({"id": ids.volumes.get(name)?, "destination": directory}))
         })
+        .collect::<Option<Vec<_>>>()?;
+    let secrets = secrets
+        .iter()
+        .map(|name| Some(json!({"id": ids.secrets.get(name)?})))
         .collect::<Option<Vec<_>>>()?;
     let ports: Vec<_> = ports
         .iter()
@@ -192,7 +203,7 @@ fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
         "ports": ports,
         "restartPolicy": snake(restart.word()),
         "volumes": volumes,
-        "secrets": [],
+        "secrets": secrets,
     });
     let fields: &mut Map<_, _> = body.as_object_mut()?;
     for (name, items) in [("command", command), ("args", args)] {
@@ -281,12 +292,33 @@ impl<'a> Names<'a> {
 }
 
 impl Live {
-    /// Everything in a project, from the items of the API's lists. `None` when
-    /// an item is not a resource of its kind. A resource with settings that a
+    /// Everything in a project, from the items of the API's lists. `secrets`
+    /// is `None` when the API does not show them to the caller. The result is
+    /// `None` when an item is not a resource of its kind. A resource with settings that a
     /// file cannot hold is kept with the reason. The lists do not say whether a
     /// route is published: set [`Resource::published`] from its publication and
     /// its hostname.
-    pub fn from_api(volumes: &[Value], services: &[Value], routes: &[Value]) -> Option<Self> {
+    pub fn from_api(
+        volumes: &[Value],
+        services: &[Value],
+        routes: &[Value],
+        secrets: Option<&[Value]>,
+    ) -> Option<Self> {
+        let secrets = match secrets {
+            None => None,
+            Some(items) => Some(
+                items
+                    .iter()
+                    .map(|item| {
+                        let row: Stored = serde_json::from_value(item.clone()).ok()?;
+                        Some(Secret {
+                            id: row.id,
+                            name: row.name,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+        };
         let volumes = volumes
             .iter()
             .map(|item| {
@@ -309,7 +341,7 @@ impl Live {
             .map(|item| {
                 let row: Row = serde_json::from_value(item.clone()).ok()?;
                 let spec = row.workload("service")?;
-                let read = read_service(spec.config, &names, row.manager());
+                let read = read_service(spec.config, &names, secrets.as_deref(), row.manager());
                 Some(row.resource(spec.name, read))
             })
             .collect::<Option<Vec<_>>>()?;
@@ -327,8 +359,15 @@ impl Live {
             volumes,
             services,
             routes,
+            secrets,
         })
     }
+}
+
+#[derive(Deserialize)]
+struct Stored {
+    id: Uuid,
+    name: String,
 }
 
 /// What every resource has. The API can add fields around a spec.
@@ -430,7 +469,7 @@ struct ContainerConfig {
     health_check: Option<Check>,
     restart_policy: String,
     volumes: Vec<Mount>,
-    secrets: Vec<Value>,
+    secrets: Vec<SecretRef>,
 }
 
 #[derive(Deserialize)]
@@ -495,6 +534,12 @@ struct Mount {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SecretRef {
+    id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RouteConfig {
     listener: Listening,
     backend: Backend,
@@ -527,7 +572,12 @@ enum Backend {
     },
 }
 
-fn read_service(config: Value, volumes: &Names<'_>, by: Manager) -> Result<Service, String> {
+fn read_service(
+    config: Value,
+    volumes: &Names<'_>,
+    secrets: Option<&[Secret]>,
+    by: Manager,
+) -> Result<Service, String> {
     let config: ServiceConfig = serde_json::from_value(config).map_err(|_| UNKNOWN)?;
     let containers = config
         .containers
@@ -535,7 +585,7 @@ fn read_service(config: Value, volumes: &Names<'_>, by: Manager) -> Result<Servi
         .map(|container| {
             Ok((
                 container.name.clone(),
-                read_container(container, volumes, by)?,
+                read_container(container, volumes, secrets, by)?,
             ))
         })
         .collect::<Result<_, String>>()?;
@@ -551,6 +601,7 @@ fn read_service(config: Value, volumes: &Names<'_>, by: Manager) -> Result<Servi
 fn read_container(
     container: ContainerConfig,
     names: &Names<'_>,
+    secrets: Option<&[Secret]>,
     by: Manager,
 ) -> Result<Container, String> {
     let image = match container.image {
@@ -568,9 +619,18 @@ fn read_container(
             return Err("an image that only this cluster knows, by its ID".into())
         }
     };
-    if !container.secrets.is_empty() {
-        return Err("secrets, which a file cannot name yet".into());
-    }
+    let secrets = container
+        .secrets
+        .iter()
+        .map(|used| {
+            let known = secrets.ok_or("a secret, and you may not see its name")?;
+            let secret = known.iter().find(|secret| secret.id == used.id);
+            Ok(secret
+                .ok_or("a secret that is not in this project")?
+                .name
+                .clone())
+        })
+        .collect::<Result<_, String>>()?;
     let mut volumes = BTreeMap::new();
     for mount in container.volumes {
         let name = names.get(mount.id, by, "a volume")?;
@@ -612,7 +672,7 @@ fn read_container(
         }),
         restart: word(&container.restart_policy, Restart::from_word)?,
         volumes,
-        secrets: Default::default(),
+        secrets,
     })
 }
 
