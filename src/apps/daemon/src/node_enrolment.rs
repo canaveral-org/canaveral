@@ -583,6 +583,11 @@ async fn write_frame<T: Serialize>(
 }
 
 fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Failure> {
+    load_from(path, rustix::process::geteuid().as_raw())
+}
+
+/// Load a private file that `account` owns.
+fn load_from<T: DeserializeOwned>(path: &Path, account: u32) -> Result<Option<T>, Failure> {
     let file = match private_file::open_private(path, false) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -592,7 +597,7 @@ fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Failure> {
     let metadata = file
         .metadata()
         .map_err(|_| local("could not inspect the node identity file"))?;
-    if metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o7777 != 0o600 {
+    if metadata.uid() != account || metadata.mode() & 0o7777 != 0o600 {
         return Err(local(
             "node identity file must belong to this user with mode 0600",
         ));

@@ -20,7 +20,6 @@ use canaverald::{
 };
 use futures_util::{future::Shared, FutureExt};
 use std::{
-    env,
     fs::File,
     future::Future,
     io::Read,
@@ -782,7 +781,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             replica.is_bootstrap()
                 && host
                 && ordinary_renewal.enabled()
-                && env::var_os("CANAVERAL_HOST_EXECUTOR_QUEUE").is_some()
+                && node_enrolment::executor::is_configured()
         });
         let member_mesh = first_host.map(|_| {
             let member_mesh = mesh.clone().member();
@@ -822,12 +821,18 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let transport = unless_stopped(held.clone(), stop.clone(), transport);
         let volumes = unless_stopped(held.clone(), stop, volumes);
         if !system && bootstrap.setup_credential.is_some() {
-            match output {
+            use std::io::Write;
+            let mut stdout = std::io::stdout();
+            // Written without `println!`, which panics when nobody reads it.
+            let _ = match output {
                 Output::Json => {
-                    println!("{}", serde_json::json!({"setupCredentialFile": path}))
+                    let line = serde_json::json!({"setupCredentialFile": path});
+                    writeln!(stdout, "{line}")
                 }
-                Output::Text => println!("Operator setup credential file: {}", path.display()),
-            }
+                Output::Text => {
+                    writeln!(stdout, "Operator setup credential file: {}", path.display())
+                }
+            };
         }
 
         let (backup_sender, backup_status) = tokio::sync::watch::channel(Default::default());
