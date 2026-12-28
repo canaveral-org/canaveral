@@ -31,7 +31,7 @@ use crate::{
 
 use super::{
     change_dialog::{self, Change, ChangeDialog, FieldSpec},
-    map::{self, MapView},
+    map::{self, At, MapView},
     node::NodeScreen,
     secret_dialog::{self, SecretDialog},
     Navigate,
@@ -152,8 +152,20 @@ impl NodesScreen {
 
     /// Opens `node` beside the map, or closes what is there. The caller is
     /// about to draw this screen.
-    pub fn show(&mut self, node: Option<(Id, Entity<NodeScreen>)>) {
+    pub fn show(&mut self, node: Option<(Id, Entity<NodeScreen>)>, cx: &mut Context<Self>) {
+        let id = |open: &Option<(Id, _)>| open.as_ref().map(|(id, _)| *id);
+        if id(&self.open) != id(&node) {
+            self.leave(cx);
+        }
         self.open = node;
+    }
+
+    /// Another screen takes the place of this one, or another panel that of
+    /// the one beside the map. So nothing in it is pointed at any more.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        if let Some(reads) = &self.reads {
+            reads.map.update(cx, |map, cx| map.unpoint(cx));
+        }
     }
 
     /// Draws nothing. Back, Forward and a link leave the focus with all of the
@@ -185,7 +197,13 @@ impl NodesScreen {
         // Its own read is the first to know of a new name.
         let read = node.read(cx).name(cx);
         let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
-        node.update(cx, |node, _| node.machine = machine);
+        let lit = reads.map.downgrade();
+        node.update(cx, |node, _| {
+            node.machine = machine;
+            node.point = Some(Rc::new(move |app, on, cx| {
+                let _ = lit.update(cx, |map, cx| map.point(At::Panel, app, on, cx));
+            }));
+        });
         let name = SharedString::from(name.unwrap_or_else(|| Route::Node(id).title().into()));
         let map = reads.map.clone();
         let navigate = self.navigate.clone();

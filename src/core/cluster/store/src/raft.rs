@@ -248,6 +248,13 @@ pub(crate) fn running(raft: &Node) -> bool {
     metrics.running_state.is_ok() && metrics.state != openraft::ServerState::Shutdown
 }
 
+/// Returns once Raft has ended. It ends for good when the store fails to read
+/// or write, or refuses a change.
+pub(crate) async fn stopped(raft: &Node) {
+    let mut changes = raft.metrics();
+    while running(raft) && changes.changed().await.is_ok() {}
+}
+
 pub(crate) fn local_role_term(raft: &Node) -> (&'static str, u64) {
     let metrics = raft.metrics();
     let metrics = metrics.borrow_watched();

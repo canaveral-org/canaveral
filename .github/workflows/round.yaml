@@ -37,6 +37,8 @@ jobs:
         with:
           node-version: '24.22.3'
       - run: npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund
+      # The plan reads the crate graph offline to choose the native suites.
+      - run: cargo fetch --locked
       - id: plan
         run: node tools/ci/round.mjs plan
   checks:
@@ -73,6 +75,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+      - name: Install what the native suite needs
+        if: matrix.packages != ''
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Install the repository's checkers
         if: matrix.tools
         env:

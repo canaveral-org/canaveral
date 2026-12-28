@@ -1010,7 +1010,10 @@ impl RunLoop {
                     }
                 }
                 Action::Activate(handoff) if state == State::Running => {
-                    if self.activate(binding, &handoff) {
+                    let followed = self.trust.follow(&handoff, |previous, next| {
+                        binding.activate_renewal_configuration(previous, next)
+                    });
+                    if followed.is_ok() {
                         Reply::Activated
                     } else {
                         Reply::Refused(Refusal::InvalidGrant)
@@ -1024,31 +1027,6 @@ impl RunLoop {
             };
             let _ = reply.send(result);
         }
-    }
-
-    fn activate<D: Driver + Send + Sync + 'static>(
-        &mut self,
-        binding: &mut Binding<'_, D>,
-        handoff: &RosterHandoff,
-    ) -> bool {
-        let Some(chain) = anchored_successors(&self.trust, handoff) else {
-            return false;
-        };
-        for next in chain {
-            let previous = self.trust.configuration();
-            let incoming = next.configuration();
-            if incoming.roster.id.index <= previous.roster.id.index {
-                continue;
-            }
-            if binding
-                .activate_renewal_configuration(previous, incoming)
-                .is_err()
-            {
-                return false;
-            }
-            self.trust = next;
-        }
-        true
     }
 }
 

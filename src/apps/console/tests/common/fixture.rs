@@ -240,7 +240,7 @@ fn amounts(cpu: u64, memory: u64, disk: u64) -> Value {
     json!({ "cpuMillicores": cpu, "memoryBytes": memory, "diskBytes": disk, "gpuMemoryBytes": 0 })
 }
 
-/// Budgets, made up: four CPUs and 8 GiB permanent, two CPUs and 4 GiB
+/// Budgets, made up: four CPUs and 8 GB permanent, two CPUs and 4 GB
 /// ephemeral.
 pub fn budgets() -> Value {
     json!({
@@ -1210,7 +1210,7 @@ pub fn machines(count: usize) -> Value {
 }
 
 /// A service of Example Website whose healthy copies are on `nodes`.
-fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
+pub fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
     let id = format!("2c000000-0000-4000-8000-{:012}", id + 100);
     let copies = 0..nodes.len() as u64;
     running_service(

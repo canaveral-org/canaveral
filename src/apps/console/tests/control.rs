@@ -96,7 +96,7 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     for expected in [
         words::DEFAULTS_INTRO,
         "container",
-        "2 CPUs, 4.0 GiB memory, 50.0 GiB disk, 0 bytes GPU memory",
+        "2 CPUs, 4 GB memory, 50 GB disk, 0 bytes GPU memory",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -105,7 +105,7 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     let fields = fields(cx, &shell);
     assert_eq!(common::value(cx, &fields[0]), "container");
     retype(cx, window, &fields[0], "vm, container");
-    retype(cx, window, &fields[1], "8000, 16 GiB, 200 GiB, 0");
+    retype(cx, window, &fields[1], "8000, 16 GB, 200 GB, 0");
     let mut changed = common::node_defaults();
     changed["version"] = json!(3);
     fixture

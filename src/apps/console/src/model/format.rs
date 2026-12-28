@@ -47,9 +47,11 @@ pub fn moment(unix_seconds: u64) -> String {
     )
 }
 
-/// A size in bytes, in binary units above a kibibyte, such as "2.0 MiB".
+/// A size in bytes, such as "512 MB" or "1.5 GB". The Console says KB, MB and
+/// GB everywhere. Each is 1024 of the one below, which the API calls KiB, MiB
+/// and GiB.
 pub fn bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+    const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
     if bytes < 1024 {
         return match bytes {
             1 => "1 byte".into(),
@@ -62,7 +64,9 @@ pub fn bytes(bytes: u64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    format!("{value:.1} {}", UNITS[unit])
+    let value = format!("{value:.1}");
+    let value = value.strip_suffix(".0").unwrap_or(&value);
+    format!("{value} {}", UNITS[unit])
 }
 
 /// A length of time in its two largest units, such as "1 day 2 hours".
@@ -101,20 +105,20 @@ pub fn cpu(millicores: u64) -> String {
     format!("{whole}.{} CPUs", part.trim_end_matches('0'))
 }
 
-/// The binary units that a size may be written in, from the largest.
+/// The units that a size may be written in, from the largest.
 const SIZE_UNITS: [(&str, u64); 5] = [
-    ("PiB", 1 << 50),
-    ("TiB", 1 << 40),
-    ("GiB", 1 << 30),
-    ("MiB", 1 << 20),
-    ("KiB", 1 << 10),
+    ("PB", 1 << 50),
+    ("TB", 1 << 40),
+    ("GB", 1 << 30),
+    ("MB", 1 << 20),
+    ("KB", 1 << 10),
 ];
 
 /// The largest size the API accepts, 2^53 - 1 bytes.
 pub const MAX_AMOUNT: u64 = 9_007_199_254_740_991;
 
-/// A size in bytes, exactly, in the largest binary unit that divides it, such
-/// as "8 GiB" or "1536 bytes". [`parse_bytes`] reads it back.
+/// A size in bytes, exactly, in the largest unit that divides it, such as
+/// "8 GB" or "1536 bytes". [`parse_bytes`] reads it back.
 pub fn exact_bytes(bytes: u64) -> String {
     if bytes > 0 {
         for (unit, size) in SIZE_UNITS {
@@ -130,9 +134,10 @@ pub fn exact_bytes(bytes: u64) -> String {
 }
 
 /// A size that a person typed: a whole number of bytes, or a number with a
-/// binary unit, such as "8 GiB", "1.5 MiB" or "512". The unit's case does not
-/// matter. `None` for anything else, for a size that is not a whole number of
-/// bytes, and for one larger than the API accepts.
+/// unit, such as "8 GB", "1.5 MB" or "512". "8 GiB" is the same size, as the
+/// command line tool writes it. The case of the unit does not matter. `None`
+/// for anything else, for a size that is not a whole number of bytes, and for
+/// one larger than the API accepts.
 pub fn parse_bytes(text: &str) -> Option<u64> {
     let text = text.trim();
     let split = text
@@ -142,6 +147,7 @@ pub fn parse_bytes(text: &str) -> Option<u64> {
     let size = match unit.to_ascii_lowercase().as_str() {
         "" | "b" | "byte" | "bytes" => 1,
         unit => {
+            let unit = unit.replacen("ib", "b", 1);
             SIZE_UNITS
                 .iter()
                 .find(|(name, _)| name.to_ascii_lowercase() == unit)?
@@ -169,34 +175,21 @@ pub fn parse_bytes(text: &str) -> Option<u64> {
         .filter(|bytes| *bytes <= MAX_AMOUNT)
 }
 
-/// An amount in the units of the cluster map, where a GB is 1024 MB, such as
-/// "4 GB". [`parse_size`] reads it back.
-pub fn size(bytes: u64) -> String {
-    exact_bytes(bytes).replace("iB", "B")
-}
-
-/// A size as a person types it in the units of the map, or in those of
-/// [`parse_bytes`].
-pub fn parse_size(text: &str) -> Option<u64> {
-    parse_bytes(text).or_else(|| {
-        let text = text.trim();
-        let start = text.strip_suffix(['b', 'B'])?;
-        parse_bytes(&format!("{start}iB"))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn sizes_use_binary_units() {
+    fn sizes_have_the_units_that_people_know() {
         assert_eq!(bytes(0), "0 bytes");
         assert_eq!(bytes(1), "1 byte");
         assert_eq!(bytes(1023), "1023 bytes");
-        assert_eq!(bytes(1536), "1.5 KiB");
-        assert_eq!(bytes(2 * 1024 * 1024), "2.0 MiB");
-        assert_eq!(bytes(3 << 50), "3.0 PiB");
+        assert_eq!(bytes(1536), "1.5 KB");
+        assert_eq!(bytes(512 << 20), "512 MB");
+        assert_eq!(bytes(10 << 20 | 1), "10 MB");
+        assert_eq!(bytes(1536 << 20), "1.5 GB");
+        assert_eq!(bytes(3 << 50), "3 PB");
+        assert_eq!(exact_bytes(1280 << 20), "1280 MB");
     }
 
     #[test]
@@ -236,9 +229,9 @@ mod tests {
             (0, "0 bytes"),
             (1, "1 byte"),
             (1536, "1536 bytes"),
-            (8 << 30, "8 GiB"),
-            (3 << 20, "3 MiB"),
-            (5 << 50, "5 PiB"),
+            (8 << 30, "8 GB"),
+            (3 << 20, "3 MB"),
+            (5 << 50, "5 PB"),
         ] {
             assert_eq!(exact_bytes(bytes), text);
             assert_eq!(parse_bytes(text), Some(bytes), "{text}");
@@ -246,17 +239,19 @@ mod tests {
     }
 
     #[test]
-    fn typed_sizes_take_binary_units() {
+    fn typed_sizes_take_units_with_and_without_an_i() {
         assert_eq!(parse_bytes("512"), Some(512));
         assert_eq!(parse_bytes(" 8 gib "), Some(8 << 30));
         assert_eq!(parse_bytes("8GiB"), Some(8 << 30));
+        assert_eq!(parse_bytes("8 GB"), Some(8 << 30));
         assert_eq!(parse_bytes("1.5 MiB"), Some(1536 << 10));
         assert_eq!(parse_bytes("2 KiB"), Some(2048));
         assert_eq!(parse_bytes("9007199254740991"), Some(MAX_AMOUNT));
         for text in [
             "",
-            "GiB",
-            "8 GB",
+            "GB",
+            "8 iB",
+            "8 giga",
             "-1",
             "1.5",
             "0.1 KiB",
@@ -266,20 +261,6 @@ mod tests {
             "8 PiB 1",
         ] {
             assert_eq!(parse_bytes(text), None, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_size_is_read_and_written_in_the_units_of_the_map() {
-        assert_eq!(size(4 << 30), "4 GB");
-        assert_eq!(size(3 << 29), "1536 MB");
-        for bytes in [0, 1, 5000, 512 << 20, 3 << 29, 2 << 40] {
-            assert_eq!(parse_size(&size(bytes)), Some(bytes));
-        }
-        assert_eq!(parse_size("1.5 gb"), Some(3 << 29));
-        assert_eq!(parse_size("8 GiB"), Some(8 << 30));
-        for wrong in ["", "GB", "8 G", "8 GBB", "8 EB", "-1 GB"] {
-            assert_eq!(parse_size(wrong), None, "{wrong}");
         }
     }
 }

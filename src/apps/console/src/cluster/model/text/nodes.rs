@@ -85,8 +85,8 @@ fn tenancy(tenancy: &NodeTenancy) -> String {
     }
 }
 
-/// Resource amounts in a few words, such as "4 CPUs, 8.0 GiB memory, 100.0
-/// GiB disk, 0 bytes GPU memory". The largest amount that the API accepts
+/// Resource amounts in a few words, such as "4 CPUs, 8 GB memory, 100
+/// GB disk, 0 bytes GPU memory". The largest amount that the API accepts
 /// stands for no limit.
 pub fn amounts(amounts: &ResourceAmounts) -> String {
     let sizes = [
@@ -181,7 +181,7 @@ pub fn fields(node: &Node) -> Vec<(&'static str, String)> {
     let identity = &cluster.identity;
     let mut fields = vec![
         ("Name", node.name.clone()),
-        ("Node ID", node.id.to_string()),
+        ("Machine ID", node.id.to_string()),
         ("State", state(&cluster.state).into()),
         ("Roles", roles(&cluster.roles)),
         ("Tenancy", tenancy(&cluster.tenancy)),
@@ -276,7 +276,7 @@ pub fn fields(node: &Node) -> Vec<(&'static str, String)> {
             match &identity.certificate_issuer {
                 Some(Some(issuer)) => {
                     format!(
-                        "Node {}, authority {}",
+                        "Machine {}, authority {}",
                         issuer.node_id, issuer.ca_fingerprint
                     )
                 }
@@ -472,21 +472,21 @@ mod tests {
             fields[1],
             (
                 "Permanent memory",
-                "2.0 GiB reserved of 8.0 GiB, 6.0 GiB free".into()
+                "2 GB reserved of 8 GB, 6 GB free".into()
             )
         );
         assert_eq!(
             fields[5],
             (
                 "Ephemeral memory",
-                "0 bytes reserved of 4.0 GiB, 4.0 GiB free".into()
+                "0 bytes reserved of 4 GB, 4 GB free".into()
             )
         );
         assert_eq!(
             fields[8],
             (
                 "Headroom",
-                "0.5 CPUs, 1.0 GiB memory, 10.0 GiB disk, 0 bytes GPU memory".into()
+                "0.5 CPUs, 1 GB memory, 10 GB disk, 0 bytes GPU memory".into()
             )
         );
         assert_eq!(fields[9], ("Ledger revision", "7".into()));
@@ -505,7 +505,7 @@ mod tests {
         limit.memory_bytes = 1 << 30;
         assert_eq!(
             amounts(&limit),
-            "any number of CPUs, 1.0 GiB memory, any amount of disk, any amount of GPU memory"
+            "any number of CPUs, 1 GB memory, any amount of disk, any amount of GPU memory"
         );
     }
 }

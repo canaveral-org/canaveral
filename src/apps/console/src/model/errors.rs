@@ -161,7 +161,7 @@ pub const ROLES_INVALID: Wording = w(
 /// Resource amounts that are not CPU millicores and three sizes.
 pub const AMOUNTS_INVALID: Wording = w(
     "The amounts are not in the expected form.",
-    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GiB, 100 GiB, 0 bytes.",
+    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GB, 100 GB, 0 bytes.",
 );
 
 /// An edit that changes nothing, which the command line tool refuses too.
@@ -290,7 +290,7 @@ pub const COMMAND_MISSING: Wording = w(
 /// More variables than one container takes.
 pub const VARIABLES_TOO_LARGE: Wording = w(
     "The environment variables are too large.",
-    "Use at most 64, with at most 16 KiB of names and values together.",
+    "Use at most 64, with at most 16 KB of names and values together.",
 );
 
 /// A variable with a name that the contract does not take.
@@ -424,13 +424,7 @@ pub const CPU_INVALID: Wording = w(
 /// A size that is not a number of bytes, with or without a binary unit.
 pub const SIZE_INVALID: Wording = w(
     "A size is not one the Console can read.",
-    "Write a whole number of bytes, or a number with KiB, MiB, GiB or TiB, such as 8 GiB.",
-);
-
-/// An amount of the placement form that is not a size.
-pub const ROOM_INVALID: Wording = w(
-    "A size is not a number with a unit.",
-    "Write a number with MB, GB or TB, such as 8 GB, or 0.",
+    "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
 );
 
 /// A form that needs one of its choices made, such as a role.
@@ -580,6 +574,20 @@ pub fn describe_project_deletion(error: &Error) -> Wording {
 pub fn describe_services(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => SERVICES_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// A cluster from before it measured what services use.
+pub const USE_NOT_MEASURED: Wording = w(
+    "This cluster doesn't measure what services use yet.",
+    "Update it to see charts.",
+);
+
+/// The text for a failed read of what a service uses.
+pub fn describe_service_use(error: &Error) -> Wording {
+    match error.status() {
+        Some(404) => USE_NOT_MEASURED,
         _ => describe(error),
     }
 }

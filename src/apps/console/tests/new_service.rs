@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     api::Session,
     model::{errors, route::Route, session::Session as State, text::new_service as words},
@@ -677,13 +679,13 @@ async fn a_form_that_waits_to_retry_is_free_again_after_the_session_ended(cx: &m
     assert_eq!(session(cx), State::Expired);
     expect_blank(cx, &screen);
 
-    // Signed in again, the same form takes the next service.
+    // Signed in again with the command line tool, which the Console notices by
+    // itself, the same form takes the next service.
     fixture.answer_me();
     fixture.answer_services();
+    visit(cx, window, &shell, Route::Connection);
     fixture.save_session_for(fixture.api.client().origin());
-    // The Console notices the new session by itself.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
+    cx.executor().advance_clock(Duration::from_secs(1));
     settle(cx);
     assert!(matches!(session(cx), State::SignedIn(_)));
     visit(cx, window, &shell, Route::NewService(id(LAB), id(PROJECT)));

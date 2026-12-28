@@ -312,7 +312,7 @@ fn room(amounts: &ResourceAmounts) -> String {
     let sizes = sizes
         .into_iter()
         .filter(|(size, _)| *size > 0)
-        .map(|(size, name)| format!("{} {name}", format::size(size)));
+        .map(|(size, name)| format!("{} {name}", format::bytes(size)));
     let parts: Vec<_> = cpu.into_iter().chain(sizes).collect();
     if parts.is_empty() {
         nodes::NONE.to_lowercase()
