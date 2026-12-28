@@ -165,7 +165,7 @@ struct ResolvedPort<'a> {
     port: &'a Port,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct GroupId(pub u64);
 
 struct Group {
@@ -406,7 +406,7 @@ impl Canvas {
         let block = self.block(id)?;
         let provider = self.provider(block)?;
         let answer = block.call(|| provider.action(id, action))?;
-        answer.unwrap_or_else(|| Err(Refusal::new("The provider gave no permission answer.")))
+        answer.unwrap_or_else(|| Err(Refusal::new("This cannot be done here.")))
     }
 
     /// The answer for a menu, where an action without one is left out.
@@ -793,6 +793,44 @@ impl Canvas {
         Ok(())
     }
 
+    /// Record that the app no longer has this group. Its blocks stay.
+    pub fn forget_group(&mut self, id: GroupId) -> Result<(), Refusal> {
+        if self.groups.remove(&id).is_none() {
+            return Err(Refusal::new("This group does not exist."));
+        }
+        self.memberships.retain(|_, group| *group != id);
+        Ok(())
+    }
+
+    /// Every group with its label, and whether it is collapsed.
+    pub fn groups(&self) -> impl Iterator<Item = (GroupId, &str, bool)> + '_ {
+        self.groups
+            .iter()
+            .map(|(&id, group)| (id, group.label.as_str(), group.collapsed))
+    }
+
+    pub fn group_of(&self, block: BlockId) -> Option<GroupId> {
+        self.memberships.get(&block).copied()
+    }
+
+    /// The blocks of a group that are shown when it is not collapsed. One that
+    /// failed or has an unknown kind is, and one that may not be seen is not.
+    pub fn group_members(&self, id: GroupId) -> impl Iterator<Item = BlockId> + '_ {
+        self.memberships
+            .iter()
+            .filter(move |(_, &group)| group == id)
+            .map(|(&block, _)| block)
+            .filter(|id| {
+                let block = self.blocks.get(id);
+                block.is_some_and(|block| self.block_display(*id, block).is_some())
+            })
+    }
+
+    pub(super) fn connection_ends(&self, id: ConnectionId) -> Option<[&Endpoint; 2]> {
+        let line = self.connections.get(&id)?;
+        Some([&line.start, &line.end])
+    }
+
     pub fn set_group_collapsed(&mut self, id: GroupId, collapsed: bool) -> Result<(), Refusal> {
         self.groups
             .get_mut(&id)
@@ -947,7 +985,7 @@ impl Canvas {
                 .provider
                 .connection(endpoint.block, local.port, peer.kind)
         })?;
-        answer.unwrap_or_else(|| Err(Refusal::new("The provider gave no connection answer.")))?;
+        answer.unwrap_or_else(|| Err(Refusal::new("These two cannot be connected.")))?;
         if let Some(capacity) = local.port.capacity {
             let count = self
                 .connections
