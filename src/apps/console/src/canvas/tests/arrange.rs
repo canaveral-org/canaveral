@@ -297,12 +297,20 @@ fn a_block_that_may_not_move_stays_while_the_others_are_arranged(cx: &mut TestAp
         let refusal = Refusal::new("It is fixed here.");
         assert_eq!(may(Some(Ok(())), cx), Some(Ok(())));
         assert_eq!(may(Some(Err(refusal.clone())), cx), Some(Ok(())));
-        // Its whole group stays with it, as when it is dragged.
+        // Its whole group stays with it, as when it is dragged, and the block
+        // that was in the frame of that group goes below it.
         group(Some(GroupId(1)), cx);
         stage.view.update(cx, |view, cx| view.arrange(cx));
-        let words = "The blocks are arranged already.";
+        let words = "1 block moved. 2 blocks cannot move.";
         assert_eq!(stage.view.read(cx).spoken.as_ref(), words);
         assert_eq!(stage.position(OTHER_COUNTER, cx), (0., 200.));
+        let view = stage.view.read(cx);
+        let frame = view
+            .scene
+            .frame_area(&view.scene.frames[0], |_| Place::default());
+        assert!(stage.position(COUNTER, cx).1 > frame.bottom());
+        keys(&["secondary-z"], window, cx);
+        assert_eq!(stage.position(COUNTER, cx), (0., 0.));
         group(None, cx);
         stage.view.update(cx, |view, cx| {
             let away = BlockPosition { x: 500., y: 300. };
@@ -337,7 +345,8 @@ fn a_block_that_may_not_move_stays_while_the_others_are_arranged(cx: &mut TestAp
         _ => None,
     });
     let moved: Vec<_> = moved.flatten().collect();
-    assert_eq!(moved, [OTHER_COUNTER; 2], "there and back");
+    let there_and_back = [COUNTER, COUNTER, OTHER_COUNTER, OTHER_COUNTER];
+    assert_eq!(moved, there_and_back);
 }
 
 #[gpui_kit::test]
