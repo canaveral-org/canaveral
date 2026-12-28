@@ -126,7 +126,7 @@ pub(super) fn flush_or_hold(
 
 /// Refuse a volume with lost writes until an operator deletes its hold file.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn not_held(mount: &Path) -> io::Result<()> {
+pub fn not_held(mount: &Path) -> io::Result<()> {
     if hold_file(mount).try_exists()? {
         return Err(held(mount));
     }

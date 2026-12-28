@@ -371,18 +371,27 @@ impl ServiceVolume {
     }
 }
 
+/// Unmount a service volume of a host whose containers have all ended.
+pub fn release_mount(path: &Path) -> io::Result<()> {
+    unmount_flushed(path, open_directory(path)?)
+}
+
+fn unmount_flushed(path: &Path, directory: File) -> io::Result<()> {
+    flush_or_hold(path, || Ok(fs::syncfs(&directory)?))?;
+    drop(directory);
+    mount::unmount(path, UnmountFlags::empty())?;
+    if let Err(error) = std::fs::remove_dir(path) {
+        tracing::warn!(kind = ?error.kind(), "could not remove empty service volume mountpoint");
+    }
+    Ok(())
+}
+
 impl Mount {
     /// Flush, then a regular unmount. The loop device goes with this value's
     /// own handle on it.
     fn unmount(&self) -> io::Result<()> {
         let directory = self.open_exact()?;
-        flush_or_hold(&self.path, || Ok(fs::syncfs(&directory)?))?;
-        drop(directory);
-        mount::unmount(&self.path, UnmountFlags::empty())?;
-        if let Err(error) = std::fs::remove_dir(&self.path) {
-            tracing::warn!(kind = ?error.kind(), "could not remove empty service volume mountpoint");
-        }
-        Ok(())
+        unmount_flushed(&self.path, directory)
     }
 
     fn open_exact(&self) -> io::Result<File> {

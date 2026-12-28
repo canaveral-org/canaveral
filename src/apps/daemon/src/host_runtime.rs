@@ -56,6 +56,7 @@ mod linux {
     use super::*;
     use crate::private_file::private_state_dir;
     use canaveral_container::{install_pinned_runtime, PinnedRuntime};
+    use canaverald::member_volumes::{not_held, release_mount};
     use serde_json::{json, Value};
     use std::io;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -207,23 +208,11 @@ mod linux {
 
         fn configure(&self) -> io::Result<()> {
             let runtime = fetch(&self.root).map_err(|error| io::Error::other(error.to_string()))?;
-            self.unmount_volumes()?;
             let settings = self.settings(&runtime, Machine::read()?)?;
             replace(
                 &self.root.join("executor.json"),
                 &serde_json::to_vec(&settings)?,
             )
-        }
-
-        /// A stopped executor's volume mounts keep its disk locks. A mount in
-        /// use stays, and the executor then refuses that disk.
-        fn unmount_volumes(&self) -> io::Result<()> {
-            for entry in std::fs::read_dir(self.data("mounts"))? {
-                let path = entry?.path();
-                let _ = rustix::mount::unmount(&path, rustix::mount::UnmountFlags::NOFOLLOW);
-                let _ = std::fs::remove_dir(&path);
-            }
-            Ok(())
         }
 
         fn settings(&self, runtime: &PinnedRuntime, machine: Machine) -> io::Result<Value> {
@@ -285,12 +274,17 @@ mod linux {
             Ok(json!({"path": path, "sha256": digest}))
         }
 
+        /// Refuses before it stops anything while a volume still has writes that
+        /// could not be saved.
         fn release(&self) -> io::Result<()> {
+            let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
+            nothing_held(&mounts, &self.data("mounts"))?;
             // The kernel stops every process in the containers at once.
             absent(std::fs::write(Path::new(CGROUP).join("cgroup.kill"), "1"))?;
             // What is left of the runtime, such as the shims of containers.
             let programs = [self.root.join("runtime"), self.root.join("bin")];
-            let device = std::fs::metadata(&self.root).map_or(0, |root| root.dev());
+            let file = |path: &Path| std::fs::metadata(path).map(|file| (file.dev(), file.ino()));
+            let here = file(Path::new("/"))?;
             for entry in std::fs::read_dir("/proc")? {
                 let entry = entry?;
                 let Some(pid) = entry
@@ -302,8 +296,9 @@ mod linux {
                     continue;
                 };
                 let program = entry.path().join("exe");
-                // In a container the same path can be a program of its own.
-                let ours = std::fs::metadata(&program).is_ok_and(|file| file.dev() == device);
+                // In a container the same path can be a program of its own, also
+                // when that container is a node itself.
+                let ours = file(&entry.path().join("root")).is_ok_and(|root| root == here);
                 if ours
                     && std::fs::read_link(&program)
                         .is_ok_and(|program| programs.iter().any(|own| program.starts_with(own)))
@@ -325,8 +320,13 @@ mod linux {
         /// Never by force: a volume that is still written keeps its mount.
         fn unmount_all(&self) -> io::Result<()> {
             let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
+            let volumes = self.data("mounts");
             for point in own_mounts(&mounts, &self.root, &self.runtime_dir) {
-                rustix::mount::unmount(&point, rustix::mount::UnmountFlags::NOFOLLOW)?;
+                if point.parent() == Some(&volumes) {
+                    release_mount(&point)?;
+                } else {
+                    rustix::mount::unmount(&point, rustix::mount::UnmountFlags::NOFOLLOW)?;
+                }
             }
             Ok(())
         }
@@ -537,6 +537,14 @@ mod linux {
             .filter(move |point| point.starts_with(root))
     }
 
+    /// The executor keeps a volume mounted when its last writes could not be
+    /// saved, until an operator has copied them.
+    fn nothing_held(mountinfo: &str, volumes: &Path) -> io::Result<()> {
+        mount_points(mountinfo, volumes)
+            .filter(|point| point != volumes)
+            .try_for_each(|point| not_held(&point))
+    }
+
     /// What this runtime and its containers mounted, the last one first because
     /// it can sit on an earlier one. The root itself may be a disk of the
     /// machine, and so may the volumes. Those stay. The executor keeps each
@@ -687,6 +695,29 @@ mod linux {
                 let mode = std::fs::metadata(&path).unwrap().permissions().mode();
                 assert_eq!(mode & 0o777, 0o755);
             }
+        }
+
+        #[test]
+        fn a_volume_with_unsaved_writes_is_not_released() {
+            let root = tempfile::tempdir().unwrap();
+            let volumes = root.path().join("mounts");
+            std::fs::create_dir(&volumes).unwrap();
+            let mounts = format!(
+                "1 0 8:1 / {0} rw - ext4 /dev/sda1 rw\n\
+                 2 1 7:0 / {0}/service-volume-a rw - ext4 /dev/loop0 rw\n",
+                volumes.display()
+            );
+            // The writes of a volume that is not mounted any more are gone.
+            std::fs::write(volumes.join("service-volume-b.unflushed"), "").unwrap();
+            nothing_held(&mounts, &volumes).unwrap();
+            let hold = volumes.join("service-volume-a.unflushed");
+            std::fs::write(&hold, "").unwrap();
+            let error = nothing_held(&mounts, &volumes).unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("delete {}", hold.display())),
+                "{error}"
+            );
+            assert!(hold.exists());
         }
 
         #[test]
