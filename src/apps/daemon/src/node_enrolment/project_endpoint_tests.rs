@@ -17,7 +17,7 @@ async fn offer_service(
     host: &Issued,
     time: PlacementTime,
     object: Object,
-    name: &str,
+    (name, secrets): (&str, Vec<SecretRef>),
 ) -> PermanentWork {
     let node = host.subject.actor();
     let image = ImageRef {
@@ -37,7 +37,7 @@ async fn offer_service(
                 health_check: None,
                 restart_policy: RestartPolicy::Never,
                 volumes: Vec::new(),
-                secrets: Vec::new(),
+                secrets,
                 command: None,
                 args: None,
                 environment: None,
@@ -185,8 +185,26 @@ async fn serve_version_1(
     }
 }
 
-#[tokio::test]
-async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
+/// A listening control node with one enrolled host, whose mesh is attested,
+/// and two projects that may use it. No mesh and no container runs.
+struct EnrolledHost {
+    directory: tempfile::TempDir,
+    store: Arc<SqliteStore>,
+    authority: Authority,
+    operator: Actor,
+    controller: NodeActor,
+    endpoint: SocketAddr,
+    trusted: [PublicControlCa; 1],
+    key: KeyPair,
+    host: Issued,
+    time: PlacementTime,
+    project: ProjectScope,
+    other: ProjectScope,
+    stop: tokio::sync::watch::Sender<()>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+async fn enrolled_host() -> EnrolledHost {
     let RenewalFixture {
         directory,
         store,
@@ -204,7 +222,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     );
     let trusted = [authority.certificate.clone()];
     let inventory = NodeInventory {
-        features: Default::default(),
+        features: SERVICE_FEATURES.map(String::from).into(),
         platform: HostPlatform::Linux,
         architecture: "aarch64".into(),
         logical_cpus: 2,
@@ -325,11 +343,6 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         boot: Uuid::from_u128(94),
         elapsed_nanos: 1,
     };
-    let submit = async |action| {
-        submit_at(&store, true, controller, action, None, time)
-            .await
-            .unwrap()
-    };
     let identity_revision = fixture_node(&store, node.node_id)
         .await
         .cluster
@@ -337,15 +350,65 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         .revision;
     let expires_at = placement::committed_clock(&store).await.unwrap() + 5;
     assert!(matches!(
-        submit(RemotePlacement::AttestMesh {
-            node,
-            identity_revision,
-            expires_at,
-            observed: time,
-        })
-        .await,
+        submit_at(
+            &store,
+            true,
+            controller,
+            RemotePlacement::AttestMesh {
+                node,
+                identity_revision,
+                expires_at,
+                observed: time,
+            },
+            None,
+            time
+        )
+        .await
+        .unwrap(),
         Applied::Empty
     ));
+    EnrolledHost {
+        directory,
+        store,
+        authority,
+        operator,
+        controller,
+        endpoint,
+        trusted,
+        key,
+        host,
+        time,
+        project,
+        other,
+        stop,
+        server,
+    }
+}
+
+#[tokio::test]
+async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
+    let EnrolledHost {
+        directory,
+        store,
+        authority,
+        operator,
+        controller,
+        endpoint,
+        trusted,
+        key,
+        host,
+        time,
+        project,
+        other,
+        stop,
+        server,
+    } = enrolled_host().await;
+    let node = host.subject.actor();
+    let submit = async |action| {
+        submit_at(&store, true, controller, action, None, time)
+            .await
+            .unwrap()
+    };
     let object = |project, id| Object {
         collection: Collection::Permanent {
             project,
@@ -360,7 +423,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         &host,
         time,
         object(project, 96),
-        "web",
+        ("web", Vec::new()),
     )
     .await;
     let waiting = offer_service(
@@ -370,7 +433,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         &host,
         time,
         object(project, 97),
-        "waiting",
+        ("waiting", Vec::new()),
     )
     .await;
     let foreign = offer_service(
@@ -380,7 +443,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         &host,
         time,
         object(other, 98),
-        "web",
+        ("web", Vec::new()),
     )
     .await;
     for work in [web, foreign] {
@@ -649,4 +712,188 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         .shutdown()
         .await
         .unwrap();
+}
+
+/// A host gets the values of a start it accepted, from the first request of
+/// each container until it reports the start, and nobody else gets any.
+#[tokio::test]
+async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
+    use canaverald::SecretCustody as _;
+
+    let EnrolledHost {
+        directory,
+        store,
+        authority: _,
+        operator,
+        controller,
+        endpoint,
+        trusted,
+        key,
+        host,
+        time,
+        project,
+        other: _,
+        stop,
+        server,
+    } = enrolled_host().await;
+    let node = host.subject.actor();
+    let custody = crate::service_secrets::Custody::new(
+        store.clone(),
+        directory.path().join("service-secrets-key"),
+    );
+    let secret = secret_object(project, Uuid::from_u128(101));
+    let write = async |value: &'static [u8], version: Option<Version>| {
+        let operation_id = Uuid::new_v4();
+        let (sealed, fingerprint) = custody
+            .seal(canaverald::SecretIntent {
+                project,
+                secret_id: secret.id,
+                operation_id,
+                revision: version.unwrap_or(0) + 1,
+                name: version.is_none().then_some("token"),
+                value,
+            })
+            .await
+            .unwrap();
+        let mutation = match version {
+            None => Mutation::CreateSecret {
+                object: secret,
+                name: "token".into(),
+                sealed,
+            },
+            Some(current) => Mutation::ReplaceSecret {
+                object: secret,
+                revision: current + 1,
+                sealed,
+            },
+        };
+        let applied = settle(
+            &store,
+            Command::V2(CommandV2 {
+                actor: operator,
+                at: now(),
+                if_match: version,
+                operation: Some(Operation {
+                    id: operation_id,
+                    fingerprint,
+                }),
+                mutation,
+            }),
+        )
+        .await;
+        assert!(
+            matches!(applied, Applied::Resource(Resource::Secret(_))),
+            "{applied:?}"
+        );
+    };
+    write(b"synthetic first value", None).await;
+    let work = offer_service(
+        &store,
+        operator,
+        controller,
+        &host,
+        time,
+        Object {
+            collection: Collection::Permanent {
+                project,
+                resource_kind: PermanentKind::Service,
+            },
+            id: Uuid::from_u128(96),
+        },
+        ("web", vec![SecretRef { id: secret.id }]),
+    )
+    .await;
+    let report = async |sequence, result| {
+        let progress = RemoteProgress {
+            work,
+            sequence,
+            result,
+        };
+        let report = RemotePlacement::Report {
+            enrolment_key: public_key(&key),
+            progress,
+        };
+        submit_at(&store, true, controller, report, None, time)
+            .await
+            .unwrap();
+    };
+    let state_dir = directory.path().join("member");
+    crate::private_file::private_state_dir(&state_dir).unwrap();
+    let member = member::MemberState::enrolled_fixture(
+        &state_dir,
+        &key,
+        host.clone(),
+        &control_proof::current(&store).await.unwrap(),
+        vec![endpoint],
+    );
+    let (probe, _unused) = mesh::probe_channel();
+    let ask = async |work, container| {
+        let request = placement::Request::ServiceSecrets {
+            nonce: Uuid::new_v4(),
+            work,
+            container,
+        };
+        match member::contact_placement(&member, &key, request, probe.clone()).await {
+            Ok(placement::Reply::ServiceSecrets {
+                revisions, files, ..
+            }) => {
+                let printed = format!("{files:?}");
+                assert!(printed.contains("[redacted]") && !printed.contains("synthetic"));
+                let [file] = files.as_slice() else {
+                    panic!("expected one file");
+                };
+                assert_eq!(file.name, "token");
+                Ok((revisions[&secret.id], file.value.expose().to_vec()))
+            }
+            Err(Failure::Api(code)) => Err(code),
+            _ => panic!("no answer about the secrets"),
+        }
+    };
+
+    let refused = Err(ErrorCode::PermanentReportAuthority);
+    // Offered and not accepted, then another permit, then another node.
+    assert_eq!(ask(work, 0).await, refused);
+    report(1, RemoteResult::Accepted).await;
+    let mut permit = work;
+    permit.permit.id += 1;
+    let mut elsewhere = work;
+    elsewhere.permit.node.node_id = controller.node_id;
+    for work in [permit, elsewhere] {
+        assert_eq!(ask(work, 0).await, refused);
+    }
+    assert_eq!(ask(work, 1).await, Err(ErrorCode::InvalidRequest));
+    assert_eq!(
+        ask(work, 0).await,
+        Ok((1, b"synthetic first value".to_vec()))
+    );
+    // A replacement before the start is what the next request returns.
+    write(b"synthetic second value", Some(1)).await;
+    assert_eq!(
+        ask(work, 0).await,
+        Ok((2, b"synthetic second value".to_vec()))
+    );
+    report(2, RemoteResult::Started).await;
+    assert_eq!(ask(work, 0).await, refused);
+
+    // The host itself is known, but without a client certificate nobody is.
+    let mut connection = connect(&[endpoint], &trusted, None).await.unwrap();
+    let request = Request::PlacementV1 {
+        request: placement::Request::ServiceSecrets {
+            nonce: Uuid::new_v4(),
+            work,
+            container: 0,
+        },
+    };
+    write_frame(&mut connection, &request, REQUEST_LIMIT)
+        .await
+        .unwrap();
+    assert!(matches!(
+        read_frame::<Reply>(&mut connection, placement::REPLY_BYTES).await,
+        Ok(Reply::Rejected {
+            code: ErrorCode::InvalidCredentials
+        })
+    ));
+    assert_eq!(node, work.node());
+    drop(stop);
+    server.await.unwrap();
 }

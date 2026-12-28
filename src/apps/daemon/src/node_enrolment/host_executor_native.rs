@@ -922,7 +922,12 @@ async fn run(case: Case) {
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
     let client_relay = Arc::new(canaverald::client_stream::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
+    let custody = Arc::new(crate::service_secrets::Custody::new(
+        fixture.store.clone(),
+        fixture.directory.path().join("service-secrets-key"),
+    ));
     let serve = |socket| {
+        let custody = Arc::clone(&custody);
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
         let clients = Arc::clone(&client_relay);
@@ -938,6 +943,7 @@ async fn run(case: Case) {
                 ..Listener::new(None)
             };
             listener.set_replicated();
+            listener.set_secrets(custody);
             listener
                 .enable_ordinary_renewal(&control_store, OrdinaryRenewal::FixedEpoch)
                 .await
@@ -1173,7 +1179,10 @@ async fn run(case: Case) {
                                     destination: Some("/data".into()),
                                 })
                                 .collect(),
-                            secrets: vec![],
+                            secrets: secret
+                                .into_iter()
+                                .map(|secret| SecretRef { id: secret.id })
+                                .collect(),
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| {
                                 vec![if case == Case::VolumeAfterRestart {
@@ -1546,8 +1555,8 @@ async fn run(case: Case) {
                                     work.permit.id
                                 );
                             }
-                            RemoteResult::Refused { .. } => {
-                                panic!("worker refused the mounted service")
+                            RemoteResult::Refused { reason } => {
+                                panic!("worker refused the mounted service: {reason:?}")
                             }
                             _ => {}
                         }

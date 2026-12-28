@@ -142,6 +142,8 @@ pub enum RecordKey {
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
     SecretName(ProjectScope, String),
+    /// The hosts that received a value of this secret, until it is deleted.
+    SecretDeliveries(Object),
     /// How many secrets the project keeps. Absent for none.
     SecretCount(ProjectScope),
     SecretsKey,
@@ -377,6 +379,10 @@ pub enum Record {
         sealed: SealedSecret,
     },
     SecretName(Uuid),
+    /// The newest revision that each host received, by node. It outlives the
+    /// permit and the service: what a host once had must be replaced when the
+    /// host is lost.
+    SecretDeliveries(std::collections::BTreeMap<Uuid, Version>),
     SecretCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
@@ -1795,6 +1801,17 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             check(reader, identity, Action::Internal, Target::Public)?;
             View::SecretsKey(secrets::key(reader)?)
         }
+        QueryKind::ServiceSecrets {
+            work,
+            container,
+            enrolment_key,
+        } => View::ServiceSecrets(Box::new(container::placement::service_secrets(
+            reader,
+            identity,
+            work,
+            container,
+            &enrolment_key,
+        )?)),
         QueryKind::EphemeralCeiling { organisation_id } => {
             check(
                 reader,

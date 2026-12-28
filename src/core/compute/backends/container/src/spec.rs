@@ -271,6 +271,14 @@ pub struct VolumeMount {
     pub read_only: bool,
 }
 
+/// Where a container finds its secrets, one file for each. No volume can be
+/// mounted there or above it.
+pub const SECRETS_DIRECTORY: &str = "/run/secrets";
+
+pub(crate) fn is_secrets(mount: &VolumeMount) -> bool {
+    mount.read_only && mount.destination == SECRETS_DIRECTORY
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SecretReference {
     pub secret: SecretId,

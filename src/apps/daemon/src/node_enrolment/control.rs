@@ -37,6 +37,7 @@ mod lab_return;
 pub(crate) mod loss_detector;
 #[path = "replica.rs"]
 pub(super) mod replica;
+mod secret_delivery;
 mod vm_stop;
 
 #[derive(Serialize, Deserialize)]
@@ -542,6 +543,7 @@ pub(crate) struct Listener {
     address: Option<SocketAddr>,
     socket: Option<TcpListener>,
     wrapping_key_file: Option<PathBuf>,
+    secrets: Option<Arc<crate::service_secrets::Custody>>,
     retry_at: Instant,
     replicated: bool,
     renewal: OrdinaryRenewal,
@@ -573,6 +575,7 @@ impl Listener {
             address,
             socket: None,
             wrapping_key_file: None,
+            secrets: None,
             retry_at: Instant::now(),
             replicated: false,
             renewal: OrdinaryRenewal::default(),
@@ -598,6 +601,10 @@ impl Listener {
 
     pub(crate) fn set_wrapping_key_file(&mut self, file: Option<PathBuf>) {
         self.wrapping_key_file = file;
+    }
+
+    pub(crate) fn set_secrets(&mut self, custody: Arc<crate::service_secrets::Custody>) {
+        self.secrets = Some(custody);
     }
 
     pub(crate) async fn bind(&mut self) {
@@ -899,6 +906,7 @@ pub(crate) async fn listen(
                 let clients = Arc::clone(&listener.clients);
                 let metrics = Arc::clone(&listener.metrics);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
+                let secrets = listener.secrets.clone();
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
                     drop((prefix_slot, slot));
@@ -908,7 +916,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, secrets: secrets.as_deref(), output: &output, clients: &clients, metrics: &metrics, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1012,6 +1020,7 @@ struct Admission {
     checkpoints: std::sync::Mutex<MemberWindow>,
     mesh: std::sync::Mutex<MemberWindow>,
     placement: std::sync::Mutex<MemberWindow>,
+    secrets: std::sync::Mutex<MemberWindow>,
     endpoints: std::sync::Mutex<MemberWindow>,
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
@@ -1144,6 +1153,9 @@ impl Default for Admission {
             checkpoints: MemberWindow::new(control_proof::RETAINED_STEPS).into(),
             mesh: std::sync::Mutex::default(),
             placement: MemberWindow::new(32).into(),
+            // Every container of one start, asked again when a value is
+            // replaced meanwhile, without taking from the other requests.
+            secrets: MemberWindow::new(MAX_SERVICE_CONTAINERS * 4).into(),
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
@@ -1379,6 +1391,7 @@ struct Services<'a> {
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
     wrapping_key_file: &'a Path,
+    secrets: Option<&'a crate::service_secrets::Custody>,
 }
 
 // Unversioned identities and request types belong to the initial epoch (D122).
@@ -1861,6 +1874,8 @@ async fn placement_reply(
         &services.limits.endpoints
     } else if matches!(request, placement::Request::NetworkSync { .. }) {
         &services.limits.network_sync
+    } else if matches!(request, placement::Request::ServiceSecrets { .. }) {
+        &services.limits.secrets
     } else {
         &services.limits.placement
     };
@@ -2401,6 +2416,20 @@ async fn placement_reply(
                 recipient: subject,
                 result: Box::new(result),
             }
+        }
+        placement::Request::ServiceSecrets {
+            nonce,
+            work,
+            container,
+        } => {
+            secret_delivery::reply(
+                services,
+                controller,
+                subject,
+                enrolment_key,
+                (nonce, work, container),
+            )
+            .await?
         }
         placement::Request::FenceFloor { nonce, executions } => {
             if !services.replicated || nonce.is_nil() || executions.len() > 1024 {

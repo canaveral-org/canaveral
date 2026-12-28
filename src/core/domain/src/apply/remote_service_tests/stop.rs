@@ -34,7 +34,7 @@ fn walked(tx: &MemoryTransaction, object: Object) -> Vec<u16> {
 }
 
 /// Runs control's own planner over the service until it has nothing to do.
-fn drive(tx: &mut MemoryTransaction, object: Object) {
+pub(super) fn drive(tx: &mut MemoryTransaction, object: Object) {
     for _ in 0..40 {
         let before = tx.change_bounds().unwrap().1;
         if permanent::row(tx, object).is_err() {

@@ -308,12 +308,24 @@ pub fn check_snapshot_row(
         ) if !id.is_nil() && *revision > 0 => {}
         (RecordKey::SecretName(_, name), Record::SecretName(id))
             if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
+        (
+            RecordKey::SecretDeliveries(Object {
+                collection: Collection::Secrets { .. },
+                id,
+            }),
+            Record::SecretDeliveries(nodes),
+        ) if !id.is_nil()
+            && !nodes.is_empty()
+            && nodes
+                .iter()
+                .all(|(node, revision)| !node.is_nil() && *revision > 0) => {}
         (RecordKey::SecretCount(_), Record::SecretCount(count))
             if (1..=crate::MAX_PROJECT_SECRETS).contains(count) => {}
         (RecordKey::SecretsKey, Record::SecretsKey(_)) => {}
         (
             RecordKey::SecretValue(_)
             | RecordKey::SecretName(..)
+            | RecordKey::SecretDeliveries(_)
             | RecordKey::SecretCount(_)
             | RecordKey::SecretsKey,
             _,
@@ -322,6 +334,7 @@ pub fn check_snapshot_row(
             _,
             Record::SecretValue { .. }
             | Record::SecretName(_)
+            | Record::SecretDeliveries(_)
             | Record::SecretCount(_)
             | Record::SecretsKey(_),
         ) => {

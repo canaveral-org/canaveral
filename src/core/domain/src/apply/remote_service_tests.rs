@@ -402,6 +402,8 @@ mod databases;
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
+#[path = "remote_service_tests/secrets.rs"]
+mod service_secrets;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
 
