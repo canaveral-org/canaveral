@@ -1043,6 +1043,29 @@ pub fn healthy_service() -> Value {
     ))
 }
 
+/// example-api after someone stopped it, with a copy on a node that does not
+/// answer.
+pub fn stopping_service() -> Value {
+    let mut service = healthy_service();
+    service["spec"]["workload"]["config"]["stopped"] = json!(true);
+    service.as_object_mut().unwrap().remove("replicaSteps");
+    service["observed"] = json!([copy_report(0, "ready", 0, 0)]);
+    service["conditions"] = json!([{ "type": "stopping", "reason": "host_unreachable",
+        "since": 1_765_756_800,
+        "message": "1 copy still has to stop. Waiting for contact with its node to confirm it." }]);
+    service
+}
+
+/// example-api after its last copy stopped.
+pub fn stopped_service() -> Value {
+    let mut service = stopping_service();
+    service["observed"] = json!([]);
+    service["conditions"] = json!([{ "type": "stopped", "reason": "stopped_on_request",
+        "since": 1_765_756_800,
+        "message": "Stopped on request. Its settings and volumes are kept." }]);
+    service
+}
+
 /// example-api just after it was created.
 pub fn starting_service() -> Value {
     let copies = vec![copy_report(0, "starting", 0, 0)];

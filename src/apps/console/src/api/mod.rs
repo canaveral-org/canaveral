@@ -54,7 +54,7 @@ pub use nodes::{
 };
 pub use permanent::{
     create_from_json, create_route, create_service, create_vm, delete, edit_container, edit_copies,
-    edit_from_json, edit_route, edit_vm, manage, spec_text, Kind, Place,
+    edit_from_json, edit_route, edit_vm, manage, set_stopped, spec_text, Kind, Place,
 };
 
 use crate::{
