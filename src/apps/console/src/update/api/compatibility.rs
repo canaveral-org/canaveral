@@ -10,7 +10,10 @@ use gpui_kit::Context;
 use serde_json::Value;
 
 use super::Session;
-use crate::{bridge, model::compatibility::Compatibility};
+use crate::{
+    bridge,
+    model::{compatibility::Compatibility, route::Route},
+};
 
 /// How long a new difference is believed before the contract is read again. The
 /// contract is large, so the wait doubles while nothing changes, up to
@@ -39,6 +42,26 @@ fn operations(contract: &Value) -> BTreeSet<String> {
         .filter_map(|operation| operation["operationId"].as_str())
         .map(str::to_owned)
         .collect()
+}
+
+/// The operation without which a screen, or the list it belongs to, has
+/// nothing to show.
+fn reads(route: Route) -> Option<&'static str> {
+    let operation = match route.parent() {
+        Route::Installation => operation::GET_INSTALLATION,
+        Route::Organisations => operation::LIST_ORGANISATIONS,
+        Route::Nodes => operation::LIST_NODES,
+        Route::Placement => operation::EXPLAIN_PLACEMENT,
+        Route::Projects => operation::LIST_PROJECTS,
+        Route::Services => operation::LIST_SERVICES,
+        Route::VirtualMachines => operation::LIST_VMS,
+        Route::Queue => operation::LIST_EPHEMERAL,
+        Route::Routes => operation::LIST_ROUTES,
+        Route::Databases => operation::LIST_DATABASES,
+        // The Console's own, and what signing in reads.
+        _ => return None,
+    };
+    Some(operation.operation_id)
 }
 
 /// What the installation offers, or `None` when that is not known.
@@ -119,7 +142,8 @@ impl Session {
     /// does not differ and need not be looked at again.
     fn compare(&mut self, offered: &BTreeSet<String>, cx: &mut Context<Self>) -> Option<bool> {
         let known = canaveral_sdk::routes().map(|route| route.operation_id);
-        let found = Some(Compatibility::compare(known, offered)).filter(Compatibility::differs);
+        let found =
+            Some(Compatibility::compare(known, offered, reads)).filter(Compatibility::differs);
         let differs = found.is_some();
         let same = self.compatibility == found;
         if !same {
@@ -136,7 +160,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{compatibility::reads, route::Route};
+    use super::*;
 
     #[test]
     fn every_screen_reads_an_operation_that_the_sdk_has() {
@@ -145,6 +169,14 @@ mod tests {
                 canaveral_sdk::routes().any(|route| route.operation_id == operation),
                 "{operation}"
             );
+        }
+    }
+
+    #[test]
+    fn every_screen_but_the_consoles_own_names_what_it_reads() {
+        for route in Route::all() {
+            let own = matches!(route, Route::Connection | Route::Account);
+            assert_eq!(reads(route).is_none(), own, "{route:?}");
         }
     }
 }
