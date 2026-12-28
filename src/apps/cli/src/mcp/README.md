@@ -20,6 +20,7 @@ supports MCP revisions `2026-07-28` and `2025-11-25`.
 ```
 
 Set `CANAVERAL_MCP_PROJECT_KEY` to a key with `ephemeral:use` on the project.
+`canaveral key --organisation ID --project ID create NAME --ephemeral-use` makes one.
 Supply it through your agent's secret settings. Keep it out of prompts and
 command arguments. `CANAVERAL_MCP_ORGANISATION` and `CANAVERAL_MCP_PROJECT`
 can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
@@ -29,10 +30,13 @@ can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
 | Area | Tools |
 | --- | --- |
 | Environments | `environment_request`, `environment_status`, `environment_wait`, `environment_renew`, `environment_release`, `environment_cancel`, `environment_list` |
+| Simulators | `simulator_list`, `simulator_borrow` |
 | Discovery | `capabilities_list` |
 | Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete` |
 | Commands | `commands_run`, `commands_inspect`, `commands_cancel` |
-| Display and input | `display_screenshot`, `input_pointer`, `input_keys`, `input_text` |
+| Display and input | `display_screenshot`, `input_pointer`, `input_keys`, `input_text`, `input_gestures` |
+| Screen elements | `accessibility_tree`, `accessibility_query`, `accessibility_act` |
+| Apps | `apps_install`, `apps_list`, `apps_launch`, `apps_terminate` |
 | Power | `lifecycle_start`, `lifecycle_stop`, `lifecycle_restart` |
 
 Call `capabilities_list` first: a target may not offer every area. There are no
@@ -44,7 +48,8 @@ terminal or network tunnel tools.
 - Screenshots up to 4 MiB
 - 256 KiB per input line, 512 KiB per API response
 - 8 calls in progress, 32 lease claims held
-- 10 seconds per exchange; waits up to 30 seconds
+- 10 seconds per exchange, 35 seconds for apps and screen elements; waits up to 30 seconds
+- Apps up to 2 GiB. `apps_install` reads the file on this computer and takes a `mutation` number for each part; go on with `nextMutation`, also after an error
 
 ## Leases
 
@@ -56,7 +61,7 @@ server never renews a lease and does not release it on exit.
 ## Retries
 
 Changing tools need an `operationId` that you choose. Ordered writes (files,
-commands, display and input) also need the `channel` from discovery and a
+commands, display, input and apps) also need the `channel` from discovery and a
 `mutation` number, starting at 1 on a new channel. Send them one at a time.
 
 | Result | What to do |

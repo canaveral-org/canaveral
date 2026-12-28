@@ -79,10 +79,14 @@ AdjacentApplyThreeRun inv:Inv spec:Run
 BoundRealistic inv:SafeRelease spec:Spec
 BoundWide inv:SafeRelease spec:Spec
 CommittedClockCapFive inv:AtMostOnce inv:NeverAhead inv:PerInterval prop:Monotonic spec:CapFiveSpec
+CommittedClockCarry inv:AtMostOnce inv:NeverAhead inv:PerInterval prop:Monotonic spec:Spec
 CommittedClockFractional inv:AtMostOnce inv:NeverAhead prop:Monotonic spec:Spec
 CommittedClockInterval inv:AtMostOnce inv:NeverAhead inv:PerInterval prop:Monotonic spec:Spec
 CommittedClockThree inv:AtMostOnce inv:NeverAhead prop:Monotonic spec:Spec
 CommittedClockTwo inv:AtMostOnce inv:NeverAhead prop:Monotonic spec:Spec
+ContainerHandoff inv:Backed inv:Guarantee inv:OnlyItsLeaseStopsIt spec:Spec
+ContainerHandoffPrompt inv:StaysAlive spec:Spec
+ContainerHandoffSafety inv:Guarantee spec:Spec
 DecisionRefinement inv:Guarantee inv:Inv prop:Persistence prop:Simulation spec:Spec
 DelayedGrant inv:Guarantee inv:OwnTermGrant spec:Spec
 DelayedSurrender inv:Guarantee inv:SingleRecovery spec:Spec
@@ -277,17 +281,20 @@ proofs() {
     check CommittedClockThree CommittedClock none pass
     check CommittedClockInterval CommittedClock none pass
     check CommittedClockFractional CommittedClock none pass
-    for mutation in reuse-baseline early-baseline undiscounted bare-applies charge-wake; do
+    check CommittedClockCarry CommittedClock none pass
+    for mutation in reuse-baseline early-baseline bare-applies charge-wake; do
         check CommittedClockTwo CommittedClock "$mutation" NeverAhead
     done
     check CommittedClockTwo CommittedClock skip-expected AtMostOnce
     check CommittedClockInterval CommittedClock one-cap-margin PerInterval
+    check CommittedClockCarry CommittedClock whole-seconds-margin PerInterval
     check CommittedClockFractional CommittedClock round-up NeverAhead
     for mutation in no-barrier barrier-before-inherited straddle; do
         check CommittedClockThree CommittedClock "$mutation" pass
     done
     check CommittedClockThree CommittedClock none NoInheritedThenFresh NoInheritedThenFresh
     check CommittedClockTwo CommittedClock none NoLostThenFresh NoLostThenFresh
+    check CommittedClockTwo CommittedClock none AheadOfRealTime AheadOfRealTime
     check CommittedClockThree CommittedClock none NoCap NoCap
     check CommittedClockCapFive CommittedClock none NoTightMargin NoTightMargin
     for mutation in send-undurable stale-store; do
@@ -407,6 +414,19 @@ proofs() {
     done
     for target in NoLiveChange NoDelayedReply NoBlockedCarry NoJointDeferral; do
         check MembershipTurnover MembershipTurnover none "$target" "$target"
+    done
+    check ContainerHandoff ContainerHandoff none pass
+    check ContainerHandoffPrompt ContainerHandoff none pass
+    check ContainerHandoffPrompt ContainerHandoff never-follow StaysAlive
+    for mutation in restart-lease forget-cutoff former-signs any-signer; do
+        check ContainerHandoffSafety ContainerHandoff "$mutation" Guarantee
+    done
+    for mutation in former-signs any-signer; do
+        check ContainerHandoff ContainerHandoff "$mutation" Backed
+    done
+    check ContainerHandoff ContainerHandoff refusal-stops OnlyItsLeaseStopsIt
+    for target in NoSurvivor NoLateGrant NoLossAfterHandoff; do
+        check ContainerHandoff ContainerHandoff none "$target" "$target"
     done
     check LossSample LossSample none pass
     for mutation in first-run partial-inventory skip-install old-cutoff revision; do

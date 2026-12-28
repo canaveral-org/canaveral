@@ -16,7 +16,9 @@
 
 static const char response[] =
     "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nhello-canaveral";
-static const uint16_t port = 8080;
+// The process has no capability, so this also proves that it may listen on a
+// low port in the network namespace that it shares with its project's network.
+static const uint16_t port = 80;
 
 static int write_all(int fd, const char *bytes, size_t count) {
     while (count != 0) {
@@ -326,9 +328,10 @@ static int fill(int directory, unsigned first, unsigned last) {
     if (fd < 0) return 0;
     for (unsigned at = first; at < last; ++at) {
         memset(block, 'a' + (int)(at % 26), sizeof block);
-        if (!write_stdio(fd, block, sizeof block)) return 0;
+        // On a slow disk, more waiting data could pass the memory of the container.
+        if (!write_stdio(fd, block, sizeof block) || fsync(fd)) return 0;
     }
-    return !fsync(fd) && !close(fd);
+    return !close(fd);
 }
 
 static int filled(int directory, unsigned last) {

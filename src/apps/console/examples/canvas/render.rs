@@ -36,6 +36,8 @@ pub enum Moment {
     Map,
     /// The person looks for a block.
     Find,
+    /// All blocks were given a new place.
+    Arranged,
 }
 
 impl Moment {
@@ -51,6 +53,7 @@ impl Moment {
             "groups" => Self::Groups,
             "map" => Self::Map,
             "find" => Self::Find,
+            "arranged" => Self::Arranged,
             _ => return None,
         })
     }
@@ -64,7 +67,7 @@ pub fn open(
 ) -> Result<(HeadlessAppContext, AnyWindowHandle, Entity<CanvasView>)> {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
-        Arc::new(gpui_kit::assets::Assets),
+        Arc::new(kit::Assets),
         platform::current_headless_renderer,
     );
     cx.update(|cx| {
@@ -129,6 +132,7 @@ pub fn render(
                 view.zoom_to(1.4, cx);
                 view.select(Some(BlockId(2)), cx);
             }),
+            Moment::Arranged => view.update(cx, |view, cx| view.arrange(cx)),
             Moment::Find => {
                 view.update(cx, |view, cx| view.find(window, cx));
                 window.render_frame(cx);

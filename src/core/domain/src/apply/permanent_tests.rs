@@ -33,7 +33,6 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     environment: None,
                 })
                 .collect(),
-            engine: None,
             stopped: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {

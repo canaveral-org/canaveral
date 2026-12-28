@@ -1,17 +1,19 @@
 use super::{
     render::{self, Cell, Listing, Tone},
-    Api, Failure,
+    Api, Failure, Start, NO_START,
 };
 use crate::local;
 use canaveral_sdk::{
     compose_join_string,
     types::{HostRoleV1, NodeBudgets, NodeRoles, NodeTenancy},
-    Body, CredentialKind, JoinMaterial, JoinStringError, ListOptions, RemoveNodeOptions,
+    Body, CredentialKind, JoinMaterial, JoinStringError, ListOptions, ReadNodeLogOptions,
+    RemoveNodeOptions,
 };
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
+    io::Write as _,
     net::SocketAddr,
     path::{Path, PathBuf},
 };
@@ -36,6 +38,85 @@ pub(super) enum Node {
     Usage {
         node_id: Uuid,
     },
+    /// Show the version, health and updates of a machine with Canaveral OS.
+    System {
+        node_id: Uuid,
+    },
+    /// Restart a machine with Canaveral OS. Work on it stops; drain it first
+    /// to move that away.
+    Restart(Machine),
+    /// Shut down a machine with Canaveral OS. Canaveral cannot turn it on
+    /// again. Work on it stops; drain it first to move that away.
+    ShutDown(Machine),
+    /// Show the system services of a machine with Canaveral OS.
+    Services {
+        node_id: Uuid,
+    },
+    /// Restart one system service of a machine with Canaveral OS, such as
+    /// canaveral-core.service. Workloads keep running.
+    RestartService {
+        node_id: Uuid,
+        service: String,
+        /// The startId that `node services` showed, or none for a service
+        /// that has no startId. Without this option, the present start of the
+        /// service is looked up first.
+        #[arg(long)]
+        start_id: Option<String>,
+    },
+    /// Show the newest lines of the system log of a machine with Canaveral OS.
+    Log {
+        node_id: Uuid,
+        /// Only the lines of this service.
+        #[arg(long)]
+        service: Option<String>,
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=500))]
+        lines: Option<u16>,
+    },
+    /// Show the hardware, disks and network ports of a machine with
+    /// Canaveral OS.
+    Hardware {
+        node_id: Uuid,
+    },
+    /// Save everything that helps to find a problem with a machine in one new
+    /// file: its settings, health, services, hardware and newest log. Read it
+    /// before you share it, because it holds names, addresses and log lines.
+    Report {
+        node_id: Uuid,
+        #[arg(long)]
+        output_file: PathBuf,
+    },
+    /// Let a machine with Canaveral OS install the newest version of its
+    /// track now. It restarts when there is one.
+    UpdateSystem(Machine),
+    /// Choose which versions a machine with Canaveral OS installs, and when.
+    /// This replaces all earlier choices.
+    UpdateSettings {
+        #[command(flatten)]
+        machine: Machine,
+        /// Where new versions come from. With none, it looks for no new version.
+        #[arg(long, value_parser = ["none", "dev", "nightly", "stable"])]
+        track: String,
+        /// When a new version is installed. With approval it waits for
+        /// `node update-system`. Without this, the track decides.
+        #[arg(long, value_parser = ["at-once", "night", "approval"])]
+        install: Option<String>,
+        /// The hours for --install night in UTC, for example 02-05.
+        #[arg(long, value_parser = hours)]
+        hours: Option<Value>,
+        /// Take the newest version of the track once, also when it is older.
+        #[arg(long)]
+        take_older: bool,
+    },
+    /// Start the previous version of a machine with Canaveral OS again. It
+    /// restarts, and does not install the present version again by itself.
+    GoBack {
+        #[command(flatten)]
+        machine: Machine,
+        /// The previousVersion that `node system` showed.
+        #[arg(long)]
+        version: String,
+    },
+    /// Change what a node is called, offers and serves.
     Update {
         node_id: Uuid,
         #[arg(long)]
@@ -65,20 +146,224 @@ pub(super) enum Node {
         #[arg(long)]
         endpoint: Vec<String>,
     },
-    /// Empty a node: control moves its services and VMs to other nodes. A
-    /// service with volumes stops last and waits for the node. Pass
+    /// Drain a VM host so control moves its cluster VMs elsewhere. Pass
     /// --operation-id to retry the same drain safely.
     Drain {
         node_id: Uuid,
         #[arg(long)]
         version: u64,
     },
-    /// Let a drained node take placements again and start what waits for it.
+    /// Let a drained VM host take placements again.
     Undrain {
         node_id: Uuid,
         #[arg(long)]
         version: u64,
     },
+}
+
+#[derive(Args)]
+pub(super) struct Machine {
+    node_id: Uuid,
+    /// The bootId that `node system` showed. Without it, the present start of
+    /// the machine is looked up first.
+    #[arg(long)]
+    boot_id: Option<Uuid>,
+}
+
+/// Two different full hours, such as 22-04.
+fn hours(text: &str) -> Result<Value, String> {
+    let hour = |text: &str| text.parse::<u8>().ok().filter(|hour| *hour < 24);
+    text.split_once('-')
+        .and_then(|(from, to)| Some((hour(from)?, hour(to)?)))
+        .filter(|(from, to)| from != to)
+        .map(|(from, to)| json!({"from": from, "to": to}))
+        .ok_or("use two different hours from 00 to 23, for example 02-05".into())
+}
+
+/// What a machine said about itself, or why it did not.
+async fn look<T: 'static>(api: &Api, call: canaveral_sdk::Call<T>) -> Result<Value, Failure> {
+    let reply = api.send(call).await?;
+    if reply["outcome"] == "answered" {
+        Ok(reply)
+    } else {
+        Err(Failure::Machine(reply))
+    }
+}
+
+/// Restarts a service that is in the list of the machine.
+async fn restart_service(
+    api: &Api,
+    node: Uuid,
+    service: String,
+    start_id: Option<String>,
+) -> Result<Value, Failure> {
+    let client = &api.client;
+    let start_id = match start_id {
+        Some(id) => Some(id).filter(|id| id != NO_START),
+        None if api.operation_id.is_some() => {
+            return Err(local(
+                "--operation-id repeats an earlier request, so it needs the --start-id of that request too. Nothing was sent",
+            ))
+        }
+        None => {
+            let found = look(api, client.list_node_services(node)).await?;
+            let found = found["services"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|found| found["name"] == service.as_str())
+                .ok_or(local(
+                    "this machine has no such service. See: canaveral node services",
+                ))?;
+            found["startId"].as_str().map(Into::into)
+        }
+    };
+    let mut body = json!({ "service": service });
+    if let Some(id) = &start_id {
+        body["startId"] = json!(id);
+    }
+    let call = client.restart_node_service(node, Body::raw(body));
+    once(api, call, Start::Service(start_id)).await
+}
+
+/// Sends a machine something that must not happen twice. `start` is the one
+/// that the request names.
+async fn once<T: 'static>(
+    api: &Api,
+    call: canaveral_sdk::Call<T>,
+    start: Start,
+) -> Result<Value, Failure> {
+    // Chosen here, because a repeat needs it also when the machine is silent.
+    let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
+    let receipt = match api.send(call.operation_id(id)).await {
+        Ok(receipt) => receipt,
+        Err(Failure::Uncertain {
+            operation_id,
+            status,
+            refusal,
+            named,
+            led,
+            ..
+        }) => {
+            return Err(Failure::Uncertain {
+                operation_id,
+                start: Some(start),
+                status,
+                refusal,
+                named,
+                led,
+            })
+        }
+        Err(failure) => return Err(failure),
+    };
+    match receipt["outcome"].as_str() {
+        Some("accepted") => Ok(receipt),
+        Some("changed" | "unsupported" | "busy" | "refused" | "undelivered") => {
+            Err(Failure::Machine(receipt))
+        }
+        // The machine may do it, or may have done it.
+        _ => Err(Failure::Uncertain {
+            operation_id: Some(id),
+            start: Some(start),
+            status: None,
+            refusal: None,
+            named: None,
+            led: Default::default(),
+        }),
+    }
+}
+
+/// Everything that can be read about a machine, in one new file. What cannot
+/// be read is in it with the reason, because that is part of the problem.
+async fn report(api: &Api, node: Uuid, path: &Path) -> Result<Value, Failure> {
+    let client = &api.client;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    // Before asking anything, so that a wrong name costs nothing.
+    let mut file = options
+        .open(path)
+        .map_err(|_| local("could not create the report. The file must not exist yet"))?;
+    // Without the machine itself, nothing below can say anything about it.
+    let machine = match api.send(client.get_node(node)).await {
+        Ok(machine) => machine,
+        Err(failure) => {
+            let _ = std::fs::remove_file(path);
+            return Err(failure);
+        }
+    };
+    let part = |result: Result<Value, Failure>| match result {
+        Ok(value) => value,
+        Err(failure) => json!({ "problem": failure.json() }),
+    };
+    let report = json!({
+        "node": machine,
+        "system": part(api.send(client.get_node_system(node)).await),
+        "services": part(api.send(client.list_node_services(node)).await),
+        "hardware": part(api.send(client.get_node_hardware(node)).await),
+        "log": part(api.send(client.read_node_log(node, ReadNodeLogOptions {
+            service: None,
+            lines: Some(500),
+        })).await),
+    });
+    let text = serde_json::to_string_pretty(&report).map_err(|_| Failure::Network)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+        return Err(local("could not write the report"));
+    }
+    Ok(json!({ "file": path, "bytes": text.len() }))
+}
+
+enum Ask {
+    Restart,
+    ShutDown,
+    Update,
+    /// With the rest of the body.
+    Settings(Value),
+    GoBack(Value),
+}
+
+impl Machine {
+    /// Asks a machine for something that must not happen twice.
+    async fn ask(self, api: &Api, what: Ask) -> Result<Value, Failure> {
+        let client = &api.client;
+        let boot_id = match self.boot_id {
+            Some(id) => id,
+            // The present start would make a repeat a second request.
+            None if api.operation_id.is_some() => {
+                return Err(local(
+                    "--operation-id repeats an earlier request, so it needs the --boot-id of that request too. Nothing was sent",
+                ))
+            }
+            None => {
+                let report = api.send(client.get_node_system(self.node_id)).await?;
+                report["system"]["bootId"]
+                    .as_str()
+                    .filter(|_| report["state"] == "current")
+                    .and_then(|id| id.parse().ok())
+                    .ok_or(local(
+                        "this machine has not reported its operating system in the last minute, so nothing was sent. See: canaveral node system",
+                    ))?
+            }
+        };
+        let body = |mut rest: Value| {
+            rest["bootId"] = json!(boot_id);
+            rest
+        };
+        let node = self.node_id;
+        let call = match what {
+            Ask::Restart => client.restart_node(node, Body::raw(body(json!({})))),
+            Ask::ShutDown => client.shut_down_node(node, Body::raw(body(json!({})))),
+            Ask::Update => client.update_node_system(node, Body::raw(body(json!({})))),
+            Ask::Settings(rest) => client.set_node_update_settings(node, Body::raw(body(rest))),
+            Ask::GoBack(rest) => client.go_back_node_system(node, Body::raw(body(rest))),
+        };
+        once(api, call, Start::Machine(boot_id)).await
+    }
 }
 
 #[derive(Subcommand)]
@@ -158,7 +443,7 @@ fn tenancy(path: &Path) -> Result<NodeTenancy, Failure> {
     Ok(tenancy)
 }
 
-static NODES: Listing = Listing {
+pub(super) static NODES: Listing = Listing {
     columns: &[
         ("NAME", |node| Cell::of(&node["name"])),
         ("STATE", state),
@@ -261,6 +546,64 @@ impl Node {
                 .untyped(),
             Self::Usage { node_id } => client.get_node_usage(node_id).untyped(),
             Self::Show { node_id } => client.get_node(node_id).untyped(),
+            Self::System { node_id } => client.get_node_system(node_id).untyped(),
+            Self::Restart(machine) => return machine.ask(api, Ask::Restart).await,
+            Self::ShutDown(machine) => return machine.ask(api, Ask::ShutDown).await,
+            Self::Services { node_id } => {
+                return look(api, client.list_node_services(node_id)).await
+            }
+            Self::RestartService {
+                node_id,
+                service,
+                start_id,
+            } => return restart_service(api, node_id, service, start_id).await,
+            Self::Log {
+                node_id,
+                service,
+                lines,
+            } => {
+                let options = ReadNodeLogOptions { service, lines };
+                return look(api, client.read_node_log(node_id, options)).await;
+            }
+            Self::Hardware { node_id } => {
+                return look(api, client.get_node_hardware(node_id)).await
+            }
+            Self::Report {
+                node_id,
+                output_file,
+            } => return report(api, node_id, &output_file).await,
+            Self::UpdateSystem(machine) => return machine.ask(api, Ask::Update).await,
+            Self::UpdateSettings {
+                machine,
+                track,
+                install,
+                hours,
+                take_older,
+            } => {
+                if hours.is_some() && install.as_deref() != Some("night") {
+                    return Err(local("--hours needs --install night. Nothing was sent"));
+                }
+                if track == "none" && (install.is_some() || take_older) {
+                    return Err(local(
+                        "--track none installs nothing, so it takes no --install or --take-older. Nothing was sent",
+                    ));
+                }
+                let mut rest = json!({ "track": track });
+                if let Some(install) = install {
+                    rest["install"] = json!(install);
+                }
+                if let Some(hours) = hours {
+                    rest["nightHours"] = hours;
+                }
+                if take_older {
+                    rest["takeOlder"] = json!(true);
+                }
+                return machine.ask(api, Ask::Settings(rest)).await;
+            }
+            Self::GoBack { machine, version } => {
+                let rest = json!({ "version": version });
+                return machine.ask(api, Ask::GoBack(rest)).await;
+            }
             Self::Update {
                 node_id,
                 version,
@@ -390,5 +733,314 @@ impl Token {
             }
         };
         api.send(call).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::fake_api;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    const NODE: Uuid = Uuid::from_u128(1);
+    const BOOT: Uuid = Uuid::from_u128(2);
+
+    fn receipt(outcome: &str) -> FakeResponse {
+        FakeResponse::new(200, json!({"outcome": outcome, "message": "As it went."}))
+    }
+
+    #[tokio::test]
+    async fn a_restart_names_the_start_that_was_seen_and_fails_unless_accepted() {
+        for (outcome, exit) in [
+            ("accepted", None),
+            ("changed", Some(5)),
+            ("busy", Some(5)),
+            ("undelivered", Some(7)),
+            // Whoever retries this must know that it may have happened.
+            ("unknown", Some(8)),
+        ] {
+            let fake = FakeApi::new();
+            let directory = tempfile::tempdir().unwrap();
+            let api = fake_api(&fake, directory.path());
+            fake.reply(
+                "getNodeSystem",
+                FakeResponse::new(
+                    200,
+                    json!({"nodeId": NODE, "now": 1, "state": "current", "system": {"bootId": BOOT}}),
+                ),
+            );
+            fake.reply("restartNode", receipt(outcome));
+            let restart = Node::Restart(Machine {
+                node_id: NODE,
+                boot_id: None,
+            });
+            let result = restart.run(&api).await;
+            assert_eq!(result.err().map(|failure| failure.exit_code()), exit);
+            assert_eq!(fake.requests()[1].body, json!({"bootId": BOOT}));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_repeated_restart_names_the_start_of_the_first_one() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = fake_api(&fake, directory.path());
+        let restart = |boot_id| {
+            Node::Restart(Machine {
+                node_id: NODE,
+                boot_id,
+            })
+        };
+        // Control does not answer, or the machine does not.
+        let mut id = Uuid::nil();
+        for silent in [
+            FakeResponse::problem(503, "unavailable"),
+            receipt("unknown"),
+        ] {
+            fake.reply("restartNode", silent);
+            let failure = restart(Some(BOOT)).run(&api).await.unwrap_err();
+            assert_eq!(failure.exit_code(), 8);
+            id = fake.requests().pop().unwrap().operation_id.unwrap();
+            assert_eq!(failure.json()["code"], "outcome_unknown");
+            assert_eq!(failure.json()["bootId"], json!(BOOT));
+            assert!(failure
+                .to_string()
+                .contains(&format!("--operation-id {id} --boot-id {BOOT}")));
+        }
+
+        // By now the machine may have restarted. Without the start that was
+        // named first, this would restart it again.
+        api.operation_id = Some(id);
+        let before = fake.requests().len();
+        assert_eq!(restart(None).run(&api).await.unwrap_err().exit_code(), 2);
+        assert_eq!(fake.requests().len(), before);
+        fake.reply("restartNode", receipt("changed"));
+        assert!(restart(Some(BOOT)).run(&api).await.is_err());
+        let last = fake.requests().pop().unwrap();
+        assert_eq!(last.body, json!({"bootId": BOOT}));
+        assert_eq!(last.operation_id, Some(id));
+    }
+
+    #[tokio::test]
+    async fn update_settings_and_the_way_back_send_only_what_was_chosen() {
+        #[derive(clap::Parser)]
+        struct Line {
+            #[command(subcommand)]
+            node: Node,
+        }
+        let parse = |line: &str| {
+            <Line as clap::Parser>::try_parse_from(line.split(' ')).map(|line| line.node)
+        };
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let machine = format!("{NODE} --boot-id {BOOT}");
+        for (options, operation, body) in [
+            (
+                "update-settings --track none",
+                "setNodeUpdateSettings",
+                json!({"bootId": BOOT, "track": "none"}),
+            ),
+            (
+                "update-settings --track stable --install night --hours 22-04 --take-older",
+                "setNodeUpdateSettings",
+                json!({
+                    "bootId": BOOT, "track": "stable", "install": "night",
+                    "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
+                }),
+            ),
+            (
+                "go-back --version 6",
+                "goBackNodeSystem",
+                json!({"bootId": BOOT, "version": "6"}),
+            ),
+        ] {
+            fake.reply(operation, receipt("accepted"));
+            let node = parse(&format!("node {options} {machine}")).ok().unwrap();
+            node.run(&api).await.unwrap();
+            assert_eq!(fake.requests().pop().unwrap().body, body);
+        }
+        for wrong in [
+            "update-settings",
+            "update-settings --track weekly",
+            "update-settings --track dev --install night --hours 5-5",
+            "update-settings --track dev --install night --hours 2-24",
+            "update-settings --track dev --install night --hours 2",
+            "go-back",
+        ] {
+            assert!(
+                parse(&format!("node {wrong} {machine}")).is_err(),
+                "{wrong}"
+            );
+        }
+        let before = fake.requests().len();
+        for wrong in [
+            "--track dev --hours 22-04",
+            "--track dev --install approval --hours 22-04",
+            "--track none --install night",
+            "--track none --take-older",
+        ] {
+            let node = parse(&format!("node update-settings {wrong} {machine}"));
+            let failure = node.ok().unwrap().run(&api).await.unwrap_err();
+            assert_eq!(failure.exit_code(), 2, "{wrong}");
+        }
+        assert_eq!(fake.requests().len(), before);
+    }
+
+    #[tokio::test]
+    async fn a_service_restart_names_the_start_that_was_seen() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = fake_api(&fake, directory.path());
+        let restart = |service: &str, start_id: Option<&str>| Node::RestartService {
+            node_id: NODE,
+            service: service.into(),
+            start_id: start_id.map(Into::into),
+        };
+        let services = json!({
+            "nodeId": NODE, "outcome": "answered",
+            "services": [{"name": "a.service", "startId": "aa"}, {"name": "b.service"}],
+        });
+        for (service, body) in [
+            (
+                "a.service",
+                json!({"service": "a.service", "startId": "aa"}),
+            ),
+            ("b.service", json!({"service": "b.service"})),
+        ] {
+            fake.reply("listNodeServices", FakeResponse::new(200, services.clone()));
+            fake.reply("restartNodeService", receipt("accepted"));
+            restart(service, None).run(&api).await.unwrap();
+            assert_eq!(fake.requests().pop().unwrap().body, body);
+        }
+        fake.reply("listNodeServices", FakeResponse::new(200, services));
+        assert!(restart("c.service", None).run(&api).await.is_err());
+
+        api.operation_id = Some(BOOT);
+        let before = fake.requests().len();
+        assert!(restart("a.service", None).run(&api).await.is_err());
+        assert_eq!(fake.requests().len(), before);
+        fake.reply("restartNodeService", receipt("changed"));
+        let failure = restart("a.service", Some("aa")).run(&api).await;
+        assert_eq!(failure.unwrap_err().exit_code(), 5);
+    }
+
+    #[tokio::test]
+    async fn an_unsure_service_restart_says_how_to_repeat_it() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = fake_api(&fake, directory.path());
+        let restart = |service: &str, start_id: Option<&str>| Node::RestartService {
+            node_id: NODE,
+            service: service.into(),
+            start_id: start_id.map(Into::into),
+        };
+        // Control does not answer, or the machine does not.
+        for silent in [
+            FakeResponse::problem(503, "unavailable"),
+            receipt("unknown"),
+        ] {
+            for (service, start) in [("a.service", Some("aa")), ("b.service", None)] {
+                let services = json!({
+                    "nodeId": NODE, "outcome": "answered",
+                    "services": [{"name": "a.service", "startId": "aa"}, {"name": "b.service"}],
+                });
+                fake.reply("listNodeServices", FakeResponse::new(200, services));
+                fake.reply("restartNodeService", silent.clone());
+                api.operation_id = None;
+                let failure = restart(service, None).run(&api).await.unwrap_err();
+                let sent = fake.requests().pop().unwrap();
+                let id = sent.operation_id.unwrap();
+                assert_eq!(failure.exit_code(), 8);
+                assert_eq!(failure.json()["code"], "outcome_unknown");
+                assert_eq!(failure.json()["startId"], json!(start));
+                let start = start.unwrap_or("none");
+                let options = format!("--operation-id {id} --start-id {start}:");
+                assert!(failure.to_string().contains(&options), "{failure}");
+
+                // What it says to do sends the same request, and looks up nothing.
+                let before = fake.requests().len();
+                fake.reply("restartNodeService", receipt("changed"));
+                api.operation_id = Some(id);
+                let again = restart(service, Some(start)).run(&api).await;
+                assert_eq!(again.unwrap_err().exit_code(), 5);
+                assert_eq!(fake.requests().len(), before + 1);
+                let last = fake.requests().pop().unwrap();
+                assert_eq!((last.body, last.operation_id), (sent.body, Some(id)));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_report_holds_what_could_be_read_and_replaces_no_file() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let file = directory.path().join("report.json");
+        let answers = |fake: &FakeApi| {
+            fake.reply("getNode", FakeResponse::new(200, json!({"id": NODE})));
+            fake.reply("getNodeSystem", FakeResponse::problem(503, "unavailable"));
+            fake.reply(
+                "listNodeServices",
+                FakeResponse::new(200, json!({"outcome": "answered", "services": []})),
+            );
+            fake.reply("getNodeHardware", receipt("undelivered"));
+            fake.reply(
+                "readNodeLog",
+                FakeResponse::new(200, json!({"outcome": "answered", "lines": []})),
+            );
+        };
+        let report = || Node::Report {
+            node_id: NODE,
+            output_file: file.clone(),
+        };
+        answers(&fake);
+        report().run(&api).await.unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let read: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(read["node"]["id"], json!(NODE));
+        assert!(read["system"]["problem"].is_object());
+        assert_eq!(read["hardware"]["outcome"], "undelivered");
+        assert_eq!(read["log"]["lines"], json!([]));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let before = fake.requests().len();
+        assert_eq!(report().run(&api).await.unwrap_err().exit_code(), 2);
+        assert_eq!(fake.requests().len(), before);
+
+        // A report about no machine is none.
+        std::fs::remove_file(&file).unwrap();
+        fake.reply("getNode", FakeResponse::problem(404, "not_found"));
+        assert_eq!(report().run(&api).await.unwrap_err().exit_code(), 4);
+        assert!(!file.exists());
+    }
+
+    #[tokio::test]
+    async fn a_machine_without_a_current_report_is_not_restarted_by_guess() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        fake.reply(
+            "getNodeSystem",
+            FakeResponse::new(
+                200,
+                json!({"nodeId": NODE, "now": 99, "state": "outdated", "system": {"bootId": BOOT}}),
+            ),
+        );
+        let machine = |boot_id| Machine {
+            node_id: NODE,
+            boot_id,
+        };
+        assert!(Node::Restart(machine(None)).run(&api).await.is_err());
+        assert_eq!(fake.requests().len(), 1);
+
+        fake.reply("updateNodeSystem", receipt("accepted"));
+        let named = Node::UpdateSystem(machine(Some(BOOT)));
+        assert_eq!(named.run(&api).await.unwrap()["outcome"], "accepted");
+        assert_eq!(fake.requests().len(), 2);
     }
 }
