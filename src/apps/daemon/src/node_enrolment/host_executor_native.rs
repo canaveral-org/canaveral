@@ -497,6 +497,25 @@ enum Case {
     VolumeAfterRestart,
 }
 
+/// The model that the managed service reads at `/run/model`.
+const MODEL: Uuid = Uuid::from_u128(940);
+const MODEL_FILE: (&str, &[u8]) = ("tiny.gguf", b"fixture-model-marker\n");
+
+/// Puts the model on this host as a finished download leaves it.
+fn stock_model(daemon: &Path) -> canaveral_image_cache::models::shelf::Shelf {
+    use std::os::unix::fs::PermissionsExt;
+    let root = daemon.join(crate::node_enrolment::models::FOLDER);
+    let shelf = canaveral_image_cache::models::shelf::Shelf::open(&root).unwrap();
+    let folder = root.join("models").join(MODEL.to_string());
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let file = folder.join(MODEL_FILE.0);
+    std::fs::write(&file, MODEL_FILE.1).unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    assert_eq!(shelf.list().unwrap(), [MODEL]);
+    shelf
+}
+
 /// The one volume the fixture's executor has mounted.
 fn mounted_volume(root: &Path) -> Option<PathBuf> {
     // A flush in progress has a file here too.
@@ -703,6 +722,7 @@ async fn run(case: Case) {
     let client_image = Uuid::new_v4();
     const VOLUME_BYTES: u64 = 16 << 20;
     let volume = managed.then(|| volume_object(project, Uuid::new_v4()));
+    let shelf = managed.then(|| stock_model(&daemon));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -818,6 +838,7 @@ async fn run(case: Case) {
                                     value: "hello from the service".into(),
                                 }]
                             }),
+                            model: managed.then_some(canaverald::ServiceModelRef { id: MODEL }),
                         }],
                         stopped: false,
                     }),
@@ -827,6 +848,39 @@ async fn run(case: Case) {
         ),
     ] {
         if let (Some(pin), Mutation::CreatePermanent { .. }) = (volume, &mutation) {
+            let add = Mutation::AddModel {
+                id: MODEL,
+                spec: Box::new(ModelSpec {
+                    repository: "example/tiny".into(),
+                    revision: "0".repeat(40),
+                    license: None,
+                    files: vec![ModelFile {
+                        path: MODEL_FILE.0.into(),
+                        size_bytes: MODEL_FILE.1.len() as u64,
+                        sha256: hex(MODEL_FILE.1),
+                    }],
+                }),
+                nodes: vec![subject.node_id],
+            };
+            let operation = Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(b"fixture model"),
+            };
+            let store = fixture.store.as_ref();
+            propose(store, None, fixture.operator, add, Some(operation))
+                .await
+                .unwrap();
+            let ready = Mutation::ReportModel {
+                node: subject.actor(),
+                id: MODEL,
+                report: ModelReport::Held {
+                    progress: ModelProgress::Ready,
+                    in_use: false,
+                },
+            };
+            propose(store, None, Actor::Node(subject.actor()), ready, None)
+                .await
+                .unwrap();
             propose(
                 fixture.store.as_ref(),
                 None,
@@ -1062,6 +1116,8 @@ async fn run(case: Case) {
                         "the volume must outlive its executor"
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    let shelf = shelf.as_ref().unwrap();
+                    assert!(shelf.held(MODEL).unwrap(), "the model must stay in use");
                     println!(
                         "killed the executor of a service that waits to write to its paused volume"
                     );
@@ -1168,6 +1224,12 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
         assert_eq!(mounted_volume(&root), None);
+        // Nothing uses the model now, and its file is as it was.
+        let shelf = shelf.unwrap();
+        assert!(!shelf.held(MODEL).unwrap());
+        let file = shelf.path(MODEL).unwrap().join(MODEL_FILE.0);
+        assert_eq!(std::fs::read(file).unwrap(), MODEL_FILE.1);
+        assert!(shelf.remove(MODEL).unwrap());
         assert!(refused_in_use);
         let stopped = async |(worker, finish): (tokio::task::JoinHandle<_>, FinishWorker)| {
             drop(finish);

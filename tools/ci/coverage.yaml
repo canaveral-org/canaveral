@@ -13382,6 +13382,14 @@ coverage:
         tests: [containerd_native::pinned_containerd_replica_lifecycle]
 
   - capabilities:
+      - container-operation:Runtime.bind_model_directory
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
+
+  - capabilities:
       - container-operation:Runtime.bind_directory
       - container-operation:Runtime.bind_service_directory
       - container-operation:Runtime.service_volume_mounts
