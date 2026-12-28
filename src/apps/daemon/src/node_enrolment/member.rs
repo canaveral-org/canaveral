@@ -879,6 +879,9 @@ where
 /// How long a voter may take to answer a read before the next one is asked as
 /// well. A name in a container waits for that read.
 const NEXT_VOTER: Duration = Duration::from_millis(300);
+/// An early report waits this long after the last one. Control refuses two
+/// within five seconds, by the clock of whichever voter receives them.
+const REPORT_SPACING: Duration = Duration::from_secs(6);
 
 /// Like [`any_voter`], but also asks the next voter once one takes longer than
 /// `patience`, and takes the first answer.
@@ -1128,11 +1131,12 @@ pub(crate) async fn run_member(
         _ = report_inventory(&mut state, directory, key, renew_before, observed, report_soon) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
-            async move { noticed(cut_off, contact_mesh(&state?, key, request).await) }
+            async move { noticed(cut_off, true, contact_mesh(&state?, key, request).await) }
         }) => Ok(()),
         _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
-            async move { noticed(cut_off, contact_placement(&state?, key, request, probe).await) }
+            let any_voter = voter_read(&request);
+            async move { noticed(cut_off, any_voter, contact_placement(&state?, key, request, probe).await) }
         }) => Ok(()),
         _ = async {
             #[cfg(target_os = "linux")]
@@ -1146,7 +1150,7 @@ pub(crate) async fn run_member(
             |controller| mesh::probe_live_grant(&ingress_probe, controller),
             |request| {
                 let state = pinned_state(&ingress_latest, epoch);
-                async move { noticed(cut_off, contact_ingress(&state?, key, request).await) }
+                async move { contact_ingress(&state?, key, request).await }
             },
         ) => Ok(()),
         _ = async {
@@ -1192,29 +1196,32 @@ pub(super) async fn contact_mesh(
     }
 }
 
-/// Asks for an early report when no voter would answer this host.
+/// Asks for an early report when no voter would answer this host. Only a
+/// request that `any_voter` can answer shows that. The others fail all the
+/// time beside several voters, and would use the early report up.
 fn noticed<T>(
     cut_off: &tokio::sync::watch::Sender<()>,
+    any_voter: bool,
     result: Result<T, Failure>,
 ) -> Result<T, Failure> {
-    if let Err(
-        Failure::Network
-        | Failure::Local(CONTROL_ENDPOINT_UNREACHABLE | CONTROL_TLS_INCOMPLETE)
-        | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials),
-    ) = &result
-    {
+    let cut = matches!(
+        result,
+        Err(Failure::Network
+            | Failure::Local(CONTROL_ENDPOINT_UNREACHABLE | CONTROL_TLS_INCOMPLETE)
+            | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials))
+    );
+    if any_voter && cut {
         cut_off.send_replace(());
     }
     result
 }
 
-/// When a host reports: every interval, and at once when it is cut off.
+/// When a host reports: every interval, and early when it is cut off.
 ///
 /// The report tells it who controls the cluster now, and gives it a new
 /// certificate when the voter that issued the last one left. One early report
 /// for each interval is enough for that, also in a long outage. The next
-/// ordinary one then waits a whole interval: control refuses two within five
-/// seconds.
+/// ordinary one then waits a whole interval.
 struct ReportTurns {
     interval: tokio::time::Interval,
     soon: tokio::sync::watch::Receiver<()>,
@@ -1238,7 +1245,8 @@ impl ReportTurns {
             soon,
             early_from,
         } = self;
-        let from = *early_from;
+        // The caller comes back when the last report has ended.
+        let from = (*early_from).max(tokio::time::Instant::now() + REPORT_SPACING);
         let early = async {
             tokio::time::sleep_until(from).await;
             if soon.changed().await.is_err() {
@@ -3151,36 +3159,73 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_host_that_is_cut_off_reports_early_once_in_each_interval() {
         let (cut_off, soon) = tokio::sync::watch::channel(());
-        let refused = |code| noticed::<()>(&cut_off, Err(Failure::Api(code))).unwrap_err();
+        let refused = |code| noticed::<()>(&cut_off, true, Err(Failure::Api(code))).unwrap_err();
         let start = tokio::time::Instant::now();
         let mut turns = ReportTurns::new(soon);
-        turns.next().await;
-        assert_eq!(start.elapsed(), Duration::ZERO);
-
-        tokio::time::advance(Duration::from_secs(2)).await;
-        refused(ErrorCode::NotFound);
-        noticed(&cut_off, Ok(())).unwrap();
-        assert!(tokio::time::timeout(Duration::from_secs(1), turns.next())
-            .await
-            .is_err());
+        // Control would refuse a second report right after the first one.
         refused(ErrorCode::Unavailable);
         turns.next().await;
-        assert_eq!(start.elapsed(), Duration::from_secs(3));
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        refused(ErrorCode::NotFound);
+        noticed(&cut_off, true, Ok(())).unwrap();
+        turns.next().await;
+        assert_eq!(start.elapsed(), REPORT_INTERVAL);
+        refused(ErrorCode::Unavailable);
+        turns.next().await;
+        // Control refuses two reports within five seconds.
+        let early = REPORT_INTERVAL + Duration::from_secs(6);
+        assert_eq!(start.elapsed(), early);
 
         // Still cut off: the next one waits a whole interval.
         for reports in 1..=2 {
             refused(ErrorCode::InvalidCredentials);
             turns.next().await;
-            let last = Duration::from_secs(3) + REPORT_INTERVAL * reports;
-            assert_eq!(start.elapsed(), last);
+            assert_eq!(start.elapsed(), early + REPORT_INTERVAL * reports);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_only_one_voter_takes_does_not_use_up_the_early_report() {
+        let (cut_off, soon) = tokio::sync::watch::channel(());
+        let ask = |request: placement::Request| {
+            let refused = Err(Failure::Api(ErrorCode::Unavailable));
+            noticed::<()>(&cut_off, voter_read(&request), refused).unwrap_err();
+        };
+        let nonce = Uuid::from_u128(1);
+        let start = tokio::time::Instant::now();
+        let mut turns = ReportTurns::new(soon);
+        turns.next().await;
+        // A healthy host beside several voters asks for work all the time.
+        let mut polls = tokio::time::interval(Duration::from_secs(2));
+        for reports in 1..=2 {
+            let next = turns.next();
+            tokio::pin!(next);
+            loop {
+                tokio::select! {
+                    biased;
+                    () = &mut next => break,
+                    _ = polls.tick() => ask(placement::Request::Poll { nonce, after: None }),
+                }
+            }
+            assert_eq!(start.elapsed(), REPORT_INTERVAL * reports);
+        }
+        // Then the voter that enrolled it leaves.
+        ask(placement::Request::FenceFloor {
+            nonce,
+            executions: vec![],
+        });
+        turns.next().await;
+        assert_eq!(
+            start.elapsed(),
+            REPORT_INTERVAL * 2 + Duration::from_secs(6)
+        );
     }
 
     #[test]
     fn a_host_is_cut_off_when_no_voter_would_answer() {
         let (cut_off, mut soon) = tokio::sync::watch::channel(());
         let mut counts = |failure| {
-            noticed::<()>(&cut_off, Err(failure)).unwrap_err();
+            noticed::<()>(&cut_off, true, Err(failure)).unwrap_err();
             let counts = soon.has_changed().unwrap();
             soon.mark_unchanged();
             counts
@@ -3188,7 +3233,7 @@ mod tests {
         assert!(counts(Failure::Network));
         assert!(counts(Failure::Api(ErrorCode::Unavailable)));
         assert!(counts(Failure::Api(ErrorCode::InvalidCredentials)));
-        // A read of the mesh or of published ports names the connection.
+        // A read of the mesh names the connection.
         assert!(counts(local(CONTROL_ENDPOINT_UNREACHABLE)));
         assert!(counts(local(CONTROL_TLS_INCOMPLETE)));
         assert!(!counts(Failure::Api(ErrorCode::NotFound)));
