@@ -326,11 +326,11 @@ impl Worker {
     }
 
     fn failed(&mut self, model: Uuid, error: DownloadError) {
-        let refused_hosts = match error {
-            DownloadError::HostNotAllowed => self.publisher.refused_hosts(),
-            _ => Vec::new(),
+        let host = match error {
+            DownloadError::HostNotAllowed => self.publisher.refused_hosts().pop(),
+            _ => None,
         };
-        tracing::warn!(%model, %error, ?refused_hosts, "an AI model was not downloaded");
+        tracing::warn!(%model, %error, host, "an AI model was not downloaded");
         let times = self.failed.get(&model).map_or(0, |failed| failed.times) + 1;
         let pause = PAUSE
             .saturating_mul(1 << (times - 1).min(6))

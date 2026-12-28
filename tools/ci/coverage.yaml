@@ -13878,6 +13878,7 @@ coverage:
       - job: core/storage-image
         tests:
           - canaveral_image_cache::download::tests::a_download_keeps_to_the_rate
+          - canaveral_image_cache::download::tests::a_busy_download_does_not_keep_a_trickle_alive
           - canaveral_image_cache::download::policy::tests::downloads_share_one_rate
 
   - capabilities:
