@@ -313,7 +313,9 @@ impl Version {
     }
 
     pub(super) fn closed(&mut self, now: tokio::time::Instant) {
-        if std::mem::replace(&mut self.closed, !self.closed) {
+        let second = self.closed;
+        self.closed = !second;
+        if second {
             // Ask again now and then, because control gets updated too.
             self.previous = Some(now + Duration::from_secs(30));
         }
