@@ -109,7 +109,7 @@ const portable = check => ({
 
 const label = ({ command, args, directory, shard }) => {
   const files = args.filter(arg => arg.endsWith('.test.mjs')).length;
-  if (command === 'bash') return args.at(-1).split('\n').find(line => !/^\s*(?:[({]|set |:)/.test(line)).trim() + (args.at(-1).includes('\n') ? ' …' : '');
+  if (command === 'bash') return args.at(-1).split('\n').find(line => !/^\s*(?:[({#:]|\[\[|set )/.test(line)).trim() + (args.at(-1).includes('\n') ? ' …' : '');
   const shown = args[0] === '--test' && files > 3 ? ['--test', `(${files} files)`]
     : args.includes('--bins') || args.filter(arg => arg.startsWith('--test=')).length > 3 ? args.map(arg => arg.replace('--test=', '')) : args;
   return (directory === '.' ? '' : `[${directory}] `) + [command, ...shown.filter(arg => arg !== '--locked')].join(' ')
