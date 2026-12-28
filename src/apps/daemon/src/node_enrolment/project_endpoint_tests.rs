@@ -731,6 +731,39 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         .unwrap();
 }
 
+/// What holds back a vote for `node`, which announced no address.
+async fn vote_without_address(
+    store: &Arc<SqliteStore>,
+    node: Uuid,
+    sequence: u128,
+) -> Option<ServicesAtRisk> {
+    let view = store.view().await.unwrap();
+    let change = MembershipChange::Transition {
+        voters: [store.identity().node_id, node].into(),
+        departing: BTreeMap::new(),
+    };
+    let request = ControlMembershipRequest::Prepare {
+        expected_revision: view.committed.revision.unwrap(),
+        change,
+    };
+    let id = Uuid::from_u128(sequence);
+    control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new()))
+        .await
+        .unwrap_err()
+        .services
+}
+
+/// The host of such a VM reports no `CONTROL_CHANGE_FEATURE`, and needs none:
+/// it is not named as an earlier version.
+#[tokio::test]
+async fn a_vm_that_can_move_needs_the_address_of_a_new_voter() {
+    let (_directory, store, host, _work) = placed_cluster_vm_store().await;
+    assert!(matches!(
+        vote_without_address(&store, host.node_id, 933).await,
+        Some(ServicesAtRisk::NoAddress(_))
+    ));
+}
+
 /// A host asks for this over the member connection, and control logs it as a
 /// leader's command.
 #[tokio::test]
@@ -816,22 +849,7 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
             .unwrap()
     };
     // The host of the VM could not find a control node without an address.
-    let vote = async |sequence| {
-        let view = store.view().await.unwrap();
-        let change = MembershipChange::Transition {
-            voters: [authority.node.node_id, node.node_id].into(),
-            departing: BTreeMap::new(),
-        };
-        let request = ControlMembershipRequest::Prepare {
-            expected_revision: view.committed.revision.unwrap(),
-            change,
-        };
-        let id = Uuid::from_u128(sequence);
-        control_membership::execute(&store, id, request, async |_| Ok(BTreeMap::new()))
-            .await
-            .unwrap_err()
-            .services
-    };
+    let vote = async |sequence| vote_without_address(&store, node.node_id, sequence).await;
     assert_eq!(vote(930).await, None, "the VM has no place yet");
     let ledger_revision = fixture_node(&store, node.node_id)
         .await

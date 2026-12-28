@@ -312,13 +312,13 @@ async fn keep_services_running(
     if hidden.is_none() && !nodes.iter().any(|node| earlier(&node)) {
         return Ok(());
     }
-    let hosts = lease_hosts(store, committed, &nodes).await?;
+    let LeasedWork { hosts, placed } = leased_work(store, committed, &nodes).await?;
     // Every joined machine has the same name until someone changes it.
     let name = |node: &Node| format!("{} ({})", node.name, node.id);
     let mut running = nodes.iter().filter(|node| hosts.contains(&node.id));
     let services = if let Some(node) = running.find(earlier) {
         ServicesAtRisk::EarlierVersion(name(node))
-    } else if let Some(id) = hidden.filter(|_| !hosts.is_empty()) {
+    } else if let Some(id) = hidden.filter(|_| placed) {
         let node = nodes.iter().find(|node| node.id == id);
         ServicesAtRisk::NoAddress(node.map_or_else(|| id.to_string(), name))
     } else {
@@ -330,15 +330,24 @@ async fn keep_services_running(
     })
 }
 
-/// The machines on which work has its place that runs on leases from the
-/// leader: a container service, or a VM that stays on its Linux machine. What
-/// the machine reports now does not matter, as its executor may be an earlier
-/// one again. A Mac runs its own VMs without such a lease.
-async fn lease_hosts(
+/// Placed work that runs on leases from the leader.
+#[derive(Default)]
+struct LeasedWork {
+    /// The machines with a container service, or with a VM that stays on its
+    /// Linux machine. What a machine reports now does not matter, as its
+    /// executor may be an earlier one again. A Mac runs its own VMs without
+    /// such a lease.
+    hosts: BTreeSet<Uuid>,
+    /// Whether there is any, also a VM that can move to another machine. Its
+    /// host always followed several voters, and needs the leader's address.
+    placed: bool,
+}
+
+async fn leased_work(
     store: &SqliteStore,
     committed: &Configuration,
     nodes: &[Node],
-) -> Result<BTreeSet<Uuid>, ErrorCode> {
+) -> Result<LeasedWork, ErrorCode> {
     let local = store.identity().node_id;
     let actor = committed
         .peers
@@ -349,7 +358,7 @@ async fn lease_hosts(
         let node = nodes.iter().find(|node| node.id == *id);
         node.is_some_and(|node| node.inventory.platform == HostPlatform::Linux)
     };
-    let mut hosts = BTreeSet::new();
+    let mut found = LeasedWork::default();
     let mut after = None;
     loop {
         let limit = DEFAULT_PAGE_SIZE;
@@ -382,11 +391,17 @@ async fn lease_hosts(
             let permitted = slot.permit.map(|permit| permit.node.node_id);
             let reserved = slot.reservation.map(|reservation| reservation.node.node_id);
             let places = permitted.into_iter().chain(reserved);
-            let stays = slot.protection == PermanentProtection::Local;
-            hosts.extend(places.filter(|id| kind == PermanentKind::Service || stays && linux(id)));
+            let moves = slot.protection == PermanentProtection::FailoverProtected;
+            for id in places {
+                let stays = kind == PermanentKind::Service || !moves && linux(&id);
+                found.placed |= stays || moves;
+                if stays {
+                    found.hosts.insert(id);
+                }
+            }
         }
         if next_after.is_none() {
-            return Ok(hosts);
+            return Ok(found);
         }
         after = next_after;
     }

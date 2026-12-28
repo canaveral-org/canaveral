@@ -15684,6 +15684,7 @@ coverage:
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
           - canaverald::control_membership::tests::a_new_voter_needs_an_address_and_a_voter_keeps_it
           - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_host_that_runs_only_vms_joins_a_project_network_through_the_log
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_vm_that_can_move_needs_the_address_of_a_new_voter
   - capabilities:
       - feature:departing-leader-hands-over
       - feature:control-change-keeps-one-voter
