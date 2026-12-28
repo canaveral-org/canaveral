@@ -39,7 +39,7 @@ pub use changes::{
     issue_first_owner_setup, issue_setup, remove_access, remove_member, rename_installation,
     rename_project, revoke_key,
 };
-pub use databases::{bind_database, create_database};
+pub use databases::{bind_database, create_database, delete_database, set_database_running};
 pub use ephemeral::{cancel_ephemeral, release_ephemeral, renew_ephemeral};
 pub use images::lookup_image;
 pub use ingress::{

@@ -112,12 +112,17 @@ async fn the_databases_of_a_project_are_listed_with_their_service_by_name(cx: &m
         "Change service orders",
         "Disconnect orders",
         "Connect cache",
+        "Delete cache",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     // A database that is not connected has nothing to disconnect.
     assert!(!tree.contains("Disconnect cache"), "{tree}");
-    // Nothing claims that a database runs or is healthy.
+    // A database without a server has nothing to start or stop, and nothing
+    // claims that it runs or is healthy.
+    for button in ["Start orders", "Stop orders", "Stop cache"] {
+        assert!(!tree.contains(button), "offers {button}: {tree}");
+    }
     for claim in ["Running", "Healthy", "Ready", "password"] {
         assert!(!tree.contains(claim), "claims {claim}: {tree}");
     }
@@ -352,11 +357,9 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     click(cx, window, "new-database");
     let new = dialog(cx, &shell);
-    // Before anything is created, the dialog says what cannot be undone yet.
+    // Before anything is created, the dialog says what it takes.
     let tree = spoken(cx, window);
-    for expected in [words::NEW_INTRO, "This screen cannot delete a database yet"] {
-        assert!(tree.contains(expected), "lacks {expected}: {tree}");
-    }
+    assert!(tree.contains(words::NEW_INTRO), "{tree}");
     let name = cx.update(|cx| new.read(cx).fields()[0].clone());
 
     // A name that is not a DNS label is refused before anything is sent.
@@ -531,4 +534,148 @@ async fn a_database_is_disconnected_with_an_explicit_null(cx: &mut TestAppContex
     let tree = spoken(cx, window);
     assert!(tree.contains("orders, PostgreSQL, Not connected"), "{tree}");
     assert!(!tree.contains("Disconnect orders"), "{tree}");
+}
+
+/// The databases of the project, when it has only `database`.
+fn only(database: &Value) -> Value {
+    json!({ "items": [database], "nextCursor": null, "watchCursor": null })
+}
+
+/// The Databases screen of a project that has only `database`.
+async fn on_database(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    database: Value,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    on_databases(cx, fixture, |fixture| {
+        fixture.answer_projects();
+        answer_reload(fixture, only(&database));
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, common::services()));
+    })
+    .await
+}
+
+#[gpui_kit::test]
+async fn a_database_is_stopped_and_started_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut running = common::served_orders("running", "running", Some(SERVICE));
+    running["status"]["address"] = json!("orders-db.cvl");
+    let (window, shell) = on_database(cx, &fixture, running).await;
+    let tree = spoken(cx, window);
+    let shown = "orders, PostgreSQL 18.7, Running at orders-db.cvl, Connected to Example API";
+    assert!(tree.contains(shown), "{tree}");
+    assert!(!tree.contains("Start orders"), "{tree}");
+
+    let run = format!("run-{ORDERS}");
+    click(cx, window, run.clone());
+    let stop = dialog(cx, &shell);
+    let tree = spoken(cx, window);
+    for expected in [words::STOP_INTRO, "Database: orders"] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    // Opening the dialog changes nothing, and a refusal keeps it open.
+    assert_eq!(count(&fixture, "setDatabaseRunning"), 0);
+    fixture.api.reply(
+        "setDatabaseRunning",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    click(cx, window, "submit");
+    assert_eq!(stage(cx, &stop), refused(ErrorCode::PermissionDenied));
+
+    let mut stopping = common::served_orders("stopped", "stopping", Some(SERVICE));
+    stopping["version"] = json!(5);
+    fixture.api.reply(
+        "setDatabaseRunning",
+        FakeResponse::new(200, stopping.clone()),
+    );
+    answer_reload(&fixture, only(&stopping));
+    click(cx, window, "submit");
+    let sent = last(&fixture, "setDatabaseRunning");
+    let path = format!("/databases/{ORDERS}/running");
+    assert!(sent.path.ends_with(&path), "{}", sent.path);
+    assert_eq!(sent.body, json!({ "running": false }));
+    assert_eq!(sent.expected_version, Some(4));
+    assert!(!dialog_open(cx, window));
+    let tree = spoken(cx, window);
+    assert!(tree.contains("PostgreSQL 18.7, Stopping,"), "{tree}");
+    assert!(!tree.contains("Stop orders"), "{tree}");
+
+    // One that still stops can be started again, on its new version.
+    let mut starting = common::served_orders("running", "starting", Some(SERVICE));
+    starting["version"] = json!(6);
+    fixture.api.reply(
+        "setDatabaseRunning",
+        FakeResponse::new(200, starting.clone()),
+    );
+    answer_reload(&fixture, only(&starting));
+    click(cx, window, run);
+    assert!(spoken(cx, window).contains(words::START_INTRO));
+    click(cx, window, "submit");
+    let sent = last(&fixture, "setDatabaseRunning");
+    assert_eq!(sent.body, json!({ "running": true }));
+    assert_eq!(sent.expected_version, Some(5));
+    assert!(spoken(cx, window).contains("PostgreSQL 18.7, Starting,"));
+}
+
+#[gpui_kit::test]
+async fn a_database_is_deleted_only_after_its_name_is_typed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let running = common::served_orders("running", "running", Some(SERVICE));
+    let (window, shell) = on_database(cx, &fixture, running).await;
+    click(cx, window, format!("delete-{ORDERS}"));
+    let delete = dialog(cx, &shell);
+    let tree = spoken(cx, window);
+    for expected in [words::DELETE_INTRO, "Database: orders"] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    // Nothing is sent without the name, or with another one.
+    let name = cx.update(|cx| delete.read(cx).fields()[0].clone());
+    for typed in ["", "order"] {
+        retype(cx, window, &name, typed);
+        click(cx, window, "submit");
+        assert_eq!(
+            stage(cx, &delete),
+            Stage::Editing(Some(errors::DATABASE_NAME_DIFFERS)),
+            "{typed}"
+        );
+    }
+    assert_eq!(count(&fixture, "deleteDatabase"), 0);
+
+    // While a service uses it, the refusal says what to do first.
+    retype(cx, window, &name, "orders");
+    fixture.api.reply(
+        "deleteDatabase",
+        FakeResponse::problem(409, "parent_not_empty"),
+    );
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &delete),
+        Stage::Editing(Some(errors::DATABASE_CONNECTED))
+    );
+
+    let mut deleting = common::served_orders("deleting", "deleting", None);
+    deleting["version"] = json!(5);
+    fixture
+        .api
+        .reply("deleteDatabase", FakeResponse::new(200, deleting.clone()));
+    answer_reload(&fixture, only(&deleting));
+    click(cx, window, "submit");
+    let sent = last(&fixture, "deleteDatabase");
+    let path = format!("/databases/{ORDERS}");
+    assert!(sent.path.ends_with(&path), "{}", sent.path);
+    assert_eq!(sent.expected_version, Some(4));
+    assert!(!dialog_open(cx, window));
+    // It stays listed until its data is gone, with nothing left to change.
+    let tree = spoken(cx, window);
+    assert!(tree.contains("PostgreSQL 18.7, Being deleted,"), "{tree}");
+    for button in [
+        "Connect orders",
+        "Start orders",
+        "Stop orders",
+        "Delete orders",
+    ] {
+        assert!(!tree.contains(button), "offers {button}: {tree}");
+    }
 }

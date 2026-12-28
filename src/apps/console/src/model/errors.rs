@@ -489,6 +489,24 @@ pub const DATABASE_NAME_INVALID: Wording = w(
     "Enter a name such as orders or app-cache.",
 );
 
+/// A PostgreSQL name that leaves no room for the name of its server.
+pub const DATABASE_NAME_LONG: Wording = w(
+    "The name of a PostgreSQL database is at most 60 characters.",
+    "Enter a shorter name.",
+);
+
+/// A deletion of a database without its name typed out.
+pub const DATABASE_NAME_DIFFERS: Wording = w(
+    "That is not the name of this database.",
+    "Type its name exactly as it is shown, or close the dialog to keep it.",
+);
+
+/// The deletion of a database that a service is connected to.
+pub const DATABASE_CONNECTED: Wording = w(
+    "A service is still connected to this database.",
+    "Disconnect it first, then delete the database.",
+);
+
 /// A new database without an engine.
 pub const ENGINE_MISSING: Wording = w(
     "A database needs an engine.",
@@ -562,6 +580,14 @@ pub fn describe_member_change(error: &Error) -> Wording {
 pub fn describe_project_access_change(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::LastAdmin | ErrorCode::LastOwner) => LAST_PROJECT_ADMIN,
+        _ => describe_change(error),
+    }
+}
+
+/// The text for a failed deletion of a database.
+pub fn describe_database_deletion(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::ParentNotEmpty) => DATABASE_CONNECTED,
         _ => describe_change(error),
     }
 }

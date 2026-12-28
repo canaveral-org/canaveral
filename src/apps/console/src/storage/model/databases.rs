@@ -1,7 +1,7 @@
 //! The checks of the Databases forms, before anything is sent: a new
 //! database's name and engine, and the service a database is connected to.
 
-use canaveral_sdk::types::{DatabaseEngine, Id};
+use canaveral_sdk::types::{DatabaseEngine, DatabaseResource, DatabaseRuntimeState, Id};
 
 use crate::model::{
     errors::{self, Wording},
@@ -64,10 +64,38 @@ pub fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Word
         .and_then(|index| ENGINES.get(index))
         .cloned()
         .ok_or(errors::ENGINE_MISSING)?;
+    // Its server is a service named after it, with "-db" at the end.
+    if engine == DatabaseEngine::Postgresql && name.len() > NAME_MAX - "-db".len() {
+        return Err(errors::DATABASE_NAME_LONG);
+    }
     Ok(DatabaseEntry {
         name: name.to_owned(),
         engine,
     })
+}
+
+/// Whether the Console offers to start or to stop a database: `Some(true)` to
+/// start it, and nothing for one without a server or one being deleted.
+pub fn can_run(database: &DatabaseResource) -> Option<bool> {
+    match database.runtime.as_ref()?.state {
+        DatabaseRuntimeState::Running => Some(false),
+        DatabaseRuntimeState::Stopped => Some(true),
+        DatabaseRuntimeState::Deleting | DatabaseRuntimeState::Unknown(_) => None,
+    }
+}
+
+pub fn deleting(database: &DatabaseResource) -> bool {
+    database
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.state == DatabaseRuntimeState::Deleting)
+}
+
+/// The confirmation of a deletion: the name of the database, typed out.
+pub fn confirmed(typed: &str, name: &str) -> Result<(), Wording> {
+    (typed.trim() == name)
+        .then_some(())
+        .ok_or(errors::DATABASE_NAME_DIFFERS)
 }
 
 /// The service chosen in the connect form, from the services it offered. A
@@ -105,7 +133,12 @@ mod tests {
             database("cache", Some(1)).map(|entry| entry.engine),
             Ok(DatabaseEngine::Sqlite)
         );
-        assert!(database(&"a".repeat(63), Some(0)).is_ok());
+        assert!(database(&"a".repeat(63), Some(1)).is_ok());
+        assert!(database(&"a".repeat(60), Some(0)).is_ok());
+        assert_eq!(
+            database(&"a".repeat(61), Some(0)),
+            Err(errors::DATABASE_NAME_LONG)
+        );
         for name in [
             "",
             "Orders",
@@ -127,6 +160,18 @@ mod tests {
         );
         assert_eq!(database("orders", None), Err(errors::ENGINE_MISSING));
         assert_eq!(database("orders", Some(2)), Err(errors::ENGINE_MISSING));
+    }
+
+    #[test]
+    fn a_deletion_needs_the_name_typed_out() {
+        assert_eq!(confirmed(" orders ", "orders"), Ok(()));
+        for typed in ["", "order", "Orders", "orders-2"] {
+            assert_eq!(
+                confirmed(typed, "orders"),
+                Err(errors::DATABASE_NAME_DIFFERS),
+                "{typed}"
+            );
+        }
     }
 
     #[test]
