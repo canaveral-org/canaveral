@@ -11,6 +11,7 @@ pub mod hue;
 mod look;
 pub mod machine;
 pub mod mark;
+pub mod menu;
 pub mod meter;
 mod paint;
 pub mod ring;

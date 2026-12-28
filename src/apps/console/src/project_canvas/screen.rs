@@ -325,7 +325,15 @@ impl ProjectCanvas {
                     .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
                     .collect();
             }
-            CanvasEvent::Selected | CanvasEvent::Drafted(_) => cx.notify(),
+            // Nothing on this canvas may be changed yet: its blocks refuse it.
+            CanvasEvent::Selected
+            | CanvasEvent::Drafted(_)
+            | CanvasEvent::Removing(_)
+            | CanvasEvent::Withdrawn
+            | CanvasEvent::Change(_)
+            | CanvasEvent::Remove(_)
+            | CanvasEvent::BlockCommand { .. }
+            | CanvasEvent::Command { .. } => cx.notify(),
         }
     }
 
