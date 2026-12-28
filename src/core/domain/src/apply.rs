@@ -384,7 +384,9 @@ pub enum Record {
     /// The newest revision that each host received. It outlives the permit and
     /// the service: what a host once had must be replaced when the
     /// host is lost.
-    SecretDeliveries(SecretDeliveries),
+    SecretDeliveries(
+        #[serde(deserialize_with = "canaveral_domain_storage::decode_deliveries")] SecretDeliveries,
+    ),
     SecretCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),

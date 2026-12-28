@@ -1,5 +1,10 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 71 gates the delivery of secrets to the containers that name them.
+//! An earlier reader knows neither the command nor the record of which machine
+//! received which revision, and places such a service on a host that cannot
+//! deliver them.
+//!
 //! Schema 70 gates volume names, managers, reported usage and growing a volume
 //! in use. An earlier reader cannot decode those log entries or name rows, and
 //! would drop the new fields of a volume.
@@ -47,17 +52,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 70;
+pub(crate) const SCHEMA_VERSION: u32 = 71;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP58";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP59";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/46";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/47";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/46-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/47-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_secret_files {
+    pub(crate) const SCHEMA_VERSION: u32 = 70;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP58";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/46";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/46-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_volume_names {
-    pub(crate) const SCHEMA_VERSION: u32 = 69;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP57";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/45";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/45-vm-dispatch";
