@@ -10,7 +10,7 @@ use super::map::{Map, Thing};
 use crate::canvas::{BlockPosition, BlockVisual};
 
 /// Between the left edges of two blocks that a line joins.
-const STEP: f32 = 340.;
+pub(super) const STEP: f32 = 340.;
 /// The width of a block, and the space to a block beside it without a line.
 const WIDTH: f32 = 240.;
 const BESIDE: f32 = STEP - WIDTH;
@@ -30,7 +30,7 @@ fn rank(thing: Thing) -> usize {
 }
 
 /// About how tall a block is drawn, on the grid of the canvas.
-fn height(block: &BlockVisual) -> f32 {
+pub(super) fn height(block: &BlockVisual) -> f32 {
     70. + 20. * block.rows.len() as f32 + if block.state.is_some() { 30. } else { 0. }
 }
 
