@@ -110,6 +110,41 @@ impl Container<'_> {
         .unwrap_or_else(|_| panic!("seed {SEED}: control took no report: {:?}", self.contact));
     }
 
+    /// Reports as the daemon does, until control knows that the executor of
+    /// `host` serves its volumes.
+    async fn report_volumes(&mut self, store: &SqliteStore, host: Uuid) {
+        let (observed, _latest) = tokio::sync::watch::channel(self.member.clone());
+        // Control refuses a report soon after the last one.
+        let (early, soon) = tokio::sync::watch::channel(());
+        early.send(()).unwrap();
+        let reporting = member::report_inventory(
+            &mut self.member,
+            self.directory,
+            self.key,
+            0,
+            true,
+            observed,
+            soon,
+        );
+        let known = async {
+            loop {
+                let node = fixture_node(store, host).await;
+                if node.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, async {
+            tokio::select! {
+                () = reporting => unreachable!("the reports ended"),
+                () = known => {}
+            }
+        })
+        .await
+        .expect("control does not know who serves the volumes");
+    }
+
     /// Follows the voters to `position`. That alone never moves the deadline.
     async fn follow(&mut self, position: u64) {
         let due = self.due();
@@ -951,6 +986,13 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         let refused = container.binding.dispatch(ss::Event::Renewal(&grant));
         assert_eq!(refused.outcome, Some(ss::Outcome::WrongRenewalPolicy));
         assert_eq!(container.due(), due);
+    }
+
+    // The fixture is a Linux host, and the daemon reports the real platform.
+    if cfg!(target_os = "linux") {
+        container
+            .report_volumes(&stores[new], issued.subject.node_id)
+            .await;
     }
 
     // It outlives its first lease and ends with its last one.
