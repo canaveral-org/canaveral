@@ -3,7 +3,7 @@ use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
     registry_fixture::{reply, request, Registry},
 };
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, os::unix::fs::MetadataExt, path::PathBuf};
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
@@ -529,7 +529,9 @@ async fn run(case: Case) {
         }
     });
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
+    let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
     let serve = |socket| {
+        let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
         let control_store = fixture.store.clone();
         let control_state = fixture.directory.path().to_owned();
@@ -537,6 +539,7 @@ async fn run(case: Case) {
         async move {
             let mut listener = Listener {
                 output,
+                metrics,
                 socket: Some(socket),
                 ..Listener::new(None)
             };
@@ -785,6 +788,7 @@ async fn run(case: Case) {
                                 }]
                             }),
                         }],
+                        stopped: false,
                     }),
                 }),
             },
@@ -1374,6 +1378,25 @@ async fn run(case: Case) {
     })
     .await
     .expect("running output did not arrive through the authenticated host");
+    // What the server really uses arrives on the same connection. Its rates
+    // need two rounds.
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let _ = host_member.pass(&probe, Some(&queue), &mut exchange).await;
+            let (measured, _) = metrics_hub.copy(subject.actor(), running_slot);
+            if measured.latest().is_some_and(|sample| {
+                sample.memory_bytes.is_some_and(|bytes| bytes > 0)
+                    && sample.cpu_millicores.is_some()
+                    && sample.receive_rate.is_some()
+                    && sample.disk_bytes.is_none()
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(750)).await;
+        }
+    })
+    .await
+    .expect("the server's measured use did not reach control");
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
     assert_eq!(shared.features, all_features());
@@ -1430,6 +1453,7 @@ async fn run(case: Case) {
                     ]),
                     environment: None,
                 }],
+                stopped: false,
             }),
         }),
     };
@@ -2037,6 +2061,43 @@ async fn run(case: Case) {
         assert_eq!(members[0].stderr.text, "fixture: known container stderr\n");
     }
 
+    // The real worker renews the lease of a running workload and replaces no
+    // file on the disk for it. Cleanup of the runs above may still finish.
+    let armed = queue_path
+        .with_extension("live")
+        .join(format!("{server_permit}-armed.json"));
+    let on_disk = || {
+        let mut files = BTreeMap::new();
+        let mut directories = vec![queue_path.clone()];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let entry = entry.unwrap();
+                // A file can go between the listing and this look.
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if metadata.is_dir() {
+                    directories.push(entry.path());
+                } else {
+                    let changed = (metadata.ctime(), metadata.ctime_nsec());
+                    files.insert(entry.path(), (metadata.ino(), changed));
+                }
+            }
+        }
+        files
+    };
+    let mut quiet = false;
+    for _ in 0..5 {
+        let before = (on_disk(), std::fs::read(&armed).unwrap());
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_ne!(std::fs::read(&armed).unwrap(), before.1, "no renewal");
+        quiet = on_disk() == before.0;
+        if quiet {
+            break;
+        }
+    }
+    assert!(quiet, "an unchanged workload keeps writing to the disk");
+
     let cgroup = server_cgroup(&root, project);
     control.park.store(true, Ordering::Release);
     tokio::time::timeout(Duration::from_secs(8), async {
@@ -2047,12 +2108,10 @@ async fn run(case: Case) {
     .await
     .expect("server worker did not park");
     assert!(populated(), "workload was absent before control loss");
-    let cut: serde_json::Value = load(&queue_path.join(format!("{server_permit}-execution.json")))
-        .unwrap()
-        .unwrap();
-    let due = cut["armed_deadline"]["due"].as_u64().unwrap();
+    let renewed: serde_json::Value = load(&armed).unwrap().unwrap();
+    let due = renewed["armed"]["due"].as_u64().unwrap();
     let (boot, observed) = queue.sample().unwrap();
-    assert_eq!(cut["armed_deadline"]["boot"], serde_json::json!(boot));
+    assert_eq!(renewed["armed"]["boot"], serde_json::json!(boot));
     assert!(observed.0 < due, "the running workload had no live lease");
     drop(stop);
     server.await.unwrap();

@@ -12,8 +12,8 @@ use std::{
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigListener, Project, ProjectMember};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    Entity, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    WeakEntity, Window,
 };
 
 use super::{
@@ -330,6 +330,7 @@ impl ProjectCanvas {
             | CanvasEvent::Drafted(_)
             | CanvasEvent::Removing(_)
             | CanvasEvent::Withdrawn
+            | CanvasEvent::Folded { .. }
             | CanvasEvent::Change(_)
             | CanvasEvent::Remove(_)
             | CanvasEvent::BlockCommand { .. }
@@ -624,14 +625,7 @@ impl Render for ProjectCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = div().size_full().flex().flex_col().pt_4();
         let padded = |content: AnyElement| {
-            div()
-                .id("content-below")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px_6()
-                .pb_6()
-                .child(content)
+            kit::scrolling("content-below", div().px_6().pb_6().child(content))
         };
         // A panel that nobody sees must not go on reading.
         if !self.shows_canvas() {
@@ -677,6 +671,8 @@ impl Render for ProjectCanvas {
             return frame.child(padded(self.rows(cx)));
         }
         let view = self.canvas(window, cx);
+        let focus = view.focus_handle(cx);
+        let view = kit::focus_frame(view, &focus, window, cx);
         let view = div()
             .size_full()
             .when(self.lost, |canvas| canvas.opacity(0.5))

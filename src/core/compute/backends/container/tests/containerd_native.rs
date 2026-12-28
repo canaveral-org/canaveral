@@ -171,12 +171,21 @@ mod linux {
                 );
             }
             let membership = std::fs::read_to_string(task.join("cgroup")).unwrap();
-            let cgroup = PathBuf::from(format!(
-                "/sys/fs/cgroup{}",
-                membership.trim().strip_prefix("0::").unwrap()
-            ));
+            // A host may also mount a version 1 hierarchy, listed first.
+            let unified = membership
+                .lines()
+                .find_map(|line| line.strip_prefix("0::"))
+                .unwrap();
+            let cgroup = PathBuf::from(format!("/sys/fs/cgroup{unified}"));
             assert!(cgroup.starts_with(parent) && cgroup.ends_with(id));
             assert_ne!(cgroup.parent(), Some(parent), "replica level missing");
+            // One replica may use half of the aggregate process budget.
+            assert_eq!(
+                std::fs::read_to_string(cgroup.parent().unwrap().join("pids.max"))
+                    .unwrap()
+                    .trim(),
+                "160"
+            );
             for (file, expected) in [
                 ("cpu.max", "50000 100000"),
                 ("memory.max", "33554432"),
@@ -247,7 +256,7 @@ mod linux {
             ("cpu.max", "100000 100000"),
             ("memory.max", "268435456"),
             ("memory.swap.max", "0"),
-            ("pids.max", "128"),
+            ("pids.max", "320"),
         ] {
             assert_eq!(
                 std::fs::read_to_string(parent.join(file)).unwrap().trim(),
@@ -331,7 +340,7 @@ mod linux {
                         limits: Limits {
                             cpu_millis: 1000,
                             memory_bytes: 256 << 20,
-                            processes: 128,
+                            processes: 320,
                         },
                     },
                     image_disk: ImageDiskBudget {
@@ -400,6 +409,7 @@ mod linux {
                 containers: vec![ContainerSpec {
                     name: "hello".to_owned().try_into().unwrap(),
                     image: image.clone(),
+                    working_directory: None,
                     command: vec!["/hello".into()],
                     environment: BTreeMap::new(),
                     limits: Limits {
@@ -462,10 +472,12 @@ mod linux {
             ContainerSpec {
             name: name.to_owned().try_into().unwrap(),
             image: image.clone(),
-            command: ["/bin/sh", "-ec",
-                "mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
+            // As an image says it: a folder of its own, and a bare name.
+            working_directory: Some("/bin".into()),
+            command: ["sh", "-ec",
+                "[ \"$(pwd)\" = /bin ]; mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
                 .into_iter().map(str::to_owned).collect(),
-            environment: BTreeMap::new(),
+            environment: [("PATH".into(), "/bin".into())].into(),
             limits: Limits { cpu_millis: 500, memory_bytes: 32 << 20, processes: 32 },
             ports: Vec::new(), volumes: Vec::new(), secrets: Vec::new(),
         }
@@ -521,6 +533,16 @@ mod linux {
             .iter()
             .all(|member| member.lifecycle == Lifecycle::Running));
         check_isolation(&root, &cgroup);
+        let usage = runtime.usage_reader(cgroup.clone());
+        let used = usage.read(request(4, 1).execution);
+        assert!(used.cpu_micros.is_some_and(|micros| micros > 0), "{used:?}");
+        assert!(
+            used.memory_bytes
+                .is_some_and(|bytes| (1..64 << 20).contains(&bytes)),
+            "{used:?}"
+        );
+        // This replica has no network.
+        assert_eq!(used.network, None);
         let cache = member("web").image;
         assert_eq!(
             runtime
@@ -542,6 +564,8 @@ mod linux {
             matches!(stopped.replica, Lifecycle::Absent { sequence: 1.. }),
             "{stopped:?}"
         );
+        // A stopped replica has no numbers, not zeros.
+        assert_eq!(usage.read(request(4, 1).execution), ReplicaUsage::default());
         assert_eq!(
             runtime.destroy(request(8, 1), &floors).unwrap(),
             Outcome::Applied(Effect::Destroy)
@@ -726,6 +750,19 @@ mod linux {
         assert_eq!(
             std::fs::read(format!("/proc/{pid}/root/etc/resolv.conf")).unwrap(),
             contents
+        );
+        // Only the interfaces of the replica's own namespace count.
+        let usage = runtime.usage_reader(cgroup.clone());
+        assert_eq!(usage.read(request(1203, 3).execution).network, None);
+        assert!(Command::new("nsenter")
+            .arg(format!("--net={}", namespace.0.display()))
+            .args(["ip", "link", "add", "usage0", "type", "dummy"])
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            usage.read(request(1203, 3).execution).network,
+            Some(NetworkTotals::default())
         );
         watchdog.renew(boottime_ns() + 250_000_000).unwrap();
         let until = Instant::now() + Duration::from_secs(8);

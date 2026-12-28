@@ -248,12 +248,32 @@ pub(crate) const EDIT_ME: Route = Route {
     body: true,
 };
 
+/// `changePassword`: `PUT /me/password`
+pub(crate) const CHANGE_PASSWORD: Route = Route {
+    operation_id: "changePassword",
+    method: "PUT",
+    path: "/me/password",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `lookUpModel`: `GET /model-lookup`
 pub(crate) const LOOK_UP_MODEL: Route = Route {
     operation_id: "lookUpModel",
     method: "GET",
     path: "/model-lookup",
     query: &["repository", "revision"],
+    versioned: false,
+    body: false,
+};
+
+/// `listNodeMetrics`: `GET /node-metrics`
+pub(crate) const LIST_NODE_METRICS: Route = Route {
+    operation_id: "listNodeMetrics",
+    method: "GET",
+    path: "/node-metrics",
+    query: &["step", "since"],
     versioned: false,
     body: false,
 };
@@ -328,6 +348,16 @@ pub(crate) const SET_INGRESS_ADDRESSES: Route = Route {
     body: true,
 };
 
+/// `getNodeMetrics`: `GET /nodes/{nodeId}/metrics`
+pub(crate) const GET_NODE_METRICS: Route = Route {
+    operation_id: "getNodeMetrics",
+    method: "GET",
+    path: "/nodes/{nodeId}/metrics",
+    query: &["step", "since"],
+    versioned: false,
+    body: false,
+};
+
 /// `setNodePlacement`: `PUT /nodes/{nodeId}/placement`
 pub(crate) const SET_NODE_PLACEMENT: Route = Route {
     operation_id: "setNodePlacement",
@@ -375,6 +405,46 @@ pub(crate) const GET_OPEN_API: Route = Route {
     path: "/openapi.json",
     query: &[],
     versioned: false,
+    body: false,
+};
+
+/// `listOperators`: `GET /operators`
+pub(crate) const LIST_OPERATORS: Route = Route {
+    operation_id: "listOperators",
+    method: "GET",
+    path: "/operators",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getOperator`: `GET /operators/{operatorId}`
+pub(crate) const GET_OPERATOR: Route = Route {
+    operation_id: "getOperator",
+    method: "GET",
+    path: "/operators/{operatorId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `inviteOperator`: `PUT /operators/{operatorId}`
+pub(crate) const INVITE_OPERATOR: Route = Route {
+    operation_id: "inviteOperator",
+    method: "PUT",
+    path: "/operators/{operatorId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeOperator`: `DELETE /operators/{operatorId}`
+pub(crate) const REMOVE_OPERATOR: Route = Route {
+    operation_id: "removeOperator",
+    method: "DELETE",
+    path: "/operators/{operatorId}",
+    query: &[],
+    versioned: true,
     body: false,
 };
 
@@ -738,6 +808,16 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
     body: true,
 };
 
+/// `lookupImage`: `GET /organisations/{organisationId}/projects/{projectId}/image-lookup`
+pub(crate) const LOOKUP_IMAGE: Route = Route {
+    operation_id: "lookupImage",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/image-lookup",
+    query: &["image"],
+    versioned: false,
+    body: false,
+};
+
 /// `getIngressDelegation`: `GET /organisations/{organisationId}/projects/{projectId}/ingress-delegation`
 pub(crate) const GET_INGRESS_DELEGATION: Route = Route {
     operation_id: "getIngressDelegation",
@@ -1068,6 +1148,16 @@ pub(crate) const MANAGE_SERVICE: Route = Route {
     body: true,
 };
 
+/// `getServiceMetrics`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics`
+pub(crate) const GET_SERVICE_METRICS: Route = Route {
+    operation_id: "getServiceMetrics",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics",
+    query: &["step", "since"],
+    versioned: false,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1208,6 +1298,16 @@ pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
     body: false,
 };
 
+/// `getProjectWorkQueue`: `GET /organisations/{organisationId}/projects/{projectId}/work-queue`
+pub(crate) const GET_PROJECT_WORK_QUEUE: Route = Route {
+    operation_id: "getProjectWorkQueue",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/work-queue",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listSetupAudit`: `GET /organisations/{organisationId}/setup-credentials`
 pub(crate) const LIST_SETUP_AUDIT: Route = Route {
     operation_id: "listSetupAudit",
@@ -1268,6 +1368,16 @@ pub(crate) const WATCH_RESOURCES: Route = Route {
     body: false,
 };
 
+/// `getWorkQueue`: `GET /work-queue`
+pub(crate) const GET_WORK_QUEUE: Route = Route {
+    operation_id: "getWorkQueue",
+    method: "GET",
+    path: "/work-queue",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// Every operation of the contract.
 pub(crate) const ROUTES: &[Route] = &[
     SIGN_OUT,
@@ -1294,7 +1404,9 @@ pub(crate) const ROUTES: &[Route] = &[
     REVOKE_JOIN_TOKEN,
     GET_ME,
     EDIT_ME,
+    CHANGE_PASSWORD,
     LOOK_UP_MODEL,
+    LIST_NODE_METRICS,
     LIST_NODES,
     GET_NODE,
     EDIT_NODE,
@@ -1302,11 +1414,16 @@ pub(crate) const ROUTES: &[Route] = &[
     ROTATE_NODE_IDENTITY,
     GET_INGRESS_ADDRESSES,
     SET_INGRESS_ADDRESSES,
+    GET_NODE_METRICS,
     SET_NODE_PLACEMENT,
     GET_SHARED_WEB_LISTENERS,
     SET_SHARED_WEB_LISTENERS,
     GET_NODE_USAGE,
     GET_OPEN_API,
+    LIST_OPERATORS,
+    GET_OPERATOR,
+    INVITE_OPERATOR,
+    REMOVE_OPERATOR,
     LIST_ORGANISATIONS,
     GET_ORGANISATION,
     CREATE_ORGANISATION,
@@ -1343,6 +1460,7 @@ pub(crate) const ROUTES: &[Route] = &[
     EXPLAIN_EPHEMERAL,
     RELEASE_EPHEMERAL,
     RENEW_EPHEMERAL,
+    LOOKUP_IMAGE,
     GET_INGRESS_DELEGATION,
     SET_INGRESS_DELEGATION,
     LIST_PROJECT_KEYS,
@@ -1376,6 +1494,7 @@ pub(crate) const ROUTES: &[Route] = &[
     EDIT_SERVICE,
     DELETE_SERVICE,
     MANAGE_SERVICE,
+    GET_SERVICE_METRICS,
     LIST_VMS,
     GET_VM,
     CREATE_VM,
@@ -1390,10 +1509,12 @@ pub(crate) const ROUTES: &[Route] = &[
     CLEAR_VOLUME_HOLD,
     DISCARD_VOLUME_COPY,
     GET_VOLUME_RECOVERY,
+    GET_PROJECT_WORK_QUEUE,
     LIST_SETUP_AUDIT,
     GET_SETUP_AUDIT,
     ISSUE_SETUP_CREDENTIAL,
     EXPLAIN_PLACEMENT,
     LIST_GRANT_CANDIDATES,
     WATCH_RESOURCES,
+    GET_WORK_QUEUE,
 ];
