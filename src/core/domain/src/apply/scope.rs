@@ -384,6 +384,7 @@ fn object_owner(object: &Object) -> Owner {
         Collection::Organisations
         | Collection::OrganisationMembers { .. }
         | Collection::Projects { .. }
+        | Collection::ProjectRoleChanges { .. }
         | Collection::ProjectMembers { .. }
         | Collection::ProjectKeys { .. }
         | Collection::SetupCredentials { .. } => Owner::Identity,

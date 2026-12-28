@@ -1,6 +1,6 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 60 gates the records of AI models. An earlier reader knows neither
+//! Schema 61 gates the records of AI models. An earlier reader knows neither
 //! the rows nor the commands. Keep the store, snapshot and peer gates together
 //! so the replicas cannot disagree.
 //!
@@ -10,16 +10,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 60;
+pub(crate) const SCHEMA_VERSION: u32 = 61;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP48";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/36";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/37";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/36-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/37-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_models {
+    pub(crate) const SCHEMA_VERSION: u32 = 60;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP48";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/36";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/36-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_admins_build {
     pub(crate) const SCHEMA_VERSION: u32 = 59;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP47";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/35";
@@ -29,6 +37,7 @@ pub(crate) mod before_models {
 #[cfg(test)]
 pub(crate) mod before_volume_destinations {
     pub(crate) const SCHEMA_VERSION: u32 = 58;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP46";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/34";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/34-vm-dispatch";
 }

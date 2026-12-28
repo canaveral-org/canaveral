@@ -158,7 +158,7 @@ impl BuildQueue {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if last.is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(60)) {
-            eprintln!("Raft snapshot deferred by loss prefix retention");
+            tracing::warn!("Raft snapshot deferred by loss prefix retention");
             *last = Some(now);
         }
     }
@@ -204,7 +204,10 @@ impl BuildQueue {
             }
             error => {
                 let kind = error.ok().and_then(Result::err).map(|error| error.kind());
-                eprintln!("optional Raft snapshot build failed ({kind:?}); retrying after backoff");
+                tracing::warn!(
+                    ?kind,
+                    "optional Raft snapshot build failed; retrying after backoff"
+                );
                 let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
                 if matches!(*pending, Pending::Idle) {
                     let failures = self.consecutive_failures().saturating_add(1);
@@ -2242,7 +2245,7 @@ async fn permanent_snapshot_round_trips_observations_permits_and_tombstones() {
     let mut magic = [0; 8];
     image.snapshot.rewind().unwrap();
     image.snapshot.read_exact(&mut magic).unwrap();
-    assert_eq!(&magic, b"CNVSNP48");
+    assert_eq!(&magic, b"CNVSNP49");
     let limits = crate::SnapshotLimits::default();
     let (header, bytes) = envelope(&mut image.snapshot, source.marker(), limits).unwrap();
     assert_eq!(header.raft_format, crate::database::RAFT_FORMAT);

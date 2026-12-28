@@ -664,7 +664,7 @@ pub async fn store_conformance_at_with_clock<S: Store>(
     );
     assert_eq!(
         send(store, at, owner_a, 106, Some(1), delete(owners, id(1))).await,
-        Applied::Rejected(ErrorCode::LastOwner)
+        Applied::Rejected(ErrorCode::LastAdmin)
     );
     assert_eq!(
         send(store, at, owner_a, 107, Some(2), delete(a_members, id(1))).await,
@@ -2642,7 +2642,7 @@ async fn verify_cluster_tenant_roles(store: &impl Store, at: Timestamp, operator
                 project,
                 member_id: id(2),
                 organisation_member_id: id(2),
-                role: ProjectRole::Viewer,
+                role: ProjectRole::Member,
             }
         )
         .await,
@@ -2667,7 +2667,7 @@ async fn verify_cluster_tenant_roles(store: &impl Store, at: Timestamp, operator
             Mutation::EditProjectMember {
                 project,
                 member_id: id(2),
-                role: ProjectRole::Member,
+                role: ProjectRole::Admin,
             }
         )
         .await,
