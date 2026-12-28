@@ -1,5 +1,9 @@
 use super::*;
+#[cfg(any(target_os = "linux", test))]
+use canaveral_network as network;
 use std::collections::BTreeSet;
+#[cfg(any(target_os = "linux", test))]
+use std::num::NonZeroU64;
 
 pub(super) fn dispatch_refusal(
     active: usize,
@@ -13,6 +17,24 @@ pub(super) fn dispatch_refusal(
     } else {
         None
     }
+}
+
+/// Run a cleanup in the network journal. One unfinished operation, for example
+/// a deadline renewal that a restart interrupted, holds its whole project, and
+/// the journal repeats that refusal until it is asked to recover. Ask it, and
+/// try the same cleanup once more.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn settle(
+    (operation, command): (NonZeroU64, network::Command),
+    recover: NonZeroU64,
+    mut execute: impl FnMut(NonZeroU64, network::Command) -> Result<network::Outcome, Failure>,
+) -> Result<network::Outcome, Failure> {
+    let outcome = execute(operation, command.clone())?;
+    if outcome != network::Outcome::Refused(network::Refusal::Held) {
+        return Ok(outcome);
+    }
+    execute(recover, network::Command::Recover)?;
+    execute(operation, command)
 }
 
 // The attachment is generic so the same recovery path can be tested
@@ -237,6 +259,39 @@ pub(super) trait Cleanup<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_cleanup_recovers_the_journal_and_tries_once_more() {
+        use network::{Command, Outcome, Refusal};
+        let network = network::Network {
+            project: Uuid::from_u128(1).try_into().unwrap(),
+            generation: NonZeroU64::MIN,
+        };
+        let fence = Command::Fence(network, Uuid::from_u128(2).try_into().unwrap());
+        let [operation, recover] = [8, 9].map(|id| NonZeroU64::new(id).unwrap());
+        let held = Outcome::Refused(Refusal::Held);
+        let run = |answers: &[Outcome]| {
+            let mut answers = answers.iter().cloned();
+            let mut asked = Vec::new();
+            let outcome = settle((operation, fence.clone()), recover, |id, command| {
+                asked.push((id, command));
+                Ok(answers.next().expect("no further attempt"))
+            });
+            assert_eq!(answers.next(), None);
+            (outcome.unwrap(), asked)
+        };
+        let first = (operation, fence.clone());
+        let recovery = (recover, Command::Recover);
+        for answer in [Outcome::Fenced, Outcome::Refused(Refusal::Stale)] {
+            assert_eq!(run(&[answer.clone()]), (answer, vec![first.clone()]));
+        }
+        for last in [Outcome::Fenced, held.clone()] {
+            assert_eq!(
+                run(&[held.clone(), Outcome::Observed(Vec::new()), last.clone()]),
+                (last, vec![first.clone(), recovery.clone(), first.clone()])
+            );
+        }
+    }
 
     #[test]
     fn only_a_natural_exit_is_classified_as_an_exit() {

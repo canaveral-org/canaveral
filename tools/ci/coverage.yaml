@@ -16346,6 +16346,7 @@ coverage:
           - canaverald-bin::node_enrolment::executor::recovery::tests::crash_cuts_release_only_with_durable_proof_of_no_start
           - canaverald-bin::node_enrolment::executor::recovery::tests::attach_and_start_wait_for_their_durable_intent
           - canaverald-bin::node_enrolment::executor::recovery::tests::failed_cleanup_steps_keep_the_cut_retryable_and_never_unpin_early
+          - canaverald-bin::node_enrolment::executor::recovery::tests::a_held_cleanup_recovers_the_journal_and_tries_once_more
           - canaverald-bin::node_enrolment::executor::recovery::tests::interrupted_slot_does_not_consume_a_launch_slot_or_hold_another_assignment
   - capabilities:
       - feature:host-executor-failed-freeze-still-requests-kill

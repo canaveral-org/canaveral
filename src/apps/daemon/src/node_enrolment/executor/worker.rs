@@ -2699,10 +2699,13 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_network(&mut self) -> Result<(), Failure> {
         let mut networks = self.host.networks()?;
         let mut fence = |operation| {
-            networks.execute(
-                operation,
-                network::Command::Fence(self.network_id, self.assignment),
-                None,
+            recovery::settle(
+                (
+                    operation,
+                    network::Command::Fence(self.network_id, self.assignment),
+                ),
+                self.op(9),
+                |id, command| networks.execute(id, command, None),
             )
         };
         // An earlier attempt may have been refused while a reboot had taken
@@ -2765,18 +2768,28 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             (_, handle) => handle,
         };
         if let Some(handle) = attach {
-            let detached = self.host.networks()?.execute(
-                self.op(10),
-                network::Command::Detach(
-                    handle,
-                    network::DetachProof {
-                        retired: handle,
-                        evidence: self.op(4),
-                    },
+            let mut networks = self.host.networks()?;
+            let detached = recovery::settle(
+                (
+                    self.op(10),
+                    network::Command::Detach(
+                        handle,
+                        network::DetachProof {
+                            retired: handle,
+                            evidence: self.op(4),
+                        },
+                    ),
                 ),
-                None,
+                self.op(9),
+                |id, command| networks.execute(id, command, None),
             )?;
             if detached != network::Outcome::Detached {
+                tracing::warn!(
+                    condition = "host_executor_detach_unconfirmed",
+                    permit = self.intent.dispatch.work.permit.id,
+                    outcome = ?detached,
+                    "the network of an ended execution was not removed"
+                );
                 return Err(local("host_executor_detach_unconfirmed"));
             }
         }
