@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use super::{
     super::{
         format,
-        map::{ClusterMap, Condition, Kind, Machine, Reason, Share, Tile, Waiting},
+        map::{
+            ClusterMap, Condition, Gauge, Kind, Machine, Reason, Share, Tile, Unmeasured, Waiting,
+        },
         tone::Tone,
     },
     permanent,
@@ -18,8 +20,8 @@ pub const ADD: &str = "Add a machine";
 pub const PROCESSOR: &str = "Processor";
 pub const MEMORY: &str = "Memory";
 pub const DISK: &str = "Disk";
-/// What the rings count.
-pub const RESERVED: &str = "Rings show what is reserved";
+/// What the rings and the marks on them count.
+pub const RINGS: &str = "Rings show what is in use, their mark what is reserved";
 /// A machine that only runs the cluster, where the others have their rings.
 pub const NO_APPS: &str = "Takes no apps";
 pub const REMOVING: &str = "Being removed";
@@ -32,8 +34,8 @@ pub const HEALTHY: &str = "Healthy";
 pub const LAST_KNOWN: &str = "This is what it said last. It may have changed since.";
 /// At Remove, for a machine that is away with work on it.
 pub const REMOVE_AWAY: &str = "Nobody can see whether its apps still run there. Removing the machine does not stop them or free what they have reserved, and the data on it stays there. If it may come back, wait for it.";
-/// Below an amount, which is what a ring shows.
-pub const RESERVED_PART: &str = "reserved";
+/// Beside a ring without a number.
+pub const USE_UNKNOWN: &str = "Use not known";
 pub const RUNS_HERE: &str = "Runs here";
 /// Without tiles, where that does not say that nothing runs.
 pub const NOT_KNOWN_HERE: &str = "What runs here is not known in full.";
@@ -42,6 +44,7 @@ pub const ELSEWHERE: &str = "Machine not known";
 pub const ELSEWHERE_WHY: &str = "The cluster does not say yet on which machine these are.";
 pub const WORK_LOADING: &str = "Looking for what runs…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
+pub const METRICS_FAILED: &str = "What the machines use could not be read.";
 pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
 pub const APPS: &str = "Apps";
 
@@ -79,16 +82,39 @@ fn amount(value: f64) -> String {
     }
 }
 
-/// A part of the processors, such as "1.5 of 8 CPUs".
-pub fn processor(share: Share) -> String {
-    let part = amount(share.part as f64 / 1000.);
-    format!("{part} of {}", format::cpu(share.whole))
+/// What is in use and what is reserved, each on a line: "1.5 of 8 CPUs in
+/// use" and "2 reserved". The first of them says how much there is.
+fn lines(gauge: Gauge, amount: fn(u64) -> String, whole: fn(u64) -> String) -> Vec<String> {
+    let of = |share: Share| format!("{} of {}", amount(share.part), whole(share.whole));
+    let used = gauge.used.map(|share| format!("{} in use", of(share)));
+    let reserved = gauge.reserved.map(|share| match gauge.used {
+        Some(_) => format!("{} reserved", amount(share.part)),
+        None => format!("{} reserved", of(share)),
+    });
+    let used = used.unwrap_or_else(|| USE_UNKNOWN.into());
+    std::iter::once(used).chain(reserved).collect()
 }
 
-/// A part of the memory, such as "6.4 of 8 GB".
-pub fn memory_part(share: Share) -> String {
-    let part = amount(share.part as f64 / (1_u64 << 30) as f64);
-    format!("{part} of {}", memory(share.whole))
+pub fn processor(gauge: Gauge) -> Vec<String> {
+    lines(gauge, |cpu| amount(cpu as f64 / 1000.), format::cpu)
+}
+
+pub fn memory_part(gauge: Gauge) -> Vec<String> {
+    lines(gauge, |bytes| amount(bytes as f64 / GIB), memory)
+}
+
+/// Why a card has no numbers, in a few words. The panel has the whole
+/// sentence of the installation.
+pub fn unmeasured(why: &Unmeasured) -> &'static str {
+    use canaveral_sdk::types::MetricsReason::*;
+    match why.reason {
+        Some(Starting) => "First numbers are on their way",
+        Some(UnsupportedPlatform) => "Use is not measured on a Mac yet",
+        Some(NotMeasured) => "Needs an update to show its use",
+        Some(WrongClock) => "Its clock is wrong, so its use is not known",
+        Some(NotReceived) => "Has stopped sending its use",
+        _ => USE_UNKNOWN,
+    }
 }
 
 /// A part of a disk, such as "93 of 200 GB".
@@ -208,12 +234,24 @@ pub fn machine_name(machine: &Machine) -> String {
     parts.push(condition(machine.condition).unwrap_or_else(|| HEALTHY.into()));
     if machine.only_control {
         parts.push(NO_APPS.into());
-    } else {
-        for (name, share) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
-            if let Some(share) = share {
-                parts.push(format!("{name} {}% reserved", share.percent()));
-            }
+    }
+    for (name, gauge) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
+        let used = gauge
+            .used
+            .map(|share| format!("{}% in use", share.percent()));
+        let reserved = gauge.reserved.filter(|_| !machine.only_control);
+        let reserved = reserved.map(|share| format!("{}% reserved", share.percent()));
+        let said: Vec<_> = used.into_iter().chain(reserved).collect();
+        if !said.is_empty() {
+            parts.push(format!("{name} {}", said.join(", ")));
         }
+    }
+    if let Some(why) = &machine.unmeasured {
+        let message = why.message.as_deref();
+        let message = message.map(|message| message.trim_end_matches('.'));
+        parts.push(message.unwrap_or(unmeasured(why)).into());
+    }
+    if !machine.only_control {
         if let Some(share) = machine.disk {
             parts.push(format!("{DISK} {} used", disk(share)));
         }
@@ -412,13 +450,30 @@ mod tests {
 
     #[test]
     fn a_part_agrees_with_its_ring() {
-        let share = |part, whole| Share { part, whole };
-        assert_eq!(processor(share(1_680, 8_000)), "1.7 of 8 CPUs");
-        assert_eq!(processor(share(20, 1_000)), "0.1 of 1 CPU");
-        assert_eq!(processor(share(0, 4_000)), "0 of 4 CPUs");
-        assert_eq!(processor(share(9_970, 64_000)), "10 of 64 CPUs");
+        let share = |part, whole| Some(Share { part, whole });
+        let used = |used| Gauge {
+            used,
+            reserved: None,
+        };
+        let first = |lines: Vec<String>| lines[0].clone();
+        let cpus = |part, whole| first(processor(used(share(part, whole))));
+        assert_eq!(cpus(1_680, 8_000), "1.7 of 8 CPUs in use");
+        assert_eq!(cpus(20, 1_000), "0.1 of 1 CPU in use");
+        assert_eq!(cpus(0, 4_000), "0 of 4 CPUs in use");
+        assert_eq!(cpus(9_970, 64_000), "10 of 64 CPUs in use");
         let gib = |tenths: u64| tenths * (1 << 30) / 10;
-        assert_eq!(memory_part(share(gib(64), gib(80))), "6.4 of 8 GB");
-        assert_eq!(memory_part(share(gib(1_056), gib(2_560))), "106 of 256 GB");
+        let both = Gauge {
+            used: share(gib(64), gib(80)),
+            reserved: share(gib(20), gib(80)),
+        };
+        assert_eq!(memory_part(both), ["6.4 of 8 GB in use", "2 reserved"]);
+        let reserved = Gauge {
+            used: None,
+            reserved: share(gib(1_056), gib(2_560)),
+        };
+        // How much there is stays known.
+        let lines = [USE_UNKNOWN, "106 of 256 GB reserved"];
+        assert_eq!(memory_part(reserved), lines);
+        assert_eq!(processor(Gauge::default()), [USE_UNKNOWN]);
     }
 }

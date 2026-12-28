@@ -11,10 +11,10 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, hue, mark::mark, meter::meter, ring::ring},
+    kit::{self, gauge::gauge, hue, mark::mark, meter::meter},
     model::{
         forms::{self, BudgetForm},
-        map::{Condition, Machine, Share, Tile},
+        map::{Condition, Gauge, Machine, Share, Tile},
         text::{map, nodes as words},
         tone::Tone,
     },
@@ -231,11 +231,12 @@ impl NodeScreen {
 }
 
 /// A line that supports what is near it.
-fn quiet(text: &'static str, cx: &App) -> impl IntoElement {
+fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let text = text.into();
     div()
-        .id(text)
+        .id(ElementId::Name(text.clone()))
         .role(Role::Status)
-        .aria_label(text)
+        .aria_label(text.clone())
         .text_size(px(12.))
         .text_color(kit::colors(cx).quiet)
         .child(text)
@@ -294,14 +295,9 @@ impl NodeScreen {
                             .child(map::unbroken(&about)),
                     ),
             );
-        let gauge = |id, name: &'static str, share: Option<Share>, text: Option<String>, color| {
-            let known = text.is_some();
-            let text = text.unwrap_or_else(|| map::NOT_REPORTED.into());
-            let whole = if known {
-                format!("{name}: {text} {}", map::RESERVED_PART)
-            } else {
-                format!("{name}: {text}")
-            };
+        let gauge = |id, name: &'static str, of: Gauge, lines: Vec<String>, color| {
+            let whole = format!("{name}: {}", lines.join(", "));
+            let part = |share: Option<Share>| share.map(Share::fraction);
             div()
                 .id(id)
                 .role(Role::Group)
@@ -311,13 +307,12 @@ impl NodeScreen {
                 .gap_2()
                 .flex_1()
                 .min_w_0()
-                .child(ring(share.map(Share::fraction), 56., color, cx))
+                .child(gauge(part(of.used), part(of.reserved), 56., color, cx))
                 .child(
                     div().min_w_0().text_size(px(12.)).child(name).child(
                         div()
                             .text_color(colors.quiet)
-                            .child(text)
-                            .when(known, |this| this.child(map::RESERVED_PART)),
+                            .children(lines.iter().map(|line| map::unbroken(line))),
                     ),
                 )
         };
@@ -334,14 +329,14 @@ impl NodeScreen {
                         "machine-processor",
                         map::PROCESSOR,
                         machine.processor,
-                        machine.processor.map(map::processor),
+                        map::processor(machine.processor),
                         hue::processor(cx),
                     ))
                     .child(gauge(
                         "machine-memory",
                         map::MEMORY,
                         machine.memory,
-                        machine.memory.map(map::memory_part),
+                        map::memory_part(machine.memory),
                         hue::memory(cx),
                     )),
             )
@@ -364,6 +359,12 @@ impl NodeScreen {
                     )
                     .child(meter(share.fraction(), colors.strong, cx))
             }));
+        // One that is away says so already.
+        let why = machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
+            let message = why.message.clone();
+            let text = message.unwrap_or_else(|| map::unmeasured(why).into());
+            quiet(text, cx)
+        });
         let tiles = div()
             .id("runs-here")
             .role(Role::List)
@@ -394,13 +395,17 @@ impl NodeScreen {
             .child(head)
             .map(|this| {
                 if machine.only_control {
-                    return this.child(quiet(map::NO_APPS, cx));
+                    return this
+                        .when(super::map::measured(machine), |this| this.child(gauges))
+                        .children(why)
+                        .child(quiet(map::NO_APPS, cx));
                 }
                 this.children(
                     matches!(machine.condition, Condition::Away(_))
                         .then(|| quiet(map::LAST_KNOWN, cx)),
                 )
                 .child(gauges)
+                .children(why)
                 .child(kit::section("runs", map::RUNS_HERE, runs, cx))
             })
             .into_any_element()

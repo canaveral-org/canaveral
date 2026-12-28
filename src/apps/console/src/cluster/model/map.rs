@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use canaveral_sdk::types::{
-    Id, Node, NodeInventoryPlatform, NodeState, NodeUsage, PermanentConditionType,
-    PermanentReplicaState, PermanentState, PlacementBlockReason, ServiceResource, VmResource,
-    VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
+    Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics, NodeState,
+    NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentState, PlacementBlockReason,
+    ServiceResource, VmResource, VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::{
@@ -67,6 +67,24 @@ impl Share {
         let percent = (self.part as f64 / self.whole as f64 * 100.).round() as u64;
         percent.max(u64::from(self.part > 0))
     }
+}
+
+/// How full a machine is in one way. What is not known is left out, which is
+/// not the same as nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gauge {
+    /// As it was measured. For a machine that is gone these are its last
+    /// numbers, and for any other they are of now.
+    pub used: Option<Share>,
+    pub reserved: Option<Share>,
+}
+
+/// Why nobody knows what a machine uses now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmeasured {
+    pub reason: Option<MetricsReason>,
+    /// The words of the installation.
+    pub message: Option<String>,
 }
 
 /// How a machine is, the most important thing first.
@@ -154,9 +172,10 @@ pub struct Machine {
     /// Whether it only runs the cluster. There is then nothing to say about
     /// how full it is.
     pub only_control: bool,
-    /// What is reserved of the machine, once that is read.
-    pub processor: Option<Share>,
-    pub memory: Option<Share>,
+    pub processor: Gauge,
+    pub memory: Gauge,
+    /// Why there is no measurement of now, where the installation says so.
+    pub unmeasured: Option<Unmeasured>,
     /// What is in use on its disk, where it reports that.
     pub disk: Option<Share>,
     pub tiles: Vec<Tile>,
@@ -250,7 +269,12 @@ fn condition(node: &Node, now: u64) -> Condition {
     }
 }
 
-fn machine(node: &Node, usage: Option<&NodeUsage>, now: u64) -> Machine {
+fn machine(
+    node: &Node,
+    usage: Option<&NodeUsage>,
+    metrics: Option<&NodeMetrics>,
+    now: u64,
+) -> Machine {
     let inventory = &node.inventory;
     let budget = &node.cluster.budgets.permanent;
     let takes_apps = budget.cpu_millicores > 0 && budget.memory_bytes > 0;
@@ -273,15 +297,25 @@ fn machine(node: &Node, usage: Option<&NodeUsage>, now: u64) -> Machine {
         && (roles.host.is_empty() || (!takes_apps && !reports))
         && !reserves(processor)
         && !reserves(memory);
+    let current = metrics.is_some_and(|metrics| metrics.state == MetricsState::Current);
     let condition = match condition(node, now) {
         // Anything at all is more than a budget of nothing. That says that no
         // budget was set, and not that the machine is too full.
         Condition::Overcommitted if !takes_apps && !beyond(processor) && !beyond(memory) => {
             Condition::Working
         }
+        // It still sends what it uses.
+        Condition::Away(_) if only_control && current => Condition::Working,
         Condition::Away(_) if only_control => Condition::Unheard,
         condition => condition,
     };
+    let unmeasured = metrics.filter(|_| !current).map(|metrics| Unmeasured {
+        reason: metrics.reason.clone(),
+        message: metrics.message.clone(),
+    });
+    // Old numbers are of no use, except where there will be no newer ones.
+    let metrics = metrics.filter(|_| current || condition.is_gone());
+    let latest = metrics.and_then(|metrics| Some((metrics.latest.as_ref()?, &metrics.capacity)));
     Machine {
         id: node.id,
         name: node.name.clone(),
@@ -292,8 +326,19 @@ fn machine(node: &Node, usage: Option<&NodeUsage>, now: u64) -> Machine {
         condition,
         takes_apps,
         only_control,
-        processor,
-        memory,
+        processor: Gauge {
+            used: latest.and_then(|(latest, capacity)| {
+                Share::new(latest.cpu_millicores?, capacity.cpu_millicores)
+            }),
+            reserved: processor,
+        },
+        memory: Gauge {
+            used: latest.and_then(|(latest, capacity)| {
+                Share::new(latest.memory_bytes?, capacity.memory_bytes)
+            }),
+            reserved: memory,
+        },
+        unmeasured,
         disk: inventory.disk.as_ref().and_then(|disk| {
             let used = disk.total_bytes.saturating_sub(disk.available_bytes);
             Share::new(used, disk.total_bytes)
@@ -394,10 +439,11 @@ fn natural(name: &str) -> Vec<(String, u64)> {
 }
 
 /// The map of `nodes`. `usage` holds what is reserved on those that are read,
-/// `work` is what runs once that is, and `clock` is the time here.
+/// `metrics` what those that are measured use, `work` is what runs once that is, and `clock` is the time here.
 pub fn map(
     nodes: &[Node],
     usage: &HashMap<Id, NodeUsage>,
+    metrics: &HashMap<Id, NodeMetrics>,
     work: Option<&Work>,
     clock: u64,
 ) -> ClusterMap {
@@ -411,7 +457,7 @@ pub fn map(
             } else {
                 now
             };
-            machine(node, usage.get(&node.id), now)
+            machine(node, usage.get(&node.id), metrics.get(&node.id), now)
         })
         .collect();
     machines.sort_by_cached_key(|machine| {
@@ -599,9 +645,9 @@ fn place(map: &mut ClusterMap, work: &Work) {
         if work.hidden > 0 || runs {
             // Work that reserves nothing still uses the machine, so nothing
             // reserved does not say that it is empty.
-            let says = |share: &Share| share.part > 0;
-            machine.processor = machine.processor.filter(says);
-            machine.memory = machine.memory.filter(says);
+            for gauge in [&mut machine.processor, &mut machine.memory] {
+                gauge.reserved = gauge.reserved.filter(|share| share.part > 0);
+            }
         }
         if machine.condition.is_gone() {
             // Nobody knows how it is there now.
@@ -627,7 +673,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
     }
     map.elsewhere.extend(lost);
     let all_seen = work.hidden == 0 && map.elsewhere.is_empty();
-    let nothing = |share: Option<Share>| share.is_some_and(|share| share.part == 0);
+    let nothing = |gauge: Gauge| gauge.reserved.is_some_and(|share| share.part == 0);
     for machine in &mut map.machines {
         machine.empty = all_seen
             && machine.tiles.is_empty()
@@ -770,7 +816,7 @@ mod tests {
     }
 
     fn draw(nodes: &[Node], work: Option<&Work>, clock: u64) -> ClusterMap {
-        map(nodes, &HashMap::new(), work, clock)
+        map(nodes, &HashMap::new(), &HashMap::new(), work, clock)
     }
 
     #[test]
@@ -849,16 +895,16 @@ mod tests {
     fn a_ring_is_what_is_reserved_of_all_there_is() {
         let nodes = [node(ONE, "One", 1), node(TWO, "Two", 1)];
         let usage = HashMap::from([(ONE.parse().unwrap(), usage())]);
-        let map = map(&nodes, &usage, None, 1);
+        let map = map(&nodes, &usage, &HashMap::new(), None, 1);
         let [two, one] = &map.machines[..] else {
             panic!("{map:?}");
         };
         // 1.5 of 4 processors and 3 of 8 GiB, not of the budgets.
-        assert_eq!(one.processor.unwrap().percent(), 38);
-        assert_eq!(one.memory.unwrap().percent(), 38);
+        assert_eq!(one.processor.reserved.unwrap().percent(), 38);
+        assert_eq!(one.memory.reserved.unwrap().percent(), 38);
         assert_eq!(one.disk.unwrap().percent(), 75);
         // Nothing is made up for a machine whose use is not known.
-        assert_eq!((two.processor, two.memory), (None, None));
+        assert_eq!((two.processor, two.memory), Default::default());
     }
 
     #[test]
@@ -870,14 +916,14 @@ mod tests {
         let mut usage = usage();
         let drawn = |node: &Node, usage: &NodeUsage, work: Option<&Work>| {
             let usage = HashMap::from([(node.id, usage.clone())]);
-            map(std::slice::from_ref(node), &usage, work, 1)
+            map(std::slice::from_ref(node), &usage, &HashMap::new(), work, 1)
                 .machines
                 .remove(0)
         };
         let machine = drawn(&without, &usage, None);
         assert_eq!(machine.condition, Condition::Working);
         assert!(!machine.takes_apps);
-        assert_eq!(machine.processor.unwrap().percent(), 38);
+        assert_eq!(machine.processor.reserved.unwrap().percent(), 38);
 
         // An app that reserves nothing does not make it look empty.
         usage.permanent.reserved = serde_json::from_value(amounts(0, 1)).unwrap();
@@ -887,10 +933,10 @@ mod tests {
             ..Work::default()
         };
         let machine = drawn(&without, &usage, Some(&work));
-        assert_eq!(machine.processor, None);
-        assert_eq!(machine.memory.unwrap().percent(), 1);
+        assert_eq!(machine.processor.reserved, None);
+        assert_eq!(machine.memory.reserved.unwrap().percent(), 1);
         let machine = drawn(&without, &usage, Some(&Work::default()));
-        assert_eq!(machine.processor.unwrap().percent(), 0);
+        assert_eq!(machine.processor.reserved.unwrap().percent(), 0);
 
         // More than the machine has is too much with any budget, and so is
         // more than a budget that was set.
@@ -901,6 +947,70 @@ mod tests {
         set.cluster.over_committed = true;
         let machine = drawn(&set, &self::usage(), None);
         assert_eq!(machine.condition, Condition::Overcommitted);
+    }
+
+    #[test]
+    fn a_ring_fills_with_what_is_in_use_now() {
+        let nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
+        let drawn = |state: &str, latest: Value| {
+            let answer = |id: &str| {
+                serde_json::from_value::<NodeMetrics>(json!({
+                    "nodeId": id, "now": 1_100, "state": state, "latest": latest,
+                    "reason": (state != "current").then_some("not_received"),
+                    "message": (state != "current").then_some("It has stopped."),
+                    "capacity": { "cpuMillicores": 4000, "memoryBytes": 8 << 20 },
+                }))
+                .unwrap()
+            };
+            let metrics = [ONE, TWO].map(|id| (id.parse().unwrap(), answer(id)));
+            let mut nodes = nodes.clone();
+            nodes[0].cluster.roles.control = true;
+            let map = map(&nodes, &HashMap::new(), &metrics.into(), None, 1_100);
+            let named = |name| map.machines.iter().find(|of| of.name == name).cloned();
+            (named("One").unwrap(), named("Two").unwrap())
+        };
+        let percent = |gauge: Gauge| gauge.used.map(Share::percent);
+        let latest = json!({ "at": 1_100, "cpuMillicores": 1000 });
+        let (one, two) = drawn("current", latest.clone());
+        assert_eq!(percent(one.processor), Some(25));
+        // The memory was not measured, which is not nothing.
+        assert_eq!(percent(one.memory), None);
+        assert_eq!(one.unmeasured, None);
+        assert_eq!(percent(two.processor), Some(25));
+
+        // Old numbers say nothing about a machine that is there. One that is
+        // away has no others.
+        let (one, two) = drawn("outdated", latest);
+        assert_eq!(one.condition, Condition::Working);
+        assert_eq!(percent(one.processor), None);
+        let why = one.unmeasured.unwrap();
+        assert_eq!(why.reason, Some(MetricsReason::NotReceived));
+        assert_eq!(why.message.as_deref(), Some("It has stopped."));
+        assert_eq!(two.condition, Condition::Away(100));
+        assert_eq!(percent(two.processor), Some(25));
+        assert_eq!(percent(drawn("none", Value::Null).0.processor), None);
+    }
+
+    #[test]
+    fn a_machine_that_only_runs_the_cluster_is_heard_by_its_numbers() {
+        let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
+        nodes[0].cluster.roles.control = true;
+        let two = &mut nodes[1];
+        two.cluster.budgets.permanent = serde_json::from_value(amounts(0, 0)).unwrap();
+        two.inventory.disk = None;
+        two.inventory.health = None;
+        let condition = |state: &str| {
+            let metrics = serde_json::from_value(json!({
+                "nodeId": TWO, "now": 1_100, "state": state,
+                "capacity": { "cpuMillicores": 4000, "memoryBytes": 1 },
+            }));
+            let metrics = HashMap::from([(TWO.parse().unwrap(), metrics.unwrap())]);
+            let map = map(&nodes, &HashMap::new(), &metrics, None, 1_100);
+            let two = map.machines.into_iter().find(|of| of.name == "Two");
+            two.unwrap().condition
+        };
+        assert_eq!(condition("current"), Condition::Working);
+        assert_eq!(condition("outdated"), Condition::Unheard);
     }
 
     #[test]
@@ -994,7 +1104,15 @@ mod tests {
                 usage.ephemeral.reserved = serde_json::from_value(amounts(reserved, 0)).unwrap();
                 (nodes[0].id, usage)
             });
-            map(&nodes, &usage.into_iter().collect(), Some(work), 1).machines[0].empty
+            map(
+                &nodes,
+                &usage.into_iter().collect(),
+                &HashMap::new(),
+                Some(work),
+                1,
+            )
+            .machines[0]
+                .empty
         };
         let nothing = Work::default();
         assert!(empty(Some(0), &nothing));

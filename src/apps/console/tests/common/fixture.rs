@@ -413,6 +413,15 @@ impl Fixture {
             self.api
                 .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
         }
+        self.answer_metrics(Vec::new());
+    }
+
+    /// What the machines use now, for the map.
+    pub fn answer_metrics(&self, nodes: Vec<Value>) {
+        self.api.reply(
+            "listNodeMetrics",
+            FakeResponse::new(200, json!({ "nodes": nodes })),
+        );
     }
 
     /// What the Nodes screen reads for its parts below the map, once each.
@@ -1191,6 +1200,45 @@ pub fn volume(id: usize, node: usize, gib: u64) -> Value {
     })
 }
 
+/// What each of `count` machines uses. The one that is away has only its last
+/// numbers, and those with macOS are not measured.
+fn machine_metrics(count: usize) -> Vec<Value> {
+    let machines = machines(count);
+    let machines = machines["items"].as_array().unwrap();
+    let newest = machines.iter().map(|of| &of["inventory"]["reportedAt"]);
+    let newest = newest.filter_map(Value::as_u64).max().unwrap();
+    let each = machines.iter().enumerate().map(|(index, machine)| {
+        let inventory = &machine["inventory"];
+        let cpu = inventory["logicalCpus"].as_u64().unwrap() * 1000;
+        let memory = inventory["memoryBytes"].as_u64().unwrap();
+        let mut metrics = json!({
+            "nodeId": machine["id"], "now": newest, "state": "current",
+            "capacity": { "cpuMillicores": cpu, "memoryBytes": memory },
+        });
+        let part = |salt: u64| 4 + (index as u64 * 53 + salt) % 84;
+        let latest = json!({
+            "at": newest, "cpuMillicores": cpu / 100 * part(17), "memoryBytes": memory / 100 * part(40),
+        });
+        let mut not = |state: &str, reason: &str, message: &str| {
+            metrics["state"] = json!(state);
+            metrics["reason"] = json!(reason);
+            metrics["message"] = json!(message);
+        };
+        let mac = inventory["platform"] == "macos";
+        if mac {
+            not("none", "unsupported_platform", "Canaveral does not measure use on a Mac yet.");
+        } else if inventory["reportedAt"].as_u64() < Some(newest - 60) && index > 0 {
+            let message = "There is no contact with this machine. These are its last numbers.";
+            not("outdated", "unreachable", message);
+        }
+        if !mac {
+            metrics["latest"] = latest;
+        }
+        metrics
+    });
+    each.collect()
+}
+
 impl Fixture {
     /// One project of the two organisations: Example Website.
     pub fn answer_one_project(&self) {
@@ -1236,6 +1284,7 @@ impl Fixture {
             }
             reply("getNodeUsage", usage);
         }
+        self.answer_metrics(machine_metrics(count));
         let mut organisations = organisations();
         organisations["items"].as_array_mut().unwrap().truncate(1);
         organisations["items"][0]["projectCount"] = json!(1);

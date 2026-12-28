@@ -42,7 +42,11 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
         &[
             "Birch. Runs the cluster · 8 CPUs · 16 GB. Healthy.",
             "Maple. 4 CPUs · 4 GB. Away for 2 hours.",
+            // What is in use comes before what is reserved.
+            "% in use, ",
             "% reserved",
+            "Canaveral does not measure use on a Mac yet",
+            "There is no contact with this machine. These are its last numbers",
             // More than its budget of nothing, and still not too full.
             "Willow. 64 CPUs · 256 GB. Healthy. Processor ",
             words::NO_ROOM_SET,
@@ -84,7 +88,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     // The other machines are still there.
     assert_spoken(&tree, &[panel, words::RUNS_HERE, "Birch. Runs the cluster"]);
     assert!(!tree.contains(words::REMOVE_AWAY), "{tree}");
-    assert_spoken(&tree, &["Processor: ", " of 4 CPUs", "Debian 12"]);
+    assert_spoken(&tree, &["Processor: ", " of 4 CPUs in use, ", "Debian 12"]);
 
     // The keyboard is in the panel, and goes back to the card.
     press(cx, window, &["escape"]);
@@ -128,7 +132,7 @@ async fn a_machine_that_only_runs_the_cluster_says_so(cx: &mut TestAppContext) {
     let (window, _) = on_map(cx, &fixture).await;
     let tree = spoken(cx, window);
     // It reported ten hours before the others, and it is what answered.
-    let whole = "Birch. Runs the cluster · 8 CPUs · 16 GB. Healthy. Takes no apps";
+    let whole = "Birch. Runs the cluster · 8 CPUs · 16 GB. Healthy. Takes no apps. Processor 21% in use. Memory 44% in use";
     assert_spoken(
         &tree,
         &[
@@ -166,6 +170,7 @@ async fn a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated(
     fixture
         .api
         .reply("listNodes", FakeResponse::new(200, nodes()));
+    fixture.answer_metrics(Vec::new());
     let mut usage = node_usage();
     for amount in ["cpuMillicores", "memoryBytes"] {
         usage["permanent"]["reserved"][amount] = json!(0);
@@ -194,6 +199,42 @@ async fn a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated(
     let tree = spoken(cx, window);
     assert!(!tree.contains(words::WORK_FAILED), "{tree}");
     assert_spoken(&tree, &[words::NOTHING_HERE, "Everything is healthy"]);
+}
+
+#[gpui_kit::test]
+async fn a_machine_without_measurements_says_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let id = machine_id(4);
+    fixture.answer_machine(5, &id);
+    visit(cx, window, &shell, Route::Node(id.parse().unwrap()));
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            &format!("Processor: {}, ", words::USE_UNKNOWN),
+            " of 12 CPUs reserved",
+            r#""label": "Canaveral does not measure use on a Mac yet.""#,
+        ],
+    );
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_the_use_leaves_what_is_reserved(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let failed = FakeResponse::problem(500, "internal");
+    fixture.api.reply("listNodeMetrics", failed);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["% reserved", words::METRICS_FAILED]);
+    assert!(!tree.contains("% in use"), "{tree}");
+    // The answer of the cluster is the next in line.
+    click(cx, window, "retry-metrics");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["% in use"]);
+    assert!(!tree.contains(words::METRICS_FAILED), "{tree}");
 }
 
 #[gpui_kit::test]
