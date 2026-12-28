@@ -128,7 +128,7 @@ impl ServicePanel {
 
     /// What the copies use, over the last hour and against their limit. Where
     /// the use is not known, the limits alone.
-    fn usage(&self, service: &ServiceResource, cx: &App) -> AnyElement {
+    fn usage(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
         let colors = colors(cx);
         let reading = self.usage.as_ref().map(|(_, usage, _)| usage.read(cx));
         let failed = match reading.map(|usage| usage.state()) {
@@ -148,12 +148,21 @@ impl ServicePanel {
         });
         let answered = self.used.is_some() || failed.is_some();
         if answered && !used.is_known() {
+            let unread = failed.map(|_| {
+                let reload: Reload = |this, cx| {
+                    if let Some((_, usage, _)) = &this.usage {
+                        usage.update(cx, |live, cx| live.reload(cx));
+                    }
+                };
+                self.unread("use-unread", words::USE_UNREAD, reload, cx)
+            });
             return div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .child(self.limits(service, cx))
                 .children(messages)
+                .children(unread)
                 .into_any_element();
         }
         let old = failed.filter(|_| self.used.is_some());

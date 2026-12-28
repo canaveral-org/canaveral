@@ -93,7 +93,8 @@ impl FakeService {
             Self::Mixed => fixture::full_use(),
             Self::Healthy => fixture::healthy_use(),
             Self::Starting => fixture::first_use(),
-            Self::Broken | Self::Waiting => fixture::no_use(),
+            Self::Broken => fixture::ended_use(),
+            Self::Waiting => fixture::no_use(),
         }
     }
 }

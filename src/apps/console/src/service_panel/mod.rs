@@ -143,8 +143,12 @@ impl ServicePanel {
             let (organisation, project, id) = self.place;
             let usage = live::service_usage(organisation, project, id, cx);
             let observing = cx.observe(&usage, |this, usage, cx| {
-                if let LiveState::Loaded(used) = usage.read(cx).state() {
+                let usage = usage.read(cx);
+                if let LiveState::Loaded(used) = usage.state() {
                     this.used = Some(used.clone());
+                } else if usage.refused() {
+                    // What was read before is no longer theirs to see.
+                    this.used = None;
                 }
                 cx.notify();
             });

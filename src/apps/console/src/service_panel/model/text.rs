@@ -32,6 +32,7 @@ pub const NO_ADDRESS: &str = "Nothing can reach it: it has no port.";
 pub const ADDRESSES_LOADING: &str = "Reading where it is reached…";
 pub const ROUTES_UNREAD: &str = "Its addresses from outside the project could not be read.";
 pub const NAME_UNREAD: &str = "Whether other services can use its name could not be read.";
+pub const USE_UNREAD: &str = "What it uses could not be read.";
 pub const VOLUMES_UNREAD: &str = "Their size and state could not be read.";
 pub const LAST_WORDS: &str = "It wrote last:";
 
