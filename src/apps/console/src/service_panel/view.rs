@@ -584,6 +584,7 @@ impl ServicePanel {
                     .text_size(kit::points(12.))
                     .text_color(colors(cx).quiet),
             )
+            .child(kit::announcement("said", text))
             .child(kit::button(
                 "again",
                 TRY_AGAIN,

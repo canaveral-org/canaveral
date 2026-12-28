@@ -6026,6 +6026,8 @@ fn compose_vm() -> PermanentSpec {
             },
             volumes: vec![],
             secrets: vec![],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
     }
 }
