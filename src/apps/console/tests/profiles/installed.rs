@@ -1,12 +1,14 @@
 use std::{
     fs::{self, File},
     net::{SocketAddr, TcpStream},
+    os::unix::fs::DirBuilderExt as _,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
+use crate::common::private_folder;
 use canaveral_console::{
     api::{self, Session},
     model::{live::LiveState, session},
@@ -43,7 +45,7 @@ impl Daemon {
             binary.is_absolute() && binary.is_file(),
             "expected an absolute path to the built canaverald"
         );
-        fs::create_dir(work).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(work).unwrap();
         fs::write(work.join("config.json"), "{}").unwrap();
         let log = work.join("daemon.log");
         let mut daemon = Self(
@@ -169,7 +171,7 @@ async fn seed(work: &Path, address: SocketAddr, name: ProfileName, label: &str) 
 
 #[gpui_kit::test]
 async fn switches_real_installations_and_signs_out(cx: &mut TestAppContext) {
-    let work = tempfile::tempdir().unwrap();
+    let work = private_folder();
     let first_work = work.path().join("first");
     let second_work = work.path().join("second");
     let (first_daemon, first_address) = Daemon::start(&first_work);
