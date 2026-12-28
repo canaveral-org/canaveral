@@ -16,9 +16,13 @@ mod copies;
 mod disk;
 mod snapshots;
 #[cfg(target_os = "linux")]
+pub use super::local::service::{not_held, release_mount};
+#[cfg(target_os = "linux")]
 pub use super::service::enrolled::ServiceWriters;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use disk::MemberDisk;
+#[cfg(target_os = "linux")]
+pub use disk::{Haste, EXTRA_PAUSE};
 mod writer;
 pub use super::service::WriterJob;
 pub use snapshots::{SnapshotTask, SnapshotWork};

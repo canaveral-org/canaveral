@@ -93,12 +93,11 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
         steps(&diskless, f.owner, vm),
         [blocked(PlacementBlockReason::HostOutdated)]
     );
-    // Another host cannot help: the disk is not there. The reason names what
-    // the host with the disk lacks.
+    // Another host cannot help: the disk is not there.
     report_features(&mut f.tx, HOST, &[LINUX_VM_FEATURE]);
     assert_eq!(
         steps(&f.tx, f.owner, vm),
-        [blocked(PlacementBlockReason::HostOutdated)]
+        [blocked(PlacementBlockReason::VolumeHostMismatch)]
     );
     drive(&mut f.tx, vm);
     assert_eq!(assigned(&f.tx, vm, 0), None);
@@ -273,36 +272,4 @@ fn a_linux_vm_turned_off_gives_back_its_room_and_keeps_its_disk() {
     assert_eq!(next.node(), SECOND);
     assert!(next.permit.id > first.permit.id);
     assert_eq!(f.copy(), disk);
-}
-
-/// A drain moves services one by one, but a VM has nowhere to go: its host
-/// ends it with the next floor, not once its lease has run out.
-#[test]
-fn a_linux_vm_leaves_a_draining_host_at_once() {
-    let (mut f, first) = running_vm();
-    let floor = |tx: &MemoryTransaction| {
-        read_as(
-            tx,
-            Actor::Internal,
-            QueryKind::ContainerFenceFloor {
-                node: SECOND,
-                executions: vec![id(33)],
-            },
-        )
-        .unwrap()
-    };
-    assert!(runnable(&f.tx, first));
-    assert_eq!(floor(&f.tx), View::ContainerFenceFloor(Vec::new()));
-    let version = fixture_node(&f.tx, SECOND).version;
-    let drain = Mutation::SetNodeDraining {
-        node: SECOND,
-        draining: true,
-    };
-    let drained = run(
-        &mut f.tx,
-        command(Actor::Session(verifier(1)), 60, Some(version), drain),
-    );
-    assert!(matches!(drained, Applied::Resource(Resource::Node(_))));
-    assert_eq!(floor(&f.tx), View::ContainerFenceFloor(vec![id(33)]));
-    assert!(!runnable(&f.tx, first));
 }

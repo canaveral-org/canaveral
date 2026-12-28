@@ -56,9 +56,6 @@ pub enum VolumeSnapshotFailure {
 pub struct VolumeSnapshotSource {
     pub id: Uuid,
     pub name: String,
-    /// It held the data of a database. Whoever may not change databases must
-    /// not get at that data through the snapshot.
-    pub database: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

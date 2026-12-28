@@ -2948,7 +2948,6 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 2,
-            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: ImageRef { id: id(1) }.into(),

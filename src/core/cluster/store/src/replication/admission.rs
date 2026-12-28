@@ -152,6 +152,7 @@ mod tests {
             "relative_time" => Some(Relay::Voter),
             "allocate_volume"
             | "admit_ephemeral"
+            | "admit_offered_ephemeral"
             | "expire_ephemeral"
             | "notice_ephemeral_preemption"
             | "cancel_ephemeral_preemption"
@@ -174,8 +175,6 @@ mod tests {
             | "remove_model"
             | "create_database"
             | "bind_database"
-            | "set_database_running"
-            | "delete_database"
             | "create_secret"
             | "replace_secret"
             | "delete_secret"
@@ -521,7 +520,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 134, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 133, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

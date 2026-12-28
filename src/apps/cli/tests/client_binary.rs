@@ -336,3 +336,126 @@ fn recovery_key_approve_signs_offline() {
     assert!(!refused.status.success());
     assert!(!String::from_utf8_lossy(&refused.stdout).contains("\"signature\""));
 }
+
+/// A closed terminal ends the reader of the messages and then the run, often
+/// with two signals. The request must be withdrawn all the same.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_terminal_closed_withdraws_its_request() {
+    use std::{
+        process::Stdio,
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let requests = Arc::clone(&seen);
+    let routes = Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri| {
+        let requests = Arc::clone(&requests);
+        async move {
+            // Both signals come before the first answer.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut requests = requests.lock().unwrap();
+            let name = uri.path().rsplit('/').next().unwrap().to_owned();
+            requests.push(format!("{method} {name}"));
+            let cancelled = requests.iter().any(|request| request == "PUT cancel");
+            let state = if cancelled { "cancelled" } else { "waiting" };
+            axum::Json(serde_json::json!({
+                "state": state, "generation": 1, "fits": false, "reason": "unavailable",
+            }))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session.json");
+    let token = generate_credential(CredentialKind::Session).unwrap();
+    SessionStore::new(session.clone())
+        .save(
+            &ApiOrigin::new(api.parse().unwrap()).unwrap(),
+            token.expose(),
+        )
+        .unwrap();
+    let id = "00000000-0000-0000-0000-000000000001";
+    let mut run = Command::new(env!("CARGO_BIN_EXE_canaveral"))
+        .args(["--api", &api, "environment"])
+        .args(["--organisation", id, "--project", id])
+        .args(["run", "--image", "small", "--", "true"])
+        .env_clear()
+        .env("CANAVERAL_CORE_SESSION_FILE", &session)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(run.stderr.take());
+    let limit = Instant::now() + Duration::from_secs(30);
+    // It waits for a node once it asked why it waits.
+    while !seen.lock().unwrap().contains(&"GET placement".to_owned()) {
+        assert!(Instant::now() < limit, "{:?}", seen.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    for _ in 0..2 {
+        let signalled = Command::new("/bin/kill")
+            .args(["-HUP", &run.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(signalled.success());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let ended = loop {
+        if let Some(ended) = run.try_wait().unwrap() {
+            break ended;
+        }
+        assert!(Instant::now() < limit, "{:?}", seen.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let seen = seen.lock().unwrap();
+    assert!(seen.contains(&"PUT cancel".to_owned()), "{seen:?}");
+    assert_eq!(ended.code(), Some(129), "{seen:?}");
+}
+
+/// An address that refuses the connection got nothing. One that takes the
+/// request and hangs up may have made the change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_says_whether_it_may_have_been_made() {
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session.json");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    let token = generate_credential(CredentialKind::Session).unwrap();
+    SessionStore::new(session.clone())
+        .save(
+            &ApiOrigin::new(api.parse().unwrap()).unwrap(),
+            token.expose(),
+        )
+        .unwrap();
+    let id = "00000000-0000-4000-8000-000000000001";
+    let delete = [
+        "--api",
+        &api,
+        "service",
+        "-o",
+        id,
+        "-p",
+        id,
+        "delete",
+        id,
+        "--version",
+        "1",
+    ];
+    let hang_up = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        let read = tokio::io::AsyncReadExt::read(&mut stream, &mut request).await;
+        assert!(read.unwrap() > 0);
+    });
+    let cut = canaveral(&session, &delete).await;
+    hang_up.await.unwrap();
+    let refused = canaveral(&session, &delete).await;
+    for (output, exit, code) in [(cut, 8, "outcome_unknown"), (refused, 7, "network_error")] {
+        assert_eq!(output.status.code(), Some(exit));
+        let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(problem["code"], code);
+    }
+}
