@@ -8,7 +8,7 @@ use canaveral_sdk::types::{
 };
 
 use super::{nodes::Names, permanent};
-use crate::model::{format, ingress::Open, specs};
+use crate::model::{databases::ServiceName, format, ingress::Open, specs};
 
 pub const LIST: &str = "Routes";
 pub const LOADING: &str = "Loading routes…";
@@ -167,18 +167,57 @@ fn route_publication(route: &RouteResource) -> Option<String> {
     })
 }
 
-/// The API leaves the publication out of a list, so a row does not tell it.
-pub fn row_detail(route: &RouteResource, services: &Names) -> String {
-    format!(
-        "{}, to {}, {}",
-        listener(route),
-        backend(route, services),
-        permanent::state(&route.state)
-    )
+/// Said where how a route does could not be read.
+pub const STATE_UNREAD: &str = "Could not be checked";
+/// Instead of where a route leads, when that is gone.
+pub const NO_SERVICE: &str = "No service";
+/// Where a route leads whose service has no port of that name.
+pub const NO_PORT: &str = "No such port";
+/// How a route does whose service is gone.
+pub const SERVICE_GONE: &str = "Its service no longer exists";
+
+/// The address that people use, and what to say below it. A port has no name of
+/// its own, so it goes by the one of its route, as on the canvas.
+pub fn address(route: &RouteResource) -> (String, String) {
+    let name = route.spec.name.clone();
+    match &route.spec.workload.config.listener {
+        PermanentRouteConfigListener::Https(https) => (https.hostname.clone(), name),
+        PermanentRouteConfigListener::Tcp(_) => (name, listener(route)),
+    }
 }
 
-pub fn row_name(route: &RouteResource, services: &Names) -> String {
-    format!("{}, {}", route.spec.name, row_detail(route, services))
+/// Where a route leads and at which port, for its card, or which of the two is
+/// gone. `services` are those of the project, once they are read.
+pub fn leads_to(
+    route: &RouteResource,
+    services: Option<&[ServiceName]>,
+) -> Result<(String, String), &'static str> {
+    let service = match &route.spec.workload.config.backend {
+        PermanentRouteConfigBackend::Service(service) => service,
+        PermanentRouteConfigBackend::Environment(environment) => {
+            return Ok((ON_LOAN.into(), format!("port {}", environment.port)));
+        }
+    };
+    let name = match services {
+        None => "A service".into(),
+        Some(services) => {
+            let mut services = services.iter();
+            let known = services.find(|known| known.id == service.service_id);
+            let known = known.ok_or(NO_SERVICE)?;
+            if known.lacks_port(&service.port) {
+                return Err(NO_PORT);
+            }
+            known.name.clone()
+        }
+    };
+    Ok((name, format!("port {}", service.port)))
+}
+
+/// Something that was borrowed for a while, which has no name.
+const ON_LOAN: &str = "Something on loan";
+
+pub fn on_loan(port: u64) -> String {
+    format!("{ON_LOAN}, port {port}")
 }
 
 pub fn open(route: &RouteResource) -> String {

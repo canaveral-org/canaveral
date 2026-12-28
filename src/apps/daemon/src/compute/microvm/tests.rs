@@ -974,3 +974,29 @@ fn a_pause_ends_when_the_files_of_the_microvm_are_lost() {
     assert_eq!(fx.now(31), LeaseProgress::Removed);
     assert!(fx.provider.engine.list().unwrap().is_empty());
 }
+
+/// A restored control node knows the request from before a renewal. It raises
+/// the version, because this node refuses an older one, also to end the lease.
+#[test]
+fn a_lease_ends_at_an_earlier_deadline_that_a_restored_control_node_knows() {
+    let mut fx = Fixture::new();
+    let runtime = fx.runtime();
+    apply(&runtime, &fx.request, 10).unwrap();
+    let mut restored = fx.request.clone();
+    fx.request.state = EphemeralState::Ready;
+    fx.request.version += 1;
+    fx.request.lease.as_mut().unwrap().deadline = 90;
+    apply(&runtime, &fx.request, 11).unwrap();
+
+    restored.state = EphemeralState::Expired;
+    restored.version += 1;
+    assert!(matches!(
+        apply(&runtime, &restored, 20),
+        Err(LeaseError::StaleRequest)
+    ));
+    restored.version += 1 << 40;
+    assert_eq!(
+        apply(&runtime, &restored, 20).unwrap(),
+        LeaseProgress::Removed
+    );
+}

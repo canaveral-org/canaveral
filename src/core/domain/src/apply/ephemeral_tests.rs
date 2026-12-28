@@ -6497,3 +6497,73 @@ fn a_sandbox_explains_that_no_node_has_kvm() {
 }
 #[path = "ephemeral_tests/work_queue.rs"]
 mod work_queue;
+
+/// The node keeps the last version of a request that it saw, and refuses to
+/// end it for an older one.
+#[test]
+fn a_restored_lease_ends_although_its_node_saw_it_renewed() {
+    const MARGIN: u64 = 1 << 40;
+    let (mut tx, _, owner, _) = world();
+    let [running, waiting] = [id(9_701), id(9_702)];
+    for (op, request) in [(1, running), (2, waiting)] {
+        send(&mut tx, owner, op, 10, submit(PROJECT, request, blocker()));
+    }
+    let lease_id = id(9_703);
+    admit_live(&mut tx, 3, 11, lease_id);
+    let ready = Mutation::ReadyEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        lease_id,
+    };
+    state(
+        send(&mut tx, HOST_ACTOR, 4, 12, ready),
+        EphemeralState::Ready,
+    );
+
+    // The node before the restore renews the lease after the backup.
+    let mut lost = tx.clone();
+    let renew = Mutation::RenewEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        deadline: 300,
+    };
+    state(send(&mut lost, owner, 5, 13, renew), EphemeralState::Ready);
+    let seen = request_state(&lost, PROJECT, running);
+
+    let before = [running, waiting].map(|request| request_state(&tx, PROJECT, request));
+    let keys = tx.rows().keys().cloned().collect();
+    crate::persistence::supersede_predecessor(&mut tx, keys, MARGIN).unwrap();
+    assert_invariants(&tx, &"a restore with a lease");
+    let restored = request_state(&tx, PROJECT, running);
+    assert!(restored.version > seen.version + MARGIN / 2);
+    assert_eq!(
+        restored,
+        EphemeralRequest {
+            version: before[0].version + MARGIN,
+            ..before[0].clone()
+        }
+    );
+    // No node has a request that waits.
+    assert_eq!(request_state(&tx, PROJECT, waiting), before[1]);
+
+    // It ends at the deadline that was restored, and its room is free again.
+    let deadline = restored.lease.unwrap().deadline;
+    let expire = Mutation::ExpireEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+    };
+    let ended = send(&mut tx, CONTROL_ACTOR, 6, deadline, expire);
+    assert!(state(ended, EphemeralState::Expired).version > restored.version);
+    assert_eq!(choose(&tx, deadline), None);
+    let removed = Mutation::DestroyEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        lease_id,
+    };
+    send(&mut tx, HOST_ACTOR, 7, deadline, removed);
+    assert_eq!(choose(&tx, deadline).unwrap().request_id, waiting);
+}

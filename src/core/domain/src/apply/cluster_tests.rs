@@ -1994,12 +1994,15 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
+        | Mutation::EditVolume { .. }
+        | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. }
         | Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeUsage { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::DiscardVolumeCopy { .. }
         | Mutation::CreatePermanent { .. }
@@ -5986,6 +5989,8 @@ fn compose_vm() -> PermanentSpec {
             },
             volumes: vec![],
             secrets: vec![],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
     }
 }

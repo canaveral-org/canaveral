@@ -22,7 +22,7 @@ impl ServiceWithVolume {
         step.map(|step| *step)
     }
 
-    fn on_host(&mut self, seq: u64, mutation: Mutation) -> Applied {
+    pub(super) fn on_host(&mut self, seq: u64, mutation: Mutation) -> Applied {
         run(
             &mut self.tx,
             command(Actor::Node(SECOND), seq, None, mutation),
@@ -46,7 +46,7 @@ impl ServiceWithVolume {
         *copy
     }
 
-    fn begin(&mut self, seq: u64, operation: VolumeOperation) -> Applied {
+    pub(super) fn begin(&mut self, seq: u64, operation: VolumeOperation) -> Applied {
         let copy = self.copy();
         self.on_host(
             seq,
@@ -60,7 +60,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
+    pub(super) fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
         let copy = self.copy();
         let pending = copy.dispatch.unwrap();
         self.on_host(
@@ -80,7 +80,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn offer(&mut self) -> PermanentWork {
+    pub(super) fn offer(&mut self) -> PermanentWork {
         let object = self.service;
         resource_reply(remote(
             &mut self.tx,
@@ -104,6 +104,12 @@ impl ServiceWithVolume {
 
     pub(super) fn attach(&mut self) -> PermanentWork {
         let work = self.offer();
+        self.attach_to(work);
+        work
+    }
+
+    /// The host attaches the volume for its offered `work`.
+    pub(super) fn attach_to(&mut self, work: PermanentWork) {
         assert_eq!(
             self.on_host(7, Mutation::GrantVolumeAttachments { work }),
             Applied::Empty
@@ -125,7 +131,6 @@ impl ServiceWithVolume {
             self.begin(10, VolumeOperation::Detach),
             Applied::Rejected(ErrorCode::VolumeNotReady)
         );
-        work
     }
 
     pub(super) fn delete_service(&mut self) {
@@ -143,7 +148,7 @@ impl ServiceWithVolume {
         ));
     }
 
-    fn cleanup(&mut self) -> Applied {
+    pub(super) fn cleanup(&mut self) -> Applied {
         let offer = RemotePlacement::Offer {
             object: self.service,
             replica: 0,
@@ -602,6 +607,51 @@ fn id_only_service_skips_new_grants_but_can_release_an_existing_one() {
     assert!(matches!(f.volume_work(), Some(RemoteVolumeWork::Release {
         work: owner, copies,
     }) if owner == work && copies.len() == 1 && copies[0].object == f.volume));
+}
+
+#[test]
+fn a_volume_grows_only_once_the_whole_set_of_its_service_is_attached() {
+    let mut f = service_with_destinations(&[Some("/data"), Some("/cache")]);
+    let work = f.offer();
+    let grant = Mutation::GrantVolumeAttachments { work };
+    assert_eq!(f.on_host(11, grant), Applied::Empty);
+    let attach = VolumeOperation::Attach {
+        exposure: VolumeExposure::Path,
+    };
+    let Some(RemoteVolumeWork::Prepare { copies, .. }) = f.volume_work() else {
+        panic!("no preparation after grant");
+    };
+    let [first, second] = copies[..] else {
+        panic!("expected both volumes")
+    };
+    f.apply_volume_step(12, first, attach);
+    let mut host = fixture_node(&f.tx, SECOND);
+    host.cluster.budgets.volume_bytes *= 2;
+    put_node(&mut f.tx, host);
+    let kind = QueryKind::VolumeCopy {
+        object: first.object,
+    };
+    let Ok(View::VolumeCopy { volume, .. }) = read_as(&f.tx, Actor::Node(SECOND), kind) else {
+        panic!("missing volume")
+    };
+    let grow = Mutation::EditVolume {
+        object: first.object,
+        name: None,
+        size_bytes: Some(2 * volume.spec.size_bytes),
+        manager: PermanentManager::Direct,
+    };
+    let grown = run(&mut f.tx, command(f.owner, 14, Some(volume.version), grow));
+    assert!(matches!(grown, Applied::Resource(_)), "{grown:?}");
+
+    assert!(matches!(
+        f.volume_work(),
+        Some(RemoteVolumeWork::Prepare { copies, .. }) if copies.len() == 2
+    ));
+    f.apply_volume_step(15, second, attach);
+    assert!(matches!(
+        f.volume_work(),
+        Some(RemoteVolumeWork::Grow { work: owner, .. }) if owner == work
+    ));
 }
 
 #[test]

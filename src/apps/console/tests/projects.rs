@@ -12,8 +12,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, retype, settle, shop::Shop, spoken, visit, Fixture, ADA,
-    GRACE_IN_PROJECT, LAB, LIN, PROJECT,
+    click, dialog_open, open, operations, press, retype, settle, shop::Shop, spoken, visit,
+    Fixture, ADA, GRACE_IN_PROJECT, LAB, LIN, PROJECT,
 };
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -196,6 +196,9 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     for expected in [&unread, "Open project Example Docs, Nothing in it yet"] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    let aloud = common::said_aloud(cx, window);
+    let once = "Could not read what is in 1 project";
+    assert!(aloud.iter().any(|said| said == once), "{aloud:?}");
     // The project itself opens all the same.
     fixture.answer_project();
     fixture.answer_empty_projects();
@@ -442,6 +445,32 @@ async fn a_project_renamed_meanwhile_is_read_again(cx: &mut TestAppContext) {
         Stage::Editing(Some(errors::CHANGED_MEANWHILE))
     );
     assert_eq!(count(&fixture, "getProject"), 2);
+}
+
+#[gpui_kit::test]
+async fn enter_twice_on_delete_deletes_nothing(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = on_website(cx, &fixture).await;
+    click(cx, window, "delete-project");
+    assert!(dialog_open(cx, window));
+    // The first Enter opened the dialog. The second one is on Cancel.
+    press(cx, window, &["enter"]);
+    assert!(!dialog_open(cx, window));
+    assert_eq!(count(&fixture, "deleteProject"), 0);
+
+    // With the keyboard it is one step from Cancel to the deletion.
+    click(cx, window, "delete-project");
+    fixture.api.reply(
+        "deleteProject",
+        FakeResponse::problem(409, "parent_not_empty"),
+    );
+    press(cx, window, &["shift-tab", "enter"]);
+    assert_eq!(count(&fixture, "deleteProject"), 1);
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(errors::PROJECT_NOT_EMPTY))
+    );
 }
 
 #[gpui_kit::test]

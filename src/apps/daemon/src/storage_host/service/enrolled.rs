@@ -97,7 +97,12 @@ impl ServiceWriters {
             unpin(&mut runtime, work)
         };
         let releasing = dispatch.operation == VolumeOperation::Detach;
-        let slot = if releasing {
+        let growing = dispatch.operation == VolumeOperation::Grow;
+        let slot = if growing {
+            // A restarted executor has no writer. It cannot grow under the
+            // old one, which control stops and detaches first.
+            slots.get_mut(&key).ok_or(HELD)?
+        } else if releasing {
             let Some(slot) = slots.get_mut(&key) else {
                 driver
                     .recover_service_writer(self.host, job, before_release, |file| {
@@ -119,6 +124,20 @@ impl ServiceWriters {
             }) {
                 slots.remove(&key);
             }
+            // A control node restored from a backup attaches a later writer
+            // without knowing this one. The runtime refuses to drop the pins
+            // of an execution that is still there.
+            if let Some(lapsed) = slots.get_mut(&key).filter(|slot| slot.lapsed(job, work)) {
+                let mut runtime = runtime.lock().map_err(|_| HELD)?;
+                unpin(&mut runtime, lapsed.work).map_err(|_| ErrorCode::VolumeWriterBusy)?;
+                if let Some(writer) = &mut lapsed.writer {
+                    writer
+                        .holder
+                        .let_go()
+                        .map_err(|fault| self.hold(job.object.id, VolumeHold::Fault(fault)))?;
+                }
+                slots.remove(&key);
+            }
             slots.entry(key).or_insert(fresh)
         };
         if slot.work != work {
@@ -126,11 +145,20 @@ impl ServiceWriters {
         }
         let action = if releasing {
             ServiceVolumeAction::Release
+        } else if growing {
+            ServiceVolumeAction::Grow
         } else {
             ServiceVolumeAction::Prepare(&self.mount)
         };
-        slot.apply_writer(driver, job, action, before_release)
-            .map_err(|reason| self.hold(job.object.id, reason))?;
+        if let Err(mut reason) = slot.apply_writer(driver, job, action, before_release) {
+            // The next sweep attaches once the disk lock is free.
+            if !releasing && reason == VolumeHold::Fault(VolumeFault::Busy) {
+                if let Err(fault) = driver.release_left_writer(work, job, &self.mount) {
+                    reason = VolumeHold::Fault(fault);
+                }
+            }
+            return Err(self.hold(job.object.id, reason));
+        }
         self.free(job.object.id);
         Ok(receipt)
     }

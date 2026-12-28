@@ -585,9 +585,37 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
     let read = agent.call("files_read", read).await.unwrap();
     assert_eq!(read["data"], "second version\n");
 
-    let started = agent.call("commands_run", shell(4, "sleep 600")).await;
+    // A whole file goes there and comes back.
+    let folder = tempfile::tempdir().unwrap();
+    let (here, copy) = (folder.path().join("here"), folder.path().join("copy"));
+    let data: Vec<u8> = (0..3_000_000u64).map(|n| (n * n % 251) as u8).collect();
+    std::fs::write(&here, &data).unwrap();
+    let upload = json!({"file": here, "path": "data.bin", "replace": false, "mode": 0o600});
+    let sent = agent.call("files_upload", on_target(Some(4), upload)).await;
+    let sent = sent.unwrap();
+    assert_eq!(sent["bytes"], data.len());
+    let next = sent["nextMutation"].as_u64().unwrap();
+    let mut sum = shell(
+        next,
+        "sha256sum data.bin; cat data.bin data.bin > twice.bin",
+    );
+    sum["waitMs"] = json!(20_000);
+    let sum = agent.call("commands_run", sum).await.unwrap();
+    let printed = sum["result"]["stdout"]["data"].as_str().unwrap();
+    assert!(
+        printed.starts_with(sent["sha256"].as_str().unwrap()),
+        "{sum}"
+    );
+    let download = json!({"path": "twice.bin", "file": copy, "replace": false});
+    let download = on_target(Some(next + 1), download);
+    let saved = agent.call("files_download", download).await.unwrap();
+    assert_eq!(saved["bytes"], 2 * data.len());
+    assert!(std::fs::read(&copy).unwrap() == [&data[..], &data].concat());
+    let next = saved["nextMutation"].as_u64().unwrap();
+
+    let started = agent.call("commands_run", shell(next, "sleep 600")).await;
     let command = started.unwrap()["command"].take();
-    let cancel = on_target(Some(5), json!({"command": command}));
+    let cancel = on_target(Some(next + 1), json!({"command": command}));
     agent.call("commands_cancel", cancel).await.unwrap();
     let inspect = on_target(None, json!({"command": command, "stdout": 0, "stderr": 0}));
     let ended = timeout(Duration::from_secs(20), async {

@@ -1,7 +1,7 @@
 //! The organisation and project that commands use when none is named, which
 //! `canaveral use` remembers per profile, and finding either by its name.
 
-use super::{render, Api, Failure};
+use super::{completion, render, Api, Failure};
 use canaveral_sdk::{
     collect_pages,
     stored::{ProfileName, ProfileStore},
@@ -41,10 +41,10 @@ impl FromStr for Reference {
 #[derive(Args, Clone, Default)]
 pub struct Place {
     /// Organisation, by name or ID [default: the one set with `use`]
-    #[arg(long, short, value_name = "ORGANISATION")]
+    #[arg(long, short, value_name = "ORGANISATION", add = completion::organisations())]
     pub organisation: Option<Reference>,
     /// Project, by name or ID [default: the one set with `use`]
-    #[arg(long, short, value_name = "PROJECT")]
+    #[arg(long, short, value_name = "PROJECT", add = completion::projects())]
     pub project: Option<Reference>,
 }
 
@@ -166,8 +166,10 @@ impl ContextFile {
 #[derive(Args)]
 pub struct Use {
     /// Organisation, by name or ID. Without one, print the current choice.
+    #[arg(add = completion::organisations())]
     organisation: Option<Reference>,
     /// Project, by name or ID.
+    #[arg(add = completion::projects())]
     project: Option<Reference>,
     /// Forget the current choice.
     #[arg(long, conflicts_with = "organisation")]

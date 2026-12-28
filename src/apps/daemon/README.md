@@ -47,6 +47,7 @@ during setup. Move it offline and keep it secret.
 | `status --local` | Read local state through filesystem permissions, without the network. |
 | `setup-credential` | Print the pending operator setup credential. |
 | `join` | Enrol this machine with a join string from stdin or `--offer-file`. |
+| `restore` | [Restore a lost control node](#restore-a-lost-control-node) from a backup. |
 | `control-request` | Create a control learner request for this enrolled node. |
 | `mesh-worker` | Run the WireGuard mesh worker (Linux). |
 | `mesh-link` | Create or remove the WireGuard link for `mesh-worker --host-socket`, as root (Linux). |
@@ -87,6 +88,8 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `api_advertise` | API address other control nodes use |
 | `enrolment_bind`, `enrolment_advertise` | Join listener and the address members reach (off) |
 | `replication_bind` | Creates a replica. Fixed at creation (off) |
+| `backup_minutes` | Minutes between [backups](#state-and-backups), 1 to 1440 (15) |
+| `backup_dir` | An existing folder that gets a copy of every backup (none) |
 | `node_certificate_seconds` | 60 to 86400 (12 hours) |
 | `node_renew_before_seconds` | 15 to 86400 (2 hours) |
 | `mesh_advertise` | WireGuard address, or `auto` for the node's address on its path to control. Unset disables the mesh |
@@ -206,7 +209,8 @@ the installation. A marker without its matching database stops startup.
 
 **A copy of the state directory is a secret.** It holds private keys, such as
 `control-ca.json`, `node-enrolment.json` and `mesh-key.json`, and
-credentials. Stop the daemon, copy the whole directory and encrypt the copy.
+credentials. To copy it yourself, stop the daemon, copy the whole directory and
+encrypt the copy.
 
 The key that seals project secrets, `service-secrets-wrapping-key`, is in it
 too, so a copy opens every secret. To keep the two apart, leave that file out
@@ -221,6 +225,60 @@ Create the first secret, stop the daemon, move the file, set
 the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
 is cleared. The installed service does not support this setting yet: its
 configuration belongs to the installer, which refuses to upgrade a changed one.
+
+A control node with `replication_bind` backs up its cluster's state while it
+runs: every `backup_minutes`, at each start, and when a control node's
+certificate or keys change. Each backup is one file in `backups/` under the
+state directory, encrypted for the installation's recovery key. Every other
+machine of the cluster fetches a copy into `backups/` under its own state
+directory within a minute. It cannot read it.
+
+**In a cluster of one machine, set `backup_dir` to a folder on another disk or
+machine**, or a lost disk takes the backups with it. The Linux service may
+write only to its own directories, so add `ReadWritePaths=FOLDER` with
+`systemctl edit canaveral-core`.
+
+Each place keeps the newest four backups and the last of each day for a week.
+`status --local` on the control node shows when the last backup was made
+(`lastBackupAt`), when the newest one that another machine also has was made
+(`lastCopyAt`), and any problem.
+
+Backups cover a cluster with one control node. They hold services, settings,
+accounts, certificates and secrets, with the keys that open them, not the data
+in volumes.
+
+### Restore a lost control node
+
+You need the recovery key and a backup, for example the newest file in
+`backups/` on another machine of the cluster. The new machine takes over the lost
+one's identity and addresses, so give it the same IP addresses and settings,
+and **do not start the old machine again**. If it does come back, it stops and
+stays stopped as soon as it reaches the new one or another machine shows it that
+it was replaced. Until then it runs its own services again, next to the new ones.
+
+**To try a restore, use a machine that cannot reach the cluster.** Once started,
+it replaces the original for good, also one that still works.
+
+1. [Install](install/README.md) the same release or a later one, with the
+   lost node's configuration, and stop the service. With `--managed-mesh`, also
+   stop `canaveral-network`, which takes `canaveral-mesh` with it. Do not set
+   the node up.
+2. As the service account, run `canaverald restore FILE --system`. It prints a
+   request.
+3. Where the recovery key is, run
+   `canaveral backup unlock --key-file KEY REQUEST`. This works offline. Paste
+   the code it prints into the restore.
+4. Start what you stopped. Your services start after about two minutes, when
+   everything the lost node allowed to run has stopped.
+
+If the lost node's configuration set `acme_wrapping_key_file` or
+`service_secrets_key_file`, move the files that the restore names in
+`wrappingKeyFiles` there before step 4.
+
+Other machines reconnect by themselves. Upgrade one that runs an older release:
+until then, a service with a volume can stay down there. **Everything changed
+after the backup is lost.** A machine that joined after it must join again, and one removed
+after it is back in the list. Volumes on the lost machine itself are gone.
 
 ## Upgrade
 

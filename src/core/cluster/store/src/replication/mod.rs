@@ -114,7 +114,7 @@ pub(crate) use control::{
     node_write_rejection, MembershipEffect,
 };
 pub(crate) use control::{
-    applied_departure, control_state, rebase_for_recovery, save_control_state,
+    applied_departure, control_state, extend_for_restore, rebase_for_recovery, save_control_state,
     valid_control_endpoints, valid_pin, ControlState,
 };
 pub use control::{

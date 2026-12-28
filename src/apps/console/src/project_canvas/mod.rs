@@ -14,7 +14,7 @@ pub mod outline;
 mod places;
 pub mod provider;
 pub mod screen;
-mod text;
+pub(crate) mod text;
 
 #[cfg(test)]
 mod tests;
