@@ -24,7 +24,7 @@ const SHAPE: f32 = 1.5;
 fn rank(thing: Thing) -> usize {
     match thing {
         Thing::Route(_) => 0,
-        Thing::Service(_) => 1,
+        Thing::Service(_) | Thing::New => 1,
         Thing::Volume(_) => 2,
     }
 }

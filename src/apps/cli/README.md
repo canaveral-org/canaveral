@@ -87,6 +87,7 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
+| `simulator` | Borrow an iPhone or iPad simulator, and give it back |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `connect` | Reach a private service from this computer (preview) |
 | `stack` | A whole app from one file (preview) |
@@ -102,6 +103,17 @@ colors off. Changes to an existing resource take its `--version` or
 `--generation` from the latest `show`. Page lists with `--limit` and
 `--cursor`. `permanent` and `service` take the name of an existing VM, service
 or route in place of its ID.
+
+Run one command in a microVM of its own on a worker that
+[runs microVMs](../daemon/README.md#microvms):
+
+```sh
+canaveral environment --organisation ID --project ID run --image small -- uname -a
+```
+
+The output and the exit code are those of the command. The microVM has no
+network and gets no input. It is removed when the command ends, on Ctrl-C and
+when `--seconds` are over.
 
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
@@ -140,6 +152,11 @@ viewers may already have lost the rights it lists.
 | 8 | Outcome unknown: the change may have been applied |
 | 9 | Upgrade preview incomplete |
 | 10 | `--wait` ended before the change was finished. The change itself stays |
+
+`environment run` exits with the code of its command, or 124 when the command
+ran out of time. A signal such as Ctrl-C ends it with 128 plus the number of the
+signal, after it removed the microVM. Once the request has ended, another signal
+ends the wait for the removal.
 
 On exit 8, repeat the same command with `--operation-id <id>` from the message
 within 24 hours. It is applied at most once. If you gave a name, or left the

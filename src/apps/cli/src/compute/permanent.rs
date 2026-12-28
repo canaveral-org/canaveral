@@ -87,12 +87,10 @@ pub(super) enum Command {
         #[arg(value_name = "NAME_OR_ID")]
         id: Reference,
     },
-    /// Read the current container tails for a service.
-    Logs {
-        /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
-        id: Reference,
-    },
+    /// The last output as the node holds it, without lines or times. Only
+    /// `permanent` has it: `service logs` reads more.
+    #[command(skip)]
+    Logs { id: Reference },
     /// Change one. The file holds only the parts of the spec to change.
     #[command(after_help = "Example:\n  canaveral service edit web --spec change.json --wait")]
     Edit {
@@ -162,6 +160,28 @@ pub(super) enum Command {
         #[arg(long, allow_hyphen_values = true)]
         cursor: Option<String>,
     },
+}
+
+/// The commands of `permanent`.
+#[derive(Subcommand)]
+pub(super) enum Stored {
+    #[command(flatten)]
+    Common(Command),
+    /// Read the current container tails for a service.
+    Logs {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
+    },
+}
+
+impl From<Stored> for Command {
+    fn from(command: Stored) -> Self {
+        match command {
+            Stored::Common(command) => command,
+            Stored::Logs { id } => Self::Logs { id },
+        }
+    }
 }
 
 fn new_id(text: &str) -> Result<Uuid, &'static str> {

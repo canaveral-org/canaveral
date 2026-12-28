@@ -119,6 +119,7 @@
     "canaverald-bin::config": "composition converted",
     "canaverald-bin::host_keeper": "lifecycle converted",
     "canaverald-bin::host_network": "lifecycle",
+    "canaverald-bin::host_runtime": "lifecycle",
     "canaverald-bin::install_cli": "lifecycle converted",
     "canaverald-bin::local_cli": "lifecycle",
     "canaverald-bin::local_status": "lifecycle",
@@ -164,6 +165,7 @@
     "canaverald::storage_host::member": "storage converted",
     "canaverald::storage_host::service": "storage converted",
     "canaverald::transport": "foundation converted",
+    "canaverald::unknown_callers": "identity",
     "canaverald::watch": "foundation converted",
     "canaverald::workload_host": "unsplit host compute CVRL-97"
   },

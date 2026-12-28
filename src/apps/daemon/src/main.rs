@@ -9,6 +9,8 @@ mod config;
 mod host_keeper;
 #[cfg(unix)]
 mod host_network;
+#[cfg(unix)]
+mod host_runtime;
 #[cfg(any(feature = "installer", all(unix, test)))]
 mod install_cli;
 #[cfg(unix)]
@@ -58,6 +60,11 @@ fn main() -> ExitCode {
                 return run_supervisor(command);
             }
         }
+    }
+    // The daemon starts itself as the helper that keeps a borrowed simulator
+    // to its deadline.
+    if let Some(code) = canaveral_mobile_native::lease_helper() {
+        return code;
     }
     // This installer probe must bypass CLI environment and config parsing.
     if std::env::args_os().skip(1).eq(["--state-format-version"]) {

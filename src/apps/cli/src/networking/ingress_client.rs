@@ -130,6 +130,16 @@ pub(super) enum Hostname {
     },
 }
 
+/// `service` has every command of `permanent service`, and shows its logs in
+/// a way of its own.
+#[derive(Subcommand)]
+pub(super) enum Service {
+    #[command(flatten)]
+    Common(permanent::Command),
+    /// Print the recent output lines of a service, oldest first.
+    Logs(super::logs::Logs),
+}
+
 /// Whether a limit fits the 16 bits that the API keeps for it.
 fn fits_u16(value: u64) -> bool {
     u16::try_from(value).is_ok()
@@ -489,9 +499,9 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(service.command, super::super::Operation::Service {
-            command: crate::cli::permanent::Command::Show {
+            command: Service::Common(permanent::Command::Show {
                 id: crate::cli::reference::Reference::Id(id),
-            },
+            }),
             ..
         } if id.to_string() == route));
 

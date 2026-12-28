@@ -103,30 +103,37 @@ pub fn new_setup_name(member: &OrganisationMember) -> String {
 /// The options of a role in an organisation, in order.
 pub const ROLES: [OrganisationRole; 2] = [OrganisationRole::Owner, OrganisationRole::Member];
 
-/// Who a setup credential was for, by name when the member is known.
-pub fn audit_for(record: &SetupAudit, members: &[OrganisationMember]) -> String {
+/// Who a setup credential was for, by name when the member is known. Without
+/// the members read, nothing here says whether someone is still one.
+pub fn audit_for(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> String {
+    let Some(members) = members else {
+        return format!("Member {}", record.member_id);
+    };
     members
         .iter()
         .find(|member| member.id == record.member_id)
         .map(name)
-        .unwrap_or_else(|| format!("Member {}", record.member_id))
+        .unwrap_or_else(|| format!("A former member ({})", record.member_id))
 }
 
 /// Who issued a setup credential, by name when they are a member.
-pub fn audit_by(record: &SetupAudit, members: &[OrganisationMember]) -> String {
+pub fn audit_by(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> String {
     account(record.created_by, members)
 }
 
-fn account(id: canaveral_sdk::types::Id, members: &[OrganisationMember]) -> String {
+fn account(id: canaveral_sdk::types::Id, members: Option<&[OrganisationMember]>) -> String {
+    let Some(members) = members else {
+        return format!("account {id}");
+    };
     members
         .iter()
         .find(|member| member.account_id == Some(id))
         .and_then(|member| member.display_name.clone())
-        .unwrap_or_else(|| format!("Account {id}"))
+        .unwrap_or_else(|| format!("someone who is not a member ({id})"))
 }
 
 /// Whether, when and by whom a setup credential was redeemed.
-pub fn outcome(record: &SetupAudit, members: &[OrganisationMember]) -> String {
+pub fn outcome(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> String {
     match (record.redeemed_at, record.redeemed_by) {
         (Some(at), Some(by)) => {
             format!(
@@ -141,7 +148,7 @@ pub fn outcome(record: &SetupAudit, members: &[OrganisationMember]) -> String {
 }
 
 /// What a row of the audit shows below its member.
-pub fn audit_detail(record: &SetupAudit, members: &[OrganisationMember]) -> String {
+pub fn audit_detail(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> String {
     format!(
         "Issued {} by {} · {}",
         format::date(record.created_at),
@@ -151,7 +158,7 @@ pub fn audit_detail(record: &SetupAudit, members: &[OrganisationMember]) -> Stri
 }
 
 /// A row of the audit, as it is read out.
-pub fn audit_row(record: &SetupAudit, members: &[OrganisationMember]) -> String {
+pub fn audit_row(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> String {
     format!(
         "Setup credential for {}, {}",
         audit_for(record, members),
@@ -159,7 +166,7 @@ pub fn audit_row(record: &SetupAudit, members: &[OrganisationMember]) -> String 
     )
 }
 
-pub fn audit_details_name(record: &SetupAudit, members: &[OrganisationMember]) -> String {
+pub fn audit_details_name(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> String {
     format!(
         "Details of the setup credential for {}",
         audit_for(record, members)
@@ -207,14 +214,19 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            audit_row(&record, std::slice::from_ref(&ada)),
+            audit_row(&record, Some(std::slice::from_ref(&ada))),
             "Setup credential for Ada Example, Issued 15 December 2025 by Ada Example, Not redeemed"
         );
         record.redeemed_at = Some(1_765_800_000);
         record.redeemed_by = ada.account_id;
         assert_eq!(
-            outcome(&record, &[]),
-            "Redeemed by Account 0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5 on 15 December 2025"
+            outcome(&record, Some(&[])),
+            "Redeemed by someone who is not a member (0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5) on 15 December 2025"
+        );
+        // Before the members are read, nobody is called a former one.
+        assert_eq!(
+            audit_row(&record, None),
+            "Setup credential for Member 6a1b2c3d-0000-4000-8000-000000000009, Issued 15 December 2025 by account 0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5, Redeemed by account 0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5 on 15 December 2025"
         );
         assert_eq!(
             super::super::dialogs::expiry(Some(1_765_843_200)),

@@ -277,7 +277,11 @@ mod tests {
             let words = ["canaveral", "service", "create", "--spec"];
             let words = words.into_iter().chain([spec.to_str().unwrap()]);
             let args = <crate::cli::Args as clap::Parser>::try_parse_from(words).unwrap();
-            let crate::cli::Operation::Service { command, .. } = args.command else {
+            let crate::cli::Operation::Service {
+                command: crate::cli::ingress_client::Service::Common(command),
+                ..
+            } = args.command
+            else {
                 panic!("a service command");
             };
             let failure = command.run(api, scope, scope, Kind::Service).await;
