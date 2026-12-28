@@ -451,6 +451,11 @@ impl Fixture {
         );
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.answer_unmeasured();
+    }
+
+    /// The last hour of Node One, which does not measure what it uses.
+    pub fn answer_unmeasured(&self) {
         let none = json!({
             "nodeId": NODE_ONE, "now": 1_798_412_345, "state": "none", "reason": "not_measured",
             "capacity": { "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30 },

@@ -19,6 +19,7 @@ use crate::{
         hue,
         mark::mark,
         meter::{gauge_bar, meter},
+        ring::HIGH,
         timeline::{timeline, Line},
     },
     model::{
@@ -529,6 +530,10 @@ impl NodeScreen {
         };
         let chart = |id: &'static str, name, measure, color| {
             let parts = hour.lines(measure);
+            let last = parts.last().and_then(|part| part.last());
+            // As its ring, where it ends nearly full.
+            let full = last.is_some_and(|(_, used)| *used >= HIGH);
+            let color = if full { hue::full(cx) } else { color };
             let line = Line { parts, first: true };
             let name = map::hour(name, hour, measure);
             div()

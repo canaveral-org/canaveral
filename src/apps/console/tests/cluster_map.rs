@@ -694,7 +694,10 @@ async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut Test
         })
         .unwrap();
     assert_spoken(&tree, &[r#""role": "Complementary""#]);
-    assert!(!tree.contains("% in use"), "{tree}");
+    // Neither on the bars of its apps nor on its rings.
+    for old in ["% in use", "CPUs in use"] {
+        assert!(!tree.contains(old), "{old}: {tree}");
+    }
     settle(cx);
     assert_spoken(&spoken(cx, window), &[used]);
 }
