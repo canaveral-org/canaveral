@@ -6,6 +6,7 @@ use canaveral_domain_cluster::{
     LevelChoice, LevelId, LevelKind, PriorityLevels, PriorityLevelsEdit, ProjectPriority,
     WaitingSlot, WorkLevel, MAX_WAITING_SLOTS,
 };
+use std::collections::BTreeMap;
 
 /// The levels, or the ones Canaveral ships with until an operator edits them.
 pub(in crate::apply) fn levels(reader: &impl Reader) -> StorageResult<PriorityLevels> {

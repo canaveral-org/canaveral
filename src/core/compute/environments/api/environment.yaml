@@ -591,8 +591,8 @@ components:
         resources: {$ref: '#/components/schemas/ResourceAmounts'}
         durationSeconds: {type: integer, minimum: 1, maximum: 4294967295}
         access: {$ref: '#/components/schemas/EphemeralNetworkAccess'}
-        priority: {type: integer, minimum: 0, maximum: 7, description: A number from before there were levels. It counts when level is absent.}
-        level: {type: integer, minimum: 0, maximum: 10000, description: The chosen priority level, or 0 for the default level of its kind.}
+        priority: {type: integer, minimum: 0, maximum: 7, description: 'A number from before there were levels. It counts when level is absent.'}
+        level: {type: integer, minimum: 0, maximum: 10000, description: 'The chosen priority level, or 0 for the default level of its kind.'}
         preemptible: {type: boolean}
         queueDeadline: {$ref: '#/components/schemas/Timestamp'}
     EphemeralSubmit:
