@@ -2648,8 +2648,6 @@ impl Store for WideStore {
                             object,
                             replicas: self.template.resource.spec.replica_count(),
                             retiring: None,
-                            standins: Vec::new(),
-                            moving: false,
                         })
                         .collect(),
                     next_after: items.map(|object| object.id),
@@ -3426,8 +3424,6 @@ impl Store for ReplicaScan {
                             object,
                             replicas: 1,
                             retiring: None,
-                            standins: Vec::new(),
-                            moving: false,
                         })
                         .collect(),
                     next_after: items.map(|object| object.id),

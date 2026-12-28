@@ -114,7 +114,7 @@ pub(crate) use control::{
     node_write_rejection, MembershipEffect,
 };
 pub(crate) use control::{
-    applied_departure, control_state, rebase_for_recovery, save_control_state,
+    applied_departure, control_state, extend_for_restore, rebase_for_recovery, save_control_state,
     valid_control_endpoints, valid_pin, ControlState,
 };
 pub use control::{
@@ -143,6 +143,7 @@ pub(crate) use tests::forwarded_by;
 #[cfg(test)]
 pub(crate) use tests::mesh_fencing::assert_ordinary_reenrolment;
 
+pub use diagnostics::{WRITE_TIME_LIMIT, WRITE_TIME_SLOW};
 pub use membership::{
     Configuration, ControlSnapshot, LeaderBarrier, LeaderBarrierError, MembershipError,
     MembershipView, PeerProgress, PendingTransition, PromotionBlocker, Revision,
@@ -631,11 +632,11 @@ pub(crate) struct Replication {
     confirmation_disabled: AtomicBool,
 }
 
-#[derive(Clone, Copy)]
 struct PeerContact {
     identity: PeerIdentity,
     at: Instant,
     applied: Option<LogPosition>,
+    writes: diagnostics::WriteTimes,
 }
 
 impl Replication {
@@ -821,7 +822,7 @@ impl Replication {
             .now()
             .saturating_duration_since(*self.last_contact.lock().unwrap());
         let seed = self.options.transport.seed_revision();
-        let (campaign, leader, basis, committed_id, is_leader, behind, finishers) = node
+        let (campaign, leader, basis, committed_id, is_leader, behind, finishers, position) = node
             .with_raft_state(move |state| {
                 let (committed, effective) = memberships(state);
                 let local_voter = consensus_voter(local, state);
@@ -871,6 +872,9 @@ impl Replication {
                     is_leader && local_voter,
                     behind_seed(seed, committed),
                     finishers,
+                    state
+                        .cluster_committed()
+                        .map(|id| (state.vote_ref().leader_id().term(), id.index)),
                 )
             })
             .await
@@ -907,9 +911,16 @@ impl Replication {
             // taking over. Once the joint step has committed, it stops both
             // heartbeats and writes, so that another voter campaigns. The
             // transport carries no transfer message. While none of those that
-            // can finish the change answers, it keeps leading: it can still
+            // can finish the change can win, it keeps leading: it can still
             // renew leases, and nobody else could do more.
-            match finishers.into_iter().find(|id| self.answers(*id)) {
+            let lagging = position.and_then(|(term, index)| {
+                crate::raft::unmatched(node, local.node_id, term, &finishers, index)
+            });
+            let can_win = |id: &Uuid| {
+                let caught_up = lagging.as_ref().is_some_and(|ids| !ids.contains(id));
+                caught_up && self.answers(*id)
+            };
+            match finishers.into_iter().find(can_win) {
                 Some(successor) => node.trigger().transfer_leader(successor).await,
                 None => node.trigger().heartbeat().await,
             }
@@ -1006,20 +1017,36 @@ impl Replication {
             }
         }
         let previous = contacts
-            .get(&identity.node_id)
+            .remove(&identity.node_id)
             .filter(|contact| contact.identity == identity);
-        let applied = applied
-            .as_ref()
-            .map(LogPosition::from_log_id)
-            .or_else(|| previous.and_then(|contact| contact.applied));
+        let (known, writes) = previous
+            .map(|contact| (contact.applied, contact.writes))
+            .unwrap_or_default();
+        let applied = applied.as_ref().map(LogPosition::from_log_id).or(known);
         contacts.insert(
             identity.node_id,
             PeerContact {
                 identity,
                 at: self.clock().now(),
                 applied,
+                writes,
             },
         );
+    }
+
+    /// Keeps how long `peer` took to store a write and answer, or how long
+    /// this node waited for that in vain.
+    fn record_write(&self, peer: PeerIdentity, took: Duration) {
+        let now = self.clock().now();
+        if let Some(contact) = self
+            .contacts
+            .lock()
+            .unwrap()
+            .get_mut(&peer.node_id)
+            .filter(|contact| contact.identity == peer)
+        {
+            contact.writes.push(now, took);
+        }
     }
 
     /// Whether `peer` answered this node within the shortest election wait.
@@ -1266,11 +1293,6 @@ impl Replication {
         let guard = self.authority.lock().await;
         if commands.iter().any(vm_dispatch::dispatch_command) {
             self.require_vm_dispatch().await?;
-        }
-        for prepared in &commands {
-            if let Prepared::Command { command, .. } = prepared {
-                self.check_vm_dispatch(command).await?;
-            }
         }
         if commands
             .iter()
@@ -1924,7 +1946,9 @@ impl Replication {
         command: Command,
     ) -> Result<Outcome, StoreError> {
         deadline(self.clock(), RPC_TIMEOUT, async {
-            self.check_vm_dispatch(&command).await?;
+            if vm_dispatch::new_command(&command) {
+                self.require_vm_dispatch().await?;
+            }
             let leader = self.known_leader().await?;
             let response = self
                 .rpc(&leader, Request::Propose(command), RPC_TIMEOUT)
@@ -1991,6 +2015,8 @@ impl Replication {
         timeout: Duration,
     ) -> io::Result<Response> {
         let mut established = false;
+        let stores = matches!(&request, Request::Append(append, _) if !append.entries.is_empty());
+        let sent = self.clock().now();
         let result = deadline(self.clock(), timeout, async {
             let (_, responder, _) = request_policy(&request);
             let session = self.sessions.connect(self, peer).await?;
@@ -2003,12 +2029,21 @@ impl Replication {
             Ok(response)
         })
         .await;
-        if established
+        let late = established
             && result
                 .as_ref()
-                .is_err_and(|error| error.kind() == io::ErrorKind::TimedOut)
-        {
+                .is_err_and(|error| error.kind() == io::ErrorKind::TimedOut);
+        if late {
             self.record_renewal_peer_loss(peer.identity.node_id);
+        }
+        if stores && (late || matches!(result, Ok(Response::Append(Ok(_), _)))) {
+            // One that came too late took at least the whole wait.
+            let took = if late {
+                Duration::from_millis(crate::raft::RPC_DEADLINE_MS)
+            } else {
+                self.clock().now().saturating_duration_since(sent)
+            };
+            self.record_write(peer.identity, took);
         }
         result
     }

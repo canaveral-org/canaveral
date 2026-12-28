@@ -3,8 +3,8 @@
 //! launches, refusing what a host does not run.
 
 use crate::registry::{ImageProcessRefusal, PulledImage};
-use crate::{ContainerSpec, Limits, Port, Profile, Protocol, ReplicaSpec, VolumeMount};
-use canaveral_domain::{service_volume_destination_valid, ServiceEngine, ServiceSpec};
+use crate::{ContainerSpec, Limits, Port, Protocol, ReplicaSpec, VolumeMount};
+use canaveral_domain::{service_volume_destination_valid, ServiceSpec};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -75,14 +75,8 @@ pub fn replica_spec_with_volumes(
         let image = images
             .get(&member.image.key())
             .ok_or(LaunchRefusal::ImageMissing(member.image.key()))?;
-        // An engine has its own command, volume and health check, so what the
-        // image declares for them does not apply.
-        let process = match service.engine {
-            Some(_) => image.process_without_defaults().map(Cow::Owned),
-            None => image.checked_process().map(Cow::Borrowed),
-        };
-        let launch = match process {
-            Ok(process) => Ok(process),
+        let launch = match image.checked_process() {
+            Ok(process) => Ok(Cow::Borrowed(process)),
             Err(ImageProcessRefusal::Volumes) if !volumes.is_empty() => {
                 image.process_for_mounts(&volumes).map(Cow::Owned)
             }
@@ -140,10 +134,6 @@ pub fn replica_spec_with_volumes(
                 .collect(),
             volumes,
             secrets: Vec::new(),
-            profile: match service.engine {
-                Some(ServiceEngine::Postgresql) => Profile::Postgresql,
-                None => Profile::Standard,
-            },
         });
     }
     if !mounted.is_empty() {
@@ -192,7 +182,6 @@ mod tests {
             architecture: "x86_64".into(),
             containers,
             replicas: 1,
-            engine: None,
             stopped: false,
         }
     }
