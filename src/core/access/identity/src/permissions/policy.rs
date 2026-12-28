@@ -23,6 +23,7 @@ pub enum Principal {
         project_read: bool,
         ephemeral_use: bool,
         permanent_write: bool,
+        client_connect: bool,
     },
 }
 
@@ -36,6 +37,8 @@ pub enum Action {
     ReadPermanent,
     /// Captured container output, which can carry application data.
     ReadServiceOutput,
+    /// Reach a service port that is open to clients from outside the cluster.
+    ConnectClient,
     ReadVolume,
     WriteVolume,
     ReadDatabase,
@@ -270,7 +273,7 @@ pub fn authorise_under(
                 project: Some(ProjectRole::Admin | ProjectRole::Member),
                 ..
             },
-            UseProject | UseEphemeral,
+            UseProject | UseEphemeral | ConnectClient,
         ) => true,
         (
             Session {
@@ -320,6 +323,14 @@ pub fn authorise_under(
             },
             WritePermanent | WriteVolume,
         ) => true,
+        (
+            ProjectKey {
+                in_project: true,
+                client_connect: true,
+                ..
+            },
+            ConnectClient,
+        ) => true,
         _ => false,
     };
 
@@ -349,7 +360,7 @@ impl KeyAction {
             ) | (
                 Self::PermanentWrite,
                 Action::WritePermanent | Action::WriteVolume
-            )
+            ) | (Self::ClientConnect, Action::ConnectClient)
         )
     }
 }
@@ -395,6 +406,7 @@ mod tests {
             Action::ReadPermanent,
             Action::ReadEphemeral,
             Action::UseEphemeral,
+            Action::ConnectClient,
         ];
         let build_actions = [
             Action::WritePermanent,
@@ -451,7 +463,10 @@ mod tests {
                 let expected = if built {
                     Ok(())
                 } else if role == Some(ProjectRole::Viewer)
-                    && matches!(action, Action::UseProject | Action::UseEphemeral)
+                    && matches!(
+                        action,
+                        Action::UseProject | Action::UseEphemeral | Action::ConnectClient
+                    )
                 {
                     Err(ErrorCode::Forbidden)
                 } else {

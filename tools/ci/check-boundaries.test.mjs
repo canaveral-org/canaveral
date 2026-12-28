@@ -96,6 +96,22 @@ test('the CLI links no workspace crate but the SDK outside its tests', () => {
     ['canaveral-cli depends on canaveral-store']);
 });
 
+test('the CLI reaches a library of the SDK only through the SDK', () => {
+  const edge = pkg => ({ pkg, dep_kinds: [{ kind: null }] });
+  const names = ['canaverald', 'canaveral-cli', 'canaveral-sdk', 'canaveral-stack', 'canaveral-store'];
+  const violations = (cli, sdk) => coreDependencyViolations({
+    workspace_members: names,
+    packages: names.map(name => ({ id: name, name, dependencies: [] })),
+    resolve: { nodes: names.map(id => ({
+      id, deps: ({ 'canaveral-cli': cli, 'canaveral-sdk': sdk }[id] ?? []).map(edge),
+    })) },
+  });
+  assert.deepEqual(violations(['canaveral-sdk'], ['canaveral-stack']), []);
+  assert.deepEqual(violations(['canaveral-sdk', 'canaveral-stack'], ['canaveral-stack']),
+    ['canaveral-cli depends on canaveral-stack']);
+  assert.deepEqual(violations(['canaveral-sdk'], ['canaveral-store']), ['canaveral-cli depends on canaveral-store']);
+});
+
 test('the CLI reaches an owner crate only behind the domain', () => {
   const edge = (pkg, ...kinds) => ({ pkg, dep_kinds: (kinds.length ? kinds : [null]).map(kind => ({ kind })) });
   const node = (id, deps = []) => ({ id, deps });
@@ -145,6 +161,11 @@ test('clients reach the API only through the SDK', () => {
     ['src/sdk/rust/src/transport/http.rs', transport],
     ['src/sdk/rust/src/client.rs', '// reqwest stays in the transport.\nuse crate::transport::Transport;'],
   ];
+  assert.deepEqual(sdkViolations(metadata, sources), []);
+  const stack = packageInfo('canaveral-stack');
+  metadata.packages.push(stack);
+  metadata.workspace_members.push(stack.id);
+  sdk.dependencies.push(dependency(stack.name));
   assert.deepEqual(sdkViolations(metadata, sources), []);
 
   // A test that builds its own requests counts too.
