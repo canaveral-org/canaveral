@@ -21,6 +21,14 @@ use gpui_kit::{
     Tiling, VisualTestContext, Window,
 };
 
+/// The menus at the top of the window, which come first for Tab. macOS shows
+/// them at the top of the screen instead.
+const MENUS: &[&str] = if cfg!(target_os = "linux") {
+    &[text::APP_NAME, text::GO_MENU]
+} else {
+    &[]
+};
+
 /// Opens the window, signed out, once the session has been read.
 async fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
     let fixture = Fixture::signed_out();
@@ -233,9 +241,11 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
             text::ADD_PROFILE,
             text::SETUP_SECTION,
         ];
-        for expected in screen
-            .iter()
-            .chain(&["Account", "Connection", text::ACCOUNT_ID])
+        for expected in
+            screen
+                .iter()
+                .chain(MENUS)
+                .chain(&["Account", "Connection", text::ACCOUNT_ID])
         {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), *expected);
@@ -245,13 +255,19 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
 
         // Something behind and something ahead enables both.
         press(window, cx, &["secondary-3", "secondary-2", "secondary-["]);
-        for expected in [text::BACK, text::FORWARD, text::TRY_AGAIN, "Storage"] {
+        let bar = [text::BACK, text::FORWARD, text::TRY_AGAIN];
+        for expected in bar.iter().chain(MENUS).chain(&["Storage"]) {
             press(window, cx, &["tab"]);
-            assert_eq!(focus(window), expected);
+            assert_eq!(focus(window), *expected);
         }
-        for expected in [text::TRY_AGAIN, text::FORWARD, text::BACK, "Storage"] {
+        for expected in MENUS
+            .iter()
+            .rev()
+            .chain(bar.iter().rev())
+            .chain(&["Storage"])
+        {
             press(window, cx, &["shift-tab"]);
-            assert_eq!(focus(window), expected);
+            assert_eq!(focus(window), *expected);
         }
     })
     .await;
@@ -403,16 +419,16 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
         press(window, cx, &["enter"]);
         window.render_frame(cx);
         assert_eq!(focus(window), text::SETUP_CREDENTIAL);
-        for expected in [
+        let form = [
             text::DISPLAY_NAME,
             text::NEW_PASSWORD,
             text::REPEAT_PASSWORD,
             text::SET_UP,
             text::CANCEL,
-            "Account",
-        ] {
+        ];
+        for expected in form.iter().chain(MENUS).chain(&["Account"]) {
             press(window, cx, &["tab"]);
-            assert_eq!(focus(window), expected);
+            assert_eq!(focus(window), *expected);
         }
     })
     .await;

@@ -58,6 +58,18 @@ pub fn run() {
         });
 }
 
+/// Only shows a notification, and ends.
+pub fn notify(body: String) {
+    gpui_kit::application().run(|cx| {
+        cx.set_app_identity(desktop::APP_ID, APP_NAME);
+        cx.spawn(async move |cx| {
+            desktop::notify(body, cx).await;
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+}
+
 /// Prepares the application and starts its session. Call it once, before
 /// opening a window.
 pub fn init(connection: api::Connection, cx: &mut App) {

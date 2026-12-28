@@ -12,7 +12,7 @@ use gpui_kit::{
 
 use crate::{
     api::Session,
-    kit::{self, Icon, Place, Symbol},
+    kit::{self, app_menu::AppMenus, Icon, Place, Symbol},
     model::{
         history::History,
         look::Tone,
@@ -25,7 +25,7 @@ use crate::{
     },
 };
 
-gpui_kit::actions!(console, [GoBack, GoForward, Quit]);
+gpui_kit::actions!(console, [GoBack, GoForward, OpenMenus, Quit]);
 
 /// Goes to a screen.
 #[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
@@ -40,6 +40,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     let mut keys = vec![
         ("secondary-q".into(), Quit.boxed_clone(), None),
+        ("f10".into(), OpenMenus.boxed_clone(), Some(CONTEXT)),
         ("secondary-[".into(), GoBack.boxed_clone(), Some(CONTEXT)),
         ("secondary-]".into(), GoForward.boxed_clone(), Some(CONTEXT)),
     ];
@@ -60,11 +61,12 @@ pub(crate) fn init(cx: &mut App) {
         })
         .collect();
     cx.bind_keys(bindings);
-    set_menus(None, cx);
+    cx.set_menus(menus(None, true, true));
 }
 
-/// The application menu, with what this person is offered.
-fn set_menus(me: Option<&Me>, cx: &mut App) {
+/// The application's menus, with what this person is offered and whether there
+/// is a screen to go back or forward to. macOS finds the latter out by itself.
+fn menus(me: Option<&Me>, back: bool, forward: bool) -> Vec<Menu> {
     // The main places first, and then what is inside them.
     let main = AREAS
         .iter()
@@ -74,12 +76,12 @@ fn set_menus(me: Option<&Me>, cx: &mut App) {
     let deeper = deeper
         .filter(|route| route.is_offered(me))
         .map(|route| MenuItem::action(route.title(), GoTo(*route)));
-    cx.set_menus([
+    vec![
         Menu::new(text::APP_NAME).items([MenuItem::action(text::QUIT, Quit)]),
         Menu::new(text::GO_MENU).items(
             [
-                MenuItem::action(text::BACK, GoBack),
-                MenuItem::action(text::FORWARD, GoForward),
+                MenuItem::action(text::BACK, GoBack).disabled(!back),
+                MenuItem::action(text::FORWARD, GoForward).disabled(!forward),
                 MenuItem::separator(),
             ]
             .into_iter()
@@ -87,12 +89,13 @@ fn set_menus(me: Option<&Me>, cx: &mut App) {
             .chain([MenuItem::separator()])
             .chain(deeper),
         ),
-    ]);
+    ]
 }
 
 pub struct Shell {
     session: Entity<Session>,
     screens: Screens,
+    menus: Entity<AppMenus>,
     history: History,
     back: FocusHandle,
     forward: FocusHandle,
@@ -136,7 +139,8 @@ impl Shell {
             let me = shell.session.read(cx).state().me().cloned();
             let menus_for = me.as_ref().map(|me| me.account.operator);
             if menus_for != std::mem::replace(&mut shell.menus_for, menus_for) {
-                set_menus(me.as_ref(), cx);
+                cx.set_menus(menus(me.as_ref(), true, true));
+                shell.show_menus(cx);
             }
             cx.notify();
         });
@@ -147,8 +151,9 @@ impl Shell {
         let navigate: crate::screens::Navigate = Rc::new(move |route, window, cx| {
             let _ = shell.update(cx, |shell, cx| shell.go_to(route, window, cx));
         });
-        Self {
+        let shell = Self {
             session,
+            menus: cx.new(AppMenus::new),
             screens: Screens::new(navigate, window, cx),
             history: History::new(Route::Connection),
             back: cx.focus_handle(),
@@ -166,7 +171,17 @@ impl Shell {
                 window.focus(nearest.as_ref().unwrap_or(&shell.content), cx);
             }),
             _session: observing,
-        }
+        };
+        shell.show_menus(cx);
+        shell
+    }
+
+    /// Shows the menus of the window as they are now.
+    fn show_menus(&self, cx: &mut Context<Self>) {
+        let me = self.session.read(cx).state().me();
+        let (back, forward) = (self.history.can_go_back(), self.history.can_go_forward());
+        let menus = menus(me, back, forward);
+        self.menus.update(cx, |bar, cx| bar.show(menus, cx));
     }
 
     /// Goes from the Connection screen to where the person works, once each
@@ -187,6 +202,7 @@ impl Shell {
         if std::mem::take(&mut self.leads_home) && !stays && self.route() == Route::Connection {
             // Back does not lead to a form that is no longer there.
             self.history = History::new(home);
+            self.show_menus(cx);
             window.focus(&self.content, cx);
         }
     }
@@ -251,6 +267,7 @@ impl Shell {
         if !self.keeps_focus(window, cx) {
             window.focus(&self.content, cx);
         }
+        self.show_menus(cx);
         cx.notify();
     }
 
@@ -490,7 +507,12 @@ impl Render for Shell {
                     shell.go_forward(window, cx);
                 }))
             })
-            .children(kit::title_bar(text::APP_NAME, window))
+            .when(AppMenus::is_shown(window), |this| {
+                this.on_action(cx.listener(|shell, _: &OpenMenus, window, cx| {
+                    shell.menus.update(cx, |menus, cx| menus.focus(window, cx));
+                }))
+                .child(self.menus.clone())
+            })
             .child(
                 div()
                     .flex()

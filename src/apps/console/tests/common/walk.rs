@@ -69,7 +69,7 @@ impl Node {
     }
 
     /// A disabled control offers nothing to do.
-    fn is_enabled(&self) -> bool {
+    pub fn is_enabled(&self) -> bool {
         self.actions
             .iter()
             .any(|action| action == "Click" || action == "Focus")

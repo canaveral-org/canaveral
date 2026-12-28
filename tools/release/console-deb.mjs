@@ -163,7 +163,7 @@ const commands = {
       return `Built ${path}`;
     } catch (error) {
       // The same command can then run again, and no package that failed its check is left.
-      rmSync(directory, { recursive: true });
+      rmSync(directory, { recursive: true, force: true });
       throw error;
     }
   },
