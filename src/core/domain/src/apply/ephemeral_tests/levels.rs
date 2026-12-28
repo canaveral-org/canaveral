@@ -58,13 +58,19 @@ fn drain(tx: &mut MemoryTransaction, owner: Actor, count: u64) -> Vec<Uuid> {
     order
 }
 
-fn set_clock(tx: &mut MemoryTransaction, at: Timestamp) {
+/// Lets the clock tick from `at` on until the sweep went round the queue.
+fn sweep_from(tx: &mut MemoryTransaction, at: Timestamp) -> Timestamp {
     let clock = Maintenance {
-        at,
+        at: at - 1,
         ..maintenance::clock(tx).unwrap()
     };
     tx.put(RecordKey::Maintenance, Record::Maintenance(clock))
         .unwrap();
+    let last = at + 4;
+    for now in at - 1..last {
+        tick(tx, now, 1, now);
+    }
+    last
 }
 
 fn ids<const N: usize>(numbers: [u128; N]) -> Vec<Uuid> {
@@ -140,8 +146,7 @@ fn work_on_a_level_does_not_wait_for_ever_behind_smaller_work_on_it() {
     assert_eq!(choose(&tx, START + 2).unwrap().request_id, id(4));
     // From now on the machine is kept free for the one that waited longest,
     // though the small one still fits.
-    let late = START + 1 + KEEP_ROOM_AFTER_SECONDS;
-    set_clock(&mut tx, late);
+    let late = sweep_from(&mut tx, START + 1 + KEEP_ROOM_AFTER_SECONDS);
     assert_eq!(choose(&tx, late), None);
     // Work on a higher level may still use the machine.
     wait(&mut tx, owner, 5, late, at_level(NORMAL, 100));
@@ -171,8 +176,7 @@ fn no_machine_is_kept_free_for_work_that_apps_leave_no_room_for() {
     ));
     wait(&mut tx, owner, 2, START, at_level(LOW, 800));
     wait(&mut tx, owner, 3, START, at_level(LOW, 100));
-    let late = START + KEEP_ROOM_AFTER_SECONDS;
-    set_clock(&mut tx, late);
+    let late = sweep_from(&mut tx, START + KEEP_ROOM_AFTER_SECONDS);
     // The machine never empties enough, so the small one need not wait.
     assert_eq!(choose(&tx, late).unwrap().request_id, id(3));
 }
@@ -210,8 +214,7 @@ fn a_backlog_that_may_not_run_does_not_hide_work_that_waited_too_long() {
     wait(&mut tx, owner, 4, START, at_level(LOW, 800));
     wait(&mut tx, owner, 5, START, at_level(LOW, 100));
     assert_eq!(choose(&tx, START).unwrap().request_id, id(5));
-    let late = START + KEEP_ROOM_AFTER_SECONDS;
-    set_clock(&mut tx, late);
+    let late = sweep_from(&mut tx, START + KEEP_ROOM_AFTER_SECONDS);
     // The machine is kept free for the large one, whatever is ahead of it.
     assert_eq!(choose(&tx, late), None);
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::apply::mutation::PlacementHolds;
+use canaveral_domain_cluster::KEEP_ROOM_AFTER_SECONDS;
 
 const PROJECT: ProjectScope = ProjectScope {
     organisation_id: Uuid::from_u128(10_001),
@@ -1447,6 +1448,8 @@ fn measure_admission_at_scale(distinct: bool) {
             (100, 1)
         }
     };
+    // All of them waited too long, so a machine is kept free for one.
+    let now = 10 + KEEP_ROOM_AFTER_SECONDS;
     tx.put(
         RecordKey::EphemeralQueue,
         Record::EphemeralQueue({
@@ -1507,6 +1510,7 @@ fn measure_admission_at_scale(distinct: bool) {
             id: request_id,
             spec: EphemeralSpec {
                 priority,
+                queue_deadline: now + 1_000,
                 ..spec(size)
             },
             created_at: 10,
@@ -1528,6 +1532,14 @@ fn measure_admission_at_scale(distinct: bool) {
             Record::Resource(resource.clone()),
         )
         .unwrap();
+        tx.put(
+            RecordKey::Subject(Subject::Object(obj(
+                Collection::EphemeralWaiting,
+                id(index.into()),
+            ))),
+            Record::Resource(resource.clone()),
+        )
+        .unwrap();
         let Resource::Ephemeral(value) = resource else {
             unreachable!()
         };
@@ -1539,6 +1551,21 @@ fn measure_admission_at_scale(distinct: bool) {
             100
         );
     }
+    // The sweep decides which one, a few rows at a time, so neither it nor an
+    // admission looks through the whole queue.
+    let started = std::time::Instant::now();
+    advance_fixture_clock(&mut tx, now).unwrap();
+    let sweep = started.elapsed();
+    let kept = environment::queue(&tx).unwrap().kept_for();
+    assert_eq!(kept, Some(0));
+    let reader = AdmissionReads {
+        inner: &tx,
+        requests: std::cell::Cell::new(0),
+        shapes: std::cell::Cell::new(0),
+    };
+    choose(&reader, now).unwrap();
+    let read = reader.requests.get() + reader.shapes.get();
+    assert!(read <= 300, "{read} rows for one admission");
     let started = std::time::Instant::now();
     let first = admit_and_confirm_failure(&mut tx, 1);
     let single = started.elapsed();
@@ -1559,8 +1586,9 @@ fn measure_admission_at_scale(distinct: bool) {
     let elapsed = drain.elapsed();
     let shapes = if distinct { "distinct" } else { "repeated" };
     eprintln!(
-        "100,000 waiting across 1,000 projects, {shapes} shapes: {single:?} single, {elapsed:?} for {turns}"
+        "100,000 waiting across 1,000 projects, {shapes} shapes: {sweep:?} sweep, {single:?} single, {elapsed:?} for {turns}"
     );
+    assert!(sweep < std::time::Duration::from_millis(100), "{sweep:?}");
     assert!(single < std::time::Duration::from_millis(100), "{single:?}");
     assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
 }
@@ -2549,9 +2577,9 @@ impl Reader for AdmissionReads<'_> {
         let rows = self.inner.objects(collection, after, limit)?;
         let counter = match collection {
             Collection::EphemeralShapes { .. } => &self.shapes,
-            Collection::EphemeralShapeQueue { .. } | Collection::EphemeralPriority { .. } => {
-                &self.requests
-            }
+            Collection::EphemeralShapeQueue { .. }
+            | Collection::EphemeralPriority { .. }
+            | Collection::EphemeralWaiting => &self.requests,
             _ => return Ok(rows),
         };
         counter.set(counter.get() + rows.len());
