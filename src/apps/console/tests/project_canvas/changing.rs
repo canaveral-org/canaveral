@@ -292,7 +292,7 @@ async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn a_lost_answer_is_not_called_a_refusal(cx: &mut TestAppContext) {
-    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let drawing = Drawing::new(cx, |_, _| {}).await;
     let window = drawing.window;
     drawing.draw(cx);
     press(cx, window, &["enter"]);
