@@ -258,7 +258,6 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_vm_settings::SNAPSHOT_FORMAT,
             crate::format::before_volume_names::SNAPSHOT_FORMAT,
             crate::format::before_volume_snapshots::SNAPSHOT_FORMAT,
-            crate::format::before_volume_snapshots::SNAPSHOT_FORMAT,
         ]
         .map(|magic| {
             let mut body = prior[..prior.len() - 16].to_vec();
