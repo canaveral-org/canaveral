@@ -4075,6 +4075,9 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_host_that_runs_only_vms_joins_the_network_of_its_project
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_that_ended_by_itself_starts_again_beside_its_disk
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_turned_off_gives_back_its_room_and_keeps_its_disk
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_host_that_runs_only_vms_joins_a_project_network_through_the_log
   - capabilities:
       - feature:vm-linux-network-namespace
     checks:

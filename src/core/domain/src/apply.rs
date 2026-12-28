@@ -850,8 +850,7 @@ pub enum CommandRules {
     ServiceStop,
     /// Also recognizes a route's HTTP redirect choice in an edit.
     RouteRedirects,
-    /// Also recognizes a stopped VM and its SSH keys in an edit, and lets a
-    /// host that only runs VMs join a project's network.
+    /// Also recognizes a stopped VM and its SSH keys in an edit.
     VmSettings,
 }
 

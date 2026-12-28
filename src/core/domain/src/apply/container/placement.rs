@@ -105,6 +105,34 @@ fn placed(reader: &impl Reader, object: Object) -> Decision<PermanentResource> {
     Ok(value)
 }
 
+/// Whether a VM of `project` holds an address on `node`, which lets a host
+/// that only runs VMs join that network. Leader commands are applied without
+/// their `CommandRules`, and this needs none: an earlier version never gave a
+/// VM an address, so none of its entries can meet one here.
+fn holds_vm_address(
+    reader: &impl Reader,
+    project: ProjectScope,
+    node: NodeActor,
+) -> StorageResult<bool> {
+    for assignment in project_network::assignments(reader, project, node)? {
+        let held = value_reservation(reader, assignment)?;
+        if held.is_some_and(|held| {
+            held.node == node
+                && permanent_assignment(held.object, held.replica) == assignment
+                && matches!(
+                    held.object.collection,
+                    Collection::Permanent {
+                        project: owner,
+                        resource_kind: PermanentKind::Vm,
+                    } if owner == project
+                )
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn admitted(
     reader: &impl Reader,
     node: &Node,
@@ -1134,7 +1162,6 @@ pub(in crate::apply) fn prepare(
     holds: &impl PlacementHolds,
     identity: Identity,
     command: &CommandV2,
-    rules: CommandRules,
     controller: NodeActor,
     time: PlacementTime,
     action: &RemotePlacement,
@@ -1438,7 +1465,8 @@ pub(in crate::apply) fn prepare(
                 reader,
                 &host,
                 eligible(&host, project)
-                    || rules.vm_settings() && eligible_as(&host, project, HostRole::Vm),
+                    || eligible_as(&host, project, HostRole::Vm)
+                        && holds_vm_address(reader, project, node)?,
                 project,
                 node,
                 generation,
