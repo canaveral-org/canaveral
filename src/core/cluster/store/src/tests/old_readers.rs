@@ -3,8 +3,8 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_service_inputs as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
-    SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_service_inputs, before_service_moves as before_gate, before_volume_destinations, ALPN,
+    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -99,7 +99,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
 
     edits_replay_the_rule_of_the_original_entry(
         "admins_build",
-        before_gate::SCHEMA_VERSION,
+        before_service_inputs::SCHEMA_VERSION,
         |container| {
             container.image = ServiceImage::Registry(RegistryImageRef {
                 registry: "docker.io".into(),
@@ -112,7 +112,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
     .await;
     edits_replay_the_rule_of_the_original_entry(
         "admins_build",
-        before_gate::SCHEMA_VERSION,
+        before_service_inputs::SCHEMA_VERSION,
         |container| {
             container.environment = Some(vec![EnvironmentVariable {
                 name: "LOG_LEVEL".into(),
@@ -204,6 +204,94 @@ async fn edits_replay_the_rule_of_the_original_entry(
         unreachable!()
     };
     assert_eq!(service.containers, containers);
+    let accepted = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    // With only the initial rows and both entries, the result is identical.
+    keep_only_the_log(&replay, &lost);
+    let store = SqliteStore::open(&replay, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, accepted);
+    store.shutdown().await.unwrap();
+}
+
+/// A version before the gate refused to drain a host that runs services.
+/// Losing the applied rows must not turn that entry into a drain on restart.
+#[tokio::test]
+async fn host_drains_replay_the_rule_of_the_original_entry() {
+    use super::project_roles::{copy_closed, keep_only_the_log, set_schema};
+    use canaveral_domain::{HostRole, NodeActor, NodeRoles};
+
+    let dir = tempdir().unwrap();
+    let path = |name| {
+        let parent = dir.path().join(name);
+        fs::create_dir(&parent).unwrap();
+        parent.join("store.db")
+    };
+    let (source, lost, replay) = (path("source"), path("lost"), path("replay"));
+    let store = create(&source).await;
+    bootstrap(&store).await;
+    let node = NodeActor {
+        node_id: store.identity().node_id,
+        incarnation: 1,
+    };
+    let configured = store
+        .propose(command(
+            operator(),
+            8200,
+            Some(1),
+            Mutation::ConfigureNode {
+                node,
+                name: None,
+                roles: Some(NodeRoles {
+                    control: true,
+                    host: [HostRole::Container].into_iter().collect(),
+                }),
+                tenancy: None,
+                budgets: None,
+            },
+        ))
+        .await
+        .unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Node(host))) = configured else {
+        panic!("the container host was refused: {configured:?}")
+    };
+    let drain = |seq| {
+        command(
+            operator(),
+            seq,
+            Some(host.version),
+            Mutation::SetNodeDraining {
+                node,
+                draining: true,
+            },
+        )
+    };
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+    copy_closed(&source, &lost);
+    copy_closed(&source, &replay);
+
+    // Schema 61 stored a drain inside the service_inputs envelope.
+    let store = SqliteStore::open(&source, marker).await.unwrap();
+    let old = serde_json::json!({"service_inputs":{"command":drain(8201)}});
+    let entry: crate::raft::Prepared = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&entry).unwrap(), old);
+    let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
+    assert_eq!(outcome, Applied::Rejected(ErrorCode::NoRole).into());
+    let rejected = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    keep_only_the_log(&lost, &source);
+    set_schema(&lost, before_gate::SCHEMA_VERSION);
+    let store = SqliteStore::open(&lost, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, rejected);
+    let drained = store.propose(drain(8202)).await.unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Node(drained))) = drained else {
+        panic!("the new drain was refused: {drained:?}")
+    };
+    assert!(drained.cluster.placement.draining);
     let accepted = committed_rows(&store).await;
     store.shutdown().await.unwrap();
 

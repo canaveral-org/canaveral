@@ -1421,7 +1421,7 @@ fn state_format_version_is_a_standalone_probe() {
     );
     assert_eq!((schema, raft), (61, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP49");
+    assert_eq!(snapshot, "CNVSNP50");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
