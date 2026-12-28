@@ -94,8 +94,8 @@ pub use canaveral_domain_storage::{
     VolumeRequirements, VolumeSnapshot, VolumeSnapshotBlock, VolumeSnapshotData,
     VolumeSnapshotFailure, VolumeSnapshotJob, VolumeSnapshotPreview, VolumeSnapshotReport,
     VolumeSnapshotResult, VolumeSnapshotSource, VolumeSnapshotState, VolumeSnapshotTask,
-    VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_SNAPSHOT_RESTORES,
-    VOLUME_SNAPSHOT_FEATURE,
+    VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES,
+    MAX_SNAPSHOT_PAUSE_SECONDS, MAX_SNAPSHOT_RESTORES, VOLUME_SNAPSHOT_FEATURE,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,

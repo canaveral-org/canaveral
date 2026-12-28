@@ -218,6 +218,7 @@ pub(in crate::apply) fn preview(
             scaled(last.stored_bytes, last.took_seconds.max(1))
         }),
         pause_seconds: in_use.then(|| measured_pause.map_or(read, |pause| pause.div_ceil(1000))),
+        max_pause_seconds: MAX_SNAPSHOT_PAUSE_SECONDS,
         measured: last.is_some() && (!in_use || measured_pause.is_some()),
     }))
 }

@@ -8494,6 +8494,7 @@ async fn volume_snapshot_cli_says_the_cost_and_restores() {
     let [volume, snapshot, restored] = [6070, 6071, 6072].map(|number| id(number).to_string());
     let preview = run(&["snapshot", "preview", &volume]).await;
     assert_eq!(preview["neededBytes"], 4096);
+    assert_eq!(preview["maxPauseSeconds"], 30);
     let made = run(&["snapshot", "create", &snapshot, "--volume", &volume]).await;
     assert_eq!(made["state"], "creating");
     finish_snapshot(&f, host, 6071).await;

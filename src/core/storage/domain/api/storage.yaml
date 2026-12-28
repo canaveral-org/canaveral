@@ -1379,7 +1379,7 @@ components:
     VolumeSnapshotPreview:
       type: object
       additionalProperties: false
-      required: [block, neededBytes, reservedBytes, copySeconds, pauseSeconds, measured]
+      required: [block, neededBytes, reservedBytes, copySeconds, pauseSeconds, maxPauseSeconds, measured]
       properties:
         block:
           description: Why the volume cannot get a snapshot now.
@@ -1394,6 +1394,7 @@ components:
           anyOf:
             - {type: integer, minimum: 0, maximum: 9007199254740991}
             - type: "null"
+        maxPauseSeconds: {type: integer, minimum: 0, maximum: 9007199254740991, description: A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.}
         measured: {type: boolean, description: The times come from an earlier snapshot on that node and not from a careful assumption.}
     VolumePage:
       type: object
