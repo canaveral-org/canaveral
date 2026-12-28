@@ -318,6 +318,9 @@ fn why_blocked(reason: &str) -> String {
         HostDraining => "the node is draining",
         HostNotEnrolled => "the node is not enrolled",
         MeshAdmissionMissing => "the node is not admitted to the mesh",
+        InternetAccessUnavailable => {
+            "it asks for internet access, and no node has a verified internet connection now"
+        }
         ProjectNetworkPoolExhausted => "the project's network addresses are used up",
         ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",
         ProjectHostAddressesExhausted => "the project's addresses on the node are used up",
