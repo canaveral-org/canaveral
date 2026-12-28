@@ -23,7 +23,7 @@ const MOST: usize = 256;
 /// each. Those that did their work and ended are left out, except when they
 /// can be restarted.
 pub(super) fn services(output: &str, restartable: impl Fn(&str) -> bool) -> Vec<Service> {
-    let mut services = Vec::new();
+    let mut services: Vec<Service> = Vec::new();
     for block in output.split("\n\n") {
         let value = |name: &str| {
             block
@@ -38,6 +38,7 @@ pub(super) fn services(output: &str, restartable: impl Fn(&str) -> bool) -> Vec<
         if value("LoadState") != Some("loaded")
             || !service_name(name)
             || (state == "inactive" && !restartable)
+            || services.iter().any(|service| service.name == name)
         {
             continue;
         }
