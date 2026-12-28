@@ -12345,6 +12345,15 @@ coverage:
         tests:
           - http::environment_cli_requests_reads_and_bounds_environments
   - capabilities:
+      - api:listSystemImages
+      - cli:image
+      - cli:image list
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::system_images_show_which_vms_of_the_project_use_them
+  - capabilities:
       - api:lookUpModel
       - cli:model
       - cli:model look-up

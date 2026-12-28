@@ -7071,6 +7071,65 @@ async fn model_publisher() -> canaveral_image_cache::models::hub::Hub {
 }
 
 #[tokio::test]
+async fn system_images_show_which_vms_of_the_project_use_them() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let list = [
+        "image",
+        "--organisation",
+        &org,
+        "--project",
+        &project,
+        "list",
+    ];
+    let before = cli(&server, &session, &list).await;
+    let images = before["images"].as_array().unwrap();
+    for system in ["ubuntu", "debian", "fedora"] {
+        for architecture in ["aarch64", "x86_64"] {
+            assert!(images.iter().any(|image| {
+                image["system"] == system
+                    && image["architecture"] == architecture
+                    && image["superseded"] == false
+            }));
+        }
+    }
+    assert!(images.iter().all(|image| image["usedBy"] == json!([])));
+
+    let chosen = images[0]["id"].clone();
+    let mut vm = json!(permanent_spec(PermanentKind::Vm));
+    vm["workload"]["config"]["boot"] = json!({"platform": "linux", "image": {"id": chosen}});
+    server
+        .send(
+            Method::PUT,
+            &format!("{}/vms/{}", f.project_path(), id(496)),
+            f.auth("project_admin"),
+            Some(json!({"spec": vm})),
+            None,
+        )
+        .await
+        .assert_status(201);
+    let after = cli(&server, &session, &list).await;
+    for image in after["images"].as_array().unwrap() {
+        let users = if image["id"] == chosen {
+            json!([id(496)])
+        } else {
+            json!([])
+        };
+        assert_eq!(image["usedBy"], users);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_model_is_looked_up_before_anything_is_downloaded() {
     let f = Fixture::build().await;
     let server = f.serve().await;

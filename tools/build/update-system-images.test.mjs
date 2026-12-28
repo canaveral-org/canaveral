@@ -10,6 +10,9 @@ test('reads the checksum of exactly one file', () => {
   assert.throws(() => checksumOf(sums, 'other.img', 'sha256'));
   assert.throws(() => checksumOf(sums, 'disk.img', 'sha512'));
   assert.throws(() => checksumOf(sums + sums, 'disk.img', 'sha256'));
+  const named = `# disk.img: 12 bytes\nSHA256 (disk.img) = ${digest}\n`;
+  assert.equal(checksumOf(named, 'disk.img', 'sha256'), `sha256:${digest}`);
+  assert.throws(() => checksumOf(named, 'disk.img', 'sha512'));
 });
 
 test('makes the same valid UUID from the same checksum', () => {

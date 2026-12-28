@@ -2547,6 +2547,29 @@ pub fn register_list_setup_audit<R: Registrar + ?Sized>(registrar: &mut R, handl
     registrar.add(operation(OperationId::ListSetupAudit), call);
 }
 
+/// `listSystemImages`: GET /organisations/{organisationId}/projects/{projectId}/system-images.
+pub trait ListSystemImages: Send + Sync {
+    fn list_system_images(&self, cx: &Context, params: ListSystemImagesParams) -> impl Future<Output = Result<ListSystemImagesResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listSystemImages`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_system_images<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListSystemImages + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_system_images(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListSystemImages), call);
+}
+
 /// `listVms`: GET /organisations/{organisationId}/projects/{projectId}/vms.
 pub trait ListVms: Send + Sync {
     fn list_vms(&self, cx: &Context, params: ListVmsParams) -> impl Future<Output = Result<ListVmsResponse, Problem>> + Send;
@@ -3594,9 +3617,9 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
 
 /// Every `compute` operation the API registers: implement each trait and
 /// pass the handler to [`register_compute`].
-pub trait ComputeApi: CreateVm + DeleteVm + EditVm + GetVm + ListVms + ManageVm {}
+pub trait ComputeApi: CreateVm + DeleteVm + EditVm + GetVm + ListSystemImages + ListVms + ManageVm {}
 
-impl<T: ?Sized + CreateVm + DeleteVm + EditVm + GetVm + ListVms + ManageVm> ComputeApi for T {}
+impl<T: ?Sized + CreateVm + DeleteVm + EditVm + GetVm + ListSystemImages + ListVms + ManageVm> ComputeApi for T {}
 
 /// Registers every `compute` operation of `handler`.
 pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3604,6 +3627,7 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
     register_delete_vm(registrar, Arc::clone(&handler));
     register_edit_vm(registrar, Arc::clone(&handler));
     register_get_vm(registrar, Arc::clone(&handler));
+    register_list_system_images(registrar, Arc::clone(&handler));
     register_list_vms(registrar, Arc::clone(&handler));
     register_manage_vm(registrar, Arc::clone(&handler));
 }

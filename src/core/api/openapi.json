@@ -9528,6 +9528,102 @@
         ],
         "type": "object"
       },
+      "SystemImage": {
+        "additionalProperties": false,
+        "properties": {
+          "architecture": {
+            "enum": [
+              "aarch64",
+              "x86_64"
+            ]
+          },
+          "build": {
+            "description": "The publisher's own name for this build.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "checksum": {
+            "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+            "type": "string"
+          },
+          "downloadBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              }
+            ],
+            "description": "A VM names its image by this ID."
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "source": {
+            "description": "Where a node downloads it from.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "superseded": {
+            "description": "A newer build of the same system is listed.",
+            "type": "boolean"
+          },
+          "system": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "usedBy": {
+            "description": "The VMs of this project that start from it.",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "type": "array"
+          },
+          "version": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "system",
+          "version",
+          "name",
+          "build",
+          "architecture",
+          "downloadBytes",
+          "source",
+          "checksum",
+          "superseded",
+          "usedBy"
+        ],
+        "type": "object"
+      },
+      "SystemImageList": {
+        "additionalProperties": false,
+        "properties": {
+          "images": {
+            "description": "The newest build of each system first.",
+            "items": {
+              "$ref": "#/components/schemas/SystemImage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "images"
+        ],
+        "type": "object"
+      },
       "TargetCapabilities": {
         "additionalProperties": false,
         "properties": {
@@ -22027,6 +22123,97 @@
         {
           "in": "path",
           "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/system-images": {
+      "get": {
+        "description": "Every image is one exact build with its publisher's checksum. A newer build gets an ID of its own, and the older one stays for the VMs that started from it.",
+        "operationId": "listSystemImages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemImageList"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List the systems a VM can start from",
+        "x-authorization": [
+          {
+            "action": "read_permanent",
+            "actors": [
+              "project_admin",
+              "member",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(Permanent)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
           "required": true,
           "schema": {
             "$ref": "#/components/schemas/Id"

@@ -21,6 +21,8 @@ mod cluster;
 mod database;
 #[path = "compute/ephemeral.rs"]
 mod ephemeral;
+#[path = "compute/image.rs"]
+mod image;
 #[path = "networking/ingress_client.rs"]
 mod ingress_client;
 #[path = "cluster/installation.rs"]
@@ -221,6 +223,15 @@ enum Operation {
     Model {
         #[command(subcommand)]
         command: model::Command,
+    },
+    /// See the system images that VMs start from.
+    Image {
+        #[arg(long)]
+        organisation: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[command(subcommand)]
+        command: image::Command,
     },
     /// Manage project databases and their service connections.
     Database {
@@ -961,6 +972,11 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command,
         } => command.run(&api, organisation).await?,
         Operation::Model { command } => command.run(&api).await?,
+        Operation::Image {
+            organisation,
+            project,
+            command,
+        } => command.run(&api, organisation, project).await?,
         Operation::Database {
             organisation,
             project,
