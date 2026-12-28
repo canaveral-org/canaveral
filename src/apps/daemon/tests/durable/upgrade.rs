@@ -124,13 +124,16 @@ async fn three_machines_are_updated_one_at_a_time_and_a_missing_one_pauses_it() 
     drop(reserved);
     let mut leader = Daemon::from_child(start_control(old, api, raft, join)).await;
     leader.login(&control).await;
+    // Only a machine that can run work is emptied first.
+    let roles = control.path().join("roles.json");
+    std::fs::write(&roles, br#"{"control":false,"host":["container"]}"#).unwrap();
     let mut ids = Vec::new();
     for (number, worker) in workers.iter().enumerate() {
         let id = join_replication_fixture(&leader, &control, worker).await;
         let shown = leader.cli(&control, &["node", "show", &id]).await;
         let version = shown["version"].as_u64().unwrap().to_string();
         let name = format!("worker-{number}");
-        let rename = [
+        let change = [
             "node",
             "update",
             &id,
@@ -138,8 +141,10 @@ async fn three_machines_are_updated_one_at_a_time_and_a_missing_one_pauses_it() 
             &version,
             "--name",
             &name,
+            "--roles-file",
+            roles.to_str().unwrap(),
         ];
-        leader.cli(&control, &rename).await;
+        leader.cli(&control, &change).await;
         ids.push(id);
     }
     let machine = |leader: &Daemon, id: String| {
