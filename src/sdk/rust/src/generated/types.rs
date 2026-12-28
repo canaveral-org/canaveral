@@ -5542,6 +5542,8 @@ pub struct PermanentContainer {
     pub restart_policy: PermanentRestartPolicy,
     #[serde(rename = "secrets")]
     pub secrets: Vec<SecretRef>,
+    #[serde(rename = "temporaryFolders", default, skip_serializing_if = "Option::is_none")]
+    pub temporary_folders: Option<Vec<String>>,
     #[serde(rename = "volumes")]
     pub volumes: Vec<ServiceVolumeRef>,
 }
@@ -5559,6 +5561,7 @@ impl Fits for PermanentContainer {
             && self.resources.fits()
             && self.restart_policy.fits()
             && self.secrets.fits()
+            && self.temporary_folders.fits()
             && self.volumes.fits()
     }
 }
@@ -7178,6 +7181,8 @@ pub struct ServiceResource {
     pub spec: ServiceSpec,
     #[serde(rename = "state")]
     pub state: PermanentState,
+    #[serde(rename = "unwritableFolders", default, skip_serializing_if = "Option::is_none")]
+    pub unwritable_folders: Option<Vec<UnwritableFolder>>,
     #[serde(rename = "version")]
     pub version: Version,
 }
@@ -7197,6 +7202,7 @@ impl Fits for ServiceResource {
             && self.replica_steps.fits()
             && self.spec.fits()
             && self.state.fits()
+            && self.unwritable_folders.fits()
             && self.version.fits()
     }
 }
@@ -7775,6 +7781,25 @@ impl Fits for TransferReady {
         true
             && self.manifest.fits()
             && self.transfer.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnwritableFolder {
+    #[serde(rename = "folder")]
+    pub folder: String,
+    #[serde(rename = "member")]
+    pub member: String,
+    #[serde(rename = "replica")]
+    pub replica: u64,
+}
+
+impl Fits for UnwritableFolder {
+    fn fits(&self) -> bool {
+        true
+            && self.folder.fits()
+            && self.member.fits()
+            && self.replica.fits()
     }
 }
 
@@ -9025,6 +9050,7 @@ pub fn round_trip(
         "TransferManifest" => again::<TransferManifest>(value),
         "TransferPosition" => again::<TransferPosition>(value),
         "TransferReady" => again::<TransferReady>(value),
+        "UnwritableFolder" => again::<UnwritableFolder>(value),
         "Version" => again::<Version>(value),
         "VmPage" => again::<VmPage>(value),
         "VmResource" => again::<VmResource>(value),

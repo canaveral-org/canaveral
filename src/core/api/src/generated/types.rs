@@ -8505,6 +8505,8 @@ pub struct PermanentContainer {
     pub resources: PermanentResourceAmounts,
     pub restart_policy: PermanentRestartPolicy,
     pub secrets: Vec<SecretRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary_folders: Option<Vec<String>>,
     pub volumes: Vec<ServiceVolumeRef>,
 }
 
@@ -8526,6 +8528,8 @@ impl Validate for PermanentContainer {
         self.restart_policy.validate().map_err(|e| e.within("restartPolicy"))?;
         validate::field(&self.secrets, "secrets", &[Check::MinItems(0), Check::MaxItems(8)])?;
         self.secrets.validate().map_err(|e| e.within("secrets"))?;
+        validate::field(&self.temporary_folders, "temporaryFolders", &[Check::MinItems(0), Check::MaxItems(8), Check::Items(&[Check::MinLength(2), Check::MaxLength(256), Check::Pattern("^(?:/[A-Za-z0-9._-]{1,63})+$")])])?;
+        self.temporary_folders.validate().map_err(|e| e.within("temporaryFolders"))?;
         validate::field(&self.volumes, "volumes", &[Check::MinItems(0), Check::MaxItems(8)])?;
         self.volumes.validate().map_err(|e| e.within("volumes"))?;
         Ok(())
@@ -10853,6 +10857,8 @@ pub struct ServiceResource {
     pub replica_steps: Option<Vec<ServiceReplicaSteps>>,
     pub spec: ServiceSpec,
     pub state: PermanentState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unwritable_folders: Option<Vec<UnwritableFolder>>,
     pub version: Version,
 }
 
@@ -10875,6 +10881,7 @@ impl Validate for ServiceResource {
         self.replica_steps.validate().map_err(|e| e.within("replicaSteps"))?;
         self.spec.validate().map_err(|e| e.within("spec"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
+        self.unwritable_folders.validate().map_err(|e| e.within("unwritableFolders"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
         Ok(())
     }
@@ -10941,7 +10948,7 @@ pub struct ServiceVolumeRef {
 
 impl Validate for ServiceVolumeRef {
     fn validate(&self) -> Result<(), Invalid> {
-        validate::field(&self.destination, "destination", &[Check::MinLength(2), Check::MaxLength(64), Check::Pattern("^/[a-z][a-z0-9-]{0,62}$")])?;
+        validate::field(&self.destination, "destination", &[Check::MinLength(2), Check::MaxLength(256), Check::Pattern("^(?:/[A-Za-z0-9._-]{1,63})+$")])?;
         self.destination.validate().map_err(|e| e.within("destination"))?;
         self.id.validate().map_err(|e| e.within("id"))?;
         Ok(())
@@ -11673,6 +11680,26 @@ impl Validate for TransferReady {
     fn validate(&self) -> Result<(), Invalid> {
         self.manifest.validate().map_err(|e| e.within("manifest"))?;
         self.transfer.validate().map_err(|e| e.within("transfer"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnwritableFolder {
+    pub folder: String,
+    pub member: String,
+    pub replica: u64,
+}
+
+impl Validate for UnwritableFolder {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.folder, "folder", &[Check::MinLength(2), Check::MaxLength(256)])?;
+        self.folder.validate().map_err(|e| e.within("folder"))?;
+        validate::field(&self.member, "member", &[Check::MinLength(1), Check::MaxLength(63)])?;
+        self.member.validate().map_err(|e| e.within("member"))?;
+        validate::field(&self.replica, "replica", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(31))])?;
+        self.replica.validate().map_err(|e| e.within("replica"))?;
         Ok(())
     }
 }

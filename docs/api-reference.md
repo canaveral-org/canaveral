@@ -6307,6 +6307,7 @@ Messages: to the API none, from the API none.
 | `TransferManifest` | `canaveral_sdk::types::TransferManifest` |
 | `TransferPosition` | `canaveral_sdk::types::TransferPosition` |
 | `TransferReady` | `canaveral_sdk::types::TransferReady` |
+| `UnwritableFolder` | `canaveral_sdk::types::UnwritableFolder` |
 | `Version` | `canaveral_sdk::types::Version` |
 | `VmPage` | `canaveral_sdk::types::VmPage` |
 | `VmResource` | `canaveral_sdk::types::VmResource` |

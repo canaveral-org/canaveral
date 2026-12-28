@@ -5,10 +5,7 @@
 use crate::registry::{ImageProcessRefusal, PulledImage};
 use crate::{ContainerSpec, Limits, Port, Protocol, ReplicaSpec, VolumeMount};
 use canaveral_domain::{service_volume_destination_valid, ServiceSpec};
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::{borrow::Cow, collections::BTreeMap};
 use uuid::Uuid;
 
 /// Why a service replica cannot be launched as specified.
@@ -51,7 +48,7 @@ pub fn replica_spec_with_volumes(
         if !member.secrets.is_empty() || member.resources.gpu_memory_bytes != 0 {
             return Err(LaunchRefusal::AttachedInputs);
         }
-        let mut destinations = BTreeSet::new();
+        let temporary_folders = member.temporary_folders.as_deref().unwrap_or_default();
         let volumes = member
             .volumes
             .iter()
@@ -65,21 +62,31 @@ pub fn replica_spec_with_volumes(
                         .destination
                         .as_ref()
                         .is_some_and(|path| path != &mount.destination)
-                    || !destinations.insert(mount.destination.clone())
                 {
                     return Err(LaunchRefusal::AttachedInputs);
                 }
                 Ok(mount)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // The storage engine chose a destination that the service left out, so
+        // the whole set is checked again.
+        if !canaveral_domain::folders_valid(
+            volumes
+                .iter()
+                .map(|mount| &mount.destination)
+                .chain(temporary_folders)
+                .map(String::as_str),
+        ) {
+            return Err(LaunchRefusal::AttachedInputs);
+        }
         let image = images
             .get(&member.image.key())
             .ok_or(LaunchRefusal::ImageMissing(member.image.key()))?;
         let launch = match image.checked_process() {
             Ok(process) => Ok(Cow::Borrowed(process)),
-            Err(ImageProcessRefusal::Volumes) if !volumes.is_empty() => {
-                image.process_for_mounts(&volumes).map(Cow::Owned)
-            }
+            Err(ImageProcessRefusal::Volumes) => image
+                .process_for_mounts(&volumes, temporary_folders)
+                .map(Cow::Owned),
             Err(refusal) => Err(refusal),
         }
         .map_err(LaunchRefusal::ImageProcess)?;
@@ -133,6 +140,7 @@ pub fn replica_spec_with_volumes(
                 })
                 .collect(),
             volumes,
+            temporary_folders: temporary_folders.to_vec(),
             secrets: Vec::new(),
         });
     }
@@ -173,6 +181,7 @@ mod tests {
             command: None,
             args: Some(vec!["--port".into(), "8080".into()]),
             environment: None,
+            temporary_folders: None,
         }
     }
 
@@ -493,6 +502,42 @@ mod tests {
             launch(web, bound("/proc")).err(),
             Some(LaunchRefusal::AttachedInputs)
         );
+    }
+
+    #[test]
+    fn a_temporary_folder_stands_in_for_a_directory_the_image_declares() {
+        let mut member = member("web");
+        member.temporary_folders = Some(vec!["/var/cache/app".into()]);
+        let images = images(Ok(process()));
+        let volume = Uuid::from_u128(3);
+        let launch = |bound: Option<&str>| {
+            let mut member = member.clone();
+            let bindings = bound.map(|path| {
+                member.volumes.push(ServiceVolumeRef {
+                    id: volume,
+                    destination: None,
+                });
+                let mount = VolumeMount {
+                    attachment: crate::AttachmentId(Uuid::from_u128(8).try_into().unwrap()),
+                    destination: path.into(),
+                    read_only: false,
+                };
+                (volume, mount)
+            });
+            let service = service(vec![member]);
+            replica_spec_with_volumes(&service, &images, 64, bindings.into_iter().collect())
+        };
+        let spec = launch(None).unwrap();
+        assert!(spec.validate());
+        assert_eq!(spec.containers[0].temporary_folders, ["/var/cache/app"]);
+        assert!(launch(Some("/var/lib/app")).is_ok());
+        // The storage engine's choice may not hide it, or be hidden by it.
+        for path in ["/var/cache", "/var/cache/app", "/var/cache/app/x"] {
+            assert_eq!(
+                launch(Some(path)).err(),
+                Some(LaunchRefusal::AttachedInputs)
+            );
+        }
     }
 
     #[test]

@@ -850,10 +850,13 @@ pub enum CommandRules {
     ServiceStop,
     /// Also recognizes a route's HTTP redirect choice in an edit.
     RouteRedirects,
+    /// Also accepts nested volume paths, temporary folders and commands given
+    /// by name.
+    ServiceFolders,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::RouteRedirects;
+    pub const CURRENT: Self = Self::ServiceFolders;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -862,14 +865,18 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
-            | Self::RouteRedirects => true,
+            | Self::RouteRedirects
+            | Self::ServiceFolders => true,
         }
     }
 
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects => true,
+            Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -880,7 +887,20 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop | Self::RouteRedirects => true,
+            Self::ServiceStop | Self::RouteRedirects | Self::ServiceFolders => true,
+        }
+    }
+
+    fn service_folders(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => false,
+            Self::ServiceFolders => true,
         }
     }
 
@@ -892,7 +912,7 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::RouteRedirects => true,
+            Self::RouteRedirects | Self::ServiceFolders => true,
         }
     }
 
@@ -900,9 +920,11 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects => {
-                ProjectRules::AdminsBuild
-            }
+            Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceFolders => ProjectRules::AdminsBuild,
         }
     }
 }

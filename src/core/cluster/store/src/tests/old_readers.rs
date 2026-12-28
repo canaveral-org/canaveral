@@ -3,9 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_hostname_backends as before_gate, before_service_inputs, before_service_stop,
-    before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
-    VM_DISPATCH_ALPN,
+    before_hostname_backends, before_service_folders as before_gate, before_service_inputs,
+    before_service_stop, before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION,
+    SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -140,6 +140,21 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
+/// The same for the paths, temporary folders and commands that schema 67
+/// allows.
+#[tokio::test]
+async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry() {
+    type Change = fn(&mut canaveral_domain::ServiceSpec);
+    let changes: [Change; 3] = [
+        |service| service.containers[0].volumes[0].destination = Some("/var/lib/data".into()),
+        |service| service.containers[0].temporary_folders = Some(vec!["/var/cache/web".into()]),
+        |service| service.containers[0].command = Some(vec!["server".into()]),
+    ];
+    for change in changes {
+        service_edits_replay("route_redirects", before_gate::SCHEMA_VERSION, change).await;
+    }
+}
+
 /// `envelope` is the log encoding of a raw patch at `schema`, the last
 /// format that refused what `change` writes.
 async fn service_edits_replay(
@@ -218,7 +233,7 @@ async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
         manager: PermanentManager::Direct,
     };
     let patch = serde_json::json!({"workload":{"config":{"listener":{"redirectHttp":false}}}});
-    let schema = before_gate::SCHEMA_VERSION;
+    let schema = before_hostname_backends::SCHEMA_VERSION;
     let updated = raw_edit_replays("service_stop", vec![service, route], patch, schema).await;
     let PermanentConfig::Route(route) = updated else {
         unreachable!()

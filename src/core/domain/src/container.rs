@@ -3,15 +3,16 @@
 use crate::permanent::{PermanentConfig, PermanentSpec};
 use canaveral_domain_container::service_launch_digest;
 pub use canaveral_domain_container::{
-    absolute_guest_path, environment_name_valid, environment_value_valid, process_arguments_valid,
+    absolute_guest_path, environment_name_valid, environment_value_valid, folders_valid,
     process_items_valid, service_volume_destination_valid, start_arguments_valid,
     EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, RegistryBlob,
     RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
     ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage,
     ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
     MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
-    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
-    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    MAX_TEMPORARY_FOLDERS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_FEATURES, SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE,
+    SERVICE_OBSERVATION_STALE_SECONDS, TEMPORARY_FOLDER_BYTES,
 };
 use canaveral_domain_foundation::Fingerprint;
 
@@ -90,6 +91,7 @@ mod tests {
                     command: command.map(owned),
                     args: args.map(owned),
                     environment: None,
+                    temporary_folders: None,
                 }],
                 stopped: false,
             }),
@@ -174,7 +176,10 @@ mod tests {
             (Some(vec!["/bin/sh"]), Some(past), false),
             (Some(Vec::new()), None, false),
             (Some(Vec::new()), Some(vec!["/bin/wget"]), false),
-            (Some(vec!["wget"]), None, false),
+            (Some(vec!["wget"]), None, true),
+            (Some(vec!["./wget"]), None, true),
+            (Some(vec!["../wget"]), None, false),
+            (Some(vec![""]), None, false),
             (Some(vec!["/bin/../wget"]), None, false),
             (Some(vec!["/bin//wget"]), None, false),
             (Some(vec!["/bin/wget/"]), None, false),
@@ -218,10 +223,8 @@ mod tests {
             launch(Some(vec!["/bin/wget"]), Some(Vec::new())),
             ["/bin/wget"]
         );
-        assert!(process_arguments_valid(&launch(None, None)));
-        assert!(!process_arguments_valid(
-            &launch(None, Some(Vec::new()))[1..]
-        ));
+        assert!(start_arguments_valid(&launch(None, None)));
+        assert!(!start_arguments_valid(&launch(None, Some(Vec::new()))[1..]));
     }
 
     #[test]

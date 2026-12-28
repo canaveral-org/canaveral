@@ -323,6 +323,16 @@ fn render(
             "options":["bind","ro","nosuid","nodev","noexec"]
         }));
     }
+    for folder in &member.temporary_folders {
+        // The image's own files there are copied in, like those of /run.
+        mounts.push(json!({
+            "destination":folder,
+            "type":"tmpfs",
+            "source":"tmpfs",
+            "options":["nosuid","noexec","nodev","tmpcopyup","mode=1777",
+                format!("size={}k", canaveral_domain::TEMPORARY_FOLDER_BYTES >> 10)]
+        }));
+    }
     for directory in directories {
         let access = if directory.mount.read_only {
             "ro"
@@ -436,6 +446,7 @@ mod tests {
                 .try_into()
                 .unwrap(),
             working_directory: None,
+            temporary_folders: Vec::new(),
             command: vec!["/bin/process".into(), "fixture".into()],
             environment: [("LANG".into(), "C".into())].into(),
             limits: Limits {
@@ -655,6 +666,22 @@ mod tests {
         assert_eq!(read, member);
         member.working_directory = Some("/srv/app".into());
         assert_eq!(actual(&member)["process"]["cwd"], "/srv/app");
+    }
+
+    #[test]
+    fn a_temporary_folder_is_bounded_memory_without_privileges() {
+        let mut member = member();
+        let without = actual(&member);
+        member.temporary_folders = vec!["/var/cache/app".into()];
+        let mut with = actual(&member);
+        let mounts = with["mounts"].as_array_mut().unwrap();
+        let folder = mounts.pop().unwrap();
+        assert_eq!(
+            folder,
+            json!({"destination":"/var/cache/app","type":"tmpfs","source":"tmpfs",
+                "options":["nosuid","noexec","nodev","tmpcopyup","mode=1777","size=65536k"]})
+        );
+        assert_eq!(with, without);
     }
 
     #[test]

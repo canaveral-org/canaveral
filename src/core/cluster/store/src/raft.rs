@@ -1576,6 +1576,11 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 67 accepts nested volume paths, temporary folders and commands
+    // given by name.
+    ServiceFolders {
+        service_folders: RuleCommand,
+    },
     // Schema 66 recognizes a redirect choice in raw route patches.
     RouteRedirects {
         route_redirects: RuleCommand,
@@ -1643,6 +1648,11 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceFolders { service_folders } => Self::Command {
+                command: Box::new(service_folders.command),
+                forwarded_by: service_folders.forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            },
             EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
@@ -1726,6 +1736,16 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            } => Self::ServiceFolders {
+                service_folders: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

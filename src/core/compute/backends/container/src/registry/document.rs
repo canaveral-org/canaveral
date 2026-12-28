@@ -310,7 +310,7 @@ impl ImageConfiguration {
 /// This projection controls only the process defaults and environment. The caller still
 /// supplies the sandbox policy, including user, mounts and readiness probes.
 pub(super) fn image_process(bytes: &[u8]) -> Result<ImageProcess, ImageProcessRefusal> {
-    image_process_with_mounts(bytes, &[])
+    image_process_with_mounts(bytes, &[], &[])
 }
 
 /// An image declaration can require an existing writable guest destination.
@@ -318,6 +318,7 @@ pub(super) fn image_process(bytes: &[u8]) -> Result<ImageProcess, ImageProcessRe
 pub(super) fn image_process_with_mounts(
     bytes: &[u8],
     mounts: &[crate::VolumeMount],
+    temporary: &[String],
 ) -> Result<ImageProcess, ImageProcessRefusal> {
     use ImageProcessRefusal as Refusal;
 
@@ -371,12 +372,19 @@ pub(super) fn image_process_with_mounts(
     }
     if let Some(volumes) = config.volumes {
         for (destination, options) in volumes {
-            let mut matching = mounts
+            let mut writable = mounts
                 .iter()
-                .filter(|mount| mount.destination == destination);
+                .filter(|mount| mount.destination == destination)
+                .map(|mount| !mount.read_only)
+                .chain(
+                    temporary
+                        .iter()
+                        .filter(|path| **path == destination)
+                        .map(|_| true),
+                );
             if !options.as_object().is_some_and(|map| map.is_empty())
-                || !matching.next().is_some_and(|mount| !mount.read_only)
-                || matching.next().is_some()
+                || writable.next() != Some(true)
+                || writable.next().is_some()
             {
                 return Err(Refusal::Volumes);
             }

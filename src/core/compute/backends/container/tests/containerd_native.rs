@@ -441,6 +441,7 @@ mod linux {
                     name: "hello".to_owned().try_into().unwrap(),
                     image: image.clone(),
                     working_directory: None,
+                    temporary_folders: Vec::new(),
                     command: vec!["/hello".into()],
                     environment: BTreeMap::new(),
                     limits: Limits {
@@ -505,9 +506,9 @@ mod linux {
             name: name.to_owned().try_into().unwrap(),
             image: image.clone(),
             // As an image says it: a folder of its own, and a bare name.
-            working_directory: Some("/bin".into()),
+            working_directory: Some("/bin".into()), temporary_folders: vec!["/var/cache/app".into()],
             command: ["sh", "-ec",
-                "[ \"$(pwd)\" = /bin ]; mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
+                "[ \"$(pwd)\" = /bin ]; echo kept >/var/cache/app/file; if echo refused >/var/cache/other; then exit 9; fi; mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
                 .into_iter().map(str::to_owned).collect(),
             environment: [("PATH".into(), "/bin".into())].into(),
             limits: Limits { cpu_millis: 500, memory_bytes: 32 << 20, processes: 32 },

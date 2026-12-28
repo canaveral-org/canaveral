@@ -27,7 +27,7 @@ fn declared_image_directories_require_each_exact_writable_destination() {
         "Env":["HOME=/config"],"Volumes":{"/cache":{},"/config":{}}
     }});
     let parse = |image: &Value, mounts: &[VolumeMount]| {
-        document::image_process_with_mounts(&serde_json::to_vec(image).unwrap(), mounts)
+        document::image_process_with_mounts(&serde_json::to_vec(image).unwrap(), mounts, &[])
     };
     let mounts = [config.clone(), cache.clone(), media];
     let process = parse(&image, &mounts).unwrap();
@@ -46,6 +46,15 @@ fn declared_image_directories_require_each_exact_writable_destination() {
         assert_eq!(parse(&image, &rejected), Err(Volumes));
     }
     image["config"]["Healthcheck"] = json!({"Test":["CMD","/check"]});
+    // A folder in memory will do for a directory that need not be kept.
+    let bytes = serde_json::to_vec(&image).unwrap();
+    let temporary = |folders: &[&str]| {
+        let folders: Vec<_> = folders.iter().map(|&path| path.to_owned()).collect();
+        document::image_process_with_mounts(&bytes, &mounts[..1], &folders)
+    };
+    assert_eq!(temporary(&["/cache"]), Ok(process.clone()));
+    assert_eq!(temporary(&["/cache", "/config"]), Err(Volumes));
+    assert_eq!(temporary(&["/other"]), Err(Volumes));
     // The image's own check is never run, so it changes nothing.
     assert_eq!(parse(&image, &mounts), Ok(process));
     image["config"]["Volumes"]["/config"] = json!({"source":"/untrusted"});
@@ -415,7 +424,7 @@ fn nginx_unprivileged_linux_config_preserves_the_exact_argument_vector() {
         service(Some(&["/usr/sbin/nginx"]), None),
         ["/usr/sbin/nginx"]
     );
-    assert!(canaveral_domain::process_arguments_valid(&service(
+    assert!(canaveral_domain::start_arguments_valid(&service(
         None, None
     )));
     assert_eq!(

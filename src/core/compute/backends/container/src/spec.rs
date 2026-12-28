@@ -290,6 +290,9 @@ pub struct ContainerSpec {
     pub limits: Limits,
     pub ports: Vec<Port>,
     pub volumes: Vec<VolumeMount>,
+    /// Folders in memory, counted against the memory limit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub temporary_folders: Vec<String>,
     pub secrets: Vec<SecretReference>,
 }
 
@@ -350,6 +353,10 @@ impl ReplicaSpec {
                         .volumes
                         .iter()
                         .all(|item| absolute_guest_path(&item.destination))
+                    && spec.temporary_folders.len() <= canaveral_domain::MAX_TEMPORARY_FOLDERS
+                    && canaveral_domain::folders_valid(
+                        spec.temporary_folders.iter().map(String::as_str),
+                    )
                     && spec.secrets.len() <= 32
                     && spec
                         .secrets
