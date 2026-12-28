@@ -18557,7 +18557,9 @@ coverage:
           - canaverald::compute::microvm::tests::a_pause_ends_when_the_files_of_the_microvm_are_lost
           - canaverald::compute::microvm::tests::a_microvm_that_pauses_at_its_end_waits_for_control_with_its_disk
       - job: core/microvm-native
-        tests: [durable::microvm_host::an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart]
+        tests:
+          - durable::microvm_host::an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart
+          - durable::microvm_host::a_microvm_pauses_by_itself_before_its_time_is_over
   - capabilities:
       - feature:linux-microvm-never-sent-to-a-node-without-kvm
     checks:
