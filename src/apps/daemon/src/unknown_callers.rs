@@ -57,13 +57,13 @@ enum Pass {
     Counted,
 }
 
-/// A request that has to find out whether its credential is accepted. Dropped
-/// before that is settled, it costs its source nothing.
+/// A request that has to find out whether its credential is accepted. One that
+/// ends before that is settled stays counted: its read may still run, and the
+/// caller decides when to hang up.
 pub(crate) struct Lookup<'a> {
     callers: &'a UnknownCallers,
     counted: Option<Prefix>,
     verifier: Verifier,
-    accepted: Option<bool>,
 }
 
 impl Entries {
@@ -124,17 +124,11 @@ fn insert<K: Copy + Ord, V>(
 impl Lookup<'_> {
     /// `Some(true)` for an accepted credential, `Some(false)` for one that
     /// nobody has, `None` when that could not be read.
-    pub(crate) fn settle(mut self, accepted: Option<bool>) {
-        self.accepted = accepted;
-    }
-}
-
-impl Drop for Lookup<'_> {
-    fn drop(&mut self) {
+    pub(crate) fn settle(self, accepted: Option<bool>) {
         let Ok(mut entries) = self.callers.0.lock() else {
             return;
         };
-        match self.accepted {
+        match accepted {
             Some(true) => entries.accept(self.verifier, Instant::now()),
             Some(false) => {
                 entries.known.remove(&self.verifier);
@@ -165,7 +159,6 @@ impl UnknownCallers {
             callers: self,
             counted: (pass == Pass::Counted).then_some(source),
             verifier,
-            accepted: None,
         }))
     }
 
@@ -333,10 +326,26 @@ mod tests {
             let at = entries.refilled[&source(1).into()] - REFILL * (200 - left);
             assert_eq!(burst(&mut entries, source(1).into(), at), left);
         }
-        // A caller that went away before the read ended.
+    }
+
+    #[test]
+    fn a_caller_that_hangs_up_stays_counted() {
         let callers = UnknownCallers::default();
-        drop(callers.count(source(1), verifier()).unwrap());
-        assert!(callers.0.lock().unwrap().refilled[&source(1).into()] <= Instant::now());
+        let start = Instant::now();
+        assert!(callers.count(source(1), verifier()).unwrap().is_some());
+        assert!(callers.0.lock().unwrap().refilled[&source(1).into()] >= start + REFILL);
+    }
+
+    #[test]
+    fn a_new_credential_passes_while_its_source_has_nothing_left() {
+        let callers = UnknownCallers::default();
+        let (new, other) = (verifier(), verifier());
+        callers.accepted(new);
+        let full = Instant::now() + REFILL * BURST + Duration::from_secs(60);
+        let source_1 = source(1).into();
+        callers.0.lock().unwrap().refilled.insert(source_1, full);
+        assert!(callers.count(source(1), new).unwrap().is_none());
+        assert!(callers.count(source(1), other).is_err());
     }
 
     #[test]

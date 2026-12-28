@@ -109,7 +109,11 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
         .await;
     session.assert_status(201);
     let signed_in = Auth::bearer(session.json()["token"].as_str().unwrap());
-    while me(unknown(0)).await.status != 429 {}
+    let mut refused = 0;
+    while me(unknown(refused)).await.status != 429 {
+        refused += 1;
+        assert!(refused < 5000, "unknown credentials are not limited");
+    }
     me(signed_in).await.assert_status(200);
 
     // Every other way in shares the limit, and answers as its contract says.
