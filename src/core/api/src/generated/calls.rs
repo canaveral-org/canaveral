@@ -2371,6 +2371,21 @@ impl Validate for ListVolumesParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookUpModelParams {
+    pub repository: ModelRepository,
+    pub revision: ModelCommit,
+}
+
+impl Validate for LookUpModelParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.repository.validate().map_err(|e| e.within("repository"))?;
+        self.revision.validate().map_err(|e| e.within("revision"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManageControlMembershipParams {
 }
 
@@ -3504,6 +3519,29 @@ pub enum EditMeResponse {
 }
 
 impl EditMeResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `lookUpModel`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LookUpModelResponse {
+    /// 200
+    Ok(ModelListing),
+}
+
+impl LookUpModelResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

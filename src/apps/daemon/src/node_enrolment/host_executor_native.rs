@@ -241,14 +241,15 @@ fn tool(path: PathBuf) -> serde_json::Value {
 }
 
 fn setup_worker(root: &Path, private: &Path, project: ProjectScope) -> PathBuf {
-    configure_worker(root, private, project, Case::Grants)
+    configure_worker(root, private, project, Case::Renewal)
 }
 
 /// What a run of the enrolled host proves.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Case {
-    Grants,
-    Volume,
+    Renewal,
+    VolumeAfterExit,
+    VolumeAfterRestart,
     Database,
 }
 
@@ -284,7 +285,7 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Ca
         config["memoryBytes"] = serde_json::json!(1_u64 << 30);
         config["imageBytes"] = serde_json::json!(1_u64 << 30);
     }
-    if case != Case::Grants {
+    if case != Case::Renewal {
         let disks = private.join("disks");
         private_file::private_state_dir(&disks).unwrap();
         config["volumeRoot"] = serde_json::json!(disks);
@@ -328,6 +329,19 @@ fn restart_child(root: &Path, local: &Path) {
     .unwrap();
 }
 
+/// Run the executor of `local` in a process of its own.
+fn executor_process(local: &Path) -> FixtureProcess {
+    let module = module_path!().split_once("::").unwrap().1;
+    let case = format!("{module}::enrolled_container_stops_when_its_control_grants_end");
+    FixtureProcess(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &case, "--ignored", "--nocapture"])
+            .env(RESTART_CHILD, local)
+            .spawn()
+            .unwrap(),
+    )
+}
+
 fn assert_restart_contains_before_opening_containerd(
     root: &Path,
     daemon: &Path,
@@ -352,15 +366,7 @@ fn assert_restart_contains_before_opening_containerd(
             }
         }
     }
-    let module = module_path!().split_once("::").unwrap().1;
-    let case = format!("{module}::enrolled_container_stops_when_its_control_grants_end");
-    let mut exited_worker = FixtureProcess(
-        std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &case, "--ignored", "--nocapture"])
-            .env(RESTART_CHILD, local)
-            .spawn()
-            .unwrap(),
-    );
+    let mut exited_worker = executor_process(local);
     let opened = local.join("restart-worker-opened");
     let until = std::time::Instant::now() + Duration::from_secs(8);
     while !opened.exists() {
@@ -477,19 +483,37 @@ fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture"]
 async fn enrolled_container_stops_when_its_control_grants_end() {
-    run(Case::Grants).await;
+    run(Case::Renewal).await;
 }
 
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
 async fn enrolled_container_reopens_its_managed_volume_after_exit() {
-    run(Case::Volume).await;
+    run(Case::VolumeAfterExit).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart() {
+    run(Case::VolumeAfterRestart).await;
 }
 
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture with the PostgreSQL image"]
 async fn enrolled_host_runs_a_postgresql_database_and_keeps_its_data() {
     run(Case::Database).await;
+}
+
+/// The one volume the fixture's executor has mounted.
+fn mounted_volume(root: &Path) -> Option<PathBuf> {
+    // A flush in progress has a file here too.
+    let mut mounts = std::fs::read_dir(root.join("service-mounts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir());
+    let mount = mounts.next()?;
+    assert!(mounts.next().is_none(), "one volume has two mounts");
+    Some(mount)
 }
 
 fn walk(root: &Path) -> Vec<PathBuf> {
@@ -777,7 +801,7 @@ impl DatabaseHost<'_> {
 }
 
 async fn run(case: Case) {
-    let managed = case != Case::Grants;
+    let managed = case != Case::Renewal;
     use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, util::SubscriberInitExt};
     let targets = tracing_subscriber::filter::Targets::new()
         .with_default(LevelFilter::WARN)
@@ -910,11 +934,7 @@ async fn run(case: Case) {
     let project = ProjectScope {
         // Each fixture enrolls a different host. A containerd namespace
         // retains its owner even after all of its tasks are gone.
-        organisation_id: Uuid::from_u128(match case {
-            Case::Grants => 1,
-            Case::Volume => 2,
-            Case::Database => 3,
-        }),
+        organisation_id: Uuid::from_u128(case as u128 + 1),
         project_id: Uuid::new_v4(),
     };
     let object = Object {
@@ -949,7 +969,8 @@ async fn run(case: Case) {
     let image_id = Uuid::new_v4();
     let client_image = Uuid::new_v4();
     const VOLUME_BYTES: u64 = 16 << 20;
-    let volume = (case == Case::Volume).then(|| volume_object(project, Uuid::new_v4()));
+    let volume = matches!(case, Case::VolumeAfterExit | Case::VolumeAfterRestart)
+        .then(|| volume_object(project, Uuid::new_v4()));
     // A database gets the smallest server.
     let scale = if case == Case::Database { 8 } else { 1 };
     for (mutation, if_match) in [
@@ -976,8 +997,8 @@ async fn run(case: Case) {
                 }),
                 budgets: Some(NodeBudgets {
                     volume_bytes: match case {
-                        Case::Grants => 0,
-                        Case::Volume => VOLUME_BYTES,
+                        Case::Renewal => 0,
+                        Case::VolumeAfterExit | Case::VolumeAfterRestart => VOLUME_BYTES,
                         Case::Database => MIN_DATABASE_BYTES,
                     },
                     permanent: Resources {
@@ -1041,7 +1062,14 @@ async fn run(case: Case) {
                                 .collect(),
                             secrets: vec![],
                             command: managed.then(|| vec!["/hello".into()]),
-                            args: managed.then(|| vec!["persist".into()]),
+                            args: managed.then(|| {
+                                vec![if case == Case::VolumeAfterRestart {
+                                    "persist-hold"
+                                } else {
+                                    "persist"
+                                }
+                                .into()]
+                            }),
                         }],
                         engine: None,
                     }),
@@ -1196,10 +1224,26 @@ async fn run(case: Case) {
         let queue = executor::Queue::open(queue_path.clone(), subject).unwrap();
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
-        let worker = tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, queue_path, config, ca, control)
-        });
+        let start = move || {
+            tokio::task::spawn_blocking(move || {
+                executor::Worker::run_fixture(daemon, queue_path, config, ca, control)
+            })
+        };
+        // The restart case first runs the executor as a process it can kill.
+        let mut start = Some(start);
+        let (mut worker, mut crashing) = if case == Case::VolumeAfterRestart {
+            (None, Some(executor_process(local.path())))
+        } else {
+            (start.take().map(|start| start()), None)
+        };
+        // The restart kills the first run, so no exit of its own is reported.
+        let exits: &[u32] = if case == Case::VolumeAfterRestart {
+            &[0]
+        } else {
+            &[42, 0]
+        };
         let mut exited = Vec::new();
+        let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
         let mut last = None;
         let observed = std::cell::Cell::new(None);
@@ -1215,7 +1259,24 @@ async fn run(case: Case) {
         };
         tokio::time::timeout(Duration::from_secs(120), async {
             loop {
-                assert!(!worker.is_finished(), "managed volume worker stopped");
+                assert!(
+                    worker.as_ref().is_none_or(|worker| !worker.is_finished()),
+                    "managed volume worker stopped"
+                );
+                if crashing.is_some()
+                    && mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
+                {
+                    let mut process = crashing.take().unwrap();
+                    process.0.kill().unwrap();
+                    process.0.wait().unwrap();
+                    assert!(
+                        mounted_volume(&root).unwrap().join("marker").exists(),
+                        "the volume must outlive its executor"
+                    );
+                    assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    println!("killed the executor of a running service with a mounted volume");
+                    worker = start.take().map(|start| start());
+                }
                 let passed = host_member
                     .pass(&probe, Some(&queue), &mut exchange)
                     .await
@@ -1248,6 +1309,7 @@ async fn run(case: Case) {
                         copy.attachment.map(|a| (a.work.permit.id, a.attached)),
                         copy.dispatch.map(|d| d.operation),
                     );
+                    writers.extend(copy.attachment.map(|a| a.work.permit.id));
                     if last != Some(phase) {
                         println!("managed volume phase {phase:?}");
                         last = Some(phase);
@@ -1266,8 +1328,7 @@ async fn run(case: Case) {
                                 container: 0,
                                 exit_status,
                             } if !exited.contains(&work) => {
-                                assert_eq!(exit_status, if exited.is_empty() { 42 } else { 0 });
-                                assert!(exited.len() < 2);
+                                assert_eq!(Some(&exit_status), exits.get(exited.len()));
                                 exited.push(work);
                                 println!(
                                     "managed volume exit {exit_status} on permit {}",
@@ -1280,7 +1341,10 @@ async fn run(case: Case) {
                             _ => {}
                         }
                     }
-                    if exited.len() == 2 && copy.attachment.is_none() && copy.dispatch.is_none() {
+                    if exited.len() == exits.len()
+                        && copy.attachment.is_none()
+                        && copy.dispatch.is_none()
+                    {
                         assert_eq!(copy.observed_bytes, Some(VOLUME_BYTES));
                         break;
                     }
@@ -1290,12 +1354,13 @@ async fn run(case: Case) {
         })
         .await
         .expect("service did not restart, reread the marker and release its writer");
-        assert_ne!(exited[0].permit.id, exited[1].permit.id);
+        assert_eq!(writers.len(), 2, "each run needs a writer of its own");
+        let reader = exited.last().unwrap();
         let slot = Slot {
             object,
-            generation: exited[1].generation(),
+            generation: reader.generation(),
             replica: 0,
-            reservation_revision: exited[1].permit.reservation_revision.unwrap(),
+            reservation_revision: reader.permit.reservation_revision.unwrap(),
         };
         let mut tails = output_relay
             .read(
@@ -1312,14 +1377,9 @@ async fn run(case: Case) {
         };
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
-        assert_eq!(
-            std::fs::read_dir(root.join("service-mounts"))
-                .unwrap()
-                .count(),
-            0
-        );
+        assert_eq!(mounted_volume(&root), None);
         drop(finish);
-        tokio::time::timeout(Duration::from_secs(15), worker)
+        tokio::time::timeout(Duration::from_secs(15), worker.unwrap())
             .await
             .unwrap()
             .unwrap()
