@@ -1023,12 +1023,37 @@ pub(super) fn prune_node_cleanup(
     Ok(())
 }
 
-fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
-    match mutation::cluster_view::node_at(reader, work.node()) {
+fn obsolete_node(reader: &impl Reader, node: NodeActor) -> Decision<bool> {
+    match mutation::cluster_view::node_at(reader, node) {
         Ok(node) => Ok(node.cluster.state == NodeState::Removed),
         Err(Failure::Rejected(ErrorCode::NotFound | ErrorCode::StaleIncarnation)) => Ok(true),
         Err(error) => Err(error),
     }
+}
+
+fn is_service(object: Object) -> bool {
+    matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    )
+}
+
+/// Whether a service replica without a permit holds room on a node that was
+/// removed for good. Its container was cleaned up, or never offered, so
+/// nothing runs there. Such a node takes no offer, and gives no room back.
+pub(super) fn stranded(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    reservation: Option<PermanentReservation>,
+) -> Decision<bool> {
+    let Some(held) = reservation.filter(|_| is_service(object)) else {
+        return Ok(false);
+    };
+    Ok(report_permit(reader, object, replica)?.is_none() && obsolete_node(reader, held.node)?)
 }
 
 /// The permit of a service replica when its node can never report it again.
@@ -1038,14 +1063,8 @@ pub(super) fn lost_permit(
     object: Object,
     replica: u16,
 ) -> Decision<Option<crate::LostPermit>> {
-    let service = matches!(
-        object.collection,
-        Collection::Permanent {
-            resource_kind: PermanentKind::Service,
-            ..
-        }
-    );
-    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| service) else {
+    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| is_service(object))
+    else {
         return Ok(None);
     };
     let work = PermanentWork {
@@ -1053,7 +1072,7 @@ pub(super) fn lost_permit(
         replica,
         permit,
     };
-    if !obsolete_node(reader, work)? {
+    if !obsolete_node(reader, permit.node)? {
         return Ok(None);
     }
     Ok(Some(crate::LostPermit {
@@ -1069,7 +1088,7 @@ pub(super) fn lost_permit(
 // Loss of host authority is enough to discard tracking, but is not stop proof.
 fn obsolete_run(reader: &impl Reader, run: PermanentRun) -> Decision<bool> {
     Ok(execution_fenced(reader, run.work.object, run.work.permit)?
-        || obsolete_node(reader, run.work)?)
+        || obsolete_node(reader, run.work.node())?)
 }
 
 fn prune_runs(
@@ -1085,7 +1104,7 @@ fn prune_runs(
         if !selected(run) {
             continue;
         }
-        let record = if obsolete_node(reader, run.work)? {
+        let record = if obsolete_node(reader, run.work.node())? {
             plan.stage(container::stage_health(run.work.permit.id, None));
             Record::Pruned
         } else if execution_fenced(reader, run.work.object, run.work.permit)? {
@@ -1123,7 +1142,7 @@ fn cleanup_run(reader: &impl Reader, work: PermanentWork) -> Decision<Option<Vie
             revision,
             reported,
         }) => {
-            if run.work != work || obsolete_node(reader, work)? {
+            if run.work != work || obsolete_node(reader, work.node())? {
                 return Err(ErrorCode::PermanentReportAuthority.into());
             }
             Ok(Some(View::PermanentCleanupRun {
@@ -2341,6 +2360,7 @@ pub(super) fn execution(
         resource,
         permit,
         runnable,
+        stranded: stranded(reader, object, replica, slot.reservation)?,
         reservation: slot.reservation,
         reservation_revision: slot.revision,
         protection,
@@ -3431,7 +3451,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
                         if *key != run_key(run.work)
                             || !run.retiring
                             || *revision == 0
-                            || !matches!(obsolete_node(tx, run.work), Ok(false))
+                            || !matches!(obsolete_node(tx, run.work.node()), Ok(false))
                         {
                             return fail(format!("invalid permanent cleanup row {key:?}: {row:?}"));
                         }
@@ -3622,7 +3642,9 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             .map(|progress| progress.work)
             .filter(|work| work.permit.id == permit.id);
         if let Some(work) = remote {
-            if !rows.contains_key(&run_key(work)) && matches!(obsolete_node(tx, work), Ok(false)) {
+            if !rows.contains_key(&run_key(work))
+                && matches!(obsolete_node(tx, work.node()), Ok(false))
+            {
                 return fail(format!("current remote permit {work:?} has no run row"));
             }
         }

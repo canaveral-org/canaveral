@@ -710,6 +710,23 @@ mod tests {
         }
     }
 
+    /// A copy that had ended before the removal has no lease to wait for.
+    #[tokio::test]
+    async fn a_copy_that_had_ended_on_a_removed_node_starts_elsewhere_at_once() {
+        for replicated in [false, true] {
+            let mut cluster = Cluster::running(replicated, 1, 2).await;
+            let (old, _) = cluster.running[&0];
+            cluster.report(old, 3, RemoteResult::Absent).await.unwrap();
+            cluster.remove(0).await;
+            for seconds in 20..23 {
+                cluster.pass(seconds).await;
+            }
+            let view = cluster.execution(0).await;
+            assert_eq!((view.permit, view.reservation), (None, None));
+            cluster.store.shutdown().await.unwrap();
+        }
+    }
+
     /// The wait starts when this controller first reads the removal. A
     /// controller that starts again, or a machine that does, waits again.
     #[tokio::test]

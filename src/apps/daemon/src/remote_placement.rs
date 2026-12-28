@@ -946,14 +946,13 @@ impl PlacementReconciler {
                     );
                     return Ok(Visit::CleanedUp);
                 }
-                VisitAction::Release { withdrawing: false } => {
-                    self.submit(
-                        store,
-                        replicated,
-                        RemotePlacement::Release { object, replica },
-                        signal,
-                    )
-                    .await?;
+                step @ (VisitAction::Release { withdrawing: false } | VisitAction::Replace) => {
+                    let action = if step == VisitAction::Replace {
+                        RemotePlacement::Replace { object, replica }
+                    } else {
+                        RemotePlacement::Release { object, replica }
+                    };
+                    self.submit(store, replicated, action, signal).await?;
                     return Ok(Visit::Done);
                 }
                 VisitAction::ReadPlacement => {

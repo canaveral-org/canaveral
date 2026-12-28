@@ -29,6 +29,9 @@ pub struct ServiceSlot<R> {
     pub withdrawn: bool,
     pub permit: Option<ReportPermit>,
     pub reservation: Option<PermanentReservation>,
+    /// The reservation is on a node that was removed for good, and there is no
+    /// permit: nothing of this slot runs there.
+    pub stranded: bool,
     pub runs: R,
     pub restart_blocked: bool,
     pub restart_reserved: bool,
@@ -55,6 +58,9 @@ pub enum VisitAction {
     Release {
         withdrawing: bool,
     },
+    /// Take a wanted copy's reservation back from a node that was removed for
+    /// good, so that it starts on another one.
+    Replace,
     /// The permit of this slot may still run. Its host says when it no longer
     /// does. A node that was removed for good never will; [`plan_lost`] is
     /// for that one.
@@ -188,6 +194,14 @@ pub fn plan_visit(
             && (view.withdrawn || (view.restart_blocked && !view.restart_reserved)))
     {
         return VisitAction::Release { withdrawing };
+    }
+    if view.stranded {
+        // Control withdraws an extra copy itself.
+        return if view.standin {
+            VisitAction::Done
+        } else {
+            VisitAction::Replace
+        };
     }
     if view.restart_blocked {
         return VisitAction::Done;

@@ -2,7 +2,7 @@
 //! container itself. The control scan decides when it may, and is tested with
 //! that wait; here the lease has ended.
 
-use super::stop::{drive, edit, execution, held, only, report, running, start, stop, work};
+use super::stop::{drive, edit, execution, held, only, report, running, start, stop, tick, work};
 use super::*;
 use crate::container::{plan_lost, LostAction, LostPermit};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -294,6 +294,76 @@ fn a_copy_that_is_still_wanted_starts_on_another_node() {
     assert!(dispatch(&tx, returned, None).0.is_none());
     for replica in [0, 2] {
         assert_unheard(&mut tx, works[replica]);
+    }
+}
+
+/// The container ended and its permit is gone, but the room is still held for
+/// the next start when the node is removed. Nothing runs there, so the copy
+/// needs no wait.
+#[test]
+fn a_copy_that_had_ended_before_the_removal_starts_on_another_node() {
+    let exited = RemoteResult::Exited {
+        container: 0,
+        exit_status: 17,
+    };
+    for (ended, cleaned) in [
+        (RemoteResult::Absent, false),
+        (RemoteResult::Absent, true),
+        (exited, false),
+        (exited, true),
+    ] {
+        let (mut tx, object, _, works) = running();
+        let replace = RemotePlacement::Replace { object, replica: 0 };
+        report(&mut tx, works[0], 3, ended);
+        if cleaned {
+            let cleanup = RemotePlacement::Offer {
+                object,
+                replica: 0,
+                generation: works[0].permit.generation,
+                node: HOST,
+            };
+            // An exit is recorded first, and then its permit goes.
+            while execution(&tx, object, 0).permit == Some(works[0].permit) {
+                let before = tx.change_bounds().unwrap().1;
+                let applied = remote(&mut tx, CONTROL, cleanup.clone());
+                assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+                assert_ne!(tx.change_bounds().unwrap().1, before);
+            }
+            let view = execution(&tx, object, 0);
+            assert_eq!((view.permit, view.stranded), (None, false));
+            assert_eq!(view.reservation.map(|held| held.node), Some(HOST));
+            // Its node is there, and takes the next start.
+            assert_eq!(
+                remote(&mut tx, CONTROL, replace.clone()),
+                Applied::Rejected(ErrorCode::PermanentReportStale)
+            );
+        }
+        remove(&mut tx, HOST);
+        if cleaned {
+            assert!(execution(&tx, object, 0).stranded);
+            // This command answers as it did before the new one.
+            let release = RemotePlacement::Release { object, replica: 0 };
+            assert_eq!(
+                remote(&mut tx, CONTROL, release),
+                Applied::Rejected(ErrorCode::PermanentReportStale)
+            );
+        }
+        drive(&mut tx, object);
+        // The room is back at once, also while a restart still has to wait.
+        assert_ne!(assigned(&tx, object, 0), Some(HOST.node_id));
+        tick(&mut tx, 60);
+        attest(&mut tx, SECOND);
+        drive(&mut tx, object);
+        let case = format!("{ended:?} {cleaned}");
+        assert_eq!(work(&tx, object, 0).node(), SECOND, "{case}");
+        assert_eq!(assigned(&tx, object, 0), Some(SECOND.node_id), "{case}");
+        assert_eq!(work(&tx, object, 1), works[1]);
+        assert_unheard(&mut tx, works[0]);
+        assert_eq!(held(&tx, object), 3);
+        assert_invariants(&tx, &case);
+        // No room is left there, so the node can join again.
+        confirm_network_cleanup(&mut tx, object, HOST);
+        rejoin(&mut tx, HOST);
     }
 }
 

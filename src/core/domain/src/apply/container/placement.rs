@@ -1520,6 +1520,29 @@ fn nested(command: &CommandV2, mutation: Mutation) -> CommandV2 {
     }
 }
 
+/// Returns the room of a workload on `node` to that host's budget.
+fn give_back(
+    reader: &impl Reader,
+    identity: Identity,
+    command: &CommandV2,
+    node: NodeActor,
+    workload_id: Uuid,
+) -> Decision<Plan> {
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.node_id)?;
+    mutation::prepare(
+        reader,
+        identity,
+        &nested(
+            command,
+            Mutation::Unassign {
+                node,
+                expected_revision: ledger.revision,
+                workload_id,
+            },
+        ),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::apply) fn prepare(
     reader: &impl Reader,
@@ -1789,22 +1812,7 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::PermanentBusy.into());
             }
             if let Some(reservation) = reservation {
-                let ledger = mutation::cluster_view::ledger(
-                    &OwnerView::reader(reader),
-                    reservation.node.node_id,
-                )?;
-                let mut plan = mutation::prepare(
-                    reader,
-                    identity,
-                    &nested(
-                        command,
-                        Mutation::Unassign {
-                            node: reservation.node,
-                            expected_revision: ledger.revision,
-                            workload_id,
-                        },
-                    ),
-                )?;
+                let mut plan = give_back(reader, identity, command, reservation.node, workload_id)?;
                 if !moved.standin {
                     moves::forget(&mut plan, reader, object, replica)?;
                 }
@@ -1842,11 +1850,22 @@ pub(in crate::apply) fn prepare(
                 || retiring
                 || moved.standin
                 || replica >= slot.visited_slots()
-                || permanent::lost_permit(reader, object, replica)?.is_none()
             {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
-            if value_reservation(reader, permanent_assignment(object, replica))?.is_some() {
+            let workload_id = permanent_assignment(object, replica);
+            let reservation = value_reservation(reader, workload_id)?;
+            if let Some(held) = reservation {
+                if permanent::stranded(reader, object, replica, reservation)? {
+                    let mut plan = give_back(reader, identity, command, held.node, workload_id)?;
+                    moves::forget(&mut plan, reader, object, replica)?;
+                    return Ok(plan);
+                }
+            }
+            if permanent::lost_permit(reader, object, replica)?.is_none() {
+                return Err(ErrorCode::PermanentReportStale.into());
+            }
+            if reservation.is_some() {
                 return Err(ErrorCode::PermanentBusy.into());
             }
             return permanent::forget_copy(reader, object, value, replica);

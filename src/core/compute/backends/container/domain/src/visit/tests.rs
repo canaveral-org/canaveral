@@ -34,6 +34,7 @@ fn view() -> ServiceSlot<Vec<PermanentRun>> {
         stopped: false,
         permit: None,
         reservation: None,
+        stranded: false,
         runs: Vec::new(),
         restart_blocked: false,
         restart_reserved: false,
@@ -155,6 +156,26 @@ fn an_unused_reservation_is_released() {
     // A timed back-off keeps its reservation for the restart.
     view.restart_reserved = true;
     assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
+}
+
+#[test]
+fn a_reservation_on_a_removed_node_goes_back_before_the_next_start() {
+    let mut view = view();
+    view.reservation = Some(reservation(3));
+    view.stranded = true;
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::Replace);
+    // A back-off is no reason to keep it.
+    view.restart_blocked = true;
+    view.restart_reserved = true;
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::Replace);
+    // Control withdraws an extra copy first.
+    view.standin = true;
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
+    view.withdrawn = true;
+    assert_eq!(
+        plan_visit(&view, None, 0),
+        VisitAction::Release { withdrawing: true }
+    );
 }
 
 #[test]
