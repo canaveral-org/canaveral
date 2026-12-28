@@ -762,13 +762,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let host_role = replica.as_ref().filter(|_| {
             host && ordinary_renewal.enabled() && node_enrolment::executor::is_configured()
         });
-        // The volumes of a joined host belong to its executor. This process
-        // keeps serving the first voter's, and those of a joined host that an
-        // earlier version already served here.
         let local_volumes = control
             && host
-            && (host_role.is_none_or(node_enrolment::BootstrapReplica::is_bootstrap)
-                || state.join("volumes").exists());
+            && serves_volumes(
+                replica.as_ref().is_some_and(|replica| !replica.is_bootstrap()),
+                node_enrolment::executor::is_configured(),
+                &state,
+            );
         let member_mesh = host_role.map(|_| {
             let member_mesh = mesh.clone().member();
             enrolment.set_local_placement_probe(member_mesh.probe.clone());
@@ -825,11 +825,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         }
 
         let inventory = async {
-            if host && host_role.is_none() {
-                bootstrap
-                    .node
-                    .report(&*store, &state, change_signal.clone())
-                    .await;
+            if host {
+                let node = bootstrap.node;
+                node.report(&*store, &state, change_signal.clone(), async || {
+                    host_role.is_none()
+                        || node_enrolment::reports_from_its_store(&store, node.actor()).await
+                })
+                .await;
                 return Err(local("host role stopped"));
             }
             std::future::pending::<Result<(), Failure>>().await
@@ -1019,6 +1021,14 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     result.and(close)
 }
 
+/// Whether this process serves the volumes of its machine. With a host
+/// executor, those of a joined host belong to that executor, also before the
+/// host role runs. This process keeps serving the first voter's, and those of
+/// a joined host that an earlier version already served here.
+fn serves_volumes(joined: bool, executor: bool, state: &Path) -> bool {
+    !(joined && executor) || state.join("volumes").exists()
+}
+
 const STORE_STOPPED: &str = "control ended because its store could not read or save its data, \
      or refused a change. It has to start again. The log lines before this one name the cause, \
      often a disk that is full or broken";
@@ -1070,6 +1080,16 @@ mod tests {
 
     fn address(text: &str) -> Option<SocketAddr> {
         Some(text.parse().unwrap())
+    }
+
+    #[test]
+    fn a_joined_host_leaves_its_volumes_to_its_executor() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(!serves_volumes(true, true, state.path()));
+        assert!(serves_volumes(false, true, state.path()));
+        assert!(serves_volumes(true, false, state.path()));
+        std::fs::create_dir(state.path().join("volumes")).unwrap();
+        assert!(serves_volumes(true, true, state.path()));
     }
 
     #[test]
