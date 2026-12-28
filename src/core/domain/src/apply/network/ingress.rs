@@ -5,6 +5,7 @@ mod budget;
 mod projection;
 pub(in crate::apply::network) use budget::cleanup as cleanup_budget;
 pub use budget::IngressBudget;
+pub(in crate::apply::network) use projection::{backends, reported_state};
 
 pub(in crate::apply::network) fn route_project(route: Object) -> Decision<ProjectScope> {
     match route.collection {
@@ -209,7 +210,11 @@ pub(in crate::apply::network) fn may_activate_slice(
             return Ok(true);
         }
     }
-    Ok(false)
+    match hostname::upstream::needs_slice(reader, host, project, generation, clock) {
+        Ok(needed) => Ok(needed),
+        Err(Failure::Rejected(_)) => Ok(false),
+        Err(Failure::Store(error)) => Err(error),
+    }
 }
 
 pub(in crate::apply::network) fn validate_address(
@@ -429,7 +434,7 @@ fn save_claim(plan: &mut Plan, claim: IngressClaim) {
     );
 }
 
-fn attachment_error(reason: PlacementBlockReason) -> ErrorCode {
+pub(in crate::apply::network) fn attachment_error(reason: PlacementBlockReason) -> ErrorCode {
     match reason {
         PlacementBlockReason::HostProjectNetworkLimit => ErrorCode::HostProjectNetworkLimit,
         PlacementBlockReason::ProjectHostAddressesExhausted => {
@@ -442,6 +447,21 @@ fn attachment_error(reason: PlacementBlockReason) -> ErrorCode {
         }
         _ => ErrorCode::IngressAttachmentUnavailable,
     }
+}
+
+/// The assignment behind a claim's source address on one node.
+pub(in crate::apply::network) fn attachment_id(
+    route: Object,
+    generation: Version,
+    node: NodeActor,
+) -> Uuid {
+    let identity = serde_json::to_vec(&("ingress-attachment-v1", route, generation, node))
+        .expect("attachment identity");
+    Uuid::from_bytes(
+        Fingerprint::of(&identity).bytes()[..16]
+            .try_into()
+            .expect("fixed length"),
+    )
 }
 
 pub(in crate::apply::network) fn tcp_listener_count(
@@ -560,14 +580,7 @@ fn publish(
         if listeners + bind.addresses.len() > usize::from(limits.node_listeners) {
             return Err(ErrorCode::IngressListenerLimit.into());
         }
-        let identity =
-            serde_json::to_vec(&("ingress-attachment-v1", route, generation, node_actor))
-                .expect("attachment identity");
-        let assignment_id = Uuid::from_bytes(
-            Fingerprint::of(&identity).bytes()[..16]
-                .try_into()
-                .expect("fixed length"),
-        );
+        let assignment_id = attachment_id(route, generation, node_actor);
         let project_network::Attachment {
             address,
             slice_generation,
@@ -624,7 +637,7 @@ fn confirm(
 ) -> Decision<Plan> {
     let project = route_project(route)?;
     let Some(mut claim) = claim(reader, route)? else {
-        return hostname::confirm(reader, identity, route, node, generation);
+        return hostname::confirm(reader, identity, route, node, generation, at);
     };
     if claim.generation != generation {
         return Err(ErrorCode::IngressClaimStale.into());
@@ -719,6 +732,11 @@ pub(in crate::apply::network) fn claimed_assignments(
                 .map(|attachment| attachment.assignment_id),
         );
     }
+    assignments.extend(
+        hostname::upstream::attached(reader, node)?
+            .into_iter()
+            .map(|(_, attachment)| attachment.assignment_id),
+    );
     Ok(assignments)
 }
 
@@ -760,6 +778,25 @@ pub(in crate::apply::network) fn fence(
                 },
                 node,
                 deadline: attachment.grant_deadline.unwrap_or_default(),
+            },
+        );
+        queue.tail = queue.tail.checked_add(1).ok_or(StoreError::Corrupt)?;
+    }
+    for (claim, _) in hostname::upstream::attached(reader, node)? {
+        plan.put(
+            RecordKey::IngressFenceEntry(queue.tail),
+            Record::IngressFenceEntry {
+                listener: IngressRetirement {
+                    route: claim.route,
+                    generation: claim.generation,
+                },
+                node,
+                deadline: claim
+                    .nodes
+                    .iter()
+                    .find(|binding| binding.node == node)
+                    .and_then(|binding| binding.grant_deadline)
+                    .unwrap_or_default(),
             },
         );
         queue.tail = queue.tail.checked_add(1).ok_or(StoreError::Corrupt)?;
@@ -846,14 +883,18 @@ pub(in crate::apply::network) fn prepare(
             identity_revision,
             observations,
             challenge_ack,
+            serves_https,
         } => {
             return projection::issue(
                 reader,
                 identity,
-                *node,
-                *identity_revision,
-                observations,
-                *challenge_ack,
+                projection::Refresh {
+                    node: *node,
+                    identity_revision: *identity_revision,
+                    observations,
+                    challenge_ack: *challenge_ack,
+                    serves_https: *serves_https,
+                },
                 grants,
             );
         }
