@@ -458,15 +458,17 @@ impl PulledImage {
         self.process.as_ref().map_err(|refusal| *refusal)
     }
 
-    /// Interpret defaults with explicit writable destinations. The image's own
+    /// Interpret defaults with explicit writable destinations: volumes, and
+    /// folders in memory for a declared directory that need not be kept. The image's own
     /// health check is never run: the service's check decides.
     /// This does not grant attachments. The runtime verifies each binding at
     /// create and start.
     pub fn process_for_mounts(
         &self,
         mounts: &[crate::VolumeMount],
+        temporary: &[String],
     ) -> Result<ImageProcess, ImageProcessRefusal> {
-        document::image_process_with_mounts(&self.config_bytes, mounts)
+        document::image_process_with_mounts(&self.config_bytes, mounts, temporary)
     }
 
     /// The image's environment and process for a caller that replaces its

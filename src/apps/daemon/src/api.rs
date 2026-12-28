@@ -181,9 +181,13 @@ enum Endpoint {
     DatabaseRunning,
     Volumes,
     Volume,
+    VolumeManagement,
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    VolumeSnapshotPreview,
+    VolumeSnapshots,
+    VolumeSnapshot,
     Secrets,
     Secret,
     /// The writes that carry a value.
@@ -202,6 +206,10 @@ enum Endpoint {
     Placement,
     WorkQueue,
     ProjectWorkQueue,
+    PriorityLevels,
+    ProjectPriority,
+    PriorityMaximum,
+    WorkPriority,
     EphemeralRequests,
     EphemeralRequest,
     CancelEphemeral,
@@ -647,9 +655,14 @@ impl Endpoint {
             },
             Self::Volume
             | Self::Volumes
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
-            | Self::DiscardVolumeCopy => Collection::Volumes {
+            | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview => Collection::Volumes {
+                project: ids.project()?,
+            },
+            Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
                 project: ids.project()?,
             },
             Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
@@ -692,9 +705,12 @@ impl Endpoint {
             Self::Database
             | Self::DatabaseRunning
             | Self::Volume
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
             | Self::PermanentItem(_)
@@ -796,9 +812,11 @@ async fn dispatch<S: Store + 'static>(
     let if_match = if matches!(
         endpoint,
         Endpoint::PermanentManagement(_)
+            | Endpoint::VolumeManagement
             | Endpoint::ServiceRollback
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
+            | Endpoint::PriorityLevels
             | Endpoint::DatabaseRunning
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
@@ -903,6 +921,7 @@ async fn dispatch<S: Store + 'static>(
                     || matches!(
                         endpoint,
                         Endpoint::PermanentManagement(_)
+                            | Endpoint::VolumeManagement
                             | Endpoint::ServiceRollback
                             | Endpoint::DatabaseRunning
                     )) {
@@ -1127,6 +1146,7 @@ async fn get<S: Store>(
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
+        View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
         View::JoinMaterial(mut material) => {
             if let Some(probe) = state
@@ -1148,6 +1168,7 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::ProjectPriority(priority) => Ok(Json(priority).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
@@ -1624,21 +1645,27 @@ mod tests {
                     "createDatabase",
                     "createSecret",
                     "createVolume",
+                    "createVolumeSnapshot",
                     "deleteDatabase",
                     "deleteSecret",
                     "deleteVolume",
+                    "deleteVolumeSnapshot",
                     "discardVolumeCopy",
+                    "editVolume",
                     "getDatabase",
                     "getModel",
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
-                    "growVolume",
+                    "getVolumeSnapshot",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
+                    "listVolumeSnapshots",
                     "listVolumes",
                     "lookUpModel",
+                    "manageVolume",
+                    "previewVolumeSnapshot",
                     "removeModel",
                     "replaceSecret",
                     "setDatabaseRunning",

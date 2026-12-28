@@ -372,11 +372,13 @@ fn contract_lint() {
                     || matches!(
                         id,
                         "manageVm"
+                            | "manageVolume"
                             | "manageService"
                             | "manageRoute"
                             | "rollBackService"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setPriorityLevels"
                             | "setDatabaseRunning"
                     ),
                 "{id}"
@@ -677,11 +679,11 @@ fn resource_event_and_problem_samples_match_the_contract() {
             _ => {}
         }
         let (schema, subject) = match &resource {
-            Resource::NodeDefaults(_) | Resource::JoinToken(_) => {
-                let schema = if matches!(resource, Resource::NodeDefaults(_)) {
-                    "NodeDefaults"
-                } else {
-                    "JoinToken"
+            Resource::NodeDefaults(_) | Resource::PriorityLevels(_) | Resource::JoinToken(_) => {
+                let schema = match resource {
+                    Resource::NodeDefaults(_) => "NodeDefaults",
+                    Resource::PriorityLevels(_) => "PriorityLevels",
+                    _ => "JoinToken",
                 };
                 assert!(seen.insert(schema));
                 assert!(conforms(
@@ -779,6 +781,13 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
             ),
+            Resource::VolumeSnapshot(value) => (
+                "VolumeSnapshotResource",
+                Subject::Object(canaveral_domain::volume_snapshot_object(
+                    value.project,
+                    value.id,
+                )),
+            ),
             Resource::Account(value) => {
                 let me = Me {
                     account: value.clone(),
@@ -853,11 +862,13 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "ModelResource",
             "SecretResource",
             "VolumeResource",
+            "VolumeSnapshotResource",
             "ServiceResource",
             "RouteResource",
             "Installation",
             "Node",
             "NodeDefaults",
+            "PriorityLevels",
             "JoinToken",
             "Organisation",
             "OrganisationMember",

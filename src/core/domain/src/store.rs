@@ -183,8 +183,27 @@ pub enum QueryKind {
     VolumeScan {
         after: Option<Uuid>,
     },
+    VolumeMovePreview {
+        object: Object,
+        node_id: Uuid,
+    },
+    /// The next part of a move that the calling node can do now.
+    VolumeMoveWork {
+        after: Option<Uuid>,
+    },
+    /// Every move that is not over, for control.
+    VolumeMoves {
+        after: Option<Uuid>,
+    },
     VolumeEngineFloor {
         volume_id: Uuid,
+    },
+    VolumeSnapshotPreview {
+        object: Object,
+    },
+    /// The next snapshot that the calling node has to make or remove.
+    VolumeSnapshotWork {
+        after: Option<Uuid>,
     },
     VolumeEngineFloors {
         after: Option<Uuid>,
@@ -295,6 +314,12 @@ pub enum QueryKind {
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
     ProjectWorkQueue(crate::ProjectScope),
+    PriorityLevels,
+    ProjectPriority(crate::ProjectScope),
+    /// The copies that wait for room, when they differ from what is noted.
+    WaitingToNote {
+        observed_at: crate::Timestamp,
+    },
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -435,7 +460,21 @@ pub enum View {
         next_after: Option<Uuid>,
     },
     VolumeRecovery(crate::VolumeRecovery),
+    VolumeMovePreview(crate::VolumeMovePreview),
+    VolumeMoveWork {
+        work: Option<Box<(Object, crate::VolumeMoveJob)>>,
+        next_after: Option<Uuid>,
+    },
+    VolumeMoves {
+        items: Vec<crate::VolumeMoveStep>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
+    VolumeSnapshotPreview(crate::VolumeSnapshotPreview),
+    VolumeSnapshotWork {
+        job: Option<crate::VolumeSnapshotJob>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
         volume: Box<crate::Volume>,
@@ -486,6 +525,8 @@ pub enum View {
     EphemeralExpiry(EphemeralExpiryPage),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
+    ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),
+    WaitingToNote(Option<Vec<(crate::Object, u16)>>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {

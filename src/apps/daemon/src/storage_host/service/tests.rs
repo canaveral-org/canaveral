@@ -69,6 +69,7 @@ impl Fixture {
             id: Uuid::from_u128(5),
             node,
             reserved_bytes: 4096,
+            engine_id: None,
             engine_generation: 1,
             engine_consumer: volume_consumer_id(work),
             provision_started: true,
@@ -234,6 +235,7 @@ impl Store for Fixture {
                 } else {
                     state.revision += 1;
                     let dispatch = VolumeDispatch {
+                        restore: None,
                         engine_generation: state.copy.engine_generation,
                         engine_consumer: state.copy.engine_consumer,
                         operation_id: state.revision,
@@ -300,9 +302,14 @@ impl Store for Fixture {
         let value = match query.kind {
             QueryKind::VolumeCopy { object } if object == self.object => View::VolumeCopy {
                 volume: Box::new(Volume {
+                    managed_by: Default::default(),
+                    drift: None,
+                    usage: None,
+                    restored_from: None,
                     id: object.id,
                     project: object.collection.project().unwrap(),
                     spec: VolumeSpec {
+                        name: String::new(),
                         size_bytes: 4096,
                         placement: VolumePlacement::Scheduled,
                     },
@@ -311,6 +318,7 @@ impl Store for Fixture {
                     state: VolumeState::Desired,
                     observed: None,
                     conditions: vec![],
+                    relocation: None,
                 }),
                 copy: Some(Box::new(state.copy)),
             },
@@ -397,6 +405,17 @@ impl ServiceVolumeDriver for Driver {
             return Err(VolumeFault::Diverged("fixture mount was lost".into()));
         }
         Ok(())
+    }
+
+    fn grow_writer(
+        &self,
+        _: NodeActor,
+        holder: &mut u64,
+        copy: &VolumeCopy,
+        _: VolumeEngineFloor,
+    ) -> Result<u64, VolumeFault> {
+        assert_eq!(*holder, copy.epoch);
+        Ok(copy.dispatch.unwrap().size_bytes.unwrap())
     }
 
     fn release_writer(

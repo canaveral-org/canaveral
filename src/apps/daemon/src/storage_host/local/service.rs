@@ -120,6 +120,27 @@ fn detach_request(
     ))
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn grow_request(
+    node: NodeActor,
+    work: PermanentWork,
+    dispatch: VolumeDispatch,
+    floor: VolumeEngineFloor,
+    holder: Identity,
+) -> Result<(Request, u64), VolumeFault> {
+    let request = request(node, work, dispatch, floor)?;
+    if dispatch.operation != VolumeOperation::Grow
+        || !floor.attach_authorized
+        || request.identity != holder
+    {
+        return Err(diverged("grow does not name this writer"));
+    }
+    let size = dispatch
+        .size_bytes
+        .ok_or_else(|| diverged("missing committed volume size"))?;
+    Ok((request, size))
+}
+
 fn committed_dispatch(
     node: NodeActor,
     work: PermanentWork,
@@ -283,6 +304,7 @@ pub(super) mod tests {
             answered_epoch: Some(1),
         };
         let dispatch = VolumeDispatch {
+            restore: None,
             engine_generation: floor.generation,
             engine_consumer: volume_consumer_id(work),
             operation_id: 2,
@@ -413,6 +435,7 @@ pub(super) mod tests {
             id: floor.copy_id,
             node,
             reserved_bytes: 4096,
+            engine_id: None,
             engine_generation: floor.generation,
             engine_consumer: attach.engine_consumer,
             provision_started: true,
@@ -434,6 +457,7 @@ pub(super) mod tests {
             dispatch: None,
         };
         copy.dispatch = Some(VolumeDispatch {
+            restore: None,
             operation_id: 3,
             operation: VolumeOperation::Detach,
             proof_id: volume_detach_proof_id(object, &copy),

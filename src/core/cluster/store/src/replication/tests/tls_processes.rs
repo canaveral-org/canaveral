@@ -2451,6 +2451,18 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_admins_build::VM_DISPATCH_ALPN,
         crate::format::before_volume_destinations::ALPN,
         crate::format::before_volume_destinations::VM_DISPATCH_ALPN,
+        crate::format::before_service_steps::ALPN,
+        crate::format::before_service_steps::VM_DISPATCH_ALPN,
+        crate::format::before_service_history::ALPN,
+        crate::format::before_service_history::VM_DISPATCH_ALPN,
+        crate::format::before_volume_moves::ALPN,
+        crate::format::before_volume_moves::VM_DISPATCH_ALPN,
+        crate::format::before_service_folders::ALPN,
+        crate::format::before_service_folders::VM_DISPATCH_ALPN,
+        crate::format::before_volume_snapshots::ALPN,
+        crate::format::before_volume_snapshots::VM_DISPATCH_ALPN,
+        crate::format::before_volume_names::ALPN,
+        crate::format::before_volume_names::VM_DISPATCH_ALPN,
         crate::format::before_service_inputs::ALPN,
         crate::format::before_service_inputs::VM_DISPATCH_ALPN,
         crate::format::before_client_ports::ALPN,
@@ -2471,6 +2483,8 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_vm_settings::VM_DISPATCH_ALPN,
         crate::format::before_service_moves::ALPN,
         crate::format::before_service_moves::VM_DISPATCH_ALPN,
+        crate::format::before_priority_levels::ALPN,
+        crate::format::before_priority_levels::VM_DISPATCH_ALPN,
     ] {
         let (leaf, key) = certificate(&fixture.issuer, fixture.identities[1]);
         let mut old =

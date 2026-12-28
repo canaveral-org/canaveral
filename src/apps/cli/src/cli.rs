@@ -37,6 +37,8 @@ mod operators;
 mod output;
 #[path = "compute/permanent.rs"]
 mod permanent;
+#[path = "cluster/priority.rs"]
+mod priority;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
 pub mod render;
@@ -190,6 +192,11 @@ enum Operation {
         organisation: Option<Uuid>,
         #[arg(long, requires = "organisation")]
         project: Option<Uuid>,
+    },
+    /// Show and set priority levels: which work gets room first.
+    Priority {
+        #[command(subcommand)]
+        command: priority::Priority,
     },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
@@ -963,6 +970,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Operator { command } => command.run(&api).await?,
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
+        Operation::Priority { command } => command.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
         Operation::Work {
             organisation: Some(organisation),
@@ -1266,23 +1274,23 @@ mod setup_tests {
 #[cfg(test)]
 mod input_tests {
     use super::decode_known;
-    use canaveral_sdk::types::{IngressLimits, VolumeSpec};
+    use canaveral_sdk::types::{IngressLimits, VolumeCreate};
     use serde_json::json;
 
     #[test]
     fn inputs_decode_into_generated_types_and_refuse_unknown_fields() {
         let node = "00000000-0000-0000-0000-000000000001";
         let spec = json!({"sizeBytes": 1024, "placement": {"kind": "local", "nodeId": node}});
-        let decoded: VolumeSpec = decode_known(&spec).unwrap();
+        let decoded: VolumeCreate = decode_known(&spec).unwrap();
         assert_eq!(json!(decoded), spec);
         // A field the type does not declare is refused, also inside a union.
         let mut unknown = spec.clone();
         unknown["placement"]["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
         unknown = spec.clone();
         unknown["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
-        assert!(decode_known::<VolumeSpec>(&json!({"sizeBytes": 1024})).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&json!({"sizeBytes": 1024})).is_none());
         // An optional field may be left out or be null.
         let limits = json!({"projectRoutes": 1, "projectConnections": 1, "nodeListeners": 1,
             "nodeConnections": 1, "nodeRefreshesPerFiveSeconds": 1});

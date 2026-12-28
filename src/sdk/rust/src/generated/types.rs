@@ -2036,6 +2036,13 @@ union! {
     }
 }
 
+union! {
+    CreateVolumeSnapshotResponse {
+        VolumeSnapshotResource(VolumeSnapshotResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 pub type Cursor = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2512,6 +2519,13 @@ union! {
     }
 }
 
+union! {
+    EditVolumeResponse {
+        VolumeResource(VolumeResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EnrolmentProblem {
     #[serde(rename = "code")]
@@ -2831,6 +2845,8 @@ pub struct EphemeralSpec {
     pub image_source: EphemeralImageSource,
     #[serde(rename = "kind")]
     pub kind: EphemeralKind,
+    #[serde(rename = "level", default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u64>,
     #[serde(rename = "preemptible")]
     pub preemptible: bool,
     #[serde(rename = "priority")]
@@ -2852,6 +2868,7 @@ impl Fits for EphemeralSpec {
             && self.image.fits()
             && self.image_source.fits()
             && self.kind.fits()
+            && self.level.fits()
             && self.preemptible.fits()
             && self.priority.fits()
             && self.queue_deadline.fits()
@@ -2898,10 +2915,12 @@ pub struct EphemeralSubmit {
     pub image_source: EphemeralImageSource,
     #[serde(rename = "kind")]
     pub kind: EphemeralKind,
+    #[serde(rename = "level", default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u64>,
     #[serde(rename = "preemptible")]
     pub preemptible: bool,
-    #[serde(rename = "priority")]
-    pub priority: u64,
+    #[serde(rename = "priority", default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u64>,
     #[serde(rename = "queueTtlSeconds", default, skip_serializing_if = "Option::is_none")]
     pub queue_ttl_seconds: Option<u64>,
     #[serde(rename = "resources")]
@@ -2919,6 +2938,7 @@ impl Fits for EphemeralSubmit {
             && self.image.fits()
             && self.image_source.fits()
             && self.kind.fits()
+            && self.level.fits()
             && self.preemptible.fits()
             && self.priority.fits()
             && self.queue_ttl_seconds.fits()
@@ -3264,6 +3284,15 @@ impl Fits for FirstOwnerSetupPut {
 
 pub type GetOpenApiResponse = std::collections::BTreeMap<String, serde_json::Value>;
 
+string_enum! {
+    GivesWay {
+        Nothing => "nothing",
+        Unload => "unload",
+        Pause => "pause",
+        Stop => "stop",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GrantCandidate {
     #[serde(rename = "displayName")]
@@ -3293,13 +3322,6 @@ impl Fits for GrantCandidatePage {
         true
             && self.items.fits()
             && self.next_cursor.fits()
-    }
-}
-
-union! {
-    GrowVolumeResponse {
-        VolumeResource(VolumeResource),
-        PermanentWriteReceipt(PermanentWriteReceipt),
     }
 }
 
@@ -5699,6 +5721,8 @@ pub struct PermanentContainer {
     pub restart_policy: PermanentRestartPolicy,
     #[serde(rename = "secrets")]
     pub secrets: Vec<SecretRef>,
+    #[serde(rename = "temporaryFolders", default, skip_serializing_if = "Option::is_none")]
+    pub temporary_folders: Option<Vec<String>>,
     #[serde(rename = "volumes")]
     pub volumes: Vec<ServiceVolumeRef>,
 }
@@ -5716,6 +5740,7 @@ impl Fits for PermanentContainer {
             && self.resources.fits()
             && self.restart_policy.fits()
             && self.secrets.fits()
+            && self.temporary_folders.fits()
             && self.volumes.fits()
     }
 }
@@ -6474,6 +6499,197 @@ string_enum! {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityDefaults {
+    #[serde(rename = "app")]
+    pub app: PriorityLevelId,
+    #[serde(rename = "browser")]
+    pub browser: PriorityLevelId,
+    #[serde(rename = "database")]
+    pub database: PriorityLevelId,
+    #[serde(rename = "desktop")]
+    pub desktop: PriorityLevelId,
+    #[serde(rename = "model")]
+    pub model: PriorityLevelId,
+    #[serde(rename = "sandbox")]
+    pub sandbox: PriorityLevelId,
+    #[serde(rename = "simulator")]
+    pub simulator: PriorityLevelId,
+    #[serde(rename = "vm")]
+    pub vm: PriorityLevelId,
+}
+
+impl Fits for PriorityDefaults {
+    fn fits(&self) -> bool {
+        true
+            && self.app.fits()
+            && self.browser.fits()
+            && self.database.fits()
+            && self.desktop.fits()
+            && self.model.fits()
+            && self.sandbox.fits()
+            && self.simulator.fits()
+            && self.vm.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityLevel {
+    #[serde(rename = "givesWay")]
+    pub gives_way: GivesWay,
+    #[serde(rename = "id")]
+    pub id: PriorityLevelId,
+    #[serde(rename = "name")]
+    pub name: PriorityLevelName,
+}
+
+impl Fits for PriorityLevel {
+    fn fits(&self) -> bool {
+        true
+            && self.gives_way.fits()
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+pub type PriorityLevelId = u64;
+
+pub type PriorityLevelName = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityLevelOption {
+    #[serde(rename = "allowed")]
+    pub allowed: bool,
+    #[serde(rename = "givesWay")]
+    pub gives_way: GivesWay,
+    #[serde(rename = "id")]
+    pub id: PriorityLevelId,
+    #[serde(rename = "name")]
+    pub name: PriorityLevelName,
+}
+
+impl Fits for PriorityLevelOption {
+    fn fits(&self) -> bool {
+        true
+            && self.allowed.fits()
+            && self.gives_way.fits()
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityLevelPut {
+    #[serde(rename = "givesWay")]
+    pub gives_way: GivesWay,
+    #[serde(rename = "id", default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<PriorityLevelPutId>,
+    #[serde(rename = "name")]
+    pub name: PriorityLevelName,
+}
+
+impl Fits for PriorityLevelPut {
+    fn fits(&self) -> bool {
+        true
+            && self.gives_way.fits()
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityLevelPutId {
+}
+
+impl Fits for PriorityLevelPutId {
+    fn fits(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityLevelReplacement {
+    #[serde(rename = "by")]
+    pub by: PriorityLevelId,
+    #[serde(rename = "id")]
+    pub id: PriorityLevelId,
+}
+
+impl Fits for PriorityLevelReplacement {
+    fn fits(&self) -> bool {
+        true
+            && self.by.fits()
+            && self.id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityLevels {
+    #[serde(rename = "defaults")]
+    pub defaults: PriorityDefaults,
+    #[serde(rename = "levels")]
+    pub levels: Vec<PriorityLevel>,
+    #[serde(rename = "projectMaximum")]
+    pub project_maximum: PriorityLevelsProjectMaximum,
+    #[serde(rename = "version")]
+    pub version: Version,
+}
+
+impl Fits for PriorityLevels {
+    fn fits(&self) -> bool {
+        true
+            && self.defaults.fits()
+            && self.levels.fits()
+            && self.project_maximum.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityLevelsProjectMaximum {
+}
+
+impl Fits for PriorityLevelsProjectMaximum {
+    fn fits(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityLevelsPut {
+    #[serde(rename = "defaults")]
+    pub defaults: PriorityDefaults,
+    #[serde(rename = "levels")]
+    pub levels: Vec<PriorityLevelPut>,
+    #[serde(rename = "projectMaximum")]
+    pub project_maximum: PriorityLevelId,
+    #[serde(rename = "replace", default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<Vec<PriorityLevelReplacement>>,
+}
+
+impl Fits for PriorityLevelsPut {
+    fn fits(&self) -> bool {
+        true
+            && self.defaults.fits()
+            && self.levels.fits()
+            && self.project_maximum.fits()
+            && self.replace.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PriorityMaximumPut {
+    #[serde(rename = "level")]
+    pub level: Option<PriorityLevelId>,
+}
+
+impl Fits for PriorityMaximumPut {
+    fn fits(&self) -> bool {
+        true
+            && self.level.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     #[serde(rename = "code")]
     pub code: ErrorCode,
@@ -6712,6 +6928,38 @@ impl Fits for ProjectPage {
             && self.items.fits()
             && self.next_cursor.fits()
             && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectPriority {
+    #[serde(rename = "defaults")]
+    pub defaults: PriorityDefaults,
+    #[serde(rename = "levels")]
+    pub levels: Vec<PriorityLevelOption>,
+    #[serde(rename = "maximum")]
+    pub maximum: ProjectPriorityMaximum,
+    #[serde(rename = "work")]
+    pub work: Vec<WorkPriority>,
+}
+
+impl Fits for ProjectPriority {
+    fn fits(&self) -> bool {
+        true
+            && self.defaults.fits()
+            && self.levels.fits()
+            && self.maximum.fits()
+            && self.work.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectPriorityMaximum {
+}
+
+impl Fits for ProjectPriorityMaximum {
+    fn fits(&self) -> bool {
+        true
     }
 }
 
@@ -7503,6 +7751,8 @@ pub struct ServiceResource {
     pub spec: ServiceSpec,
     #[serde(rename = "state")]
     pub state: PermanentState,
+    #[serde(rename = "unwritableFolders", default, skip_serializing_if = "Option::is_none")]
+    pub unwritable_folders: Option<Vec<UnwritableFolder>>,
     #[serde(rename = "version")]
     pub version: Version,
 }
@@ -7522,6 +7772,7 @@ impl Fits for ServiceResource {
             && self.replica_steps.fits()
             && self.spec.fits()
             && self.state.fits()
+            && self.unwritable_folders.fits()
             && self.version.fits()
     }
 }
@@ -8228,6 +8479,25 @@ impl Fits for TransferReady {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnwritableFolder {
+    #[serde(rename = "folder")]
+    pub folder: String,
+    #[serde(rename = "member")]
+    pub member: String,
+    #[serde(rename = "replica")]
+    pub replica: u64,
+}
+
+impl Fits for UnwritableFolder {
+    fn fits(&self) -> bool {
+        true
+            && self.folder.fits()
+            && self.member.fits()
+            && self.replica.fits()
+    }
+}
+
 pub type Version = u64;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -8353,21 +8623,155 @@ string_enum! {
         Unavailable => "unavailable",
         EngineRefused => "engine_refused",
         StaleCopy => "stale_copy",
+        ManagementDrift => "management_drift",
+        NearlyFull => "nearly_full",
+        RestorePending => "restore_pending",
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VolumeGrow {
+pub struct VolumeCreate {
+    #[serde(rename = "manager", default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+    #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<VolumeName>,
+    #[serde(rename = "placement")]
+    pub placement: VolumePlacement,
     #[serde(rename = "sizeBytes")]
     pub size_bytes: VolumeBytes,
+    #[serde(rename = "snapshotId", default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<Id>,
 }
 
-impl Fits for VolumeGrow {
+impl Fits for VolumeCreate {
     fn fits(&self) -> bool {
         true
+            && self.manager.fits()
+            && self.name.fits()
+            && self.placement.fits()
+            && self.size_bytes.fits()
+            && self.snapshot_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeEdit {
+    #[serde(rename = "manager", default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+    #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<VolumeName>,
+    #[serde(rename = "sizeBytes", default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<VolumeBytes>,
+}
+
+impl Fits for VolumeEdit {
+    fn fits(&self) -> bool {
+        true
+            && self.manager.fits()
+            && self.name.fits()
             && self.size_bytes.fits()
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeMove {
+    #[serde(rename = "downtimeSeconds")]
+    pub downtime_seconds: u64,
+    #[serde(rename = "failure")]
+    pub failure: Option<VolumeMoveFailure>,
+    #[serde(rename = "firstCopy")]
+    pub first_copy: Option<VolumeMoveFirstCopy>,
+    #[serde(rename = "fromNodeId")]
+    pub from_node_id: Id,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "keepSeconds")]
+    pub keep_seconds: u64,
+    #[serde(rename = "moved")]
+    pub moved: bool,
+    #[serde(rename = "phase")]
+    pub phase: VolumeMovePhase,
+    #[serde(rename = "removeAt")]
+    pub remove_at: Option<u64>,
+    #[serde(rename = "toNodeId")]
+    pub to_node_id: Id,
+    #[serde(rename = "waiting")]
+    pub waiting: Option<VolumeMoveBlock>,
+}
+
+impl Fits for VolumeMove {
+    fn fits(&self) -> bool {
+        true
+            && self.downtime_seconds.fits()
+            && self.failure.fits()
+            && self.first_copy.fits()
+            && self.from_node_id.fits()
+            && self.id.fits()
+            && self.keep_seconds.fits()
+            && self.moved.fits()
+            && self.phase.fits()
+            && self.remove_at.fits()
+            && self.to_node_id.fits()
+            && self.waiting.fits()
+    }
+}
+
+string_enum! {
+    VolumeMoveBlock {
+        MoveInProgress => "move_in_progress",
+        SnapshotInProgress => "snapshot_in_progress",
+        VolumeNotReady => "volume_not_ready",
+        PlacementUnsupported => "placement_unsupported",
+        SameNode => "same_node",
+        NodeNotFound => "node_not_found",
+        NodeUnsuitable => "node_unsuitable",
+        NodeUnavailable => "node_unavailable",
+        SourceUnavailable => "source_unavailable",
+        NodeOutdated => "node_outdated",
+        NodeFull => "node_full",
+        SeveralVolumes => "several_volumes",
+        ServiceDoesNotFit => "service_does_not_fit",
+    }
+}
+
+string_enum! {
+    VolumeMoveFailure {
+        Cancelled => "cancelled",
+        SourceFailed => "source_failed",
+        TargetFailed => "target_failed",
+        TargetFull => "target_full",
+        ChecksumMismatch => "checksum_mismatch",
+        TimedOut => "timed_out",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeMoveFirstCopy {
+    #[serde(rename = "seconds")]
+    pub seconds: u64,
+    #[serde(rename = "sentBytes")]
+    pub sent_bytes: u64,
+}
+
+impl Fits for VolumeMoveFirstCopy {
+    fn fits(&self) -> bool {
+        true
+            && self.seconds.fits()
+            && self.sent_bytes.fits()
+    }
+}
+
+string_enum! {
+    VolumeMovePhase {
+        Copying => "copying",
+        Finishing => "finishing",
+        Keeping => "keeping",
+        Removing => "removing",
+        Ended => "ended",
+    }
+}
+
+pub type VolumeName = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeObservation {
@@ -8515,18 +8919,28 @@ impl Fits for VolumeRef {
 pub struct VolumeResource {
     #[serde(rename = "conditions")]
     pub conditions: Vec<VolumeCondition>,
+    #[serde(rename = "drift")]
+    pub drift: Option<PermanentManager>,
     #[serde(rename = "generation")]
     pub generation: Version,
     #[serde(rename = "id")]
     pub id: Id,
+    #[serde(rename = "managedBy")]
+    pub managed_by: PermanentManager,
+    #[serde(rename = "move", default, skip_serializing_if = "Option::is_none")]
+    pub r#move: Option<VolumeMove>,
     #[serde(rename = "observed")]
     pub observed: Option<VolumeObservation>,
     #[serde(rename = "project")]
     pub project: ProjectScope,
+    #[serde(rename = "restoredFrom")]
+    pub restored_from: Option<Id>,
     #[serde(rename = "spec")]
     pub spec: VolumeSpec,
     #[serde(rename = "state")]
     pub state: VolumeState,
+    #[serde(rename = "usage")]
+    pub usage: Option<VolumeUsage>,
     #[serde(rename = "version")]
     pub version: Version,
 }
@@ -8535,18 +8949,205 @@ impl Fits for VolumeResource {
     fn fits(&self) -> bool {
         true
             && self.conditions.fits()
+            && self.drift.fits()
             && self.generation.fits()
             && self.id.fits()
+            && self.managed_by.fits()
+            && self.r#move.fits()
             && self.observed.fits()
             && self.project.fits()
+            && self.restored_from.fits()
             && self.spec.fits()
             && self.state.fits()
+            && self.usage.fits()
             && self.version.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotBlock {
+        VolumeNotReady => "volume_not_ready",
+        VolumeUnused => "volume_unused",
+        SnapshotInProgress => "snapshot_in_progress",
+        MoveInProgress => "move_in_progress",
+        NodeUnavailable => "node_unavailable",
+        NodeOutdated => "node_outdated",
+        NodeFull => "node_full",
+        OverQuota => "over_quota",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotCreate {
+    #[serde(rename = "volumeId")]
+    pub volume_id: Id,
+}
+
+impl Fits for VolumeSnapshotCreate {
+    fn fits(&self) -> bool {
+        true
+            && self.volume_id.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotFailure {
+        NoRoom => "no_room",
+        PauseTooLong => "pause_too_long",
+        VolumeUnused => "volume_unused",
+        VolumeChanged => "volume_changed",
+        NodeFailed => "node_failed",
+        NodeLost => "node_lost",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotPage {
+    #[serde(rename = "items")]
+    pub items: Vec<VolumeSnapshotResource>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Fits for VolumeSnapshotPage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotPreview {
+    #[serde(rename = "block")]
+    pub block: Option<VolumeSnapshotBlock>,
+    #[serde(rename = "copySeconds")]
+    pub copy_seconds: u64,
+    #[serde(rename = "maxPauseSeconds")]
+    pub max_pause_seconds: u64,
+    #[serde(rename = "measured")]
+    pub measured: bool,
+    #[serde(rename = "neededBytes")]
+    pub needed_bytes: u64,
+    #[serde(rename = "pauseSeconds")]
+    pub pause_seconds: Option<u64>,
+    #[serde(rename = "reservedBytes")]
+    pub reserved_bytes: u64,
+}
+
+impl Fits for VolumeSnapshotPreview {
+    fn fits(&self) -> bool {
+        true
+            && self.block.fits()
+            && self.copy_seconds.fits()
+            && self.max_pause_seconds.fits()
+            && self.measured.fits()
+            && self.needed_bytes.fits()
+            && self.pause_seconds.fits()
+            && self.reserved_bytes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotResource {
+    #[serde(rename = "createdAt")]
+    pub created_at: Timestamp,
+    #[serde(rename = "failure")]
+    pub failure: Option<VolumeSnapshotFailure>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "result")]
+    pub result: Option<VolumeSnapshotResult>,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: VolumeBytes,
+    #[serde(rename = "state")]
+    pub state: VolumeSnapshotState,
+    #[serde(rename = "version")]
+    pub version: Version,
+    #[serde(rename = "volume")]
+    pub volume: VolumeSnapshotSource,
+}
+
+impl Fits for VolumeSnapshotResource {
+    fn fits(&self) -> bool {
+        true
+            && self.created_at.fits()
+            && self.failure.fits()
+            && self.id.fits()
+            && self.node_id.fits()
+            && self.project.fits()
+            && self.result.fits()
+            && self.size_bytes.fits()
+            && self.state.fits()
+            && self.version.fits()
+            && self.volume.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotResult {
+    #[serde(rename = "pausedMilliseconds")]
+    pub paused_milliseconds: Option<u64>,
+    #[serde(rename = "sharesData")]
+    pub shares_data: bool,
+    #[serde(rename = "storedBytes")]
+    pub stored_bytes: u64,
+    #[serde(rename = "takenAt")]
+    pub taken_at: Timestamp,
+    #[serde(rename = "tookSeconds")]
+    pub took_seconds: u64,
+}
+
+impl Fits for VolumeSnapshotResult {
+    fn fits(&self) -> bool {
+        true
+            && self.paused_milliseconds.fits()
+            && self.shares_data.fits()
+            && self.stored_bytes.fits()
+            && self.taken_at.fits()
+            && self.took_seconds.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotSource {
+    #[serde(rename = "database")]
+    pub database: bool,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: VolumeName,
+}
+
+impl Fits for VolumeSnapshotSource {
+    fn fits(&self) -> bool {
+        true
+            && self.database.fits()
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotState {
+        Creating => "creating",
+        Ready => "ready",
+        Failed => "failed",
+        Deleting => "deleting",
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeSpec {
+    #[serde(rename = "name")]
+    pub name: VolumeName,
     #[serde(rename = "placement")]
     pub placement: VolumePlacement,
     #[serde(rename = "sizeBytes")]
@@ -8556,6 +9157,7 @@ pub struct VolumeSpec {
 impl Fits for VolumeSpec {
     fn fits(&self) -> bool {
         true
+            && self.name.fits()
             && self.placement.fits()
             && self.size_bytes.fits()
     }
@@ -8565,6 +9167,25 @@ string_enum! {
     VolumeState {
         Desired => "desired",
         Deleting => "deleting",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeUsage {
+    #[serde(rename = "availableBytes")]
+    pub available_bytes: u64,
+    #[serde(rename = "totalBytes")]
+    pub total_bytes: u64,
+    #[serde(rename = "usedBytes")]
+    pub used_bytes: u64,
+}
+
+impl Fits for VolumeUsage {
+    fn fits(&self) -> bool {
+        true
+            && self.available_bytes.fits()
+            && self.total_bytes.fits()
+            && self.used_bytes.fits()
     }
 }
 
@@ -8882,6 +9503,7 @@ string_enum! {
         Service => "service",
         Route => "route",
         Volume => "volume",
+        VolumeSnapshot => "volume_snapshot",
         Database => "database",
         Secret => "secret",
     }
@@ -8930,8 +9552,79 @@ union! {
         ServiceResource(ServiceResource),
         RouteResource(RouteResource),
         VolumeResource(VolumeResource),
+        VolumeSnapshotResource(VolumeSnapshotResource),
         DatabaseResource(DatabaseResource),
         SecretResource(SecretResource),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkLevel {
+    #[serde(rename = "id")]
+    pub id: PriorityLevelId,
+    #[serde(rename = "name")]
+    pub name: PriorityLevelName,
+}
+
+impl Fits for WorkLevel {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkPriority {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "kind")]
+    pub kind: WorkPriorityKind,
+    #[serde(rename = "level")]
+    pub level: PriorityLevelId,
+}
+
+impl Fits for WorkPriority {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+            && self.level.fits()
+    }
+}
+
+string_enum! {
+    WorkPriorityKind {
+        App => "app",
+        Vm => "vm",
+        Database => "database",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkPriorityPut {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "kind")]
+    pub kind: WorkPriorityPutKind,
+    #[serde(rename = "level")]
+    pub level: Option<PriorityLevelId>,
+}
+
+impl Fits for WorkPriorityPut {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+            && self.level.fits()
+    }
+}
+
+string_enum! {
+    WorkPriorityPutKind {
+        App => "app",
+        Vm => "vm",
+        Database => "database",
     }
 }
 
@@ -8960,6 +9653,8 @@ pub struct WorkRef {
     pub id: Option<Id>,
     #[serde(rename = "kind")]
     pub kind: WorkRefKind,
+    #[serde(rename = "level")]
+    pub level: WorkLevel,
     #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(rename = "organisationId")]
@@ -8977,6 +9672,7 @@ impl Fits for WorkRef {
         true
             && self.id.fits()
             && self.kind.fits()
+            && self.level.fits()
             && self.name.fits()
             && self.organisation_id.fits()
             && self.project_id.fits()
@@ -9132,6 +9828,7 @@ pub fn round_trip(
         "CreateServiceResponse" => again::<CreateServiceResponse>(value),
         "CreateVmResponse" => again::<CreateVmResponse>(value),
         "CreateVolumeResponse" => again::<CreateVolumeResponse>(value),
+        "CreateVolumeSnapshotResponse" => again::<CreateVolumeSnapshotResponse>(value),
         "Cursor" => again::<Cursor>(value),
         "DatabaseBinding" => again::<DatabaseBinding>(value),
         "DatabaseEngine" => again::<DatabaseEngine>(value),
@@ -9167,6 +9864,7 @@ pub fn round_trip(
         "EditRouteResponse" => again::<EditRouteResponse>(value),
         "EditServiceResponse" => again::<EditServiceResponse>(value),
         "EditVmResponse" => again::<EditVmResponse>(value),
+        "EditVolumeResponse" => again::<EditVolumeResponse>(value),
         "EnrolmentProblem" => again::<EnrolmentProblem>(value),
         "EnvironmentVariable" => again::<EnvironmentVariable>(value),
         "EphemeralCapacity" => again::<EphemeralCapacity>(value),
@@ -9214,9 +9912,9 @@ pub fn round_trip(
         "FileWrite" => again::<FileWrite>(value),
         "FirstOwnerSetupPut" => again::<FirstOwnerSetupPut>(value),
         "GetOpenApiResponse" => again::<GetOpenApiResponse>(value),
+        "GivesWay" => again::<GivesWay>(value),
         "GrantCandidate" => again::<GrantCandidate>(value),
         "GrantCandidatePage" => again::<GrantCandidatePage>(value),
-        "GrowVolumeResponse" => again::<GrowVolumeResponse>(value),
         "HostRoleV1" => again::<HostRoleV1>(value),
         "HostnameCertificateStatus" => again::<HostnameCertificateStatus>(value),
         "HostnameCertificateStatusFailureReason" => again::<HostnameCertificateStatusFailureReason>(value),
@@ -9401,6 +10099,18 @@ pub fn round_trip(
         "PlacementNode" => again::<PlacementNode>(value),
         "PlacementProblem" => again::<PlacementProblem>(value),
         "PlacementProblemCode" => again::<PlacementProblemCode>(value),
+        "PriorityDefaults" => again::<PriorityDefaults>(value),
+        "PriorityLevel" => again::<PriorityLevel>(value),
+        "PriorityLevelId" => again::<PriorityLevelId>(value),
+        "PriorityLevelName" => again::<PriorityLevelName>(value),
+        "PriorityLevelOption" => again::<PriorityLevelOption>(value),
+        "PriorityLevelPut" => again::<PriorityLevelPut>(value),
+        "PriorityLevelPutId" => again::<PriorityLevelPutId>(value),
+        "PriorityLevelReplacement" => again::<PriorityLevelReplacement>(value),
+        "PriorityLevels" => again::<PriorityLevels>(value),
+        "PriorityLevelsProjectMaximum" => again::<PriorityLevelsProjectMaximum>(value),
+        "PriorityLevelsPut" => again::<PriorityLevelsPut>(value),
+        "PriorityMaximumPut" => again::<PriorityMaximumPut>(value),
         "Problem" => again::<Problem>(value),
         "Project" => again::<Project>(value),
         "ProjectCanvas" => again::<ProjectCanvas>(value),
@@ -9413,6 +10123,8 @@ pub fn round_trip(
         "ProjectMemberPatch" => again::<ProjectMemberPatch>(value),
         "ProjectMemberPut" => again::<ProjectMemberPut>(value),
         "ProjectPage" => again::<ProjectPage>(value),
+        "ProjectPriority" => again::<ProjectPriority>(value),
+        "ProjectPriorityMaximum" => again::<ProjectPriorityMaximum>(value),
         "ProjectPut" => again::<ProjectPut>(value),
         "ProjectRole" => again::<ProjectRole>(value),
         "ProjectRoleChange" => again::<ProjectRoleChange>(value),
@@ -9499,6 +10211,7 @@ pub fn round_trip(
         "TransferManifest" => again::<TransferManifest>(value),
         "TransferPosition" => again::<TransferPosition>(value),
         "TransferReady" => again::<TransferReady>(value),
+        "UnwritableFolder" => again::<UnwritableFolder>(value),
         "Version" => again::<Version>(value),
         "VmPage" => again::<VmPage>(value),
         "VmResource" => again::<VmResource>(value),
@@ -9507,7 +10220,14 @@ pub fn round_trip(
         "VmWrite" => again::<VmWrite>(value),
         "VolumeBytes" => again::<VolumeBytes>(value),
         "VolumeCondition" => again::<VolumeCondition>(value),
-        "VolumeGrow" => again::<VolumeGrow>(value),
+        "VolumeCreate" => again::<VolumeCreate>(value),
+        "VolumeEdit" => again::<VolumeEdit>(value),
+        "VolumeMove" => again::<VolumeMove>(value),
+        "VolumeMoveBlock" => again::<VolumeMoveBlock>(value),
+        "VolumeMoveFailure" => again::<VolumeMoveFailure>(value),
+        "VolumeMoveFirstCopy" => again::<VolumeMoveFirstCopy>(value),
+        "VolumeMovePhase" => again::<VolumeMovePhase>(value),
+        "VolumeName" => again::<VolumeName>(value),
         "VolumeObservation" => again::<VolumeObservation>(value),
         "VolumePage" => again::<VolumePage>(value),
         "VolumePlacement" => again::<VolumePlacement>(value),
@@ -9518,8 +10238,18 @@ pub fn round_trip(
         "VolumeRecoveryInput" => again::<VolumeRecoveryInput>(value),
         "VolumeRef" => again::<VolumeRef>(value),
         "VolumeResource" => again::<VolumeResource>(value),
+        "VolumeSnapshotBlock" => again::<VolumeSnapshotBlock>(value),
+        "VolumeSnapshotCreate" => again::<VolumeSnapshotCreate>(value),
+        "VolumeSnapshotFailure" => again::<VolumeSnapshotFailure>(value),
+        "VolumeSnapshotPage" => again::<VolumeSnapshotPage>(value),
+        "VolumeSnapshotPreview" => again::<VolumeSnapshotPreview>(value),
+        "VolumeSnapshotResource" => again::<VolumeSnapshotResource>(value),
+        "VolumeSnapshotResult" => again::<VolumeSnapshotResult>(value),
+        "VolumeSnapshotSource" => again::<VolumeSnapshotSource>(value),
+        "VolumeSnapshotState" => again::<VolumeSnapshotState>(value),
         "VolumeSpec" => again::<VolumeSpec>(value),
         "VolumeState" => again::<VolumeState>(value),
+        "VolumeUsage" => again::<VolumeUsage>(value),
         "WaitingWork" => again::<WaitingWork>(value),
         "WaitingWorkReason" => again::<WaitingWorkReason>(value),
         "WaitingWorkRoom" => again::<WaitingWorkRoom>(value),
@@ -9538,6 +10268,11 @@ pub fn round_trip(
         "WatchSubjectKind" => again::<WatchSubjectKind>(value),
         "WatchUpsert" => again::<WatchUpsert>(value),
         "WatchUpsertResource" => again::<WatchUpsertResource>(value),
+        "WorkLevel" => again::<WorkLevel>(value),
+        "WorkPriority" => again::<WorkPriority>(value),
+        "WorkPriorityKind" => again::<WorkPriorityKind>(value),
+        "WorkPriorityPut" => again::<WorkPriorityPut>(value),
+        "WorkPriorityPutKind" => again::<WorkPriorityPutKind>(value),
         "WorkQueue" => again::<WorkQueue>(value),
         "WorkRef" => again::<WorkRef>(value),
         "WorkRefKind" => again::<WorkRefKind>(value),

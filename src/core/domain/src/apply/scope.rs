@@ -205,6 +205,7 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Co, F, "protected_host_failover", Composed),
     row(Co, I, "project_canvas", Composed),
     row(Co, I, "subject", Composed),
+    row(Co, C, "project_priority", Composed),
     row(Co, C, "subject", Composed),
     row(Co, E, "ephemeral_history", Composed),
     row(Co, E, "ephemeral_policy", Composed),
@@ -265,6 +266,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProjectNetworkHost(_)
         | K::ProjectNetworkSequence => Owner::Network,
         K::DatabaseName(..)
+        | K::VolumeName(..)
         | K::DatabaseService(_)
         | K::SecretValue(_)
         | K::SecretName(..)
@@ -278,7 +280,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ExecutionVolumes(_)
         | K::VolumeConsumerStopped(_)
         | K::VolumeUsage(_)
-        | K::VolumeOperationSequence(_) => Owner::Storage,
+        | K::VolumeOperationSequence(_)
+        | K::VolumeSnapshotData(_)
+        | K::VolumeSnapshotActive(_) => Owner::Storage,
         K::RemoteProgress(..)
         | K::ServiceHealth(_)
         | K::ServiceMoves(_)
@@ -296,6 +300,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::AssignmentRevision(_)
         | K::PermanentReservation(_)
         | K::NodeDefaults
+        | K::PriorityLevels
+        | K::ProjectPriority(_)
+        | K::WaitingForRoom
         | K::JoinVerifier(_)
         | K::JoinBinding(_)
         | K::HostContact(_)
@@ -386,7 +393,11 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
-        | Collection::VolumeEngineFloors { .. } => Owner::Storage,
+        | Collection::VolumeEngineFloors { .. }
+        | Collection::VolumeMoves
+        | Collection::VolumeSnapshots { .. }
+        | Collection::LiveVolumeSnapshots { .. }
+        | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
@@ -462,6 +473,9 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::DeleteSecret { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
+        | M::EditVolume { .. }
+        | M::ManageVolume { .. }
+        | M::ReportVolumeUsage { .. }
         | M::DeleteVolume { .. }
         | M::AllocateVolume { .. }
         | M::GrantVolumeAttachments { .. }
@@ -469,7 +483,15 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::BeginVolumeOperation { .. }
         | M::ReportVolume { .. }
         | M::DiscardVolumeCopy { .. }
-        | M::ClearVolumeHold { .. } => Owner::Storage,
+        | M::ClearVolumeHold { .. }
+        | M::StartVolumeMove { .. }
+        | M::CancelVolumeMove { .. }
+        | M::RemoveVolumeMoveCopy { .. }
+        | M::ReportVolumeMove { .. }
+        | M::AdvanceVolumeMove { .. }
+        | M::CreateVolumeSnapshot { .. }
+        | M::DeleteVolumeSnapshot { .. }
+        | M::ReportVolumeSnapshot { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
         | M::EditPermanent { object, .. }
@@ -493,6 +515,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ReportInventory { .. }
         | M::ConfigureNode { .. }
         | M::SetNodeDefaults { .. }
+        | M::SetPriorityLevels { .. }
+        | M::SetProjectPriorityMaximum { .. }
+        | M::SetWorkPriority { .. }
+        | M::NoteWaiting { .. }
         | M::CreateJoinToken { .. }
         | M::RevokeJoinToken { .. }
         | M::EnrolNode { .. }

@@ -260,8 +260,11 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     put_node(&mut tx, node.clone());
     let object = volume_object(project, id(1403));
     let create = Mutation::CreateVolume {
+        snapshot_id: None,
+        manager: Default::default(),
         object,
         spec: VolumeSpec {
+            name: String::new(),
             size_bytes: 4096,
             placement: VolumePlacement::Local {
                 node_id: HOST.node_id,
@@ -407,6 +410,8 @@ mod volume_cleanup;
 
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
+#[path = "remote_service_tests/volume_move.rs"]
+mod volume_move;
 
 #[path = "remote_service_tests/rollback.rs"]
 mod rollback;
@@ -493,8 +498,11 @@ fn provision_service_volume(
                 seq,
                 None,
                 Mutation::CreateVolume {
+                    snapshot_id: None,
+                    manager: Default::default(),
                     object: volume,
                     spec: VolumeSpec {
+                        name: String::new(),
                         size_bytes: 4096,
                         placement: VolumePlacement::Local {
                             node_id: SECOND.node_id

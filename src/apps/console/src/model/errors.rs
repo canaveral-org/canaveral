@@ -1191,6 +1191,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         // Volumes.
         VolumeSizeInvalid => w("This is not a valid volume size.", "Choose another size."),
+        VolumeNameTaken => w(
+            "Another volume in this project has this name.",
+            "Choose another name.",
+        ),
         VolumeShrink => w(
             "A volume cannot be made smaller.",
             "Choose a size at least as large as now.",
@@ -1220,6 +1224,34 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
         ),
+        VolumeMoving => w(
+            "The volume has a second copy because of a move.",
+            "Wait for the move to end, cancel it, or remove the previous copy.",
+        ),
+        VolumeMoveRefused => w(
+            "The volume cannot move to this node now.",
+            "Read the reason in the preview of the move, or choose another node.",
+        ),
+        VolumeMoveFinished => w(
+            "The volume is already on its new node.",
+            "Start a new move to bring it back.",
+        ),
+        VolumeSnapshotInProgress => w(
+            "A snapshot of the volume is being made.",
+            "Wait until it is ready, then try again.",
+        ),
+        VolumeSnapshotNotReady => w(
+            "The snapshot is not complete.",
+            "Choose a snapshot that is ready.",
+        ),
+        VolumeSnapshotInUse => w(
+            "Volumes are still being filled from this snapshot.",
+            "Wait until they are ready, then try again.",
+        ),
+        VolumeSnapshotUnsupported => w(
+            "The volume's node cannot make snapshots.",
+            "Update Canaveral on that node first.",
+        ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",
             "Load it again, then try again.",
@@ -1236,6 +1268,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         EphemeralQuota => w(
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",
+        ),
+        PriorityLevelNotAllowed => w(
+            "This project may not choose that priority level.",
+            "Choose a lower level, or ask an operator to raise the project's highest level.",
         ),
         EphemeralPolicyDenied => w(
             "This request is outside the policy for short-lived machines.",

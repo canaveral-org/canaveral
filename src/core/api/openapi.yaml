@@ -173,6 +173,7 @@ components:
                   - permission_denied
                   - ingress_port_not_delegated
                   - client_port_closed
+                  - priority_level_not_allowed
                 status:
                   const: 403
       description: Forbidden or origin rejected
@@ -232,6 +233,7 @@ components:
                   - image_access_denied
                   - image_unsupported
                   - volume_shrink
+                  - volume_name_taken
                   - volume_topology_unsupported
                   - volume_quota
                   - volume_contribution
@@ -239,6 +241,9 @@ components:
                   - volume_not_ready
                   - volume_writer_busy
                   - volume_detach_held
+                  - volume_moving
+                  - volume_move_refused
+                  - volume_move_finished
                   - volume_report_stale
                   - secret_quota
                   - secret_in_use
@@ -251,8 +256,6 @@ components:
                   - permanent_report_authority
                   - permanent_report_stale
                   - permanent_placement_stale
-                  - service_version_not_kept
-                  - service_version_volume_missing
                   - ephemeral_intent_conflict
                   - ephemeral_transition
                   - ephemeral_quota
@@ -311,6 +314,12 @@ components:
                   - shared_web_listener_in_use
                   - recovery_key_nonce_used
                   - no_eligible_node
+                  - volume_snapshot_in_progress
+                  - volume_snapshot_in_use
+                  - volume_snapshot_not_ready
+                  - volume_snapshot_unsupported
+                  - service_version_not_kept
+                  - service_version_volume_missing
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -2364,9 +2373,15 @@ components:
           $ref: '#/components/schemas/EphemeralImageSource'
         kind:
           $ref: '#/components/schemas/EphemeralKind'
+        level:
+          description: The chosen priority level, or 0 for the default level of its kind.
+          maximum: 10000
+          minimum: 0
+          type: integer
         preemptible:
           type: boolean
         priority:
+          description: A number from before there were levels. It counts when level is absent.
           maximum: 7
           minimum: 0
           type: integer
@@ -2426,9 +2441,16 @@ components:
           $ref: '#/components/schemas/EphemeralImageSource'
         kind:
           $ref: '#/components/schemas/EphemeralKind'
+        level:
+          description: A priority level the project may choose. Without it, the default level of its kind counts. Not together with priority.
+          maximum: 10000
+          minimum: 1
+          type: integer
         preemptible:
           type: boolean
         priority:
+          deprecated: true
+          description: Use level. 0 and 1 count as Low, 2 to 5 as Normal, and 6 and 7 as High.
           maximum: 7
           minimum: 0
           type: integer
@@ -2453,7 +2475,6 @@ components:
       - resources
       - durationSeconds
       - access
-      - priority
       - preemptible
       type: object
     ErrorCode:
@@ -2497,6 +2518,7 @@ components:
       - ingress_claim_stale
       - volume_size_invalid
       - volume_shrink
+      - volume_name_taken
       - volume_topology_unsupported
       - volume_quota
       - volume_contribution
@@ -2504,8 +2526,15 @@ components:
       - volume_not_ready
       - volume_writer_busy
       - volume_detach_held
+      - volume_moving
+      - volume_move_refused
+      - volume_move_finished
       - volume_report_stale
       - volume_report_authority
+      - volume_snapshot_in_progress
+      - volume_snapshot_in_use
+      - volume_snapshot_not_ready
+      - volume_snapshot_unsupported
       - secret_quota
       - secret_in_use
       - secret_unresolved
@@ -2613,6 +2642,7 @@ components:
       - ephemeral_clock_unavailable
       - service_clock_unavailable
       - hostname_wrapping_key_unavailable
+      - priority_level_not_allowed
       - client_port_closed
       - client_no_healthy_copy
       - client_host_unreachable
@@ -2883,6 +2913,13 @@ components:
       - id
       - token
       type: object
+    GivesWay:
+      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.
+      enum:
+      - nothing
+      - unload
+      - pause
+      - stop
     GrantCandidate:
       additionalProperties: false
       properties:
@@ -5013,7 +5050,7 @@ components:
     PermanentContainer:
       properties:
         args:
-          description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Without command, its first item may also be a name that is found along PATH in the container, or a path from the image's working directory without '..'.
+          description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Its first item is a program, as for command.
           items:
             description: At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.
             maxLength: 4096
@@ -5022,7 +5059,7 @@ components:
           minItems: 0
           type: array
         command:
-          description: Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item is the absolute, normalized executable path of at most 256 bytes. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.
+          description: Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item names the program, by its full, normalized path of at most 256 bytes or by a name that the container finds along its PATH. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.
           items:
             description: At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.
             maxLength: 4096
@@ -5062,6 +5099,16 @@ components:
           description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           items:
             $ref: '#/components/schemas/SecretRef'
+          maxItems: 8
+          minItems: 0
+          type: array
+        temporaryFolders:
+          description: Folders in memory, for an image that writes outside its volumes, such as /var/cache/nginx. Each holds at most 64 MiB, counts against the memory limit and starts with the image's own files. What is written there is lost when the container stops. The same paths are allowed as for a volume.
+          items:
+            maxLength: 256
+            minLength: 2
+            pattern: ^(?:/[A-Za-z0-9._-]{1,63})+$
+            type: string
           maxItems: 8
           minItems: 0
           type: array
@@ -5615,6 +5662,163 @@ components:
           status:
             const: 409
       description: Internal scheduler admission refusal. This schema is not returned by public routes.
+    PriorityDefaults:
+      additionalProperties: false
+      description: The level of each kind of work that did not choose one.
+      properties:
+        app:
+          $ref: '#/components/schemas/PriorityLevelId'
+        browser:
+          $ref: '#/components/schemas/PriorityLevelId'
+        database:
+          $ref: '#/components/schemas/PriorityLevelId'
+        desktop:
+          $ref: '#/components/schemas/PriorityLevelId'
+        model:
+          $ref: '#/components/schemas/PriorityLevelId'
+        sandbox:
+          $ref: '#/components/schemas/PriorityLevelId'
+        simulator:
+          $ref: '#/components/schemas/PriorityLevelId'
+        vm:
+          $ref: '#/components/schemas/PriorityLevelId'
+      required:
+      - database
+      - app
+      - vm
+      - model
+      - sandbox
+      - desktop
+      - browser
+      - simulator
+      type: object
+    PriorityLevel:
+      additionalProperties: false
+      properties:
+        givesWay:
+          $ref: '#/components/schemas/GivesWay'
+        id:
+          $ref: '#/components/schemas/PriorityLevelId'
+        name:
+          $ref: '#/components/schemas/PriorityLevelName'
+      required:
+      - id
+      - name
+      - givesWay
+      type: object
+    PriorityLevelId:
+      description: Stays the same when a level is renamed or moved.
+      maximum: 10000
+      minimum: 1
+      type: integer
+    PriorityLevelName:
+      maxLength: 64
+      minLength: 1
+      type: string
+    PriorityLevelOption:
+      additionalProperties: false
+      properties:
+        allowed:
+          description: Whether the project may choose it.
+          type: boolean
+        givesWay:
+          $ref: '#/components/schemas/GivesWay'
+        id:
+          $ref: '#/components/schemas/PriorityLevelId'
+        name:
+          $ref: '#/components/schemas/PriorityLevelName'
+      required:
+      - id
+      - name
+      - givesWay
+      - allowed
+      type: object
+    PriorityLevelPut:
+      additionalProperties: false
+      properties:
+        givesWay:
+          $ref: '#/components/schemas/GivesWay'
+        id:
+          allOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          description: Absent for a new level.
+        name:
+          $ref: '#/components/schemas/PriorityLevelName'
+      required:
+      - name
+      - givesWay
+      type: object
+    PriorityLevelReplacement:
+      additionalProperties: false
+      properties:
+        by:
+          $ref: '#/components/schemas/PriorityLevelId'
+        id:
+          $ref: '#/components/schemas/PriorityLevelId'
+      required:
+      - id
+      - by
+      type: object
+    PriorityLevels:
+      additionalProperties: false
+      properties:
+        defaults:
+          $ref: '#/components/schemas/PriorityDefaults'
+        levels:
+          description: From high to low.
+          items:
+            $ref: '#/components/schemas/PriorityLevel'
+          maxItems: 16
+          minItems: 1
+          type: array
+        projectMaximum:
+          allOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          description: The highest level a project may choose, unless it has its own.
+        version:
+          $ref: '#/components/schemas/Version'
+      required:
+      - levels
+      - defaults
+      - projectMaximum
+      - version
+      type: object
+    PriorityLevelsPut:
+      additionalProperties: false
+      properties:
+        defaults:
+          $ref: '#/components/schemas/PriorityDefaults'
+        levels:
+          description: From high to low.
+          items:
+            $ref: '#/components/schemas/PriorityLevelPut'
+          maxItems: 16
+          minItems: 1
+          type: array
+        projectMaximum:
+          $ref: '#/components/schemas/PriorityLevelId'
+        replace:
+          description: One entry for each removed level, with the level that takes its work over.
+          items:
+            $ref: '#/components/schemas/PriorityLevelReplacement'
+          maxItems: 16
+          type: array
+      required:
+      - levels
+      - defaults
+      - projectMaximum
+      type: object
+    PriorityMaximumPut:
+      additionalProperties: false
+      properties:
+        level:
+          anyOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          - type: 'null'
+          description: Null follows the cluster's maximum.
+      required:
+      - level
+      type: object
     Problem:
       additionalProperties: false
       properties:
@@ -5829,6 +6033,32 @@ components:
       - items
       - nextCursor
       - watchCursor
+      type: object
+    ProjectPriority:
+      additionalProperties: false
+      properties:
+        defaults:
+          $ref: '#/components/schemas/PriorityDefaults'
+        levels:
+          description: From high to low.
+          items:
+            $ref: '#/components/schemas/PriorityLevelOption'
+          maxItems: 16
+          type: array
+        maximum:
+          allOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          description: The highest level the project may choose.
+        work:
+          description: What was given a level of its own.
+          items:
+            $ref: '#/components/schemas/WorkPriority'
+          type: array
+      required:
+      - levels
+      - defaults
+      - maximum
+      - work
       type: object
     ProjectPut:
       additionalProperties: false
@@ -6511,6 +6741,11 @@ components:
           $ref: '#/components/schemas/ServiceSpec'
         state:
           $ref: '#/components/schemas/PermanentState'
+        unwritableFolders:
+          description: Present with replicaOutput when a container stopped and its last output names a folder it could not write to. Adding that folder to temporaryFolders, or a volume there, may help.
+          items:
+            $ref: '#/components/schemas/UnwritableFolder'
+          type: array
         version:
           $ref: '#/components/schemas/Version'
       required:
@@ -6631,10 +6866,10 @@ components:
       additionalProperties: false
       properties:
         destination:
-          description: A top-level directory inside this container, such as /data. System directories are reserved. Each destination must be unique within the container. Omitting it records only the volume ID and selects no default path.
-          maxLength: 64
+          description: A directory inside this container, such as /data or /var/lib/mysql. Each name in it is at most 63 letters, digits, dots, dashes and underscores. A system directory such as /var or /usr is refused as a whole, and /dev, /proc, /run, /sys and /tmp also below it. No volume or temporary folder is inside another one. Omitting it records only the volume ID and selects no default path.
+          maxLength: 256
           minLength: 2
-          pattern: ^/[a-z][a-z0-9-]{0,62}$
+          pattern: ^(?:/[A-Za-z0-9._-]{1,63})+$
           type: string
         id:
           $ref: '#/components/schemas/Id'
@@ -7090,6 +7325,25 @@ components:
       - transfer
       - manifest
       type: object
+    UnwritableFolder:
+      properties:
+        folder:
+          maxLength: 256
+          minLength: 2
+          type: string
+        member:
+          maxLength: 63
+          minLength: 1
+          type: string
+        replica:
+          maximum: 31
+          minimum: 0
+          type: integer
+      required:
+      - replica
+      - member
+      - folder
+      type: object
     Version:
       maximum: 9007199254740991
       minimum: 1
@@ -7198,7 +7452,7 @@ components:
       multipleOf: 4096
       type: integer
     VolumeCondition:
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions.
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet.
       enum:
       - allocation_pending
       - provision_pending
@@ -7209,15 +7463,153 @@ components:
       - unavailable
       - engine_refused
       - stale_copy
+      - management_drift
+      - nearly_full
+      - restore_pending
       type: string
-    VolumeGrow:
+    VolumeCreate:
       additionalProperties: false
       properties:
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+        placement:
+          $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
+        snapshotId:
+          $ref: '#/components/schemas/Id'
+          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node. The data of a database becomes an ordinary volume, which every service of the project can use.
       required:
       - sizeBytes
+      - placement
       type: object
+    VolumeEdit:
+      additionalProperties: false
+      description: Give a name, a size or both.
+      minProperties: 1
+      properties:
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+      type: object
+    VolumeMove:
+      additionalProperties: false
+      description: The last move of the volume to another node.
+      properties:
+        downtimeSeconds:
+          description: How long the services are expected to be down.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        failure:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeMoveFailure'
+          - type: 'null'
+        firstCopy:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeMoveFirstCopy'
+          - type: 'null'
+        fromNodeId:
+          $ref: '#/components/schemas/Id'
+        id:
+          $ref: '#/components/schemas/Id'
+        keepSeconds:
+          maximum: 31536000
+          minimum: 0
+          type: integer
+        moved:
+          description: Whether the volume is on its new node.
+          type: boolean
+        phase:
+          $ref: '#/components/schemas/VolumeMovePhase'
+        removeAt:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: When the previous copy is removed, on the cluster's clock in seconds.
+        toNodeId:
+          $ref: '#/components/schemas/Id'
+        waiting:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeMoveBlock'
+          - type: 'null'
+      required:
+      - id
+      - fromNodeId
+      - toNodeId
+      - phase
+      - moved
+      - failure
+      - waiting
+      - firstCopy
+      - downtimeSeconds
+      - keepSeconds
+      - removeAt
+      type: object
+    VolumeMoveBlock:
+      description: Why the volume cannot move to the node, or why its services were not stopped for it yet.
+      enum:
+      - move_in_progress
+      - snapshot_in_progress
+      - volume_not_ready
+      - placement_unsupported
+      - same_node
+      - node_not_found
+      - node_unsuitable
+      - node_unavailable
+      - source_unavailable
+      - node_outdated
+      - node_full
+      - several_volumes
+      - service_does_not_fit
+      type: string
+    VolumeMoveFailure:
+      description: Why the volume stayed where it was.
+      enum:
+      - cancelled
+      - source_failed
+      - target_failed
+      - target_full
+      - checksum_mismatch
+      - timed_out
+      type: string
+    VolumeMoveFirstCopy:
+      additionalProperties: false
+      properties:
+        seconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        sentBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - sentBytes
+      - seconds
+      type: object
+    VolumeMovePhase:
+      description: Copying runs beside the services. They are stopped while the move is finishing. Keeping means that the volume is on its new node and the previous copy is kept. Removing waits while the node with the volume itself is away.
+      enum:
+      - copying
+      - finishing
+      - keeping
+      - removing
+      - ended
+      type: string
+    VolumeName:
+      description: Unique among the volumes of the project, including one that is being deleted.
+      maxLength: 63
+      minLength: 1
+      pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
+      type: string
     VolumeObservation:
       additionalProperties: false
       properties:
@@ -7328,20 +7720,37 @@ components:
           items:
             $ref: '#/components/schemas/VolumeCondition'
           type: array
+        drift:
+          anyOf:
+          - $ref: '#/components/schemas/PermanentManager'
+          - type: 'null'
         generation:
           $ref: '#/components/schemas/Version'
         id:
           $ref: '#/components/schemas/Id'
+        managedBy:
+          $ref: '#/components/schemas/PermanentManager'
+        move:
+          $ref: '#/components/schemas/VolumeMove'
         observed:
           anyOf:
           - $ref: '#/components/schemas/VolumeObservation'
           - type: 'null'
         project:
           $ref: '#/components/schemas/ProjectScope'
+        restoredFrom:
+          anyOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+          description: The snapshot the volume was filled from.
         spec:
           $ref: '#/components/schemas/VolumeSpec'
         state:
           $ref: '#/components/schemas/VolumeState'
+        usage:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeUsage'
+          - type: 'null'
         version:
           $ref: '#/components/schemas/Version'
       required:
@@ -7351,17 +7760,213 @@ components:
       - generation
       - spec
       - state
+      - managedBy
+      - drift
       - observed
+      - usage
+      - restoredFrom
       - conditions
       type: object
+    VolumeSnapshotBlock:
+      description: Volume unused means that nothing has used the volume yet. Node outdated means that the software on the node cannot take snapshots.
+      enum:
+      - volume_not_ready
+      - volume_unused
+      - snapshot_in_progress
+      - move_in_progress
+      - node_unavailable
+      - node_outdated
+      - node_full
+      - over_quota
+      type: string
+    VolumeSnapshotCreate:
+      additionalProperties: false
+      properties:
+        volumeId:
+          $ref: '#/components/schemas/Id'
+      required:
+      - volumeId
+      type: object
+    VolumeSnapshotFailure:
+      description: Pause too long means that writes to the volume would have waited longer than allowed. Volume changed means that another writer or a new size came during the copy. Node lost means that the node and its data are gone.
+      enum:
+      - no_room
+      - pause_too_long
+      - volume_unused
+      - volume_changed
+      - node_failed
+      - node_lost
+      type: string
+    VolumeSnapshotPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/VolumeSnapshotResource'
+          type: array
+        nextCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+        watchCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+      required:
+      - items
+      - nextCursor
+      - watchCursor
+      type: object
+    VolumeSnapshotPreview:
+      additionalProperties: false
+      properties:
+        block:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotBlock'
+          - type: 'null'
+          description: Why the volume cannot get a snapshot now.
+        copySeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        maxPauseSeconds:
+          description: A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        measured:
+          description: The times come from an earlier snapshot on that node and not from a careful assumption.
+          type: boolean
+        neededBytes:
+          description: What the copy can take.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        pauseSeconds:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: How long writes would wait. Null when nothing uses the volume.
+        reservedBytes:
+          description: What it counts for until it is ready. There has to be room for this.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - block
+      - neededBytes
+      - reservedBytes
+      - copySeconds
+      - pauseSeconds
+      - maxPauseSeconds
+      - measured
+      type: object
+    VolumeSnapshotResource:
+      additionalProperties: false
+      properties:
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        failure:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotFailure'
+          - type: 'null'
+        id:
+          $ref: '#/components/schemas/Id'
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        project:
+          $ref: '#/components/schemas/ProjectScope'
+        result:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotResult'
+          - type: 'null'
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+        state:
+          $ref: '#/components/schemas/VolumeSnapshotState'
+        version:
+          $ref: '#/components/schemas/Version'
+        volume:
+          $ref: '#/components/schemas/VolumeSnapshotSource'
+      required:
+      - id
+      - project
+      - version
+      - volume
+      - nodeId
+      - sizeBytes
+      - state
+      - createdAt
+      - result
+      - failure
+      type: object
+    VolumeSnapshotResult:
+      additionalProperties: false
+      properties:
+        pausedMilliseconds:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: How long writes waited. Null when nothing used the volume.
+        sharesData:
+          description: It shares its blocks with the volume until either one changes.
+          type: boolean
+        storedBytes:
+          description: The room it counts for.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        takenAt:
+          $ref: '#/components/schemas/Timestamp'
+        tookSeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+      required:
+      - takenAt
+      - storedBytes
+      - sharesData
+      - pausedMilliseconds
+      - tookSeconds
+      type: object
+    VolumeSnapshotSource:
+      additionalProperties: false
+      description: The volume, with the name it had then. It may no longer exist.
+      properties:
+        database:
+          description: It held the data of a database. Restoring it needs the right to change databases, also after the database is gone.
+          type: boolean
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+      required:
+      - id
+      - name
+      - database
+      type: object
+    VolumeSnapshotState:
+      enum:
+      - creating
+      - ready
+      - failed
+      - deleting
+      type: string
     VolumeSpec:
       additionalProperties: false
       properties:
+        name:
+          $ref: '#/components/schemas/VolumeName'
         placement:
           $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
       required:
+      - name
       - sizeBytes
       - placement
       type: object
@@ -7370,11 +7975,32 @@ components:
       - desired
       - deleting
       type: string
+    VolumeUsage:
+      additionalProperties: false
+      description: What the filesystem in the volume last reported. The filesystem keeps part of the size for itself.
+      properties:
+        availableBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        totalBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        usedBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - totalBytes
+      - usedBytes
+      - availableBytes
+      type: object
     WaitingWork:
       additionalProperties: false
       properties:
         position:
-          description: The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.
+          description: The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.
           maximum: 4294967295
           minimum: 1
           type: integer
@@ -7394,7 +8020,7 @@ components:
         since:
           allOf:
           - $ref: '#/components/schemas/Timestamp'
-          description: When it was requested. Absent for apps and virtual machines.
+          description: When it was requested. For an app or virtual machine, since when it has no room, once that was noticed.
         work:
           $ref: '#/components/schemas/WorkRef'
       required:
@@ -7506,6 +8132,7 @@ components:
           - service
           - route
           - volume
+          - volume_snapshot
           - database
           - secret
           type: string
@@ -7537,6 +8164,7 @@ components:
           - $ref: '#/components/schemas/ServiceResource'
           - $ref: '#/components/schemas/RouteResource'
           - $ref: '#/components/schemas/VolumeResource'
+          - $ref: '#/components/schemas/VolumeSnapshotResource'
           - $ref: '#/components/schemas/DatabaseResource'
           - $ref: '#/components/schemas/SecretResource'
         resourceVersion:
@@ -7556,6 +8184,55 @@ components:
       - resource
       - resourceVersion
       type: object
+    WorkLevel:
+      additionalProperties: false
+      description: The priority level that counts for this work.
+      properties:
+        id:
+          $ref: '#/components/schemas/PriorityLevelId'
+        name:
+          $ref: '#/components/schemas/PriorityLevelName'
+      required:
+      - id
+      - name
+      type: object
+    WorkPriority:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          enum:
+          - app
+          - vm
+          - database
+        level:
+          $ref: '#/components/schemas/PriorityLevelId'
+      required:
+      - kind
+      - id
+      - level
+      type: object
+    WorkPriorityPut:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          enum:
+          - app
+          - vm
+          - database
+        level:
+          anyOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          - type: 'null'
+          description: Null takes the default of its kind again.
+      required:
+      - kind
+      - id
+      - level
+      type: object
     WorkQueue:
       additionalProperties: false
       properties:
@@ -7568,7 +8245,7 @@ components:
           description: Whether more work exists than these lists hold.
           type: boolean
         waiting:
-          description: Apps and virtual machines, then borrowed environments in the order their turn comes.
+          description: Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.
           items:
             $ref: '#/components/schemas/WaitingWork'
           maxItems: 400
@@ -7592,6 +8269,8 @@ components:
           - desktop
           - browser
           - simulator
+        level:
+          $ref: '#/components/schemas/WorkLevel'
         name:
           type: string
         organisationId:
@@ -7609,6 +8288,7 @@ components:
       - kind
       - organisationId
       - replica
+      - level
       - resources
       type: object
   securitySchemes:
@@ -13385,6 +14065,176 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::SetIngressPermission
+  /organisations/{organisationId}/projects/{projectId}/priority:
+    get:
+      operationId: getProjectPriority
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectPriority'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read the priority levels a project may choose
+      x-authorization:
+      - action: read_permanent
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::ProjectPriority
+  /organisations/{organisationId}/projects/{projectId}/priority/maximum:
+    put:
+      description: A lower maximum also holds for what the project chose before. Defaults of a kind of work are not limited.
+      operationId: setProjectPriorityMaximum
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PriorityMaximumPut'
+        required: true
+      responses:
+        '204':
+          description: Set
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set the highest priority level a project may choose
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::SetProjectPriorityMaximum
+  /organisations/{organisationId}/projects/{projectId}/priority/work:
+    put:
+      description: The level decides who gets room first. It takes effect at once and does not restart anything. A service that runs a database takes the level of the database, so set it there. A level above the project's maximum returns priority_level_not_allowed.
+      operationId: setWorkPriority
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkPriorityPut'
+        required: true
+      responses:
+        '204':
+          description: Set
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set the priority level of an app, virtual machine or database
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::SetWorkPriority
   /organisations/{organisationId}/projects/{projectId}/role-changes:
     get:
       description: History starts with this version and has no retention limit. Entries appear in reverse commit order. Each ID is unique within its project.
@@ -15653,6 +16503,254 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::ManagePermanent
+  /organisations/{organisationId}/projects/{projectId}/volume-snapshots:
+    get:
+      operationId: listVolumeSnapshots
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotPage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List volume snapshots
+      x-authorization:
+      - action: read_volume
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::List(VolumeSnapshots)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}:
+    delete:
+      description: Volumes that were restored from it keep their data. A project key cannot delete a snapshot.
+      operationId: deleteVolumeSnapshot
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotResource'
+          description: Deletion recorded. The snapshot remains visible until its node has removed the data.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '204':
+          description: The snapshot had failed or lost its node and was deleted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Delete a volume snapshot
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::DeleteVolumeSnapshot
+    get:
+      operationId: getVolumeSnapshot
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read a volume snapshot
+      x-authorization:
+      - action: read_volume
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::Get(VolumeSnapshots)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume. The volume of a database also needs the right to change databases.
+      operationId: createVolumeSnapshot
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VolumeSnapshotCreate'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/VolumeSnapshotResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Take a snapshot of a volume
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::CreateVolumeSnapshot
   /organisations/{organisationId}/projects/{projectId}/volumes:
     get:
       operationId: listVolumes
@@ -15842,8 +16940,8 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     patch:
-      description: Returns volume_writer_busy while the copy is attached or a dispatch is in flight.
-      operationId: growVolume
+      description: A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.
+      operationId: editVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
       - $ref: '#/components/parameters/IfMatch'
@@ -15851,7 +16949,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VolumeGrow'
+              $ref: '#/components/schemas/VolumeEdit'
         required: true
       responses:
         '200':
@@ -15903,15 +17001,16 @@ paths:
       - sessionCookie: []
       - sessionBearer: []
       - projectKey: []
-      summary: Grow a volume
+      summary: Rename or grow a volume
       x-authorization:
       - action: write_volume
         actors:
         - project_admin
         - permanent_key
         scope: project
-      x-domain-binding: Mutation::GrowVolume
+      x-domain-binding: Mutation::EditVolume
     put:
+      description: Without a name the volume is called volume- and its ID. A stack assertion requires a project owner.
       operationId: createVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -15919,7 +17018,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VolumeSpec'
+              $ref: '#/components/schemas/VolumeCreate'
         required: true
       responses:
         '201':
@@ -16095,6 +17194,82 @@ paths:
         - operator
         scope: visible
       x-domain-binding: Mutation::DiscardVolumeCopy
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      operationId: manageVolume
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PermanentManagement'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set who manages a volume
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::ManageVolume
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery:
     get:
       operationId: getVolumeRecovery
@@ -16139,6 +17314,66 @@ paths:
         - operator
         scope: visible
       x-domain-binding: QueryKind::VolumeRecovery
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview:
+    get:
+      operationId: previewVolumeSnapshot
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotPreview'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Say what a snapshot of a volume would take
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: QueryKind::VolumeSnapshotPreview
     parameters:
     - $ref: '#/components/parameters/organisationId'
     - in: path
@@ -16481,6 +17716,112 @@ paths:
         - operator
         scope: visible
       x-domain-binding: QueryKind::ExplainPlacement
+  /priority-levels:
+    get:
+      description: Lists the levels from high to low, the default level of each kind of work, and the highest level a project may choose.
+      operationId: getPriorityLevels
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriorityLevels'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the priority levels
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::PriorityLevels
+    put:
+      description: Renames, reorders, adds and removes levels. A level keeps its ID. Every removed level names the one that takes its work over. Work that runs keeps running.
+      operationId: setPriorityLevels
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PriorityLevelsPut'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriorityLevels'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Replace the priority levels
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::SetPriorityLevels
   /projects/{projectId}/grant-candidates:
     get:
       description: Requires grant management on the project or ownership of its organisation. Project IDs are unique within an organisation, so organisationId is required. Results contain only active memberships, ordered by membership ID. Missing projects, foreign projects and callers without access have the same 404 body.
