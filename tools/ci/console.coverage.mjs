@@ -1,12 +1,16 @@
+import { readdirSync } from 'node:fs';
+
 // Canaveral Console is its own Cargo workspace, so its tests are listed only in
 // its own job: the central check runs on the core's toolchain. The
 // `snapshot` target has no test harness to list; `cargo test` runs it.
+const testFiles = readdirSync(new URL('../../src/apps/console/tests/', import.meta.url))
+  .filter(name => name.endsWith('.rs') && name !== 'snapshot.rs').map(name => name.slice(0, -'.rs'.length)).sort();
 export const runners = { 'core/console': ['ubuntu-24.04', 'macos-26'], 'core/console-app': ['macos-26'] };
 export const rustRuns = [{
   job: 'core/console',
   command: 'cargo test --locked --features daemon-integration',
   cwd: 'src/apps/console',
-  targets: ['canaveral_console', 'boundaries', 'accessibility', 'announcements', 'app_menu', 'session', 'window', 'sign_in', 'profiles', 'links', 'setup', 'live', 'local_ports', 'dialogs', 'invitations', 'installation', 'organisations', 'nodes', 'cluster_map', 'control', 'join', 'placement', 'members', 'projects', 'project_canvas', 'keys', 'services', 'new_service', 'service_panel', 'vms', 'queue', 'routes', 'databases', 'start', 'versions'],
+  targets: ['canaveral_console', ...testFiles],
   platformJob: true,
 }, {
   // Replacing an app needs the tools of macOS. On Linux these tests are ignored.
