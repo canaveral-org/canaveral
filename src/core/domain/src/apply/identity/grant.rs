@@ -230,6 +230,7 @@ pub(in crate::apply) fn authorize<'r>(
                                 | Collection::HostnameReconcile
                                 | Collection::PermanentRuns { .. } => false,
                                 Collection::Nodes
+                                | Collection::Operators
                                 | Collection::JoinTokens
                                 | Collection::EphemeralWaiting
                                 | Collection::EphemeralHoldDeadline

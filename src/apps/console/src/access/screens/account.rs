@@ -1,33 +1,42 @@
 //! The signed-in account and its organisations. The account comes from the
 //! session's `getMe`, the organisations' names from the shared list.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::OrganisationListItem;
 use gpui_kit::{
-    div, App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    div, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
-    kit,
+    kit::{self, Symbol},
     model::{
         account::{membership_rows, organisation_names},
-        errors, format, text,
+        errors, format,
+        look::Tone,
+        route::Route,
+        text,
     },
 };
 
-use super::change_dialog::{self, Change, ChangeDialog, FieldSpec};
+use super::{
+    change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    Navigate,
+};
 
 pub struct AccountScreen {
     session: Entity<Session>,
     organisations: Entity<Live<Vec<OrganisationListItem>>>,
+    navigate: Navigate,
     /// The dialog this screen opened last, while it is open.
     dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: Vec<Subscription>,
 }
 
 impl AccountScreen {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let organisations = live::organisations(cx);
         let observing = vec![
@@ -37,6 +46,7 @@ impl AccountScreen {
         Self {
             session,
             organisations,
+            navigate,
             dialog: None,
             _observing: observing,
         }
@@ -102,7 +112,7 @@ impl AccountScreen {
 }
 
 impl Render for AccountScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(me) = self.session.read(cx).state().me().cloned() else {
             let session = self.session.read(cx);
             let state = session.state();
@@ -116,25 +126,26 @@ impl Render for AccountScreen {
             .into_any_element();
         };
         let account = &me.account;
-        let operator = if account.operator {
-            text::YES
-        } else {
-            text::NO
-        };
+        let about = text::account::about(account.operator, &format::date(account.created_at));
         let details = div()
             .flex()
-            .flex_col()
+            .flex_wrap()
+            .items_center()
             .gap_4()
-            .child(kit::fields(
-                "details",
-                vec![
-                    (text::NAME, account.display_name.clone()),
-                    (text::OPERATOR, operator.into()),
-                    (text::CREATED, format::date(account.created_at)),
-                    (text::ACCOUNT_ID, account.id.to_string()),
-                ],
-                cx,
-            ))
+            .child(kit::person(&account.display_name, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_40()
+                    .child(kit::spoken(
+                        "name",
+                        account.display_name.clone(),
+                        kit::card_title(account.display_name.clone()),
+                    ))
+                    .child(kit::spoken("about", about.clone(), kit::quiet(about, cx))),
+            )
             .child(kit::row(
                 "account-actions",
                 vec![
@@ -156,6 +167,7 @@ impl Render for AccountScreen {
                     .into_any_element(),
                 ],
             ));
+        let navigate = self.navigate.clone();
         let organisations = self.organisations.clone();
         let list = kit::live(
             "organisations-list",
@@ -170,25 +182,69 @@ impl Render for AccountScreen {
                     return kit::paragraphs("empty", vec![text::NO_ORGANISATIONS.into()], cx)
                         .into_any_element();
                 }
-                let rows = membership_rows(&me, &organisation_names(items))
+                let cards = membership_rows(&me, &organisation_names(items))
                     .into_iter()
-                    .map(|row| (row.organisation, text::role(&row.role)))
+                    .map(|row| {
+                        let role = text::role(&row.role);
+                        let (navigate, to) = (navigate.clone(), Route::Organisation(row.id));
+                        kit::card(
+                            ElementId::Name(format!("open-{}", row.id).into()),
+                            format!("{}, {role}", row.organisation),
+                            Some(Rc::new(move |window, cx| navigate(to, window, cx))),
+                            vec![kit::card_head(Symbol::Projects, row.organisation, role, cx)
+                                .into_any_element()],
+                        )
+                        .into_any_element()
+                    })
                     .collect();
-                kit::list("memberships", text::ORGANISATIONS_SECTION, rows, cx).into_any_element()
+                kit::cards("memberships", text::ORGANISATIONS_SECTION, cards).into_any_element()
             },
             cx,
         );
+        let session = self.session.read(cx);
+        let words = text::connection(session.state(), session.address(), session.profile());
+        let connected = words.into_iter().next().unwrap_or_default();
+        let navigate = self.navigate.clone();
+        let connection = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_4()
+            .child(kit::status("connection-state", Tone::Active, connected, cx))
+            .child(kit::action(
+                "open-connection",
+                text::account::CONNECTION,
+                None,
+                true,
+                move |_, window, cx| navigate(Route::Connection, window, cx),
+            ));
         div()
             .flex()
             .flex_col()
             .gap_8()
-            .child(kit::section("account", text::ACCOUNT_SECTION, details, cx))
-            .child(kit::section(
+            .child(kit::card(
+                "account",
+                text::ACCOUNT_SECTION,
+                None,
+                vec![details.into_any_element()],
+            ))
+            .child(kit::wide_section(
                 "organisations",
                 text::ORGANISATIONS_SECTION,
                 list,
                 cx,
             ))
+            .child(kit::technical(
+                "account-technical",
+                kit::fields(
+                    "details",
+                    vec![(text::ACCOUNT_ID, account.id.to_string())],
+                    cx,
+                ),
+                window,
+                cx,
+            ))
+            .child(connection)
             .into_any_element()
     }
 }
