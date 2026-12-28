@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Sign the macOS release binaries with a Developer ID Application certificate
-# and notarise them. The sign-macos job of the release candidate workflow runs
-# this before `cli.mjs describe`, which then records `developer-id`.
+# Sign the macOS release binaries, or the Console's app bundle, with a Developer
+# ID Application certificate and notarise them. The sign-macos job of the release
+# candidate workflow runs this before `cli.mjs describe`, which then records
+# `developer-id`. The Console release workflow runs it on the app.
 #
-#   tools/release/sign-macos.sh <binary>...
+#   tools/release/sign-macos.sh <binary or .app>...
 #
 # It reads the credentials from the environment and never prints them:
 #   MACOS_DEVELOPER_ID_P12       the certificate and key, PKCS#12, base64
@@ -14,28 +15,37 @@
 #
 # SECURITY_BIN, CODESIGN_BIN, XCRUN_BIN and DITTO_BIN replace the tools, for
 # the test. Bare Mach-O binaries cannot be stapled, so Gatekeeper checks the
-# notarisation online the first time a binary runs.
+# notarisation online the first time a binary runs. An app is stapled, so it also
+# opens on a Mac that is offline.
 set -euo pipefail
 
 SECURITY_BIN=${SECURITY_BIN:-/usr/bin/security}
 CODESIGN_BIN=${CODESIGN_BIN:-/usr/bin/codesign}
 XCRUN_BIN=${XCRUN_BIN:-/usr/bin/xcrun}
 DITTO_BIN=${DITTO_BIN:-/usr/bin/ditto}
+ENTITLEMENTS=$(cd "$(dirname "$0")/../build/console-app" && pwd)/entitlements.plist
 
 fail() {
   printf 'sign-macos.sh: %s\n' "$*" >&2
   exit 1
 }
 
-[ $# -ge 1 ] || fail 'Usage: sign-macos.sh <binary>...'
+[ $# -ge 1 ] || fail 'Usage: sign-macos.sh <binary or .app>...'
 missing=()
 for name in MACOS_DEVELOPER_ID_P12 MACOS_DEVELOPER_ID_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER; do
   [ -n "${!name:-}" ] || missing+=("$name")
 done
-[ ${#missing[@]} -eq 0 ] || fail "Missing ${missing[*]}. Add them to the release-signing environment."
+[ ${#missing[@]} -eq 0 ] || fail "Missing ${missing[*]}. Add them to the signing environment."
+apps=()
 for binary in "$@"; do
-  [ -f "$binary" ] || fail "No binary at $binary."
+  if [[ $binary == *.app && -d $binary ]]; then
+    apps+=("$binary")
+  else
+    [ -f "$binary" ] || fail "No binary at $binary."
+  fi
 done
+# An app takes entitlements, which the bare binaries must not get.
+[ ${#apps[@]} -eq 0 ] || [ ${#apps[@]} -eq $# ] || fail 'Sign binaries and apps in separate runs.'
 
 umask 077
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sign-macos.XXXXXX")
@@ -64,13 +74,15 @@ identity=$("$SECURITY_BIN" find-identity -v -p codesigning "$keychain" |
 [ -n "$identity" ] || fail 'The certificate holds no Developer ID Application identity.'
 
 # Hardened runtime and a secure timestamp, both required for notarisation.
-"$CODESIGN_BIN" --force --options runtime --timestamp --keychain "$keychain" --sign "$identity" "$@"
+extra=()
+[ ${#apps[@]} -eq 0 ] || extra=(--entitlements "$ENTITLEMENTS")
+"$CODESIGN_BIN" --force --options runtime --timestamp ${extra[@]+"${extra[@]}"} --keychain "$keychain" --sign "$identity" "$@"
 for binary in "$@"; do
   "$CODESIGN_BIN" --verify --strict --verbose=2 "$binary"
 done
 
 mkdir "$work/notarise"
-cp "$@" "$work/notarise/"
+cp -R "$@" "$work/notarise/"
 "$DITTO_BIN" -c -k "$work/notarise" "$work/canaveral-macos.zip"
 "$XCRUN_BIN" notarytool submit "$work/canaveral-macos.zip" --key "$work/notary.p8" \
   --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait --output-format json > "$work/notary.json" ||
@@ -78,4 +90,8 @@ cp "$@" "$work/notarise/"
 status=$(sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$work/notary.json" | head -n 1)
 [ "$status" = Accepted ] ||
   fail "Notarisation ended with status ${status:-unknown}, not Accepted. Read the log with xcrun notarytool log."
+for app in ${apps[@]+"${apps[@]}"}; do
+  "$XCRUN_BIN" stapler staple "$app" > /dev/null || fail "Could not staple the notarisation to $app."
+  "$XCRUN_BIN" stapler validate "$app" > /dev/null || fail "The stapled notarisation of $app is not valid."
+done
 echo "Signed with Developer ID and notarised: $*"

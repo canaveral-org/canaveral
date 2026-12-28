@@ -22,10 +22,13 @@ use std::{
     process::{Child, Command},
     ptr,
     sync::Arc,
+    time::Duration,
 };
 use uuid::Uuid;
 
 pub(super) const PROCESS_TOKEN_ENV: &str = "CANAVERAL_QEMU_PROCESS";
+/// How long a process may take to finish exiting or starting a program.
+const SETTLE_BOUND: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Identity {
@@ -183,10 +186,21 @@ impl Identity {
         if captured.start_ticks != self.start_ticks || captured.exited || process.exited()? {
             return Ok(None);
         }
-        let env = fs::read(format!("/proc/{}/environ", self.pid));
-        if process.exited()? {
-            return Ok(None);
-        }
+        // An exiting process loses its environment shortly before its
+        // descriptor reports the exit, and one that starts another program
+        // has none for a moment. Depending on the kernel, reading it then
+        // finds nothing or is refused.
+        let settled = BootInstant::after(SETTLE_BOUND);
+        let env = loop {
+            let env = fs::read(format!("/proc/{}/environ", self.pid));
+            if process.exited()? {
+                return Ok(None);
+            }
+            if env.as_ref().is_ok_and(|env| !env.is_empty()) || settled.expired() {
+                break env;
+            }
+            settled.sleep_slice();
+        };
         let expected = format!("{PROCESS_TOKEN_ENV}={}", self.token);
         if !env?
             .split(|byte| *byte == 0)
@@ -549,6 +563,35 @@ pub(super) fn verify_group_empty(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_without_an_environment_is_gone_only_once_it_exits() {
+        // An empty environment stands in for the moment in which an exiting
+        // process has none and still counts as running.
+        let open = |seconds: &str| {
+            let mut child = Command::new("/bin/sleep")
+                .arg(seconds)
+                .env_clear()
+                .spawn()
+                .unwrap();
+            let pid = child.id() as i32;
+            let captured = stat(Path::new(&format!("/proc/{pid}"))).unwrap();
+            let opened = Identity {
+                pid,
+                start_ticks: captured.start_ticks,
+                session: captured.session,
+                cgroup: String::new(),
+                token: Uuid::nil(),
+            }
+            .open();
+            let _ = child.kill();
+            child.wait().unwrap();
+            opened.map(|process| process.is_some())
+        };
+        assert!(!open("0.3").unwrap());
+        let running = open("30").unwrap_err();
+        assert_eq!(running.kind(), io::ErrorKind::PermissionDenied);
+    }
 
     #[test]
     fn only_independent_members_are_excluded_after_leader_exit() {

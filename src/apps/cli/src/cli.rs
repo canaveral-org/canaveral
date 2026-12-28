@@ -31,6 +31,8 @@ mod link;
 mod mcp;
 #[path = "storage/model.rs"]
 mod model;
+#[path = "access/operators.rs"]
+mod operators;
 mod output;
 #[path = "compute/permanent.rs"]
 mod permanent;
@@ -149,6 +151,11 @@ enum Operation {
         #[command(subcommand)]
         command: installation::Account,
     },
+    /// Invite and remove the operators of the installation.
+    Operator {
+        #[command(subcommand)]
+        command: operators::Operator,
+    },
     /// Read or rename the installation.
     Installation {
         #[command(subcommand)]
@@ -158,6 +165,15 @@ enum Operation {
     Placement(installation::Placement),
     /// Count the waiting ephemeral requests of the installation.
     Queue,
+    /// Show what runs, what waits and why, and what would make room.
+    ///
+    /// Without a project this shows the whole cluster, for operators.
+    Work {
+        #[arg(long, requires = "project")]
+        organisation: Option<Uuid>,
+        #[arg(long, requires = "organisation")]
+        project: Option<Uuid>,
+    },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
         #[arg(long)]
@@ -269,6 +285,8 @@ pub struct Refusal {
     pub title: String,
     /// JSON Pointer to the invalid field.
     pub field: Option<String>,
+    /// What the API explained beside the code.
+    pub detail: Option<String>,
 }
 
 impl Refusal {
@@ -278,6 +296,7 @@ impl Refusal {
             status,
             title: title.to_owned(),
             field: None,
+            detail: None,
         }
     }
 
@@ -299,6 +318,9 @@ impl Refusal {
         });
         if let Some(field) = &self.field {
             problem["field"] = json!(field);
+        }
+        if let Some(detail) = &self.detail {
+            problem["detail"] = json!(detail);
         }
         problem
     }
@@ -336,7 +358,11 @@ fn decode_known<T: serde::de::DeserializeOwned + serde::Serialize>(value: &Value
 
 impl fmt::Display for Refusal {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} ({})", self.title, self.code)
+        write!(out, "{} ({})", self.title, self.code)?;
+        match &self.detail {
+            Some(detail) => write!(out, ": {detail}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -546,6 +572,7 @@ fn refusal(error: &Error) -> Option<Refusal> {
             .clone()
             .unwrap_or_else(|| code.to_string()),
         field: reply.problem.field.clone(),
+        detail: reply.problem.detail.clone(),
         code,
     })
 }
@@ -875,9 +902,18 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::RecoveryKey { command } => command.run(&api).await?,
         Operation::Whoami => api.send(client.get_me()).await?,
         Operation::Account { command } => command.run(&api).await?,
+        Operation::Operator { command } => command.run(&api).await?,
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
+        Operation::Work {
+            organisation: Some(organisation),
+            project: Some(project),
+        } => {
+            api.send(client.get_project_work_queue(organisation, project))
+                .await?
+        }
+        Operation::Work { .. } => api.send(client.get_work_queue()).await?,
         Operation::Environment {
             organisation,
             project,
@@ -910,7 +946,16 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             project,
             command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let explain =
+                project.is_some() && command.sets_role() && matches!(args.output, Output::Text);
+            let member = command.run(&api, organisation, project).await?;
+            // On stderr, so the member stays the only thing on stdout.
+            if let Some(note) = explain.then(|| resources::role_note(&member)).flatten() {
+                eprintln!("{note}");
+            }
+            member
+        }
         Operation::Project {
             organisation,
             command,
@@ -1118,6 +1163,43 @@ mod outcome_tests {
 }
 
 #[cfg(test)]
+mod setup_tests {
+    use super::*;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[tokio::test]
+    async fn a_later_operator_gets_no_recovery_key_of_their_own() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let session = generate_credential(CredentialKind::Session).unwrap();
+        fake.reply(
+            "signIn",
+            FakeResponse::new(201, json!({"token": session.expose()})),
+        );
+        fake.reply(
+            "getRecoveryKey",
+            FakeResponse::new(200, json!({"fingerprint": "sha256:00"})),
+        );
+        fake.reply("signOut", FakeResponse::new(204, Value::Null));
+        let file = directory.path().join("recovery.txt");
+        let account = operator_recovery_key(
+            &api,
+            json!({"operator": true}),
+            Uuid::from_u128(1),
+            &Secret::new("a password for this test".into()),
+            recovery_key::NewKey::File(Some(file.clone())),
+        )
+        .await;
+        assert_eq!(account, json!({"operator": true}));
+        assert!(!file.exists());
+        let requests = fake.requests();
+        let sent: Vec<_> = requests.iter().map(|r| r.operation.as_str()).collect();
+        assert_eq!(sent, ["signIn", "getRecoveryKey", "signOut"]);
+    }
+}
+
+#[cfg(test)]
 mod input_tests {
     use super::decode_known;
     use canaveral_sdk::types::{IngressLimits, VolumeSpec};
@@ -1174,8 +1256,22 @@ async fn operator_recovery_key(
                 .and_then(|token| Credentials::bearer(token.to_owned()).ok())
                 .ok_or(Failure::Network)
         });
+    // A later operator joins an installation that has its key. A new key file
+    // would look like one that recovers it.
+    let has_key = match &session {
+        Ok(credentials) => {
+            let status = api.client.get_recovery_key();
+            api.send_signed_out(status.credentials(credentials.clone()))
+                .await
+                .is_ok()
+        }
+        Err(_) => false,
+    };
     let registered = match &session {
-        Ok(credentials) => recovery_key::create(api, credentials, new_key).await,
+        Ok(_) if has_key => Ok(None),
+        Ok(credentials) => recovery_key::create(api, credentials, new_key)
+            .await
+            .map(Some),
         Err(_) => Err(Failure::Network),
     };
     if let Ok(credentials) = session {
@@ -1185,7 +1281,11 @@ async fn operator_recovery_key(
             .await;
     }
     match registered {
-        Ok(recovery) => account["recoveryKey"] = recovery,
+        Ok(Some(recovery)) => account["recoveryKey"] = recovery,
+        Ok(None) => eprintln!(
+            "This installation already has a recovery key, so setup made none. \
+             The operator who set it up keeps it."
+        ),
         Err(failure) => eprintln!(
             "{}",
             recovery_key::setup_unregistered_notice(&failure, given.as_ref())
