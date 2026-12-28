@@ -317,7 +317,8 @@ fn restart_child(root: &Path, local: &Path) {
         while !observer.opened.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        private_file::write_durable(&marker, b"", false).unwrap();
+        // The case that starts more than one finds the marker of the first.
+        private_file::write_durable(&marker, b"", true).unwrap();
     });
     executor::Worker::run_fixture(
         local.join("daemon"),
@@ -659,7 +660,7 @@ impl RestartedHost<'_> {
         let pid = server_pid(self.root, self.project);
         let started = process_start(pid);
         let before = read_lines(relay, node, slot(self.last.unwrap()), None).await;
-        assert!(before.lines.first().unwrap().text.starts_with("count "));
+        assert!(before.runs[0].lines[0].text.starts_with("count "));
 
         // Twice, so that a container taken over is one that can be.
         for _ in 0..2 {
@@ -688,8 +689,9 @@ impl RestartedHost<'_> {
         // Nothing the service wrote meanwhile is lost, and it is not stuck.
         let after = read_lines(relay, node, slot(self.last.unwrap()), None).await;
         let numbers: Vec<u64> = after
-            .lines
+            .runs
             .iter()
+            .flat_map(|run| &run.lines)
             .map(|line| line.text.strip_prefix("count ").unwrap().parse().unwrap())
             .collect();
         assert!(after.dropped, "the lines of the earlier executor are gone");

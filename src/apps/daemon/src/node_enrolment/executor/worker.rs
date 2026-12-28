@@ -1899,7 +1899,7 @@ impl Host {
             exit: Mutex::new(NaturalExit::recover(&exit_path, intent.generation)),
             exit_path,
         });
-        let mut binding = ss::DriverBinding::recover(
+        let mut binding = ss::DriverBinding::resume(
             Arc::clone(&driver),
             &mut store,
             instance,
@@ -1911,6 +1911,10 @@ impl Host {
                 has_other_node: true,
             },
             Duration::from_secs(8),
+            ss::GuardedRun {
+                generation: intent.generation,
+                due: Instant(deadline),
+            },
         )
         .map_err(engine_unavailable)?;
         binding
