@@ -7072,6 +7072,7 @@ coverage:
           - canaverald-bin::host_runtime::linux::tests::a_volume_with_unsaved_writes_is_not_released
           - canaverald-bin::host_runtime::linux::tests::a_kernel_without_memory_limits_is_refused
           - canaverald-bin::host_runtime::linux::tests::containers_leave_room_for_the_machine
+          - canaverald-bin::host_runtime::linux::tests::the_disk_for_images_has_a_journal
           - canaverald-bin::host_runtime::linux::tests::another_release_puts_its_runc_at_the_same_path
           - canaverald-bin::host_runtime::linux::tests::only_mounts_of_this_runtime_are_released
           - canaverald-bin::host_runtime::linux::tests::a_replaced_setup_keeps_its_address_range
@@ -8368,6 +8369,7 @@ coverage:
           - window::the_side_bar_works_from_the_keyboard
           - window::the_tabs_work_from_the_keyboard
           - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
+          - canaveral_console::kit::arrows::tests::the_keys_go_to_the_card_that_is_next_to_it
           - window::tab_follows_the_reading_order
           - window::the_focus_survives_the_ends_of_the_history
           - window::keys_still_work_when_what_had_the_focus_is_gone
@@ -8666,6 +8668,7 @@ coverage:
           - cluster_map::a_machine_without_measurements_says_why
           - cluster_map::an_app_lights_up_on_every_machine_that_has_it
           - cluster_map::an_app_in_the_panel_lights_up_under_the_keyboard
+          - cluster_map::the_arrow_keys_go_from_machine_to_machine
           - cluster_map::an_app_that_was_opened_is_not_lit_up_any_more
           - cluster_map::an_app_that_is_gone_does_not_stay_lit_up
           - cluster_map::a_tile_that_goes_from_under_the_pointer_is_not_lit_up
@@ -13724,6 +13727,16 @@ coverage:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::ownership_substitutions_are_refused]
   - capabilities:
+      - feature:local-volume-direct-writes
+    checks:
+      - job: core/storage-native
+        tests:
+          - snapshot_native::a_busy_ext4_volume_is_copied_with_a_pause
+          - snapshot_native::a_busy_volume_is_cloned_where_the_filesystem_can
+          - snapshot_native::a_volume_stays_in_the_page_cache_where_its_disk_needs_that
+      - job: core/storage-local
+        tests: [canaveral_volume::linux::tests::pages_stay_still_for_a_disk_that_checks_sums_or_does_not_say]
+  - capabilities:
       - feature:local-volume-no-follow
     checks:
       - job: core/storage-local
@@ -18145,6 +18158,7 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::executor::worker::ingress::tests::ingress_platform_retries_startup_after_a_local_failure
           - canaverald-bin::node_enrolment::executor::worker::ingress::tests::obsolete_ingress_cleanup_rotates_past_a_held_row
+          - canaverald-bin::node_enrolment::executor::worker::ingress::tests::packet_gate_closes_no_later_than_the_reactor
   - capabilities:
       - command:IssueIngressProjection
       - feature:ingress-exact-ready-backend-projection
@@ -18397,6 +18411,8 @@ coverage:
           - canaverald::ingress::http::tests::shared_http_bounds_headers_slow_reads_and_keep_alive
           - canaverald::ingress::http::tests::shared_http_refuses_fragments_in_the_raw_challenge_path
           - canaverald::ingress::http::tests::shared_http_acknowledges_only_after_all_binds_and_retries
+          - canaverald::ingress::http::tests::shared_http_holds_visitors_while_control_is_late_and_closes_with_the_lease
+          - canaverald::ingress::http::tests::shared_http_answers_a_late_request_after_the_next_answer
           - canaverald::ingress::http::tests::shared_http_two_nodes_answer_and_fenced_node_closes
           - canaverald::ingress::http::tests::shared_http_admission_stays_inside_the_node_connection_budget
       - job: core/foundation-store
