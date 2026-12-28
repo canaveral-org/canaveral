@@ -4925,6 +4925,8 @@ pub struct PermanentCondition {
     pub message: Option<String>,
     #[serde(rename = "reason")]
     pub reason: String,
+    #[serde(rename = "since", default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Timestamp>,
     #[serde(rename = "type")]
     pub r#type: PermanentConditionType,
 }
@@ -4935,6 +4937,7 @@ impl Fits for PermanentCondition {
             && self.choices.fits()
             && self.message.fits()
             && self.reason.fits()
+            && self.since.fits()
             && self.r#type.fits()
     }
 }
@@ -4952,6 +4955,8 @@ string_enum! {
         ManagementDrift => "management_drift",
         DeletionPending => "deletion_pending",
         ScalingDown => "scaling_down",
+        Stopping => "stopping",
+        Stopped => "stopped",
         PlacementBlocked => "placement_blocked",
     }
 }
@@ -5339,6 +5344,8 @@ pub struct PermanentServiceConfig {
     pub containers: Vec<PermanentContainer>,
     #[serde(rename = "replicas")]
     pub replicas: u64,
+    #[serde(rename = "stopped", default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
 }
 
 impl Fits for PermanentServiceConfig {
@@ -5347,6 +5354,7 @@ impl Fits for PermanentServiceConfig {
             && self.architecture.fits()
             && self.containers.fits()
             && self.replicas.fits()
+            && self.stopped.fits()
     }
 }
 
