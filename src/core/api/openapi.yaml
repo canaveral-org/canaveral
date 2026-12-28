@@ -1754,6 +1754,17 @@ components:
     DatabaseBinding:
       additionalProperties: false
       properties:
+        container:
+          description: The container of the service that gets the folder. Absent keeps the present one, or selects the first. Not for PostgreSQL.
+          maxLength: 63
+          minLength: 1
+          type: string
+        path:
+          description: The folder that the service gets for an SQLite database, a top-level directory of the container. Absent keeps the present one, or selects /data. Not for PostgreSQL.
+          maxLength: 64
+          minLength: 2
+          pattern: ^/[a-z][a-z0-9-]{0,62}$
+          type: string
         serviceId:
           anyOf:
           - $ref: '#/components/schemas/Id'
@@ -1762,11 +1773,36 @@ components:
       required:
       - serviceId
       type: object
+    DatabaseData:
+      additionalProperties: false
+      description: The folder of an SQLite database. Absent until a service connects for the first time.
+      properties:
+        deleting:
+          type: boolean
+        nodeId:
+          $ref: '#/components/schemas/Id'
+          description: The node that holds the data. The data does not move to another node by itself.
+      required:
+      - nodeId
+      - deleting
+      type: object
     DatabaseEngine:
       enum:
       - postgresql
       - sqlite
       type: string
+    DatabaseFile:
+      additionalProperties: false
+      description: The disk space of an SQLite database. Absent in a request selects 1 GiB.
+      properties:
+        sizeBytes:
+          maximum: 1099511627776
+          minimum: 67108864
+          multipleOf: 4096
+          type: integer
+      required:
+      - sizeBytes
+      type: object
     DatabasePage:
       additionalProperties: false
       properties:
@@ -1791,6 +1827,8 @@ components:
       additionalProperties: false
       description: Desired database settings and service binding.
       properties:
+        data:
+          $ref: '#/components/schemas/DatabaseData'
         id:
           $ref: '#/components/schemas/Id'
         project:
@@ -1877,6 +1915,8 @@ components:
       properties:
         engine:
           $ref: '#/components/schemas/DatabaseEngine'
+        file:
+          $ref: '#/components/schemas/DatabaseFile'
         name:
           maxLength: 63
           minLength: 1
@@ -1897,17 +1937,23 @@ components:
           maxLength: 67
           minLength: 1
           type: string
+        path:
+          description: The folder that the connected service has for an SQLite database.
+          maxLength: 64
+          minLength: 2
+          type: string
         phase:
           enum:
           - declared
           - starting
           - running
+          - ready
           - not_ready
           - stopping
           - stopped
           - deleting
         reason:
-          description: Why the database is not running yet, in the terms of its service.
+          description: Why the database cannot be used yet, in the terms of its service or volume.
           maxLength: 128
           minLength: 1
           type: string
@@ -10975,7 +11021,7 @@ paths:
         $ref: '#/components/schemas/Id'
   /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}:
     delete:
-      description: Stops the server, then removes the data for good. Refused while a service is connected.
+      description: Stops the server, then removes the data for good. Refused while a service is connected, and while the last copy of a disconnected service still runs with the data.
       operationId: deleteDatabase
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -11100,7 +11146,7 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     patch:
-      description: Records one desired connection to a service in the same project. Send serviceId as null to disconnect the service.
+      description: Records one desired connection to a service in the same project. Send serviceId as null to disconnect the service. A service that connects to an SQLite database gets a folder for the file on a volume that no other service can use, and starts again with it. Such a service runs one copy; more are refused with volume_writer_busy. Disconnecting takes the folder away and keeps the data.
       operationId: bindDatabase
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -11166,7 +11212,7 @@ paths:
         scope: project
       x-domain-binding: Mutation::BindDatabase
     put:
-      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
+      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database gets its folder when the first service connects.
       operationId: createDatabase
       parameters:
       - $ref: '#/components/parameters/OperationId'

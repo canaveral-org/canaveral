@@ -23,6 +23,7 @@ impl Fixture {
                     name: format!("database-{number}"),
                     engine: DatabaseEngine::Sqlite,
                     server: None,
+                    file: None,
                 },
                 launch: None,
             };
@@ -162,6 +163,7 @@ fn moving_blocks_leaves_room_for_every_other_change() {
             name: "database-772".into(),
             engine: DatabaseEngine::Sqlite,
             server: None,
+            file: None,
         },
         launch: None,
     };

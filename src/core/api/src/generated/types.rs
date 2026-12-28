@@ -3040,13 +3040,36 @@ impl Validate for Cursor {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatabaseBinding {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(deserialize_with = "validate::present")]
     pub service_id: Option<Id>,
 }
 
 impl Validate for DatabaseBinding {
     fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.container, "container", &[Check::MinLength(1), Check::MaxLength(63)])?;
+        self.container.validate().map_err(|e| e.within("container"))?;
+        validate::field(&self.path, "path", &[Check::MinLength(2), Check::MaxLength(64), Check::Pattern("^/[a-z][a-z0-9-]{0,62}$")])?;
+        self.path.validate().map_err(|e| e.within("path"))?;
         self.service_id.validate().map_err(|e| e.within("serviceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseData {
+    pub deleting: bool,
+    pub node_id: Id,
+}
+
+impl Validate for DatabaseData {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.deleting.validate().map_err(|e| e.within("deleting"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         Ok(())
     }
 }
@@ -3079,6 +3102,20 @@ impl Validate for DatabaseEngine {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseFile {
+    pub size_bytes: u64,
+}
+
+impl Validate for DatabaseFile {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.size_bytes, "sizeBytes", &[Check::Minimum(Num::Int(67108864)), Check::Maximum(Num::Int(1099511627776)), Check::MultipleOf(Num::Int(4096))])?;
+        self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatabasePage {
     pub items: Vec<DatabaseResource>,
     #[serde(deserialize_with = "validate::present")]
@@ -3099,6 +3136,8 @@ impl Validate for DatabasePage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatabaseResource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DatabaseData>,
     pub id: Id,
     pub project: ProjectScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3113,6 +3152,7 @@ pub struct DatabaseResource {
 
 impl Validate for DatabaseResource {
     fn validate(&self) -> Result<(), Invalid> {
+        self.data.validate().map_err(|e| e.within("data"))?;
         self.id.validate().map_err(|e| e.within("id"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.runtime.validate().map_err(|e| e.within("runtime"))?;
@@ -3213,6 +3253,8 @@ impl Validate for DatabaseServer {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatabaseSpec {
     pub engine: DatabaseEngine,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<DatabaseFile>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<DatabaseServer>,
@@ -3221,6 +3263,7 @@ pub struct DatabaseSpec {
 impl Validate for DatabaseSpec {
     fn validate(&self) -> Result<(), Invalid> {
         self.engine.validate().map_err(|e| e.within("engine"))?;
+        self.file.validate().map_err(|e| e.within("file"))?;
         validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")])?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.server.validate().map_err(|e| e.within("server"))?;
@@ -3233,6 +3276,8 @@ impl Validate for DatabaseSpec {
 pub struct DatabaseStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub phase: DatabaseStatusPhase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -3242,6 +3287,8 @@ impl Validate for DatabaseStatus {
     fn validate(&self) -> Result<(), Invalid> {
         validate::field(&self.address, "address", &[Check::MinLength(1), Check::MaxLength(67)])?;
         self.address.validate().map_err(|e| e.within("address"))?;
+        validate::field(&self.path, "path", &[Check::MinLength(2), Check::MaxLength(64)])?;
+        self.path.validate().map_err(|e| e.within("path"))?;
         self.phase.validate().map_err(|e| e.within("phase"))?;
         validate::field(&self.reason, "reason", &[Check::MinLength(1), Check::MaxLength(128)])?;
         self.reason.validate().map_err(|e| e.within("reason"))?;
@@ -3257,6 +3304,8 @@ pub enum DatabaseStatusPhase {
     Starting,
     #[serde(rename = "running")]
     Running,
+    #[serde(rename = "ready")]
+    Ready,
     #[serde(rename = "not_ready")]
     NotReady,
     #[serde(rename = "stopping")]
@@ -3268,7 +3317,7 @@ pub enum DatabaseStatusPhase {
 }
 
 impl DatabaseStatusPhase {
-    pub const ALL: &'static [Self] = &[Self::Declared, Self::Starting, Self::Running, Self::NotReady, Self::Stopping, Self::Stopped, Self::Deleting];
+    pub const ALL: &'static [Self] = &[Self::Declared, Self::Starting, Self::Running, Self::Ready, Self::NotReady, Self::Stopping, Self::Stopped, Self::Deleting];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -3276,6 +3325,7 @@ impl DatabaseStatusPhase {
             Self::Declared => "declared",
             Self::Starting => "starting",
             Self::Running => "running",
+            Self::Ready => "ready",
             Self::NotReady => "not_ready",
             Self::Stopping => "stopping",
             Self::Stopped => "stopped",

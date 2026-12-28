@@ -2040,6 +2040,10 @@ pub type Cursor = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatabaseBinding {
+    #[serde(rename = "container", default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    #[serde(rename = "path", default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(rename = "serviceId")]
     pub service_id: Option<Id>,
 }
@@ -2047,7 +2051,25 @@ pub struct DatabaseBinding {
 impl Fits for DatabaseBinding {
     fn fits(&self) -> bool {
         true
+            && self.container.fits()
+            && self.path.fits()
             && self.service_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseData {
+    #[serde(rename = "deleting")]
+    pub deleting: bool,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+}
+
+impl Fits for DatabaseData {
+    fn fits(&self) -> bool {
+        true
+            && self.deleting.fits()
+            && self.node_id.fits()
     }
 }
 
@@ -2055,6 +2077,19 @@ string_enum! {
     DatabaseEngine {
         Postgresql => "postgresql",
         Sqlite => "sqlite",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseFile {
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: u64,
+}
+
+impl Fits for DatabaseFile {
+    fn fits(&self) -> bool {
+        true
+            && self.size_bytes.fits()
     }
 }
 
@@ -2079,6 +2114,8 @@ impl Fits for DatabasePage {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatabaseResource {
+    #[serde(rename = "data", default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DatabaseData>,
     #[serde(rename = "id")]
     pub id: Id,
     #[serde(rename = "project")]
@@ -2098,6 +2135,7 @@ pub struct DatabaseResource {
 impl Fits for DatabaseResource {
     fn fits(&self) -> bool {
         true
+            && self.data.fits()
             && self.id.fits()
             && self.project.fits()
             && self.runtime.fits()
@@ -2177,6 +2215,8 @@ impl Fits for DatabaseServer {
 pub struct DatabaseSpec {
     #[serde(rename = "engine")]
     pub engine: DatabaseEngine,
+    #[serde(rename = "file", default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<DatabaseFile>,
     #[serde(rename = "name")]
     pub name: String,
     #[serde(rename = "server", default, skip_serializing_if = "Option::is_none")]
@@ -2187,6 +2227,7 @@ impl Fits for DatabaseSpec {
     fn fits(&self) -> bool {
         true
             && self.engine.fits()
+            && self.file.fits()
             && self.name.fits()
             && self.server.fits()
     }
@@ -2196,6 +2237,8 @@ impl Fits for DatabaseSpec {
 pub struct DatabaseStatus {
     #[serde(rename = "address", default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    #[serde(rename = "path", default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(rename = "phase")]
     pub phase: DatabaseStatusPhase,
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
@@ -2206,6 +2249,7 @@ impl Fits for DatabaseStatus {
     fn fits(&self) -> bool {
         true
             && self.address.fits()
+            && self.path.fits()
             && self.phase.fits()
             && self.reason.fits()
     }
@@ -2216,6 +2260,7 @@ string_enum! {
         Declared => "declared",
         Starting => "starting",
         Running => "running",
+        Ready => "ready",
         NotReady => "not_ready",
         Stopping => "stopping",
         Stopped => "stopped",
@@ -8810,7 +8855,9 @@ pub fn round_trip(
         "CreateVolumeResponse" => again::<CreateVolumeResponse>(value),
         "Cursor" => again::<Cursor>(value),
         "DatabaseBinding" => again::<DatabaseBinding>(value),
+        "DatabaseData" => again::<DatabaseData>(value),
         "DatabaseEngine" => again::<DatabaseEngine>(value),
+        "DatabaseFile" => again::<DatabaseFile>(value),
         "DatabasePage" => again::<DatabasePage>(value),
         "DatabaseResource" => again::<DatabaseResource>(value),
         "DatabaseRunning" => again::<DatabaseRunning>(value),

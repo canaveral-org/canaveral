@@ -6171,7 +6171,9 @@ Messages: to the API none, from the API none.
 | `ControlSetReport` | `canaveral_sdk::types::ControlSetReport` |
 | `Cursor` | `canaveral_sdk::types::Cursor` |
 | `DatabaseBinding` | `canaveral_sdk::types::DatabaseBinding` |
+| `DatabaseData` | `canaveral_sdk::types::DatabaseData` |
 | `DatabaseEngine` | `canaveral_sdk::types::DatabaseEngine` |
+| `DatabaseFile` | `canaveral_sdk::types::DatabaseFile` |
 | `DatabasePage` | `canaveral_sdk::types::DatabasePage` |
 | `DatabaseResource` | `canaveral_sdk::types::DatabaseResource` |
 | `DatabaseRunning` | `canaveral_sdk::types::DatabaseRunning` |
