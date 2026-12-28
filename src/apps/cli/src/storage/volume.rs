@@ -150,19 +150,33 @@ impl SnapshotCommand {
     }
 }
 
-/// What a snapshot takes, in words. None if the service refuses it anyway.
+/// What a snapshot takes or why there can be none, in words.
 fn cost(preview: &Value) -> Option<String> {
-    if !preview["block"].is_null() {
-        return None;
+    let mebibytes = |field: &str| Some(preview[field].as_u64()?.div_ceil(1 << 20));
+    let reserved = mebibytes("reservedBytes")?;
+    if let Some(block) = preview["block"].as_str() {
+        return Some(match block {
+            "volume_not_ready" => "The volume is not ready.".into(),
+            "volume_unused" => {
+                "Nothing has used the volume yet, so there is no data to keep.".into()
+            }
+            "snapshot_in_progress" => "Another snapshot of the volume is being made.".into(),
+            "node_unavailable" => "The machine that has the volume is not available.".into(),
+            "node_outdated" => "The machine that has the volume needs newer software.".into(),
+            "node_full" => format!("The machine has no room for {reserved} MiB more."),
+            "over_quota" => format!("The project has no room for {reserved} MiB more."),
+            _ => return None,
+        });
     }
-    let mebibytes = preview["neededBytes"].as_u64()?.div_ceil(1 << 20);
+    let mebibytes = mebibytes("neededBytes")?;
     let seconds = preview["copySeconds"].as_u64()?;
     let waits = match preview["pauseSeconds"].as_u64() {
         Some(pause) => format!("Writes to the volume can wait for {pause} s."),
         None => "Nothing uses the volume.".into(),
     };
     Some(format!(
-        "The snapshot can take {mebibytes} MiB and {seconds} s. {waits}"
+        "The snapshot can take {mebibytes} MiB and {seconds} s. {waits} \
+         Until it is ready it counts for {reserved} MiB."
     ))
 }
 
@@ -275,18 +289,24 @@ mod tests {
     #[test]
     fn a_snapshot_says_its_cost_before_it_is_made() {
         let mut preview = json!({
-            "block": null, "neededBytes": 3_000_000, "copySeconds": 41,
+            "block": null, "neededBytes": 3_000_000, "reservedBytes": 8 << 20, "copySeconds": 41,
             "pauseSeconds": 3, "measured": false,
         });
         assert_eq!(
             cost(&preview).unwrap(),
-            "The snapshot can take 3 MiB and 41 s. Writes to the volume can wait for 3 s."
+            "The snapshot can take 3 MiB and 41 s. Writes to the volume can wait for 3 s. \
+             Until it is ready it counts for 8 MiB."
         );
         preview["pauseSeconds"] = Value::Null;
-        assert!(cost(&preview)
-            .unwrap()
-            .ends_with("Nothing uses the volume."));
+        assert!(cost(&preview).unwrap().contains("Nothing uses the volume."));
         preview["block"] = json!("node_full");
+        assert_eq!(
+            cost(&preview).unwrap(),
+            "The machine has no room for 8 MiB more."
+        );
+        preview["block"] = json!("volume_unused");
+        assert!(cost(&preview).unwrap().starts_with("Nothing has used"));
+        preview["block"] = json!("something_new");
         assert_eq!(cost(&preview), None);
     }
 }

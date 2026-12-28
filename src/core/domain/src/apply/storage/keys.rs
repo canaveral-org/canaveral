@@ -328,6 +328,25 @@ owned!(
     encode |snapshot| snapshot.map_or(Record::Pruned, Record::Grant),
 );
 
+/// A snapshot in its project's list of those that are not deleted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct LiveSnapshotKey {
+    pub(in crate::apply::storage) project: ProjectScope,
+    pub(in crate::apply::storage) snapshot_id: Uuid,
+}
+
+owned!(
+    LiveSnapshotKey, Option<Resource>,
+    key |key| RecordKey::Subject(Subject::Object(obj(
+        Collection::LiveVolumeSnapshots {
+            project: key.project,
+        },
+        key.snapshot_id,
+    ))),
+    decode Record::Resource(resource) => Some(resource);
+    encode |resource| resource.map_or(Record::Pruned, Record::Resource),
+);
+
 /// A snapshot in the list of what its node still has to do.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::apply) struct SnapshotWorkKey {

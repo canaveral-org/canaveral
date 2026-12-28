@@ -226,6 +226,7 @@ pub(in crate::apply) fn authorize<'r>(
                                 Collection::LiveVolumes { .. }
                                 | Collection::VolumeReferences { .. }
                                 | Collection::VolumeEngineFloors { .. }
+                                | Collection::LiveVolumeSnapshots { .. }
                                 | Collection::VolumeSnapshotWork { .. }
                                 | Collection::PermanentLive { .. }
                                 | Collection::PermanentReconcile

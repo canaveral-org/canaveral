@@ -654,6 +654,7 @@ impl CollectionAccess for Collection {
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. }
+            | Self::LiveVolumeSnapshots { .. }
             | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
@@ -690,6 +691,7 @@ impl CollectionAccess for Collection {
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. }
+            | Self::LiveVolumeSnapshots { .. }
             | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
@@ -1988,6 +1990,7 @@ fn list(
         | Collection::VolumeReferences { .. }
         | Collection::PermanentLive { .. }
         | Collection::VolumeEngineFloors { .. }
+        | Collection::LiveVolumeSnapshots { .. }
         | Collection::VolumeSnapshotWork { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
@@ -2005,6 +2008,7 @@ fn list(
     let mut last = None;
     let scan_collection = match collection {
         Collection::Volumes { project } => Collection::LiveVolumes { project },
+        Collection::VolumeSnapshots { project } => Collection::LiveVolumeSnapshots { project },
         Collection::Permanent {
             project,
             resource_kind: kind,
