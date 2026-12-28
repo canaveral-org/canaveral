@@ -512,7 +512,11 @@ impl LinuxMicroVm {
                 );
                 let given_up = match prepared {
                     Err(DriverError::Refused(code)) if !passes(code) => Some(code),
-                    Err(DriverError::Refused(code) | DriverError::Failed(code)) => {
+                    Err(
+                        DriverError::Refused(code)
+                        | DriverError::Failed(code)
+                        | DriverError::OutcomeUnknown(code),
+                    ) => {
                         let tried = self.clock_sample()?.elapsed();
                         (tried.saturating_sub(record.started_at.elapsed()) >= PREPARE_LIMIT)
                             .then_some(code)

@@ -230,25 +230,25 @@ impl Cluster {
     }
 
     /// `environment run` as a person starts it, with small limits.
-    async fn run(&self, options: &[&str], command: &[&str]) -> std::process::Output {
+    fn run_command(&self, options: &[&str], command: &[&str]) -> Command {
         let (organisation, project) = &self.project;
-        timeout(
-            Duration::from_secs(120),
-            Command::new(common::client_binary())
-                .args(["--api", &self.daemon.origin(), "--session-file"])
-                .arg(&self.control.session)
-                .args(["environment", "--organisation", organisation])
-                .args(["--project", project, "run", "--image", IMAGE])
-                .args(["--memory-mib", "256", "--disk-mib", "128"])
-                .args(options)
-                .arg("--")
-                .args(command)
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .unwrap()
-        .unwrap()
+        let mut run = Command::new(common::client_binary());
+        run.args(["--api", &self.daemon.origin(), "--session-file"])
+            .arg(&self.control.session)
+            .args(["environment", "--organisation", organisation])
+            .args(["--project", project, "run", "--image", IMAGE])
+            .args(["--memory-mib", "256", "--disk-mib", "128"])
+            .args(options)
+            .arg("--")
+            .args(command)
+            .kill_on_drop(true);
+        run
+    }
+
+    async fn run(&self, options: &[&str], command: &[&str]) -> std::process::Output {
+        let limit = Duration::from_secs(120);
+        let mut run = self.run_command(options, command);
+        timeout(limit, run.output()).await.unwrap().unwrap()
     }
 
     async fn until(&self, id: &str, state: &str) -> Value {
@@ -416,6 +416,18 @@ async fn a_person_runs_one_command_in_a_microvm() {
     let ran = cluster.run(&["--seconds", "2"], &["sleep", "60"]).await;
     assert_eq!(ran.status.code(), Some(124));
     assert!(started.elapsed() < Duration::from_secs(50));
+    cluster.assert_nothing_left().await;
+
+    // Ctrl-C while the program runs.
+    let mut run = cluster.run_command(&[], &["sh", "-c", "echo started; sleep 60"]);
+    let mut run = run.stdout(Stdio::piped()).spawn().unwrap();
+    let mut output = BufReader::new(run.stdout.take().unwrap()).lines();
+    let line = timeout(Duration::from_secs(60), output.next_line()).await;
+    assert_eq!(line.unwrap().unwrap().as_deref(), Some("started"));
+    let process = rustix::process::Pid::from_raw(run.id().unwrap() as i32).unwrap();
+    rustix::process::kill_process(process, rustix::process::Signal::INT).unwrap();
+    let ended = timeout(Duration::from_secs(40), run.wait()).await;
+    assert_eq!(ended.unwrap().unwrap().code(), Some(130));
     cluster.assert_nothing_left().await;
 }
 

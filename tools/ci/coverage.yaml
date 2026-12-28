@@ -17522,6 +17522,9 @@ coverage:
       - job: core/foundation
         tests:
           - canaveral-bin::cli::run_tests::a_run_that_cannot_start_fails_and_leaves_no_request_behind
+          - canaveral-bin::cli::run::tests::a_request_whose_answer_was_lost_is_withdrawn
+          - canaveral-bin::cli::run::tests::a_refused_request_leaves_nothing_to_withdraw
+          - canaveral-bin::cli::run::tests::an_interrupted_run_gives_its_microvm_back_and_outlasts_a_short_outage
           - canaverald-bin::node_enrolment::microvm_agents::tests::only_the_asked_worker_answers_and_an_abandoned_wait_is_withdrawn
           - canaveral_domain_access::target_tests::a_target_on_another_node_is_served_only_when_the_connector_reaches_it
       - job: core/microvm-native

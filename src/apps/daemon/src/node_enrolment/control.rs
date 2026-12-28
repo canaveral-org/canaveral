@@ -1017,6 +1017,8 @@ struct Admission {
     output: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
     microvms: std::sync::Mutex<MemberWindow>,
+    /// Connections to agents, apart from the polls that announce them.
+    microvm_agents: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
     placement_attestations: std::sync::Mutex<BTreeMap<Uuid, MeshPlacementAdmission>>,
@@ -1150,6 +1152,7 @@ impl Default for Admission {
             metrics: MemberWindow::new(8).into(),
             // One poll each second, and up to four while a lease changes.
             microvms: MemberWindow::new(32).into(),
+            microvm_agents: MemberWindow::new(64).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
             placement_attestations: std::sync::Mutex::default(),
@@ -1638,7 +1641,8 @@ async fn connection(
     }
     if let Request::MicroVmAgentV1 { ticket } = request {
         let chain = peer.ok_or_else(crypto_error)?;
-        let node = microvm_node(services, captured, &chain).await?;
+        let budget = &services.limits.microvm_agents;
+        let node = microvm_node(services, captured, &chain, budget).await?;
         let Some(waiting) = services.microvms.waiting(node, ticket) else {
             let code = ErrorCode::NotFound;
             return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
@@ -1834,7 +1838,7 @@ async fn microvm_reply(
     chain: &[CertificateDer<'_>],
     poll: super::microvm::Poll,
 ) -> Result<super::microvm::Leases, Failure> {
-    let node = microvm_node(services, captured, chain).await?;
+    let node = microvm_node(services, captured, chain, &services.limits.microvms).await?;
     super::microvm::answer(
         services.store,
         services.signal,
@@ -1851,10 +1855,11 @@ async fn microvm_node(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
+    budget: &std::sync::Mutex<MemberWindow>,
 ) -> Result<NodeActor, Failure> {
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (accepted, _) = captured.authenticate(leaf)?;
-    Admission::node_request(&services.limits.microvms, accepted.node_id)?;
+    Admission::node_request(budget, accepted.node_id)?;
     let current = cluster_for(services.store, services.replicated).await?;
     let (subject, _) = current.authenticate(leaf)?;
     current

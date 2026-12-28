@@ -28,6 +28,10 @@ const IDLE: Duration = Duration::from_secs(1);
 const BUSY: Duration = Duration::from_millis(250);
 /// How long to wait before looking again for KVM or the engine.
 const RETRY: Duration = Duration::from_secs(60);
+/// How many connections to agents the node opens at a time. Control takes few
+/// handshakes from one address.
+const CONNECTS: usize = 2;
+const RECONNECT: Duration = Duration::from_millis(250);
 
 /// Every field has a default except the images, so an empty file runs a node
 /// that offers nothing yet.
@@ -232,6 +236,7 @@ impl super::microvm::Host {
             images,
             runtime,
             condition,
+            connects: Arc::new(tokio::sync::Semaphore::new(CONNECTS)),
         }
         .run()
         .await
@@ -245,6 +250,7 @@ struct Worker {
     images: BTreeSet<EphemeralImage>,
     runtime: Arc<LinuxMicroVm>,
     condition: Condition,
+    connects: Arc<tokio::sync::Semaphore>,
 }
 
 /// One step of one lease, and what to report about it.
@@ -329,6 +335,7 @@ impl Worker {
             let runtime = Arc::clone(&self.runtime);
             let state_dir = self.state_dir.clone();
             let subject = self.subject;
+            let connects = Arc::clone(&self.connects);
             tokio::spawn(async move {
                 let opened = async {
                     let agent = tokio::task::spawn_blocking(move || {
@@ -340,8 +347,15 @@ impl Worker {
                     agent.set_nonblocking(true).map_err(guest_unreachable)?;
                     let agent =
                         tokio::net::UnixStream::from_std(agent).map_err(guest_unreachable)?;
-                    let control = open_agent_channel(&state_dir, subject, request.ticket).await?;
-                    Ok::<_, Failure>((agent, control))
+                    let _turn = connects.acquire().await.map_err(engine_unavailable)?;
+                    loop {
+                        match open_agent_channel(&state_dir, subject, request.ticket).await {
+                            Ok(control) => break Ok((agent, control)),
+                            // Nobody waits for it any more.
+                            Err(error @ Failure::Api(ErrorCode::NotFound)) => break Err(error),
+                            Err(_) => tokio::time::sleep(RECONNECT).await,
+                        }
+                    }
                 };
                 match tokio::time::timeout(DEADLINE, opened)
                     .await

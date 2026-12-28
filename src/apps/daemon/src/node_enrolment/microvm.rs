@@ -62,6 +62,7 @@ pub(super) struct Leases {
     pub(super) at: canaveral_domain::Timestamp,
     pub(super) leases: Vec<EphemeralRequest>,
     /// Connections to agents that the node must open now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) agents: Vec<AgentRequest>,
 }
 
