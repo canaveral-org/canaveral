@@ -455,7 +455,7 @@ async fn decode(
                 note,
             } = body(request).await?;
             if let Some(note) = note.as_deref() {
-                validate_setup_note(note)?;
+                setup_note(note)?;
             }
             let operator_id = required(ids.operator_id)?;
             timed(
