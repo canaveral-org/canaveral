@@ -4,7 +4,9 @@
 
 use std::borrow::Cow;
 
-use canaveral_sdk::{stored::StoreError, CertificateProblem, ConfigError, Error, ErrorCode};
+use canaveral_sdk::{
+    stored::StoreError, CertificateProblem, ConfigError, Error, ErrorCode, LinkError,
+};
 
 /// What happened, and what the person can do about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,12 +71,6 @@ pub const PROFILE_EXISTS: Wording = w(
     "Choose another name, or remove that profile first.",
 );
 
-/// A new profile for an https address, without a certificate authority.
-pub const PROFILE_CA_REQUIRED: Wording = w(
-    "An https address needs the installation's certificate authority.",
-    "Enter the path of its certificate file.",
-);
-
 /// The certificate authority file of a new profile cannot be read.
 pub const PROFILE_CA_UNREADABLE: Wording = w(
     "The certificate authority file cannot be read.",
@@ -85,6 +81,18 @@ pub const PROFILE_CA_UNREADABLE: Wording = w(
 pub const PROFILE_CA_INVALID: Wording = w(
     "The certificate authority file is not a certificate.",
     "Check the path of the certificate file.",
+);
+
+/// A link for others needs an address that others can reach.
+pub const LINK_LOCAL_ADDRESS: Wording = w(
+    "You are connected to an address that works only on this computer, so a link would not work elsewhere.",
+    "Run canaveral cluster link with --address and the cluster's https address, or connect to that address first.",
+);
+
+/// Only an operator can read what a first link needs.
+pub const LINK_NEEDS_OPERATOR: Wording = w(
+    "Only an operator of the cluster can make its first link.",
+    "Ask an operator for one. Once you connected with a link, you can pass it on yourself.",
 );
 
 /// The profile in use cannot be removed while one of its requests is out.
@@ -726,6 +734,45 @@ pub fn certificate(problem: CertificateProblem) -> Wording {
     }
 }
 
+/// The text for a connection link that cannot be used.
+pub fn link(error: LinkError) -> Wording {
+    match error {
+        LinkError::NotALink => w(
+            "This is not a connection link.",
+            "Paste the whole link. It starts with canaveral://connect.",
+        ),
+        LinkError::NewerVersion => w(
+            "A newer version of Canaveral made this link.",
+            "Update the Console, then paste the link again.",
+        ),
+        LinkError::Damaged => w(
+            "A part of this link is missing or damaged.",
+            "Copy the whole link again, or ask for a new one.",
+        ),
+        LinkError::Expired => w(
+            "This link no longer works.",
+            "Ask for a new one. If the link is recent, check the clock of this computer.",
+        ),
+        LinkError::UnusableAddress => w(
+            "The link has an address that cannot be used.",
+            "Ask for a link with an https address that other computers can reach.",
+        ),
+        LinkError::InvalidValidity => w(
+            "The link would work too long.",
+            "Choose at most 30 days.",
+        ),
+        LinkError::Certificate(problem) => certificate(problem),
+        LinkError::NotCanaveral => w(
+            "Something answers at this address, but it is not a Canaveral cluster.",
+            "Ask the cluster's admin for a new link.",
+        ),
+        LinkError::Unreachable => w(
+            "No address in the link answers.",
+            "Check that this computer is on a network that can reach the cluster, and that the cluster is running.",
+        ),
+    }
+}
+
 /// The text for an address or certificate the SDK refused.
 pub fn config(error: ConfigError) -> Wording {
     match error {
@@ -1118,9 +1165,17 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ImageRegistryUnavailable => w("The image's registry did not answer.", TRY_AGAIN),
         // Models.
+        ModelInUse => w(
+            "A node still uses this model.",
+            "Stop what uses it there, then try again.",
+        ),
+        ModelRemoving => w(
+            "This model is being removed.",
+            "Wait until it is gone, then add it again.",
+        ),
         ModelNotFound => w(
             "The publisher does not offer this model and revision.",
-            "Check the name and the full commit.",
+            "Check the name, including its capitals, and the full commit.",
         ),
         ModelPublisherUnavailable => w(
             "The model publisher did not give a usable answer.",
@@ -1359,6 +1414,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The key that protects certificates is not available.",
             ASK_OPERATOR,
         ),
+        SecretQuota => w(
+            "The project has as many secrets as it may.",
+            "Delete one that no service uses.",
+        ),
+        SecretInUse => w(
+            "A service still uses this secret.",
+            "Remove it from the service first.",
+        ),
+        SecretUnresolved => w(
+            "The service names a secret that this project does not have.",
+            "Choose a secret of this project.",
+        ),
+        SecretsSingleControl => w(
+            "Secrets need a cluster with one control node for now.",
+            ASK_OPERATOR,
+        ),
+        SecretsKeyUnavailable => w(
+            "This control node does not have the key that protects secrets.",
+            ASK_OPERATOR,
+        ),
         SharedWebListenerRequired => w(
             "The node needs a shared web listener for this.",
             "Reserve a shared web listener on the node first.",
@@ -1366,6 +1441,28 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        // Connecting to a service from this computer.
+        ClientPortClosed => w(
+            "This port is not open to computers outside the cluster.",
+            "Ask an admin of the project to open it in the service's ports.",
+        ),
+        ClientNoHealthyCopy => w(
+            "No copy of the service is ready.",
+            "Look at the service to see why, or try again when it runs.",
+        ),
+        ClientHostUnreachable => w(
+            "The machine that runs the service did not answer.",
+            TRY_AGAIN,
+        ),
+        ClientCopyLost => w("The connection to the service was lost.", TRY_AGAIN),
+        ClientConnectionRefused => w(
+            "The service did not accept the connection.",
+            "Check that it listens on this port.",
+        ),
+        ClientConnectionLimit => w(
+            "Too many connections to services are open.",
+            "Close some, then try again.",
         ),
         _ => return None,
     })
@@ -1444,13 +1541,22 @@ mod tests {
             certificate(CertificateProblem::Untrusted),
             certificate(CertificateProblem::OtherAddress),
             certificate(CertificateProblem::OutOfDate),
+            link(LinkError::NotALink),
+            link(LinkError::NewerVersion),
+            link(LinkError::Damaged),
+            link(LinkError::Expired),
+            link(LinkError::UnusableAddress),
+            link(LinkError::InvalidValidity),
+            link(LinkError::NotCanaveral),
+            link(LinkError::Unreachable),
+            LINK_LOCAL_ADDRESS,
+            LINK_NEEDS_OPERATOR,
             SESSION_FILE_AND_PROFILE,
             ACCOUNT_ID_INVALID,
             DISPLAY_NAME_MISSING,
             PASSWORD_MISSING,
             PASSWORDS_DIFFER,
             PROFILE_EXISTS,
-            PROFILE_CA_REQUIRED,
             PROFILE_CA_UNREADABLE,
             PROFILE_CA_INVALID,
             PROFILE_BUSY,

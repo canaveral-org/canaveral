@@ -3,17 +3,65 @@ use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
-use canaveral_domain_container::{eligible, serves, MAX_SERVICE_REPLICAS};
+use canaveral_domain_container::{eligible, eligible_as, serves, serves_as, MAX_SERVICE_REPLICAS};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
 const MAX_RESOLUTION_FAILURE_BYTES: usize = 512;
 
 /// Whether the software this node reports carries out the whole spec.
-fn supported(node: &Node, spec: &PermanentSpec) -> bool {
+pub(in crate::apply) fn supported(node: &Node, spec: &PermanentSpec) -> bool {
     match &spec.workload {
         PermanentConfig::Service(service) => service.supported_by(&node.inventory.features),
-        _ => true,
+        PermanentConfig::Vm(_) => node.inventory.features.contains(LINUX_VM_FEATURE),
+        PermanentConfig::Route(_) => true,
+    }
+}
+
+/// The role a host needs to run this workload.
+fn host_role(spec: &PermanentSpec) -> HostRole {
+    match spec.kind() {
+        PermanentKind::Vm => HostRole::Vm,
+        _ => HostRole::Container,
+    }
+}
+
+fn eligible_host(node: &Node, value: &PermanentResource) -> bool {
+    eligible_as(node, value.project, host_role(&value.spec))
+}
+
+/// Whether the host may go on with what it already runs. A draining host keeps
+/// its services until control withdraws them. It lets go of a VM at once.
+fn keeps(node: &Node, value: &PermanentResource) -> bool {
+    match value.spec.kind() {
+        PermanentKind::Service => serves(node, value.project),
+        _ => eligible_host(node, value),
+    }
+}
+
+/// The images a launch at `generation` runs, once control has pinned them. A
+/// VM names an image of the built-in list, which has nothing to look up.
+fn launch_images(
+    reader: &impl Reader,
+    object: Object,
+    spec: &PermanentSpec,
+    generation: Version,
+) -> StorageResult<Option<ServiceImages>> {
+    match spec.kind() {
+        PermanentKind::Vm => Ok(Some(ServiceImages::new())),
+        _ => storage::pinned_images(reader, object, generation),
+    }
+}
+
+/// Whether the project may use the source of this workload's images.
+fn source_allowed(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    value: &PermanentResource,
+) -> Decision<bool> {
+    match value.spec.kind() {
+        PermanentKind::Vm => Ok(true),
+        _ => registry_allowed(reader, quota, value.project),
     }
 }
 
@@ -34,6 +82,65 @@ fn service(reader: &impl Reader, object: Object) -> Decision<(PermanentResource,
         return Err(ErrorCode::InvalidRequest.into());
     };
     Ok((value, spec))
+}
+
+/// Whether a host's executor can run this workload: a service, or a VM with a
+/// Linux guest.
+fn remotely_placed(value: &PermanentResource) -> bool {
+    match &value.spec.workload {
+        PermanentConfig::Service(_) => true,
+        PermanentConfig::Vm(vm) => matches!(vm.boot, VmBoot::Linux { .. }),
+        PermanentConfig::Route(_) => false,
+    }
+}
+
+/// Whether control places this workload on a host and offers it to the
+/// executor there. A VM that moves between hosts has its own path.
+pub(in crate::apply) fn for_executor(
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+) -> StorageResult<bool> {
+    Ok(remotely_placed(value)
+        && (value.spec.kind() != PermanentKind::Vm
+            || permanent::protection(reader, object)? == PermanentProtection::Local))
+}
+
+/// A workload that control places through this path.
+fn placed(reader: &impl Reader, object: Object) -> Decision<PermanentResource> {
+    let value = permanent::row(reader, object)?;
+    if !for_executor(reader, object, &value)? {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(value)
+}
+
+/// Whether a VM of `project` holds an address on `node`, which lets a host
+/// that only runs VMs join that network. Leader commands are applied without
+/// their `CommandRules`, and this needs none: an earlier version never gave a
+/// VM an address, so none of its entries can meet one here.
+fn holds_vm_address(
+    reader: &impl Reader,
+    project: ProjectScope,
+    node: NodeActor,
+) -> StorageResult<bool> {
+    for assignment in project_network::assignments(reader, project, node)? {
+        let held = value_reservation(reader, assignment)?;
+        if held.is_some_and(|held| {
+            held.node == node
+                && permanent_assignment(held.object, held.replica) == assignment
+                && matches!(
+                    held.object.collection,
+                    Collection::Permanent {
+                        project: owner,
+                        resource_kind: PermanentKind::Vm,
+                    } if owner == project
+                )
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn admitted(
@@ -204,7 +311,7 @@ pub(in crate::apply) fn host_request(
 ) -> Decision<Result<PlacementRequest, HostVerdict>> {
     use PlacementBlockReason::*;
     let cluster = &node.cluster;
-    let container_role = cluster.roles.host.contains(&HostRole::Container);
+    let has_role = cluster.roles.host.contains(&host_role(&value.spec));
     if cluster.tenancy
         != (NodeTenancy::Dedicated {
             organisation_id: value.project.organisation_id,
@@ -212,13 +319,11 @@ pub(in crate::apply) fn host_request(
     {
         // Another organisation's host stays invisible. A shared host that
         // offers containers only says that it is not dedicated.
-        return Ok(Err(
-            if cluster.tenancy == NodeTenancy::Shared && container_role {
-                HostVerdict::Refused(TenancyNotDedicated)
-            } else {
-                HostVerdict::Hidden
-            },
-        ));
+        return Ok(Err(if cluster.tenancy == NodeTenancy::Shared && has_role {
+            HostVerdict::Refused(TenancyNotDedicated)
+        } else {
+            HostVerdict::Hidden
+        }));
     }
     let actor = NodeActor {
         node_id: node.id,
@@ -226,7 +331,7 @@ pub(in crate::apply) fn host_request(
     };
     let refusal = if node.inventory.platform != HostPlatform::Linux {
         Some(PlatformUnsupported)
-    } else if !container_role {
+    } else if !has_role {
         Some(RoleMissing)
     } else if cluster.state == NodeState::Joining {
         Some(HostJoining)
@@ -247,7 +352,7 @@ pub(in crate::apply) fn host_request(
     } else {
         None
     };
-    debug_assert!(refusal.is_some() || eligible(node, value.project));
+    debug_assert!(refusal.is_some() || eligible_host(node, value));
     if let Some(reason) = refusal {
         return Ok(Err(HostVerdict::Refused(reason)));
     }
@@ -286,12 +391,10 @@ pub(in crate::apply) fn replica_steps(
     object: Object,
     value: &PermanentResource,
 ) -> Decision<Vec<ReplicaSteps>> {
-    if value.state != PermanentState::Desired
-        || !matches!(value.spec.workload, PermanentConfig::Service(_))
-    {
+    if value.state != PermanentState::Desired || !for_executor(reader, object, value)? {
         return Ok(Vec::new());
     }
-    let registry_allowed = registry_allowed(reader, quota, value.project)?;
+    let source_allowed = source_allowed(reader, quota, value)?;
     let unresolved = value
         .conditions
         .iter()
@@ -302,8 +405,8 @@ pub(in crate::apply) fn replica_steps(
     let mut steps = Vec::new();
     for replica in 0..value.spec.replica_count() {
         let value = &*permanent::slot_resource(reader, object, value, replica)?;
-        let images_pinned = storage::pinned_images(reader, object, value.generation)?.is_some();
-        let service_block = if !registry_allowed {
+        let images_pinned = launch_images(reader, object, &value.spec, value.generation)?.is_some();
+        let service_block = if !source_allowed {
             Some(PlacementBlockReason::ImageSourceNotAllowed)
         } else if !images_pinned && unresolved {
             Some(PlacementBlockReason::ImagesUnresolved)
@@ -345,8 +448,8 @@ pub(in crate::apply) fn ready(
 ) -> Decision<bool> {
     Ok(
         permanent::protection(reader, object)? == PermanentProtection::Local
-            && registry_allowed(reader, quota, value.project)?
-            && storage::pinned_images(reader, object, value.generation)?.is_some(),
+            && source_allowed(reader, quota, value)?
+            && launch_images(reader, object, &value.spec, value.generation)?.is_some(),
     )
 }
 
@@ -588,7 +691,7 @@ fn project_volume_wait(
         Err(error) => return Err(error),
     };
     // A local reconciler maintains its own conditions.
-    if host.cluster.roles.control || !serves(&host, value.project) {
+    if host.cluster.roles.control || !keeps(&host, value) {
         return Ok(());
     }
     let clock = maintenance::clock(reader)?.at;
@@ -920,11 +1023,11 @@ pub(in crate::apply) fn placement(
     let Identity::Node(controller) = identity else {
         return Err(StoreError::Corrupt.into());
     };
-    let (value, _) = service(reader, object)?;
+    let value = placed(reader, object)?;
     let slot = permanent::slot_resource(reader, object, &value, replica)?;
     Ok(View::ServicePlacement {
-        images_pinned: storage::pinned_images(reader, object, slot.generation)?.is_some(),
-        registry_allowed: registry_allowed(reader, quota, value.project)?,
+        images_pinned: launch_images(reader, object, &slot.spec, slot.generation)?.is_some(),
+        registry_allowed: source_allowed(reader, quota, &value)?,
         decision: choose(reader, holds, controller, object, replica, &value, time)?,
     })
 }
@@ -952,9 +1055,6 @@ pub(in crate::apply) fn committed_container_work(
     work: PermanentWork,
     launch: Fingerprint,
 ) -> StorageResult<bool> {
-    if !serves(node, project) {
-        return Ok(false);
-    }
     let check = || -> Decision<bool> {
         let view = permanent::execution(
             reader,
@@ -962,7 +1062,8 @@ pub(in crate::apply) fn committed_container_work(
             work.object,
             work.replica,
         )?;
-        Ok(view.runnable
+        Ok(keeps(node, &view.resource)
+            && view.runnable
             && view.permit == Some(work.permit)
             && view.reservation
                 == Some(PermanentReservation {
@@ -974,10 +1075,11 @@ pub(in crate::apply) fn committed_container_work(
             && view.reservation_revision == work.permit.reservation_revision
             && view.resource.project == project
             && view.volumes.access == VolumeAccess::Ready
-            && registry_allowed(reader, quota, project)?
-            && storage::pinned_images(reader, work.object, work.generation())?.is_some_and(
-                |images| container_launch_digest(&view.resource.spec, &images) == launch,
-            )
+            && source_allowed(reader, quota, &view.resource)?
+            && launch_images(reader, work.object, &view.resource.spec, work.generation())?
+                .is_some_and(|images| {
+                    container_launch_digest(&view.resource.spec, &images) == launch
+                })
             && progress(reader, work)?.is_some_and(|entry| {
                 matches!(
                     entry.result,
@@ -1039,7 +1141,8 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     let cluster = &node.cluster;
     if cluster.roles.control
         || !cluster.roles.host.contains(&HostRole::Volume)
-        || !cluster.roles.host.contains(&HostRole::Container)
+        || !(cluster.roles.host.contains(&HostRole::Container)
+            || cluster.roles.host.contains(&HostRole::Vm))
         || cluster.tenancy != (NodeTenancy::Dedicated { organisation_id })
         || node.inventory.platform != HostPlatform::Linux
         || !admitted(
@@ -1108,13 +1211,13 @@ pub(in crate::apply) fn volume_work(
     let step = match record {
         Record::PermanentWork(work) if work.node() == actor => match work.object.collection {
             Collection::Permanent {
-                resource_kind: PermanentKind::Service,
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
                 ..
             } => {
                 let view = permanent::execution(reader, identity, work.object, work.replica)?;
                 // A draining host still has to release a stopped writer.
                 if view.permit != Some(work.permit)
-                    || !serves(&node, view.resource.project)
+                    || !serves_as(&node, view.resource.project, host_role(&view.resource.spec))
                     || !admitted(
                         reader,
                         &node,
@@ -1164,21 +1267,16 @@ fn volume_step(
         || run.first_dispatch.is_some()
         || run.sample.is_some()
         || progress(reader, work)?.is_some()
-        || !registry_allowed(reader, quota, view.resource.project)?
-        || storage::pinned_images(reader, work.object, work.generation())?.is_none()
+        || !source_allowed(reader, quota, &view.resource)?
+        || launch_images(reader, work.object, &view.resource.spec, work.generation())?.is_none()
     {
         return Ok(None);
     }
-    let PermanentConfig::Service(service) = &view.resource.spec.workload else {
-        return Err(StoreError::Corrupt.into());
-    };
     // ID-only references are still readable, but the runner cannot bind
-    // them. Avoid taking a writer for an unlaunchable service.
-    if service
-        .containers
-        .iter()
-        .flat_map(|c| &c.volumes)
-        .any(|v| v.destination.is_none())
+    // them. Avoid taking a writer for an unlaunchable service. A VM has no
+    // such path: its volume is its disk.
+    if matches!(&view.resource.spec.workload, PermanentConfig::Service(service)
+        if service.containers.iter().flat_map(|c| &c.volumes).any(|v| v.destination.is_none()))
     {
         return Ok(None);
     }
@@ -1238,9 +1336,9 @@ pub(in crate::apply) fn dispatch(
         || ((readable || previous.is_some())
             && view.runnable
             && view.volumes.access == VolumeAccess::Ready
-            && registry_allowed(reader, quota, view.resource.project)?))
+            && source_allowed(reader, quota, &view.resource)?))
         && view.permit == Some(work.permit)
-        && serves(&node, view.resource.project)
+        && keeps(&node, &view.resource)
         && admitted(
             reader,
             &node,
@@ -1251,7 +1349,7 @@ pub(in crate::apply) fn dispatch(
         let images = if cleanup_only {
             Some(ServiceImages::new())
         } else {
-            storage::pinned_images(reader, work.object, work.generation())?
+            launch_images(reader, work.object, &view.resource.spec, work.generation())?
         };
         let mut spec = view.resource.spec;
         // The desired spec can be newer than this permit. An earlier host
@@ -1411,11 +1509,11 @@ pub(in crate::apply) fn prepare(
             node,
             ledger_revision,
         } => {
-            let (value, _) = service(reader, object)?;
+            let value = placed(reader, object)?;
             let slot = permanent::slot_resource(reader, object, &value, replica)?;
             if slot.generation != generation
-                || storage::pinned_images(reader, object, generation)?.is_none()
-                || !registry_allowed(reader, quota, value.project)?
+                || launch_images(reader, object, &slot.spec, generation)?.is_none()
+                || !source_allowed(reader, quota, &value)?
             {
                 return Err(ErrorCode::PermanentReportAuthority.into());
             }
@@ -1454,7 +1552,7 @@ pub(in crate::apply) fn prepare(
             generation,
             node,
         } => {
-            let (value, _) = service(reader, object)?;
+            let value = placed(reader, object)?;
             let slot = permanent::slot_resource(reader, object, &value, replica)?.into_owned();
             if let Some(permit) = permanent::report_permit(reader, object, replica)? {
                 let work = PermanentWork {
@@ -1489,12 +1587,12 @@ pub(in crate::apply) fn prepare(
             }
             let target = standing(reader, node)?;
             if slot.generation != generation
-                || !serves(&target, value.project)
+                || !keeps(&target, &value)
                 || !supported(&target, &slot.spec)
                 || moves::slot(reader, object, &value, replica)?.withdrawn
-                || storage::pinned_images(reader, object, generation)?.is_none()
+                || launch_images(reader, object, &slot.spec, generation)?.is_none()
                 || !admitted(reader, &target, clock, controller, time)?
-                || !registry_allowed(reader, quota, value.project)?
+                || !source_allowed(reader, quota, &value)?
             {
                 return Err(ErrorCode::PermanentReportAuthority.into());
             }
@@ -1523,7 +1621,7 @@ pub(in crate::apply) fn prepare(
             permanent::track_offer(&mut plan, reader, work)?;
         }
         Release { object, replica } => {
-            let (value, _) = service(reader, object)?;
+            let value = placed(reader, object)?;
             let slot = permanent::slot_resource(reader, object, &value, replica)?;
             let workload_id = permanent_assignment(object, replica);
             let reservation = value_reservation(reader, workload_id)?;
@@ -1637,7 +1735,9 @@ pub(in crate::apply) fn prepare(
                 &mut plan,
                 reader,
                 &host,
-                serves(&host, project),
+                serves(&host, project)
+                    || eligible_as(&host, project, HostRole::Vm)
+                        && holds_vm_address(reader, project, node)?,
                 project,
                 node,
                 generation,
@@ -1727,8 +1827,9 @@ fn report(
         || crate::cluster_records::execution_standing(reader, &node, work.node(), work.permit.id)?
             .execution_fenced
         || (!superseded
-            && storage::pinned_images(reader, work.object, work.generation())?.is_none())
-        || !serves(&node, view.resource.project)
+            && launch_images(reader, work.object, &view.resource.spec, work.generation())?
+                .is_none())
+        || !keeps(&node, &view.resource)
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
@@ -1766,13 +1867,12 @@ fn report(
         return Ok(Plan::new(Applied::Empty));
     }
     if let Exited { container, .. } = reported_result {
-        let PermanentConfig::Service(spec) = &view.resource.spec.workload else {
-            return Err(StoreError::Corrupt.into());
-        };
-        let count = if superseded {
-            MAX_SERVICE_CONTAINERS
-        } else {
-            spec.containers.len()
+        let count = match &view.resource.spec.workload {
+            // One machine, reported as the only member.
+            PermanentConfig::Vm(_) => 1,
+            PermanentConfig::Service(_) if superseded => MAX_SERVICE_CONTAINERS,
+            PermanentConfig::Service(spec) => spec.containers.len(),
+            PermanentConfig::Route(_) => return Err(StoreError::Corrupt.into()),
         };
         if usize::from(container) >= count {
             return Err(ErrorCode::InvalidRequest.into());
@@ -1789,7 +1889,7 @@ fn report(
                     controller,
                     time,
                 )?
-                && registry_allowed(reader, quota, view.resource.project)? =>
+                && source_allowed(reader, quota, &view.resource)? =>
         {
             update(PermanentRunUpdate::MarkDispatched {
                 operation_id: permanent::remote_operation(work),

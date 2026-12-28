@@ -94,6 +94,8 @@ fn vm_spec(entry: &VmEntry) -> VmSpec {
                     gpu_memory_bytes: resources.gpu_memory_bytes,
                 },
                 secrets: entry.secrets.iter().map(|&id| SecretRef { id }).collect(),
+                ssh_keys: None,
+                stopped: None,
                 volumes: entry.volumes.iter().map(|&id| VolumeRef { id }).collect(),
             },
         },
@@ -107,6 +109,7 @@ fn route_spec(entry: &RouteEntry) -> RouteSpec {
             PermanentRouteConfigListener::Https(PermanentRouteConfigListenerHttps {
                 hostname: hostname.clone(),
                 kind: "https".into(),
+                redirect_http: None,
             })
         }
         Listener::Tcp(port) => PermanentRouteConfigListener::Tcp(PermanentRouteConfigListenerTcp {
@@ -197,6 +200,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     let port = |(name, port): &(String, u64)| PermanentServicePort {
         name: name.clone(),
         port: *port,
+        clients: None,
     };
     let container = PermanentContainer {
         name: entry.name.clone(),
@@ -226,6 +230,8 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
+                // Only Canaveral itself runs an engine as a service.
+                engine: None,
             },
         },
     }
@@ -665,6 +671,7 @@ mod tests {
                 "resources": { "cpuMillicores": 1000, "memoryBytes": 1, "diskBytes": 1,
                                "gpuMemoryBytes": 0, "burst": 2 },
                 "secrets": [ { "id": SECRET, "mount": "/run/secret" } ],
+                "sshKeys": ["ssh-ed25519 AAAA example"], "stopped": true,
                 "volumes": [],
             } },
         })
@@ -746,6 +753,34 @@ mod tests {
         entry.check = None;
         expected["workload"]["config"]["containers"][1]["healthCheck"] = Value::Null;
         assert_eq!(edited_container(&read, 1, &entry), expected);
+    }
+
+    #[test]
+    fn a_route_edit_keeps_the_redirect_choice_of_its_hostname() {
+        let mut entry = RouteEntry {
+            name: "web".into(),
+            listener: Listener::Https("app.example.com".into()),
+            backend: Backend::Service {
+                id: IMAGE.parse().unwrap(),
+                port: "http".into(),
+            },
+            audience: PermanentRouteConfigAudience::MeshOnly,
+        };
+        let mut read = serde_json::to_value(route_spec(&entry)).unwrap();
+        assert!(read["workload"]["config"]["listener"]["redirectHttp"].is_null());
+        read["workload"]["config"]["listener"]["redirectHttp"] = json!(false);
+        assert_eq!(edited_route(&read, &entry), read);
+
+        entry.listener = Listener::Https("www.example.com".into());
+        let listener = &edited_route(&read, &entry)["workload"]["config"]["listener"];
+        assert_eq!(
+            *listener,
+            json!({ "hostname": "www.example.com", "kind": "https", "redirectHttp": false })
+        );
+        // A TCP listener has no such choice.
+        entry.listener = Listener::Tcp(5432);
+        let listener = &edited_route(&read, &entry)["workload"]["config"]["listener"];
+        assert_eq!(*listener, json!({ "kind": "tcp", "port": 5432 }));
     }
 
     #[test]
