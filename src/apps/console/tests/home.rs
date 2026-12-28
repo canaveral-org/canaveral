@@ -93,7 +93,8 @@ async fn someone_without_machines_sees_only_what_they_run(cx: &mut TestAppContex
     fixture.answer_home();
     let (window, _) = at_home(cx, &fixture).await;
     let tree = spoken(cx, window);
-    assert!(tree.contains(words::NOTHING), "{tree}");
+    // They cannot see inside every project of their organisations.
+    assert!(tree.contains(words::NOTHING_SEEN), "{tree}");
     assert!(tree.contains("Open project Example Docs"), "{tree}");
     let machines = format!(r#""label": "{}""#, words::MACHINES);
     assert!(!tree.contains(&machines), "{tree}");
