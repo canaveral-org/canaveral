@@ -86,10 +86,11 @@ pub use canaveral_domain_network::{
 };
 pub use canaveral_domain_storage::{
     database_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
-    Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
+    Database, DatabaseEngine, DatabaseSpec, Model, ModelCopy, ModelFile, ModelProgress,
+    ModelRefusal, ModelReport, ModelSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
     VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
     VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -139,6 +140,7 @@ pub use remote_service::{
     RemoteVolumeWork, ServiceVolumeCopy,
 };
 pub use store::LocalVolumeCursor;
+pub use store::MAX_OPEN_PERMITS;
 pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
     EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, PasswordChange, Query, QueryKind,

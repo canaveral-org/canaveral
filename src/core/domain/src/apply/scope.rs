@@ -367,7 +367,8 @@ fn object_owner(object: &Object) -> Owner {
         Collection::Permanent { resource_kind, .. }
         | Collection::PermanentLive { resource_kind, .. } => kind_owner(resource_kind),
         Collection::PermanentReconcile | Collection::PermanentRuns { .. } => Owner::Execution,
-        Collection::Databases { .. }
+        Collection::Models
+        | Collection::Databases { .. }
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
@@ -428,7 +429,11 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::WithdrawIngress { .. }
         | M::ConfirmIngressWithdrawal { .. } => Owner::Network,
         M::RemotePlacement { .. } => Owner::Container,
-        M::CreateDatabase { .. }
+        M::AddModel { .. }
+        | M::SetModelNodes { .. }
+        | M::RemoveModel { .. }
+        | M::ReportModel { .. }
+        | M::CreateDatabase { .. }
         | M::BindDatabase { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
