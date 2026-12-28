@@ -12396,6 +12396,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_service_waits_until_its_volume_is_filled
           - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_project_can_go_once_its_snapshots_are_gone
           - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_preview_says_that_the_project_has_no_room
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_copy_of_the_state_holds_only_whole_snapshot_rows
+          - canaveral_store::snapshot::a_member_catches_up_while_a_volume_snapshot_exists
           - command_roundtrip::command_roundtrip
   - capabilities:
       - command:AllocateVolume
