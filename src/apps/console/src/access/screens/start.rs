@@ -166,7 +166,7 @@ impl StartView {
             kit::card_text("about", way.about, cx).into_any_element(),
         ];
         let open = (!sending).then_some(open);
-        kit::card(way.id, way.title, open, content, cx).into_any_element()
+        kit::card(way.id, way.title, open, content).into_any_element()
     }
 
     /// The cards of the ways to another cluster, which come after those of
@@ -232,7 +232,7 @@ impl StartView {
         ];
         div()
             .max_w_128()
-            .child(kit::card(id, way.title, None, content, cx))
+            .child(kit::card(id, way.title, None, content))
             .into_any_element()
     }
 

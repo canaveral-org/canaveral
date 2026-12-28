@@ -276,7 +276,6 @@ impl ConnectionScreen {
                 } else {
                     text::SIGN_IN
                 },
-                None,
                 !sending,
                 cx.listener(|this, _, window, cx| this.sign_in(window, cx)),
             ));
@@ -374,7 +373,7 @@ impl ConnectionScreen {
         } else {
             content.extend(self.way_in(sending, cx));
         }
-        kit::card("place", name, None, content, cx).into_any_element()
+        kit::card("place", name, None, content).into_any_element()
     }
 
     /// What the card of the cluster in use holds while nobody is signed in to
@@ -507,10 +506,10 @@ impl ConnectionScreen {
         if !row.current && self.removing.as_ref() != Some(&row.name) {
             let name = row.name.clone();
             content.push(
-                kit::main_action(
+                kit::named_main_action(
                     ("use", index),
                     text::USE,
-                    Some(text::use_profile(row.title())),
+                    text::use_profile(row.title()),
                     !sending,
                     cx.listener(move |this, _, _, cx| {
                         this.removing = None;
@@ -521,14 +520,7 @@ impl ConnectionScreen {
                 .into_any_element(),
             );
         }
-        kit::card(
-            ("profile", index),
-            text::profile_row(row),
-            None,
-            content,
-            cx,
-        )
-        .into_any_element()
+        kit::card(("profile", index), text::profile_row(row), None, content).into_any_element()
     }
 
     /// The question before a cluster is removed, on its card.
@@ -631,7 +623,6 @@ impl ConnectionScreen {
                 text::start::INVITE_SECTION,
                 None,
                 content,
-                cx,
             ))
             .into_any_element()
     }
@@ -653,7 +644,6 @@ impl ConnectionScreen {
                     kit::main_action(
                         "set-up",
                         text::SET_UP,
-                        None,
                         !sending,
                         cx.listener(|this, _, window, cx| this.set_up(window, cx)),
                     )

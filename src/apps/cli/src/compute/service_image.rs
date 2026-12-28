@@ -91,8 +91,7 @@ impl Options {
     /// with the arguments when the image has no command of its own to put
     /// before them.
     fn names_program(&self, platform: &ImagePlatform) -> bool {
-        let first = self.args.first().filter(|_| platform.command.is_empty());
-        self.command.is_some() || first.is_some_and(|program| program.starts_with('/'))
+        self.command.is_some() || platform.command.is_empty() && !self.args.is_empty()
     }
 
     fn platform<'a>(&self, found: &'a ImageLookup) -> Result<&'a ImagePlatform, Failure> {
@@ -295,7 +294,7 @@ mod tests {
         assert!(start(&["--command", "/usr/bin/app"], &found));
         found.platforms[0].command.clear();
         assert!(start(&["--", "/usr/bin/app", "-V"], &found));
-        assert!(!start(&["--", "app"], &found));
+        assert!(start(&["--", "app"], &found));
         assert!(!start(&[], &found));
     }
 
