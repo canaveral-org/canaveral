@@ -18374,6 +18374,7 @@ coverage:
       - error:ephemeral_pause_unsupported
       - error:ephemeral_paused_disk_full
       - feature:linux-microvm-pause-and-resume
+      - feature:linux-microvm-pause-at-its-end
     checks:
       - job: core/foundation-store
         tests:
@@ -18385,6 +18386,9 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_paused_environment_is_found_at_once_among_many_others
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::only_a_linux_sandbox_can_be_paused
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_paused_environment_ends_when_its_time_is_over_or_when_it_is_released
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::an_environment_that_asked_for_it_is_paused_shortly_before_its_deadline
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::an_environment_without_room_for_its_disk_runs_on_and_is_wiped_at_its_deadline
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::only_a_sandbox_can_ask_to_be_paused_at_its_end
           - command_roundtrip::command_roundtrip
       - job: core/foundation
         tests:
@@ -18394,7 +18398,9 @@ coverage:
           - canaverald::compute::microvm::tests::a_paused_microvm_is_removed_at_its_end_and_never_replaced_by_a_new_one
           - canaverald::compute::microvm::tests::a_paused_microvm_outlives_a_time_without_its_journal
           - canaveral-bin::compute::ephemeral::tests::a_paused_environment_that_did_not_start_says_why
+          - canaveral-bin::cli::render::tests::the_files_of_a_paused_environment_come_with_a_warning_near_their_end
           - canaverald::compute::microvm::tests::a_pause_ends_when_the_files_of_the_microvm_are_lost
+          - canaverald::compute::microvm::tests::a_microvm_that_pauses_at_its_end_waits_for_control_with_its_disk
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart]
   - capabilities:
