@@ -897,9 +897,14 @@ async fn a_service_that_cannot_be_read_after_a_change_is_not_shown_as_before(
     cx.update(|cx| assert!(screen.read(cx).shown(cx).is_none()));
 }
 
-/// Clicks `id` and waits until only one answer is still to come, the one that
-/// the test holds back.
-fn click_held(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+/// Clicks `id` and waits until the service was asked for `reads` times and only one
+/// answer is still to come: the last of them, which the test holds back.
+fn click_held(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: &'static str,
+    (fixture, reads): (&Fixture, usize),
+) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click(id, cx);
@@ -907,26 +912,32 @@ fn click_held(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str
     .unwrap();
     for _ in 0..5_000 {
         cx.run_until_parked();
-        if cx.update(|cx| bridge::pending(cx)) == 1 {
+        // A change that was just sent is an answer to come too.
+        let asked = sent(fixture, "getService").len();
+        if asked == reads && cx.update(|cx| bridge::pending(cx)) == 1 {
             return;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    panic!("more than one answer is still to come");
+    panic!("the service is not read again, or other answers are still to come");
 }
 
 #[gpui_kit::test]
 async fn a_service_stays_on_screen_when_it_is_read_again_twice(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = on_service(cx, &fixture, vec![ok(healthy())]).await;
-    click(cx, window, "stop-or-start");
+    // With the keyboard, which leaves the focus on the button.
+    let buttons = walk::buttons(&walk::Tree::read(cx, window));
+    let stop = buttons.iter().find(|button| button.name == words::STOP);
+    assert!(walk::go_to(cx, window, stop.expect("it can be stopped")));
+    press(cx, window, &["enter"]);
     // Another version is there meanwhile, so the service is read again. That
     // answer takes long, and the change is sent again before it comes.
     let conflict = FakeResponse::problem(412, "version_conflict");
     fixture.api.reply("editService", conflict);
     let first = fixture.api.reply_later("getService");
     answer_list(&fixture);
-    click_held(cx, window, "submit");
+    click_held(cx, window, "submit", (&fixture, 2));
     assert!(dialog_open(cx, window));
 
     let mut stopping = healthy();
@@ -934,10 +945,11 @@ async fn a_service_stays_on_screen_when_it_is_read_again_twice(cx: &mut TestAppC
     fixture.api.reply("editService", ok(stopping.clone()));
     let second = fixture.api.reply_later("getService");
     answer_list(&fixture);
-    click_held(cx, window, "submit");
+    click_held(cx, window, "submit", (&fixture, 3));
     drop(first);
     assert!(!dialog_open(cx, window));
     assert_eq!(sent(&fixture, "editService").len(), 2);
+    assert_eq!(focused(cx, window), words::STOP);
     let tree = spoken(cx, window);
     expect(&tree, &["1 of 1 copy healthy", words::STOP]);
     assert!(!tree.contains(panel::READING_AGAIN), "{tree}");
@@ -948,7 +960,7 @@ async fn a_service_stays_on_screen_when_it_is_read_again_twice(cx: &mut TestAppC
     let tree = spoken(cx, window);
     expect(&tree, &["1 of 1 copy healthy", panel::READING_AGAIN]);
     // Nothing is changed on what is no longer known to be so.
-    click_held(cx, window, "stop-or-start");
+    click_held(cx, window, "stop-or-start", (&fixture, 3));
     assert!(!dialog_open(cx, window));
 
     second.send(ok(stopping));
