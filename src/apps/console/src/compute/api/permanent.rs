@@ -226,6 +226,8 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
+                // Only Canaveral itself runs an engine as a service.
+                engine: None,
             },
         },
     }
