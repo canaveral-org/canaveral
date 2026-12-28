@@ -155,15 +155,21 @@ const commands = {
   async hold() {
     const socket = await websocket();
     let closed = false;
+    let slowest = 0;
+    // The reader never sees half a line. Only the reply is timed, not the disk.
+    const report = (line) => {
+      fs.writeFileSync(`${output}.new`, `${line}\n`);
+      fs.renameSync(`${output}.new`, output);
+    };
     socket.on('close', () => { closed = true; });
     for (let count = 1; !closed; count += 1) {
-      try {
-        await say(socket, `hold ${count}`);
-        fs.writeFileSync(output, `${count}\n`);
-      } catch { break; }
+      const sent = performance.now();
+      try { await say(socket, `hold ${count}`); } catch { break; }
+      slowest = Math.max(slowest, Math.round(performance.now() - sent));
+      report(`${count} ${slowest}`);
       await sleep(250);
     }
-    fs.writeFileSync(output, 'closed\n');
+    report('closed');
     process.exit(0);
   },
 };

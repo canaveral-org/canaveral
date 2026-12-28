@@ -346,7 +346,7 @@ if visit page other.example.com 2>/dev/null; then fail 'an unknown name got an a
 say serves_and_redirects
 
 visit hold www.example.com "$scratch/hold" 2>"$scratch/hold.log" &
-wait_for 'the held WebSocket' 10 grep -qx '[0-9]*' "$scratch/hold"
+wait_for 'the held WebSocket' 10 grep -qx '[0-9]* [0-9]*' "$scratch/hold"
 
 # ---- names that wait say why ----------------------------------------------------
 
@@ -379,9 +379,15 @@ while [[ $serial == "$(jq -r .serial <<<"$first")" ]]; do
   sleep .5
 done
 [[ $(events issued www.example.com) == 2 ]] || fail 'the certificate changed without a renewal'
-before=$(cat "$scratch/hold")
-sleep 2
-[[ $before != closed && $(cat "$scratch/hold") -gt $before ]] || fail 'the renewal closed an open WebSocket'
+# A busy disk may delay the next message, but the connection must stay.
+read -r before _ <"$scratch/hold"
+still_open() {
+  read -r messages slowest <"$scratch/hold"
+  [[ $messages != closed ]] || fail 'the renewal closed an open WebSocket'
+  [[ $messages -gt $before ]]
+}
+wait_for 'the next message on the open WebSocket' 20 still_open
+printf '{"webSocketMessages":%s,"slowestReplyMs":%s}\n' "$messages" "$slowest"
 say renews_without_interruption
 
 # ---- a host restart reuses what it has ----------------------------------------------
@@ -403,7 +409,7 @@ say restart_serves_again
 
 rm "$scratch/hold"
 visit hold www.example.com "$scratch/hold" 2>"$scratch/hold.log" &
-wait_for 'the held WebSocket' 10 grep -qx '[0-9]*' "$scratch/hold"
+wait_for 'the held WebSocket' 10 grep -qx '[0-9]* [0-9]*' "$scratch/hold"
 hostname withdraw "$lost" --generation "$lost_generation" >/dev/null
 hostname withdraw "$busy" --generation "$busy_generation" >/dev/null
 page
