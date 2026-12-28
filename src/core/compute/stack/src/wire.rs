@@ -302,12 +302,14 @@ impl Live {
                 let row: Row = serde_json::from_value(item.clone()).ok()?;
                 let spec: VolumeSpec = serde_json::from_value(row.spec.clone()).ok()?;
                 // The name that the API gives a volume that has none.
-                let name = spec.name.unwrap_or_else(|| {
-                    let id = row.id.simple().to_string();
-                    format!("volume-{}", &id[id.len() - 12..])
-                });
-                let size = Bytes(spec.size_bytes);
-                Some(row.resource(name, Ok(Volume { size })))
+                let name = spec
+                    .name
+                    .unwrap_or_else(|| format!("volume-{}", row.id.simple()));
+                let volume = Volume {
+                    size: Bytes(spec.size_bytes),
+                    fixed: spec.placement["kind"] == "local",
+                };
+                Some(row.resource(name, Ok(volume)))
             })
             .collect::<Option<Vec<_>>>()?;
         let names = Names::of(&volumes);
@@ -407,6 +409,8 @@ impl Row {
 struct VolumeSpec {
     name: Option<String>,
     size_bytes: u64,
+    #[serde(default)]
+    placement: Value,
 }
 
 // A field that is not known here could be lost by an edit, so it is an error.

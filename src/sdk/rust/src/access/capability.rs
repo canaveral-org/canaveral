@@ -119,7 +119,8 @@ impl CanaveralClient {
 }
 
 /// The target of one lease. It holds no connection: each stream opens its own,
-/// and the API accepts four at a time for a lease.
+/// and the API accepts four at a time for a lease, and twelve more that carry
+/// network connections.
 #[derive(Clone, Debug)]
 pub struct CapabilitySession {
     client: CanaveralClient,

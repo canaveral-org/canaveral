@@ -58,7 +58,9 @@ pub use generated::types;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
 pub use link::{ConnectionLink, LinkError};
 #[cfg(feature = "local-port")]
-pub use local_port::{LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress};
+pub use local_port::{
+    LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress, TargetPortAddress,
+};
 pub use mutation::{
     establishes_outcome, refused_before_change, UncertainMutationError, UncertainReason,
 };

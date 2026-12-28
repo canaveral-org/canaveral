@@ -25,6 +25,7 @@ mod backup;
 mod client_connect;
 #[path = "cluster/cluster.rs"]
 mod cluster;
+pub mod completion;
 #[path = "access/context.rs"]
 mod context;
 #[path = "storage/database.rs"]
@@ -47,6 +48,8 @@ mod mcp;
 mod model;
 #[path = "access/operators.rs"]
 mod operators;
+#[path = "cluster/os/mod.rs"]
+mod os;
 mod output;
 #[path = "cluster/overview.rs"]
 mod overview;
@@ -150,6 +153,11 @@ enum Operation {
         #[command(subcommand)]
         command: cluster::Token,
     },
+    /// Make an install medium for Canaveral OS.
+    Os {
+        #[command(subcommand)]
+        command: os::Os,
+    },
     Setup {
         #[arg(long)]
         credential_file: Option<PathBuf>,
@@ -215,10 +223,10 @@ enum Operation {
     /// Without a project this shows the whole cluster, for operators.
     Work {
         /// Organisation of the project, by name or ID [default: the one set with `use`]
-        #[arg(long, short, requires = "project")]
+        #[arg(long, short, requires = "project", add = completion::organisations())]
         organisation: Option<Reference>,
         /// Show only this project, by name or ID
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::projects())]
         project: Option<Reference>,
     },
     /// Request, follow and give back ephemeral environments in a project.
@@ -259,23 +267,34 @@ enum Operation {
     },
     #[command(about = "Print the API contract that the daemon serves, as JSON")]
     Openapi,
+    /// Print the script that completes commands and names in your shell.
+    ///
+    /// Names come from the cluster and the project that the command would use.
+    #[command(after_help = "Add the line for your shell to its settings file:\n  \
+        bash  eval \"$(canaveral completion bash)\"\n  \
+        zsh   eval \"$(canaveral completion zsh)\"   (after compinit)\n  \
+        fish  canaveral completion fish | source")]
+    Completion {
+        #[arg(value_enum)]
+        shell: completion::Shell,
+    },
     Org {
         #[command(subcommand)]
         command: resources::Org,
     },
     Member {
         /// Organisation, by name or ID [default: the one set with `use`]
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::organisations())]
         organisation: Option<Reference>,
         /// Project, by name or ID, for its members instead of the organisation's
-        #[arg(long, short, global = true)]
+        #[arg(long, short, global = true, add = completion::projects())]
         project: Option<Reference>,
         #[command(subcommand)]
         command: resources::Member,
     },
     Project {
         /// Organisation, by name or ID [default: the one set with `use`]
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::organisations())]
         organisation: Option<Reference>,
         #[command(subcommand)]
         command: resources::Project,
@@ -329,6 +348,7 @@ enum Operation {
     /// The port has to be open to clients: set "clients": true on it in the
     /// service's spec. It stays reachable until you stop the command, and
     /// only for programs on this computer.
+    #[command(after_help = "Example:\n  canaveral connect web")]
     Connect(client_connect::Connect),
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
@@ -582,6 +602,9 @@ pub enum Failure {
         reason: String,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
+        /// What has to be deleted by hand, because the next run cannot find it,
+        /// and what that run must then leave out.
+        delete: Option<(Uuid, Option<String>)>,
         /// The service may be stopped now.
         down: bool,
         cause: Option<Box<Failure>>,
@@ -722,6 +745,7 @@ impl Failure {
             Self::StackStopped {
                 item,
                 remove,
+                delete,
                 down,
                 cause,
                 ..
@@ -730,6 +754,7 @@ impl Failure {
                 "title": self.to_string(),
                 "resource": item,
                 "nextRunNeeds": remove,
+                "deleteById": delete.as_ref().map(|(id, _)| id),
                 "mayBeStopped": down,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
@@ -795,19 +820,32 @@ impl fmt::Display for Failure {
             Self::StackBlocked => out.write_str("Nothing was changed."),
             Self::StackMissing(item) => write!(out, "this project has no {item}"),
             Self::StackNeedsYes => out.write_str(
-                "Nothing was changed. This removes something, or stops it for a while. Look at the \
-                 plan, and add --yes to do it.",
+                "Nothing was changed. This removes something, stops it for a while, or takes \
+                 a volume from it. Look at the plan, and add --yes to do it.",
             ),
             Self::StackStopped {
                 item,
                 reason,
                 remove,
+                delete,
                 down,
                 ..
             } => {
                 write!(out, "Stopped at {item}: {reason}. ")?;
                 if *down {
                     write!(out, "The {item} may not be running now. ")?;
+                }
+                if let Some((id, without)) = delete {
+                    write!(
+                        out,
+                        "What was done before it stays. Nothing manages the {item} now, and the \
+                         next run cannot remove it. Look at {id} and delete it by that ID. Then \
+                         run the same command again"
+                    )?;
+                    if let Some(flag) = without {
+                        write!(out, " without {flag}")?;
+                    }
+                    return out.write_str(" to continue.");
                 }
                 out.write_str("What was done before it stays. Run the same command again")?;
                 if let Some(flag) = remove {
@@ -1144,6 +1182,38 @@ fn token(kind: CredentialKind) -> Result<Secret, Failure> {
     generate_credential(kind).map_err(|_| local("could not generate credentials"))
 }
 
+/// The API as a command reaches it, with the stored sign-in, and the profile
+/// that holds it. A single session file has none.
+fn open(
+    url: Option<Url>,
+    session_file: Option<PathBuf>,
+    profile: Option<&str>,
+    ca_cert: Option<&Path>,
+    operation_id: Option<Uuid>,
+) -> Result<(Api, Option<Signing>), Failure> {
+    let (store, url, signing) = match session_file {
+        Some(file) => (SessionStore::new(file), url, None),
+        None => {
+            let profiles = ProfileStore::shared()?;
+            let name = match profile {
+                Some(name) => ProfileName::new(name)?,
+                None => ProfileName::default_profile(),
+            };
+            let (url, signing) = Signing::open(profiles, name, profile.is_some(), url)?;
+            (signing.profiles.session(&signing.name), url, Some(signing))
+        }
+    };
+    let saved = signing
+        .as_ref()
+        .and_then(|signing| signing.ca_certificate.clone());
+    let url = url.unwrap_or_else(local_api);
+    let mut api = Api::open(url, store, operation_id, ca_cert, saved)?;
+    api.context = signing
+        .as_ref()
+        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
+    Ok((api, signing))
+}
+
 pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     if let Operation::Mcp(options) = args.command {
         let url = args.api.unwrap_or_else(local_api);
@@ -1151,10 +1221,16 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         mcp::run(api, options).await?;
         return Ok(None);
     }
+    if let Operation::Os { command } = args.command {
+        return command.run_offline().map(Some);
+    }
     if let Operation::RecoveryKey { command } = &args.command {
         if let Some(result) = command.run_offline() {
             return result.map(Some);
         }
+    }
+    if let Operation::Completion { shell } = args.command {
+        return shell.print().map(|()| None);
     }
     if let Operation::Backup { command } = &args.command {
         return command.run().map(Some);
@@ -1165,37 +1241,21 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
-    let (store, url, signing) = match (args.session_file, args.profile) {
-        (Some(file), _) => (SessionStore::new(file), args.api, None),
-        (None, named) => {
-            let profiles = ProfileStore::shared()?;
-            let name = match &named {
-                Some(name) => ProfileName::new(name)?,
-                None => ProfileName::default_profile(),
-            };
-            let (url, signing) = Signing::open(profiles, name, named.is_some(), args.api)?;
-            (signing.profiles.session(&signing.name), url, Some(signing))
-        }
-    };
-    let saved = signing
-        .as_ref()
-        .and_then(|signing| signing.ca_certificate.clone());
-    let url = url.unwrap_or_else(local_api);
-    let mut api = Api::open(
-        url,
-        store,
-        args.operation_id,
+    let (mut api, signing) = open(
+        args.api,
+        args.session_file,
+        args.profile.as_deref(),
         args.ca_cert.as_deref(),
-        saved,
+        args.operation_id,
     )?;
-    api.context = signing
-        .as_ref()
-        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
     api.person = matches!(Format::detect(args.output), Format::Person(_));
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
-        Operation::Mcp(_) | Operation::Backup { .. } => unreachable!(),
+        Operation::Mcp(_)
+        | Operation::Backup { .. }
+        | Operation::Completion { .. }
+        | Operation::Os { .. } => unreachable!(),
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,

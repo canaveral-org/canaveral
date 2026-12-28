@@ -1,4 +1,5 @@
 use super::{
+    completion,
     reference::{self, Reference},
     render::{self, Cell, Listing, Tone},
     resources::Page,
@@ -90,7 +91,7 @@ pub(super) enum Command {
     /// Show everything about one.
     Show {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
     },
     /// The last output as the node holds it, without lines or times. Only
@@ -101,7 +102,7 @@ pub(super) enum Command {
     #[command(after_help = "Example:\n  canaveral service edit web --spec change.json --wait")]
     Edit {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if it changed since this version.
         #[arg(long)]
@@ -115,7 +116,7 @@ pub(super) enum Command {
     #[command(after_help = "Example:\n  canaveral service delete web --wait")]
     Delete {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if it changed since this version.
         #[arg(long)]
@@ -125,7 +126,7 @@ pub(super) enum Command {
     },
     Adopt {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -134,7 +135,7 @@ pub(super) enum Command {
     },
     Release {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -142,7 +143,7 @@ pub(super) enum Command {
     /// Stop every copy of a service. Its settings and volumes stay.
     Stop {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
@@ -153,13 +154,19 @@ pub(super) enum Command {
     /// Start a stopped service again with the settings it has.
     Start {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
         version: Option<u64>,
         #[command(flatten)]
         wait: Wait,
+    },
+    /// Replace every copy of a service. It does not answer for a moment.
+    Restart {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
+        id: Reference,
     },
     /// Give a service internet access, or take it away. Its copies are replaced.
     ///
@@ -168,7 +175,7 @@ pub(super) enum Command {
     /// node loses that connection.
     InternetAccess {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         access: Switch,
         /// Refuse if the service changed since this version.
@@ -192,7 +199,7 @@ pub(super) enum Stored {
     /// Read the current container tails for a service.
     Logs {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
     },
 }
@@ -480,7 +487,10 @@ impl Command {
             | Self::Delete { id, .. }
             | Self::Adopt { id, .. }
             | Self::Release { id, .. } => id.pin(api, org, project, kind).await?,
-            Self::Stop { id, .. } | Self::Start { id, .. } | Self::InternetAccess { id, .. }
+            Self::Stop { id, .. }
+            | Self::Start { id, .. }
+            | Self::Restart { id }
+            | Self::InternetAccess { id, .. }
                 if matches!(kind, Kind::Service) =>
             {
                 id.pin(api, org, project, kind).await?
@@ -661,6 +671,14 @@ impl Command {
                 client
                     .edit_service(org, project, id, version, Body::raw(body))
                     .untyped()
+            }
+            Self::Restart { id } => {
+                if !matches!(kind, Kind::Service) {
+                    return Err(crate::local("only services can be restarted"));
+                }
+                let id = find(id).await?;
+                changed = Some(id);
+                client.restart_service(org, project, id).untyped()
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
@@ -1533,6 +1551,34 @@ mod setting_tests {
         .run(&api, id, id, Kind::Vm)
         .await;
         assert!(matches!(refused, Err(Failure::Local(_))));
+    }
+
+    #[tokio::test]
+    async fn a_restart_is_one_request_for_a_service_only() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        for kind in [Kind::Vm, Kind::Route] {
+            let service = Reference::Id(id);
+            let failure = Command::Restart { id: service }
+                .run(&api, id, id, kind)
+                .await;
+            assert!(matches!(failure.unwrap_err(), Failure::Local(_)));
+        }
+        assert!(fake.requests().is_empty());
+        fake.reply(
+            "restartService",
+            FakeResponse::new(200, json!({"version": 9})),
+        );
+        let shown = Command::Restart {
+            id: Reference::Id(id),
+        }
+        .run(&api, id, id, Kind::Service)
+        .await
+        .unwrap();
+        assert_eq!(shown, json!({"version": 9}));
+        assert_eq!(fake.requests().len(), 1);
     }
 
     #[tokio::test]
