@@ -80,6 +80,7 @@ pub(super) async fn reply(
         ingress::Request::Snapshot {
             observations,
             challenge_ack,
+            serves_https,
             ..
         } => {
             if !store.ephemeral_clock_available().await.unwrap_or(false) {
@@ -96,6 +97,7 @@ pub(super) async fn reply(
                         identity_revision: host.cluster.identity.revision,
                         observations,
                         challenge_ack,
+                        serves_https,
                     },
                 }))
                 .await
