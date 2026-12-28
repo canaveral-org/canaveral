@@ -8,7 +8,6 @@ mod images;
 pub(in crate::apply) mod keys;
 pub(super) mod models;
 pub(super) mod secrets;
-pub(in crate::apply) mod snapshots;
 pub(super) use images::{forget_images, latest_images, pin_images, pinned_images};
 use keys::{
     ConsumerStoppedKey, CopyIdentityKey, CopyOwner, ExecutionVolumesKey, FloorKey,
@@ -133,10 +132,6 @@ pub(in crate::apply) fn mark_node_copies_stale(
         else {
             return Err(StoreError::Corrupt.into());
         };
-        if matches!(object.collection, Collection::VolumeSnapshots { .. }) {
-            snapshots::mark_lost(plan, reader, object, node)?;
-            continue;
-        }
         let mut copy = copy(reader, object)?.ok_or(StoreError::Corrupt)?;
         if copy.id != copy_id || copy.node != node {
             return Err(StoreError::Corrupt.into());
@@ -166,12 +161,6 @@ pub(in crate::apply) fn live_node_copies(
         else {
             return Err(StoreError::Corrupt.into());
         };
-        if matches!(object.collection, Collection::VolumeSnapshots { .. }) {
-            if !snapshots::is_lost(reader, object)? {
-                live.push(copy_id);
-            }
-            continue;
-        }
         let copy = copy(reader, object)?.ok_or(StoreError::Corrupt)?;
         if copy.id != copy_id || (!copy.stale && copy.node != node) {
             return Err(StoreError::Corrupt.into());
@@ -408,10 +397,7 @@ fn publish(
         }
         match copy.observed_bytes {
             None if !copy.provisioned && !copy.ownership_uncertain => {
-                conditions.push(match value.restored_from {
-                    Some(_) => VolumeCondition::RestorePending,
-                    None => VolumeCondition::ProvisionPending,
-                })
+                conditions.push(VolumeCondition::ProvisionPending)
             }
             None => conditions.push(VolumeCondition::Unavailable),
             Some(bytes) if bytes != value.spec.size_bytes => {
@@ -656,9 +642,7 @@ pub(super) fn plan_volume(
             let Record::Resource(Resource::Node(node)) = record else {
                 continue;
             };
-            if candidate(&cluster, &node, &value).is_err()
-                || !snapshots::fits_source(reader, &value, &node)?
-            {
+            if candidate(&cluster, &node, &value).is_err() {
                 continue;
             }
             if let Some(ledger_revision) = cluster.probe_volume(&node, value.spec.size_bytes)? {
@@ -947,7 +931,6 @@ fn finish_delete(
     value: &Volume,
 ) -> Decision<()> {
     quota(plan, reader, value.project, value.spec.size_bytes, 0)?;
-    snapshots::unclaim(plan, reader, value)?;
     stage(plan, live_key(object, value.project), None);
     release_name(plan, reader, object, value.project, &value.spec.name)?;
     if let Some(copy) = copy(reader, object)? {
@@ -1019,13 +1002,7 @@ pub(super) fn prepare(
             )?;
         }
     }
-    if let CreateVolume {
-        spec,
-        manager,
-        snapshot_id,
-        ..
-    } = &command.mutation
-    {
+    if let CreateVolume { spec, manager, .. } = &command.mutation {
         required(reader, project_object(project))?;
         validate_size(spec.size_bytes)?;
         if object.id.is_nil()
@@ -1048,10 +1025,6 @@ pub(super) fn prepare(
         } else {
             claim_name(&mut plan, reader, object, project, None, &spec.name)?;
         }
-        if let Some(snapshot) = *snapshot_id {
-            let snapshot = volume_snapshot_object(project, snapshot);
-            snapshots::claim(&mut plan, reader, snapshot, object.id, &mut spec)?;
-        }
         publish_write(
             &mut plan,
             identity,
@@ -1067,7 +1040,6 @@ pub(super) fn prepare(
                 drift: None,
                 observed: None,
                 usage: None,
-                restored_from: *snapshot_id,
                 conditions: Vec::new(),
             },
             None,
@@ -1115,9 +1087,6 @@ pub(super) fn prepare(
             let cluster = ClusterReservations::new(reader, command.at);
             let node = mutation::cluster_view::node_at(reader, node)?;
             candidate(&cluster, &node, &value)?;
-            if !snapshots::fits_source(reader, &value, &node)? {
-                return Err(ErrorCode::VolumeNotReady.into());
-            }
             let ledger_revision = cluster.ledger(node.id)?.ledger.revision;
             mutation::expect_version(ledger_revision, Some(expected_ledger))?;
             quota(
@@ -1247,7 +1216,6 @@ pub(super) fn prepare(
             }
         }
         DeleteVolume { .. } => {
-            snapshots::ensure_idle(reader, object)?;
             if !reader
                 .objects(references(project, object.id), None, 1)?
                 .is_empty()
@@ -1376,12 +1344,6 @@ pub(super) fn prepare(
                     if matches!(operation, VolumeOperation::Attach { .. }) {
                         attach_authority(reader, &copy)?;
                     }
-                    // The software of the node can be older than it was.
-                    if dispatch.restore.is_some()
-                        && !snapshots::fits_source(reader, &value, &live_copy_node(reader, copy)?)?
-                    {
-                        return Err(ErrorCode::VolumeNotReady.into());
-                    }
                     return Ok(Plan::new(Applied::VolumeDispatch(dispatch)));
                 }
                 return Err(ErrorCode::VolumeNotReady.into());
@@ -1441,10 +1403,6 @@ fn grow(
     if value.state != VolumeState::Desired || copy.is_some_and(|copy| copy.stale) {
         return Err(ErrorCode::VolumeNotReady.into());
     }
-    // A snapshot fills a volume of its own size. It can grow after that.
-    if value.restored_from.is_some() && !copy.is_some_and(|copy| copy.provisioned) {
-        return Err(ErrorCode::VolumeNotReady.into());
-    }
     if copy.is_some_and(|copy| {
         copy.dispatch.is_some()
             || copy
@@ -1454,7 +1412,6 @@ fn grow(
         return Err(ErrorCode::VolumeWriterBusy.into());
     }
     if size_bytes != value.spec.size_bytes {
-        snapshots::ensure_idle(reader, volume_object(value.project, value.id))?;
         quota(
             plan,
             reader,
@@ -1536,8 +1493,6 @@ fn begin(
                     || (!copy.provisioned && copy.refusal == Some(VolumeRefusal::Missing)))
                 && !copy.ownership_uncertain
                 && attachment.is_none()
-                && (value.restored_from.is_none()
-                    || snapshots::fits_source(reader, value, &live_copy_node(reader, *copy)?)?)
         }
         // Under a running writer the host grows the volume in place.
         Grow => {
@@ -1595,10 +1550,6 @@ fn begin(
             ResolveDetach { proof_id } => Some(proof_id),
             _ => None,
         },
-        restore: value
-            .restored_from
-            .filter(|_| operation == Provision)
-            .map(|id| volume_snapshot_engine_id(volume_snapshot_object(value.project, id))),
         size_bytes: matches!(operation, Provision | Grow).then_some(copy.reserved_bytes),
     };
     copy.dispatch = Some(dispatch);
@@ -1724,7 +1675,6 @@ fn apply_report(
             copy.ownership_uncertain = false;
             copy.refusal = None;
             if dispatch.operation == VolumeOperation::Provision {
-                snapshots::unclaim(plan, reader, value)?;
                 copy.answered_epoch = Some(copy.epoch);
             }
             false
@@ -1804,13 +1754,7 @@ fn apply_report(
                 }
                 Some(_) => false,
             };
-            // The engine has the volume, but only a finished provision says
-            // that the snapshot is in it. So the node provisions again.
-            let unfilled = value.restored_from.is_some() && !copy.provisioned;
-            if state == VolumeEngineState::Ready && unfilled && copy.provision_started {
-                copy.ownership_uncertain = false;
-                copy.refusal = Some(VolumeRefusal::Missing);
-            } else if state == VolumeEngineState::Ready
+            if state == VolumeEngineState::Ready
                 && copy.provision_started
                 && detached
                 && size_bytes.is_some_and(|bytes| {

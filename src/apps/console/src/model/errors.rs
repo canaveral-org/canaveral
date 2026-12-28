@@ -314,6 +314,95 @@ pub const SERVICE_CHANGE_FOR_ADMINS: Wording = w(
     "Ask an admin of the project to make the change, or to make you an admin too.",
 );
 
+/// A size of a new volume that is not a whole number of GB, or too large.
+pub const VOLUME_SIZE_INVALID: Wording = w(
+    "This is not a size that a volume can have.",
+    "Enter a whole number of GB, such as 10. The most is 1024 GB.",
+);
+
+/// Where a volume of a service has to be cannot be told.
+pub const VOLUME_HOME_UNKNOWN: Wording = w(
+    "The Console cannot tell which machine keeps the data of this service.",
+    "Use the command line tool to give it another volume.",
+);
+
+/// A new volume for a service that runs nowhere, for someone who cannot choose
+/// a machine.
+pub const VOLUME_NEEDS_MACHINE: Wording = w(
+    "The service does not run on a machine yet.",
+    "Start it first. The volume goes on the machine where it runs.",
+);
+
+/// A new volume while no machine that suits the service takes one, for someone
+/// who sees them all.
+pub const NO_MACHINE_HOLDS: Wording = w(
+    "No machine that can run this service takes a new volume now.",
+    "Give a machine that is for this organisation only the role volume first.",
+);
+
+/// A new volume without the machine that somebody has to choose.
+pub const MACHINE_MISSING: Wording = w(
+    "No machine is chosen.",
+    "Choose the machine that keeps the volume. The service then runs there.",
+);
+
+/// No volume was chosen for a service.
+pub const VOLUME_MISSING: Wording = w(
+    "No volume is chosen.",
+    "Choose the volume that the service gets.",
+);
+
+/// No container was chosen for a volume.
+pub const WRITER_MISSING: Wording = w(
+    "No container is chosen.",
+    "Choose the container that uses the volume.",
+);
+
+/// A volume that its machine has not made, or that something else has.
+pub const VOLUME_NOT_FREE: Wording = w(
+    "The volume is not ready to be used yet, or something else has it.",
+    "Try again in a moment. If it stays like this, an operator can see on the machine what is wrong.",
+);
+
+/// A volume on a machine where the service cannot run.
+pub const VOLUME_ELSEWHERE: Wording = w(
+    "The service cannot run on the machine that has this volume.",
+    "Close this and choose another volume. An operator can see on the machine what is wrong.",
+);
+
+/// A volume on another machine, while the machines are not read.
+pub const MACHINES_UNREAD: Wording = w(
+    "The Console could not read yet whether the service can run on the machine that has this volume.",
+    "Try again in a moment.",
+);
+
+/// The folder of a volume in a container is not one the contract takes.
+pub const FOLDER_INVALID: Wording = w(
+    "This is not a folder that a volume can have.",
+    "Enter one folder, such as /data. It has lowercase letters, digits and hyphens.",
+);
+
+pub const FOLDER_OF_SYSTEM: Wording = w(
+    "The system in the container needs this folder.",
+    "Enter another folder, such as /data.",
+);
+
+pub const FOLDER_TAKEN: Wording = w(
+    "Another volume of this container has this folder.",
+    "Enter another folder.",
+);
+
+/// The text for a volume that could not be made.
+pub fn describe_new_volume(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project make volumes.",
+            "Ask an admin of the project to make it, or to make you an admin too.",
+        ),
+        _ => describe_change(error),
+    }
+}
+
 /// The removal of a service that a database is connected to.
 pub const SERVICE_HAS_DATABASE: Wording = w(
     "A database is still connected to this service.",
@@ -1198,22 +1287,6 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         VolumeDetachHeld => w(
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
-        ),
-        VolumeSnapshotInProgress => w(
-            "A snapshot of the volume is being made.",
-            "Wait until it is ready, then try again.",
-        ),
-        VolumeSnapshotNotReady => w(
-            "The snapshot is not complete.",
-            "Choose a snapshot that is ready.",
-        ),
-        VolumeSnapshotInUse => w(
-            "Volumes are still being filled from this snapshot.",
-            "Wait until they are ready, then try again.",
-        ),
-        VolumeSnapshotUnsupported => w(
-            "The volume's node cannot make snapshots.",
-            "Update Canaveral on that node first.",
         ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",

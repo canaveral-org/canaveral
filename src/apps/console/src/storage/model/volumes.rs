@@ -99,6 +99,8 @@ mod tests {
             id: NODE.parse().unwrap(),
             name: name.into(),
             leaving: false,
+            stopped: false,
+            ports: None,
             volumes: vec![UsedVolume {
                 id: volume.parse().unwrap(),
                 folder: Some("/var/lib/uploads".into()),
@@ -148,10 +150,6 @@ mod tests {
         assert_eq!(
             state(json!({ "conditions": ["moved_away", "growth_pending"] })),
             (Tone::Busy, "Growing".into())
-        );
-        assert_eq!(
-            state(json!({ "conditions": ["provision_pending", "restore_pending"] })),
-            (Tone::Busy, "Being filled from a snapshot".into())
         );
         assert_eq!(
             state(json!({ "conditions": ["nearly_full", "management_drift"] })),

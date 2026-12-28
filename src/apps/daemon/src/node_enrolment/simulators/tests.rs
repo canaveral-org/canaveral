@@ -663,18 +663,17 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         },
         node: NODE,
     };
-    let carrier = targets
-        .carry(
-            NODE,
-            id,
-            canaveral_mobile_control::SimulatorControl::advertisement(),
-        )
-        .unwrap();
-    // Small, so that a file does not pass in one piece.
-    let (near, far) = tokio::io::duplex(1000);
-    let serving = tokio::spawn(line::serve(near, carrier));
-    let control = host.control(id).unwrap();
-    let carrying = tokio::spawn(line::carry(far, control, Arc::clone(&host), id));
+    let control = Arc::new(host.control(id).unwrap());
+    let open = || {
+        let offer = canaveral_mobile_control::SimulatorControl::advertisement();
+        let carrier = targets.carry(NODE, id, offer).unwrap();
+        // Small, so that a file does not pass in one piece.
+        let (near, far) = tokio::io::duplex(1000);
+        let carried = line::carry(far, Arc::clone(&control), Arc::clone(&host), id);
+        let serving = tokio::spawn(line::serve(near, carrier));
+        (serving, tokio::spawn(carried))
+    };
+    let (serving, carrying) = open();
 
     assert!(connector.reaches(NODE));
     let simulator = targets.provider();
@@ -685,9 +684,11 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         Ok::<_, ErrorCode>(reply.decode::<Value>())
     };
     let app = vec![7; 20_000];
-    let begin = json!({"step": "begin", "path": "app.ipa", "manifest": Manifest::of(&app),
-        "replace": true, "mode": 0o600});
-    let begun = ask(Operation::FilesUpload, Some(1), begin).await;
+    let begin = |path: &str| {
+        json!({"step": "begin", "path": path, "manifest": Manifest::of(&app),
+        "replace": true, "mode": 0o600})
+    };
+    let begun = ask(Operation::FilesUpload, Some(1), begin("app.ipa")).await;
     assert_eq!(begun, Ok(Ok(json!({"transfer": 1, "offset": 0}))));
     let chunk = json!({"step": "chunk", "transfer": 1, "offset": 0,
         "data": Bytes::new(app.clone()).unwrap()});
@@ -712,6 +713,45 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     assert_eq!(
         ask(Operation::AppsList, None, list.clone()).await,
         Ok(Err(Error::Io))
+    );
+    // One that says nothing keeps no call forever.
+    let silent = uploaded[0].ancestors().nth(2).unwrap().join("idb.sock");
+    let silent = tokio::net::UnixListener::bind(silent).unwrap();
+    tokio::time::pause();
+    assert_eq!(
+        ask(Operation::AppsList, None, list.clone()).await,
+        Err(ErrorCode::CapabilityDeadlineExceeded)
+    );
+    // An app may take longer than that.
+    let began = tokio::time::Instant::now();
+    assert_eq!(
+        ask(Operation::AppsInstall, Some(4), json!({"path": "app.ipa"})).await,
+        Err(ErrorCode::CapabilityDeadlineExceeded)
+    );
+    assert!(began.elapsed() > Duration::from_secs(120));
+    tokio::time::resume();
+    drop(silent);
+
+    // A newer line takes over, and what was unfinished on the older one is gone.
+    let parts = || {
+        let files = walk(&storage).into_iter();
+        files
+            .filter(|path| path.extension() == Some("part".as_ref()))
+            .count()
+    };
+    ask(Operation::FilesUpload, Some(5), begin("other.ipa"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(parts(), 1);
+    let (older, (serving, carrying)) = ((serving, carrying), open());
+    older.0.await.unwrap();
+    assert!(older.1.await.unwrap().is_err());
+    assert_eq!(parts(), 0);
+    let status = json!({"step": "status", "transfer": 5});
+    assert_eq!(
+        ask(Operation::FilesUpload, None, status).await,
+        Ok(Err(Error::NotFound))
     );
 
     // After its end the simulator does nothing more for its borrower.

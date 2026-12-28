@@ -14,8 +14,8 @@ struct Sample {
 }
 
 /// The newest result of each check. A result only counts in the boot that
-/// made it, and no execution outlives its executor, so neither this row nor
-/// [`Acknowledged`] is flushed to the disk.
+/// made it, and memory outlives every executor of that boot, so neither this
+/// row nor [`Acknowledged`] is flushed to the disk.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {

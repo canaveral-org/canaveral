@@ -1,6 +1,6 @@
 //! What the Storage screen says of the volumes of a project.
 
-use canaveral_sdk::types::{VolumeCondition, VolumeResource, VolumeState};
+use canaveral_sdk::types::{Id, VolumeCondition, VolumeResource, VolumeState};
 
 use crate::model::{format, look::Tone, volumes::VolumeRow};
 
@@ -13,7 +13,12 @@ pub const SERVICES_UNKNOWN: &str = "Services not read";
 
 /// The name a volume gets when nothing else names it.
 pub fn name(volume: &VolumeResource) -> String {
-    let id = volume.id.to_string();
+    unnamed(volume.id)
+}
+
+/// The same, for one that is not read yet.
+pub fn unnamed(id: Id) -> String {
+    let id = id.to_string();
     format!("volume-{}", &id[id.len() - 12..])
 }
 
@@ -87,7 +92,6 @@ fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, String)> {
         ProvisionPending => (1, Tone::Busy, "Being made"),
         AttachmentPending => (1, Tone::Busy, "Being attached"),
         GrowthPending => (2, Tone::Busy, "Growing"),
-        RestorePending => (2, Tone::Busy, "Being filled from a snapshot"),
         DeletionPending => (3, Tone::Busy, REMOVING),
         DetachUnconfirmed => (4, Tone::Warning, "Its old machine still holds it"),
         StaleCopy => (4, Tone::Warning, "An old copy is left on a machine"),

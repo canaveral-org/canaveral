@@ -166,7 +166,6 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
         (
             None,
             Mutation::CreateVolume {
-                snapshot_id: None,
                 manager: Default::default(),
                 object: volume,
                 spec: VolumeSpec {

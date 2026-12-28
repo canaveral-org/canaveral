@@ -148,7 +148,6 @@ components:
             - service
             - route
             - volume
-            - volume_snapshot
             - database
             - secret
         id: {$ref: '#/components/schemas/Id'}
@@ -187,7 +186,6 @@ components:
             - {$ref: '#/components/schemas/ServiceResource'}
             - {$ref: '#/components/schemas/RouteResource'}
             - {$ref: '#/components/schemas/VolumeResource'}
-            - {$ref: '#/components/schemas/VolumeSnapshotResource'}
             - {$ref: '#/components/schemas/DatabaseResource'}
             - {$ref: '#/components/schemas/SecretResource'}
         resourceVersion:

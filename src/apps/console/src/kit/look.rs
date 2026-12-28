@@ -32,7 +32,7 @@ icon_assets!(
     Pictures,
     [
         House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock,
-        Braces
+        Braces, Building2, Users
     ]
 );
 
@@ -66,6 +66,9 @@ pub enum Symbol {
     Cluster,
     Storage,
     Account,
+    Organisation,
+    /// The people of something.
+    People,
     /// Something that this person may not look into.
     Locked,
     /// The text that a resource is written in.
@@ -82,6 +85,8 @@ impl Symbol {
             Symbol::Cluster => IconName::Server,
             Symbol::Storage | Symbol::Kind(Kind::Database) => IconName::Database,
             Symbol::Account => IconName::CircleUser,
+            Symbol::Organisation => IconName::Building2,
+            Symbol::People => IconName::Users,
             Symbol::Locked => IconName::Lock,
             Symbol::Json => IconName::Braces,
             Symbol::Kind(Kind::Service) => IconName::Box,

@@ -100,30 +100,6 @@ crate::operations::operations! {
     delete_secret: DELETE_SECRET
         (organisation_id, project_id, resource_id) if_match [version]
         -> ();
-    /// List volume snapshots.
-    ///
-    /// `listVolumeSnapshots`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots`
-    list_volume_snapshots: LIST_VOLUME_SNAPSHOTS
-        (organisation_id, project_id) query [page: ListOptions]
-        -> crate::types::VolumeSnapshotPage;
-    /// Read a volume snapshot.
-    ///
-    /// `getVolumeSnapshot`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
-    get_volume_snapshot: GET_VOLUME_SNAPSHOT
-        (organisation_id, project_id, resource_id)
-        -> crate::types::VolumeSnapshotResource;
-    /// Take a snapshot of a volume.
-    ///
-    /// `createVolumeSnapshot`: `PUT /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
-    create_volume_snapshot: CREATE_VOLUME_SNAPSHOT
-        (organisation_id, project_id, resource_id) json [body: crate::types::VolumeSnapshotCreate]
-        -> crate::types::CreateVolumeSnapshotResponse;
-    /// Delete a volume snapshot.
-    ///
-    /// `deleteVolumeSnapshot`: `DELETE /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
-    delete_volume_snapshot: DELETE_VOLUME_SNAPSHOT
-        (organisation_id, project_id, resource_id) if_match [version]
-        -> serde_json::Value;
     /// List volumes.
     ///
     /// `listVolumes`: `GET /organisations/{organisationId}/projects/{projectId}/volumes`
@@ -178,10 +154,4 @@ crate::operations::operations! {
     get_volume_recovery: GET_VOLUME_RECOVERY
         (organisation_id, project_id, resource_id)
         -> crate::types::VolumeRecovery;
-    /// Say what a snapshot of a volume would take.
-    ///
-    /// `previewVolumeSnapshot`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview`
-    preview_volume_snapshot: PREVIEW_VOLUME_SNAPSHOT
-        (organisation_id, project_id, resource_id)
-        -> crate::types::VolumeSnapshotPreview;
 }

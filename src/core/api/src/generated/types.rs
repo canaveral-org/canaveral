@@ -136,6 +136,60 @@ impl Validate for AccountPatch {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppCrash {
+    pub app: String,
+    pub at: String,
+    pub crash: String,
+}
+
+impl Validate for AppCrash {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.app.validate().map_err(|e| e.within("app"))?;
+        self.at.validate().map_err(|e| e.within("at"))?;
+        self.crash.validate().map_err(|e| e.within("crash"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppCrashPage {
+    #[serde(deserialize_with = "validate::present")]
+    pub cursor: Option<String>,
+    pub entries: Vec<AppCrash>,
+    pub skipped: u64,
+}
+
+impl Validate for AppCrashPage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.cursor.validate().map_err(|e| e.within("cursor"))?;
+        self.entries.validate().map_err(|e| e.within("entries"))?;
+        validate::field(&self.skipped, "skipped", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(4294967295))])?;
+        self.skipped.validate().map_err(|e| e.within("skipped"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppCrashRead {
+    pub crash: String,
+    pub limit: u64,
+    pub offset: CapabilityOffset,
+}
+
+impl Validate for AppCrashRead {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.crash.validate().map_err(|e| e.within("crash"))?;
+        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(4294967295))])?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.offset.validate().map_err(|e| e.within("offset"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppId {
     pub app: String,
 }
@@ -162,6 +216,19 @@ impl Validate for AppInstall {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppLink {
+    pub link: String,
+}
+
+impl Validate for AppLink {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.link.validate().map_err(|e| e.within("link"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppList {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
     pub cursor: Option<CapabilityPageCursor>,
@@ -172,6 +239,75 @@ impl Validate for AppList {
     fn validate(&self) -> Result<(), Invalid> {
         self.cursor.validate().map_err(|e| e.within("cursor"))?;
         self.limit.validate().map_err(|e| e.within("limit"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppLog {
+    pub app: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
+    pub cursor: Option<CapabilityPageCursor>,
+    pub limit: CapabilityPageLimit,
+}
+
+impl Validate for AppLog {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.app.validate().map_err(|e| e.within("app"))?;
+        self.cursor.validate().map_err(|e| e.within("cursor"))?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppLogLine {
+    pub at: String,
+    pub level: String,
+    pub text: String,
+}
+
+impl Validate for AppLogLine {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.at.validate().map_err(|e| e.within("at"))?;
+        self.level.validate().map_err(|e| e.within("level"))?;
+        self.text.validate().map_err(|e| e.within("text"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppLogPage {
+    #[serde(deserialize_with = "validate::present")]
+    pub cursor: Option<String>,
+    pub entries: Vec<AppLogLine>,
+    pub skipped: u64,
+}
+
+impl Validate for AppLogPage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.cursor.validate().map_err(|e| e.within("cursor"))?;
+        self.entries.validate().map_err(|e| e.within("entries"))?;
+        validate::field(&self.skipped, "skipped", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(4294967295))])?;
+        self.skipped.validate().map_err(|e| e.within("skipped"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppMessage {
+    pub app: String,
+    pub payload: String,
+}
+
+impl Validate for AppMessage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.app.validate().map_err(|e| e.within("app"))?;
+        self.payload.validate().map_err(|e| e.within("payload"))?;
         Ok(())
     }
 }
@@ -654,6 +790,7 @@ pub enum CapabilityNumberedRequest {
     CommandsCancel(CapabilityNumberedRequestCommandsCancel),
     DisplayOpen(CapabilityNumberedRequestDisplayOpen),
     DisplayClose(CapabilityNumberedRequestDisplayClose),
+    DisplayRecord(CapabilityNumberedRequestDisplayRecord),
     InputPointer(CapabilityNumberedRequestInputPointer),
     InputKeys(CapabilityNumberedRequestInputKeys),
     InputText(CapabilityNumberedRequestInputText),
@@ -662,6 +799,11 @@ pub enum CapabilityNumberedRequest {
     AppsInstall(CapabilityNumberedRequestAppsInstall),
     AppsLaunch(CapabilityNumberedRequestAppsLaunch),
     AppsTerminate(CapabilityNumberedRequestAppsTerminate),
+    AppsRemove(CapabilityNumberedRequestAppsRemove),
+    AppsOpen(CapabilityNumberedRequestAppsOpen),
+    AppsNotify(CapabilityNumberedRequestAppsNotify),
+    DevicePress(CapabilityNumberedRequestDevicePress),
+    DeviceSet(CapabilityNumberedRequestDeviceSet),
 }
 
 impl<'de> Deserialize<'de> for CapabilityNumberedRequest {
@@ -752,6 +894,12 @@ impl<'de> Deserialize<'de> for CapabilityNumberedRequest {
             }
             fallback.get_or_insert(Self::DisplayClose(variant));
         }
+        if let Some((variant, valid)) = validate::variant::<CapabilityNumberedRequestDisplayRecord>(&value) {
+            if valid {
+                return Ok(Self::DisplayRecord(variant));
+            }
+            fallback.get_or_insert(Self::DisplayRecord(variant));
+        }
         if let Some((variant, valid)) = validate::variant::<CapabilityNumberedRequestInputPointer>(&value) {
             if valid {
                 return Ok(Self::InputPointer(variant));
@@ -800,6 +948,36 @@ impl<'de> Deserialize<'de> for CapabilityNumberedRequest {
             }
             fallback.get_or_insert(Self::AppsTerminate(variant));
         }
+        if let Some((variant, valid)) = validate::variant::<CapabilityNumberedRequestAppsRemove>(&value) {
+            if valid {
+                return Ok(Self::AppsRemove(variant));
+            }
+            fallback.get_or_insert(Self::AppsRemove(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<CapabilityNumberedRequestAppsOpen>(&value) {
+            if valid {
+                return Ok(Self::AppsOpen(variant));
+            }
+            fallback.get_or_insert(Self::AppsOpen(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<CapabilityNumberedRequestAppsNotify>(&value) {
+            if valid {
+                return Ok(Self::AppsNotify(variant));
+            }
+            fallback.get_or_insert(Self::AppsNotify(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<CapabilityNumberedRequestDevicePress>(&value) {
+            if valid {
+                return Ok(Self::DevicePress(variant));
+            }
+            fallback.get_or_insert(Self::DevicePress(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<CapabilityNumberedRequestDeviceSet>(&value) {
+            if valid {
+                return Ok(Self::DeviceSet(variant));
+            }
+            fallback.get_or_insert(Self::DeviceSet(variant));
+        }
         fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of CapabilityNumberedRequest"))
     }
 }
@@ -821,6 +999,7 @@ impl Validate for CapabilityNumberedRequest {
             Self::CommandsCancel(value) => value.validate(),
             Self::DisplayOpen(value) => value.validate(),
             Self::DisplayClose(value) => value.validate(),
+            Self::DisplayRecord(value) => value.validate(),
             Self::InputPointer(value) => value.validate(),
             Self::InputKeys(value) => value.validate(),
             Self::InputText(value) => value.validate(),
@@ -829,6 +1008,11 @@ impl Validate for CapabilityNumberedRequest {
             Self::AppsInstall(value) => value.validate(),
             Self::AppsLaunch(value) => value.validate(),
             Self::AppsTerminate(value) => value.validate(),
+            Self::AppsRemove(value) => value.validate(),
+            Self::AppsOpen(value) => value.validate(),
+            Self::AppsNotify(value) => value.validate(),
+            Self::DevicePress(value) => value.validate(),
+            Self::DeviceSet(value) => value.validate(),
         }
     }
 }
@@ -892,6 +1076,72 @@ impl Validate for CapabilityNumberedRequestAppsLaunch {
         validate::field(&self.mutation, "mutation", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(18446744073709551615))])?;
         self.mutation.validate().map_err(|e| e.within("mutation"))?;
         validate::field(&self.operation, "operation", &[Check::Const("\"apps.launch\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityNumberedRequestAppsNotify {
+    pub arguments: AppMessage,
+    pub mutation: u64,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityNumberedRequestAppsNotify {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        validate::field(&self.mutation, "mutation", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(18446744073709551615))])?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"apps.notify\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityNumberedRequestAppsOpen {
+    pub arguments: AppLink,
+    pub mutation: u64,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityNumberedRequestAppsOpen {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        validate::field(&self.mutation, "mutation", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(18446744073709551615))])?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"apps.open\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityNumberedRequestAppsRemove {
+    pub arguments: AppId,
+    pub mutation: u64,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityNumberedRequestAppsRemove {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        validate::field(&self.mutation, "mutation", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(18446744073709551615))])?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"apps.remove\"")])?;
         self.operation.validate().map_err(|e| e.within("operation"))?;
         validate::field(&self.version, "version", &[Check::Const("1")])?;
         self.version.validate().map_err(|e| e.within("version"))?;
@@ -967,6 +1217,50 @@ impl Validate for CapabilityNumberedRequestCommandsRun {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityNumberedRequestDevicePress {
+    pub arguments: DevicePress,
+    pub mutation: u64,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityNumberedRequestDevicePress {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        validate::field(&self.mutation, "mutation", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(18446744073709551615))])?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"device.press\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityNumberedRequestDeviceSet {
+    pub arguments: DeviceSetting,
+    pub mutation: u64,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityNumberedRequestDeviceSet {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        validate::field(&self.mutation, "mutation", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(18446744073709551615))])?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"device.set\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilityNumberedRequestDisplayClose {
     pub arguments: DisplayViewId,
     pub mutation: u64,
@@ -1002,6 +1296,28 @@ impl Validate for CapabilityNumberedRequestDisplayOpen {
         validate::field(&self.mutation, "mutation", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(18446744073709551615))])?;
         self.mutation.validate().map_err(|e| e.within("mutation"))?;
         validate::field(&self.operation, "operation", &[Check::Const("\"display.open\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityNumberedRequestDisplayRecord {
+    pub arguments: DisplayRecordingChange,
+    pub mutation: u64,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityNumberedRequestDisplayRecord {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        validate::field(&self.mutation, "mutation", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(18446744073709551615))])?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"display.record\"")])?;
         self.operation.validate().map_err(|e| e.within("operation"))?;
         validate::field(&self.version, "version", &[Check::Const("1")])?;
         self.version.validate().map_err(|e| e.within("version"))?;
@@ -1401,6 +1717,8 @@ pub enum CapabilityOperation {
     DisplayFrames,
     #[serde(rename = "display.close")]
     DisplayClose,
+    #[serde(rename = "display.record")]
+    DisplayRecord,
     #[serde(rename = "input.pointer")]
     InputPointer,
     #[serde(rename = "input.keys")]
@@ -1423,6 +1741,18 @@ pub enum CapabilityOperation {
     AppsTerminate,
     #[serde(rename = "apps.list")]
     AppsList,
+    #[serde(rename = "apps.remove")]
+    AppsRemove,
+    #[serde(rename = "apps.open")]
+    AppsOpen,
+    #[serde(rename = "apps.notify")]
+    AppsNotify,
+    #[serde(rename = "apps.log")]
+    AppsLog,
+    #[serde(rename = "apps.crashes")]
+    AppsCrashes,
+    #[serde(rename = "apps.crash")]
+    AppsCrash,
     #[serde(rename = "network.tunnel")]
     NetworkTunnel,
     #[serde(rename = "network.forward")]
@@ -1437,10 +1767,16 @@ pub enum CapabilityOperation {
     LifecycleSnapshot,
     #[serde(rename = "lifecycle.restore")]
     LifecycleRestore,
+    #[serde(rename = "device.controls")]
+    DeviceControls,
+    #[serde(rename = "device.press")]
+    DevicePress,
+    #[serde(rename = "device.set")]
+    DeviceSet,
 }
 
 impl CapabilityOperation {
-    pub const ALL: &'static [Self] = &[Self::FilesList, Self::FilesStat, Self::FilesRead, Self::FilesWrite, Self::FilesUpload, Self::FilesDownload, Self::FilesDelete, Self::FilesMkdir, Self::TerminalOpen, Self::TerminalAttach, Self::TerminalResize, Self::TerminalWrite, Self::TerminalReconnect, Self::TerminalClose, Self::CommandsRun, Self::CommandsInspect, Self::CommandsCancel, Self::DisplayOpen, Self::DisplayFrames, Self::DisplayClose, Self::InputPointer, Self::InputKeys, Self::InputText, Self::InputGestures, Self::AccessibilityTree, Self::AccessibilityQuery, Self::AccessibilityAct, Self::AppsInstall, Self::AppsLaunch, Self::AppsTerminate, Self::AppsList, Self::NetworkTunnel, Self::NetworkForward, Self::LifecycleStart, Self::LifecycleStop, Self::LifecycleRestart, Self::LifecycleSnapshot, Self::LifecycleRestore];
+    pub const ALL: &'static [Self] = &[Self::FilesList, Self::FilesStat, Self::FilesRead, Self::FilesWrite, Self::FilesUpload, Self::FilesDownload, Self::FilesDelete, Self::FilesMkdir, Self::TerminalOpen, Self::TerminalAttach, Self::TerminalResize, Self::TerminalWrite, Self::TerminalReconnect, Self::TerminalClose, Self::CommandsRun, Self::CommandsInspect, Self::CommandsCancel, Self::DisplayOpen, Self::DisplayFrames, Self::DisplayClose, Self::DisplayRecord, Self::InputPointer, Self::InputKeys, Self::InputText, Self::InputGestures, Self::AccessibilityTree, Self::AccessibilityQuery, Self::AccessibilityAct, Self::AppsInstall, Self::AppsLaunch, Self::AppsTerminate, Self::AppsList, Self::AppsRemove, Self::AppsOpen, Self::AppsNotify, Self::AppsLog, Self::AppsCrashes, Self::AppsCrash, Self::NetworkTunnel, Self::NetworkForward, Self::LifecycleStart, Self::LifecycleStop, Self::LifecycleRestart, Self::LifecycleSnapshot, Self::LifecycleRestore, Self::DeviceControls, Self::DevicePress, Self::DeviceSet];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -1465,6 +1801,7 @@ impl CapabilityOperation {
             Self::DisplayOpen => "display.open",
             Self::DisplayFrames => "display.frames",
             Self::DisplayClose => "display.close",
+            Self::DisplayRecord => "display.record",
             Self::InputPointer => "input.pointer",
             Self::InputKeys => "input.keys",
             Self::InputText => "input.text",
@@ -1476,6 +1813,12 @@ impl CapabilityOperation {
             Self::AppsLaunch => "apps.launch",
             Self::AppsTerminate => "apps.terminate",
             Self::AppsList => "apps.list",
+            Self::AppsRemove => "apps.remove",
+            Self::AppsOpen => "apps.open",
+            Self::AppsNotify => "apps.notify",
+            Self::AppsLog => "apps.log",
+            Self::AppsCrashes => "apps.crashes",
+            Self::AppsCrash => "apps.crash",
             Self::NetworkTunnel => "network.tunnel",
             Self::NetworkForward => "network.forward",
             Self::LifecycleStart => "lifecycle.start",
@@ -1483,6 +1826,9 @@ impl CapabilityOperation {
             Self::LifecycleRestart => "lifecycle.restart",
             Self::LifecycleSnapshot => "lifecycle.snapshot",
             Self::LifecycleRestore => "lifecycle.restore",
+            Self::DeviceControls => "device.controls",
+            Self::DevicePress => "device.press",
+            Self::DeviceSet => "device.set",
         }
     }
 }
@@ -1628,9 +1974,13 @@ pub enum CapabilityUnnumberedRequest {
     TerminalAttach(CapabilityUnnumberedRequestTerminalAttach),
     CommandsInspect(CapabilityUnnumberedRequestCommandsInspect),
     DisplayFrames(CapabilityUnnumberedRequestDisplayFrames),
+    DisplayRecord(CapabilityUnnumberedRequestDisplayRecord),
     AccessibilityTree(CapabilityUnnumberedRequestAccessibilityTree),
     AccessibilityQuery(CapabilityUnnumberedRequestAccessibilityQuery),
     AppsList(CapabilityUnnumberedRequestAppsList),
+    AppsLog(CapabilityUnnumberedRequestAppsLog),
+    AppsCrashes(CapabilityUnnumberedRequestAppsCrashes),
+    AppsCrash(CapabilityUnnumberedRequestAppsCrash),
     NetworkTunnel(CapabilityUnnumberedRequestNetworkTunnel),
     NetworkForward(CapabilityUnnumberedRequestNetworkForward),
     LifecycleStart(CapabilityUnnumberedRequestLifecycleStart),
@@ -1638,6 +1988,7 @@ pub enum CapabilityUnnumberedRequest {
     LifecycleRestart(CapabilityUnnumberedRequestLifecycleRestart),
     LifecycleSnapshot(CapabilityUnnumberedRequestLifecycleSnapshot),
     LifecycleRestore(CapabilityUnnumberedRequestLifecycleRestore),
+    DeviceControls(CapabilityUnnumberedRequestDeviceControls),
 }
 
 impl<'de> Deserialize<'de> for CapabilityUnnumberedRequest {
@@ -1692,6 +2043,12 @@ impl<'de> Deserialize<'de> for CapabilityUnnumberedRequest {
             }
             fallback.get_or_insert(Self::DisplayFrames(variant));
         }
+        if let Some((variant, valid)) = validate::variant::<CapabilityUnnumberedRequestDisplayRecord>(&value) {
+            if valid {
+                return Ok(Self::DisplayRecord(variant));
+            }
+            fallback.get_or_insert(Self::DisplayRecord(variant));
+        }
         if let Some((variant, valid)) = validate::variant::<CapabilityUnnumberedRequestAccessibilityTree>(&value) {
             if valid {
                 return Ok(Self::AccessibilityTree(variant));
@@ -1709,6 +2066,24 @@ impl<'de> Deserialize<'de> for CapabilityUnnumberedRequest {
                 return Ok(Self::AppsList(variant));
             }
             fallback.get_or_insert(Self::AppsList(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<CapabilityUnnumberedRequestAppsLog>(&value) {
+            if valid {
+                return Ok(Self::AppsLog(variant));
+            }
+            fallback.get_or_insert(Self::AppsLog(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<CapabilityUnnumberedRequestAppsCrashes>(&value) {
+            if valid {
+                return Ok(Self::AppsCrashes(variant));
+            }
+            fallback.get_or_insert(Self::AppsCrashes(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<CapabilityUnnumberedRequestAppsCrash>(&value) {
+            if valid {
+                return Ok(Self::AppsCrash(variant));
+            }
+            fallback.get_or_insert(Self::AppsCrash(variant));
         }
         if let Some((variant, valid)) = validate::variant::<CapabilityUnnumberedRequestNetworkTunnel>(&value) {
             if valid {
@@ -1752,6 +2127,12 @@ impl<'de> Deserialize<'de> for CapabilityUnnumberedRequest {
             }
             fallback.get_or_insert(Self::LifecycleRestore(variant));
         }
+        if let Some((variant, valid)) = validate::variant::<CapabilityUnnumberedRequestDeviceControls>(&value) {
+            if valid {
+                return Ok(Self::DeviceControls(variant));
+            }
+            fallback.get_or_insert(Self::DeviceControls(variant));
+        }
         fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of CapabilityUnnumberedRequest"))
     }
 }
@@ -1767,9 +2148,13 @@ impl Validate for CapabilityUnnumberedRequest {
             Self::TerminalAttach(value) => value.validate(),
             Self::CommandsInspect(value) => value.validate(),
             Self::DisplayFrames(value) => value.validate(),
+            Self::DisplayRecord(value) => value.validate(),
             Self::AccessibilityTree(value) => value.validate(),
             Self::AccessibilityQuery(value) => value.validate(),
             Self::AppsList(value) => value.validate(),
+            Self::AppsLog(value) => value.validate(),
+            Self::AppsCrashes(value) => value.validate(),
+            Self::AppsCrash(value) => value.validate(),
             Self::NetworkTunnel(value) => value.validate(),
             Self::NetworkForward(value) => value.validate(),
             Self::LifecycleStart(value) => value.validate(),
@@ -1777,6 +2162,7 @@ impl Validate for CapabilityUnnumberedRequest {
             Self::LifecycleRestart(value) => value.validate(),
             Self::LifecycleSnapshot(value) => value.validate(),
             Self::LifecycleRestore(value) => value.validate(),
+            Self::DeviceControls(value) => value.validate(),
         }
     }
 }
@@ -1827,6 +2213,50 @@ impl Validate for CapabilityUnnumberedRequestAccessibilityTree {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityUnnumberedRequestAppsCrash {
+    pub arguments: AppCrashRead,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityUnnumberedRequestAppsCrash {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"apps.crash\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityUnnumberedRequestAppsCrashes {
+    pub arguments: AppList,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityUnnumberedRequestAppsCrashes {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"apps.crashes\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilityUnnumberedRequestAppsList {
     pub arguments: AppList,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1840,6 +2270,28 @@ impl Validate for CapabilityUnnumberedRequestAppsList {
         self.arguments.validate().map_err(|e| e.within("arguments"))?;
         self.mutation.validate().map_err(|e| e.within("mutation"))?;
         validate::field(&self.operation, "operation", &[Check::Const("\"apps.list\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityUnnumberedRequestAppsLog {
+    pub arguments: AppLog,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityUnnumberedRequestAppsLog {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"apps.log\"")])?;
         self.operation.validate().map_err(|e| e.within("operation"))?;
         validate::field(&self.version, "version", &[Check::Const("1")])?;
         self.version.validate().map_err(|e| e.within("version"))?;
@@ -1871,6 +2323,28 @@ impl Validate for CapabilityUnnumberedRequestCommandsInspect {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityUnnumberedRequestDeviceControls {
+    pub arguments: CapabilityEmpty,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityUnnumberedRequestDeviceControls {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"device.controls\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilityUnnumberedRequestDisplayFrames {
     pub arguments: DisplayFrames,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1884,6 +2358,28 @@ impl Validate for CapabilityUnnumberedRequestDisplayFrames {
         self.arguments.validate().map_err(|e| e.within("arguments"))?;
         self.mutation.validate().map_err(|e| e.within("mutation"))?;
         validate::field(&self.operation, "operation", &[Check::Const("\"display.frames\"")])?;
+        self.operation.validate().map_err(|e| e.within("operation"))?;
+        validate::field(&self.version, "version", &[Check::Const("1")])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapabilityUnnumberedRequestDisplayRecord {
+    pub arguments: DisplayRecordingRead,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    pub operation: CapabilityOperation,
+    pub version: u64,
+}
+
+impl Validate for CapabilityUnnumberedRequestDisplayRecord {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.arguments.validate().map_err(|e| e.within("arguments"))?;
+        self.mutation.validate().map_err(|e| e.within("mutation"))?;
+        validate::field(&self.operation, "operation", &[Check::Const("\"display.record\"")])?;
         self.operation.validate().map_err(|e| e.within("operation"))?;
         validate::field(&self.version, "version", &[Check::Const("1")])?;
         self.version.validate().map_err(|e| e.within("version"))?;
@@ -3173,6 +3669,357 @@ impl Validate for DatabaseSpec {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceAppearance {
+    pub setting: String,
+    pub value: DeviceAppearanceValue,
+}
+
+impl Validate for DeviceAppearance {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.setting, "setting", &[Check::Const("\"appearance\"")])?;
+        self.setting.validate().map_err(|e| e.within("setting"))?;
+        self.value.validate().map_err(|e| e.within("value"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DeviceAppearanceValue {
+    #[serde(rename = "light")]
+    Light,
+    #[serde(rename = "dark")]
+    Dark,
+}
+
+impl DeviceAppearanceValue {
+    pub const ALL: &'static [Self] = &[Self::Light, Self::Dark];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+impl Validate for DeviceAppearanceValue {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DeviceButton {
+    #[serde(rename = "home")]
+    Home,
+    #[serde(rename = "lock")]
+    Lock,
+    #[serde(rename = "siri")]
+    Siri,
+    #[serde(rename = "volume_up")]
+    VolumeUp,
+    #[serde(rename = "volume_down")]
+    VolumeDown,
+}
+
+impl DeviceButton {
+    pub const ALL: &'static [Self] = &[Self::Home, Self::Lock, Self::Siri, Self::VolumeUp, Self::VolumeDown];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::Lock => "lock",
+            Self::Siri => "siri",
+            Self::VolumeUp => "volume_up",
+            Self::VolumeDown => "volume_down",
+        }
+    }
+}
+
+impl Validate for DeviceButton {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceControls {
+    pub buttons: Vec<DeviceButton>,
+    pub permissions: Vec<DevicePermission>,
+    pub settings: Vec<DeviceControlsSettingsItem>,
+}
+
+impl Validate for DeviceControls {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.buttons.validate().map_err(|e| e.within("buttons"))?;
+        self.permissions.validate().map_err(|e| e.within("permissions"))?;
+        self.settings.validate().map_err(|e| e.within("settings"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DeviceControlsSettingsItem {
+    #[serde(rename = "rotation")]
+    Rotation,
+    #[serde(rename = "appearance")]
+    Appearance,
+    #[serde(rename = "language")]
+    Language,
+    #[serde(rename = "location")]
+    Location,
+    #[serde(rename = "permission")]
+    Permission,
+}
+
+impl DeviceControlsSettingsItem {
+    pub const ALL: &'static [Self] = &[Self::Rotation, Self::Appearance, Self::Language, Self::Location, Self::Permission];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rotation => "rotation",
+            Self::Appearance => "appearance",
+            Self::Language => "language",
+            Self::Location => "location",
+            Self::Permission => "permission",
+        }
+    }
+}
+
+impl Validate for DeviceControlsSettingsItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceLanguage {
+    pub language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
+    pub region: Option<Option<String>>,
+    pub setting: String,
+}
+
+impl Validate for DeviceLanguage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.language.validate().map_err(|e| e.within("language"))?;
+        self.region.validate().map_err(|e| e.within("region"))?;
+        validate::field(&self.setting, "setting", &[Check::Const("\"language\"")])?;
+        self.setting.validate().map_err(|e| e.within("setting"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceLocation {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub setting: String,
+}
+
+impl Validate for DeviceLocation {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.latitude, "latitude", &[Check::Minimum(Num::Int(-90)), Check::Maximum(Num::Int(90))])?;
+        self.latitude.validate().map_err(|e| e.within("latitude"))?;
+        validate::field(&self.longitude, "longitude", &[Check::Minimum(Num::Int(-180)), Check::Maximum(Num::Int(180))])?;
+        self.longitude.validate().map_err(|e| e.within("longitude"))?;
+        validate::field(&self.setting, "setting", &[Check::Const("\"location\"")])?;
+        self.setting.validate().map_err(|e| e.within("setting"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DevicePermission {
+    #[serde(rename = "camera")]
+    Camera,
+    #[serde(rename = "contacts")]
+    Contacts,
+    #[serde(rename = "location")]
+    Location,
+    #[serde(rename = "microphone")]
+    Microphone,
+    #[serde(rename = "notifications")]
+    Notifications,
+    #[serde(rename = "photos")]
+    Photos,
+}
+
+impl DevicePermission {
+    pub const ALL: &'static [Self] = &[Self::Camera, Self::Contacts, Self::Location, Self::Microphone, Self::Notifications, Self::Photos];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::Contacts => "contacts",
+            Self::Location => "location",
+            Self::Microphone => "microphone",
+            Self::Notifications => "notifications",
+            Self::Photos => "photos",
+        }
+    }
+}
+
+impl Validate for DevicePermission {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicePermit {
+    pub allowed: bool,
+    pub app: String,
+    pub permission: DevicePermission,
+    pub setting: String,
+}
+
+impl Validate for DevicePermit {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.allowed.validate().map_err(|e| e.within("allowed"))?;
+        self.app.validate().map_err(|e| e.within("app"))?;
+        self.permission.validate().map_err(|e| e.within("permission"))?;
+        validate::field(&self.setting, "setting", &[Check::Const("\"permission\"")])?;
+        self.setting.validate().map_err(|e| e.within("setting"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicePress {
+    pub button: DeviceButton,
+    #[serde(rename = "hold_ms")]
+    pub hold_ms: u64,
+}
+
+impl Validate for DevicePress {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.button.validate().map_err(|e| e.within("button"))?;
+        validate::field(&self.hold_ms, "hold_ms", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(4294967295))])?;
+        self.hold_ms.validate().map_err(|e| e.within("hold_ms"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceRotation {
+    pub setting: String,
+    pub value: DeviceRotationValue,
+}
+
+impl Validate for DeviceRotation {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.setting, "setting", &[Check::Const("\"rotation\"")])?;
+        self.setting.validate().map_err(|e| e.within("setting"))?;
+        self.value.validate().map_err(|e| e.within("value"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DeviceRotationValue {
+    #[serde(rename = "portrait")]
+    Portrait,
+    #[serde(rename = "portrait_upside_down")]
+    PortraitUpsideDown,
+    #[serde(rename = "landscape_left")]
+    LandscapeLeft,
+    #[serde(rename = "landscape_right")]
+    LandscapeRight,
+}
+
+impl DeviceRotationValue {
+    pub const ALL: &'static [Self] = &[Self::Portrait, Self::PortraitUpsideDown, Self::LandscapeLeft, Self::LandscapeRight];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Portrait => "portrait",
+            Self::PortraitUpsideDown => "portrait_upside_down",
+            Self::LandscapeLeft => "landscape_left",
+            Self::LandscapeRight => "landscape_right",
+        }
+    }
+}
+
+impl Validate for DeviceRotationValue {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum DeviceSetting {
+    DeviceRotation(DeviceRotation),
+    DeviceAppearance(DeviceAppearance),
+    DeviceLanguage(DeviceLanguage),
+    DeviceLocation(DeviceLocation),
+    DevicePermit(DevicePermit),
+}
+
+impl<'de> Deserialize<'de> for DeviceSetting {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<DeviceRotation>(&value) {
+            if valid {
+                return Ok(Self::DeviceRotation(variant));
+            }
+            fallback.get_or_insert(Self::DeviceRotation(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<DeviceAppearance>(&value) {
+            if valid {
+                return Ok(Self::DeviceAppearance(variant));
+            }
+            fallback.get_or_insert(Self::DeviceAppearance(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<DeviceLanguage>(&value) {
+            if valid {
+                return Ok(Self::DeviceLanguage(variant));
+            }
+            fallback.get_or_insert(Self::DeviceLanguage(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<DeviceLocation>(&value) {
+            if valid {
+                return Ok(Self::DeviceLocation(variant));
+            }
+            fallback.get_or_insert(Self::DeviceLocation(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<DevicePermit>(&value) {
+            if valid {
+                return Ok(Self::DevicePermit(variant));
+            }
+            fallback.get_or_insert(Self::DevicePermit(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of DeviceSetting"))
+    }
+}
+
+impl Validate for DeviceSetting {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::DeviceRotation(value) => value.validate(),
+            Self::DeviceAppearance(value) => value.validate(),
+            Self::DeviceLanguage(value) => value.validate(),
+            Self::DeviceLocation(value) => value.validate(),
+            Self::DevicePermit(value) => value.validate(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum DisplayControl {
@@ -3434,6 +4281,121 @@ impl Validate for DisplayOpen {
         self.max_height.validate().map_err(|e| e.within("max_height"))?;
         validate::field(&self.max_width, "max_width", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(4294967295))])?;
         self.max_width.validate().map_err(|e| e.within("max_width"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum DisplayRecordingChange {
+    Start(DisplayRecordingChangeStart),
+    Stop(DisplayRecordingChangeStop),
+}
+
+impl<'de> Deserialize<'de> for DisplayRecordingChange {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<DisplayRecordingChangeStart>(&value) {
+            if valid {
+                return Ok(Self::Start(variant));
+            }
+            fallback.get_or_insert(Self::Start(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<DisplayRecordingChangeStop>(&value) {
+            if valid {
+                return Ok(Self::Stop(variant));
+            }
+            fallback.get_or_insert(Self::Stop(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of DisplayRecordingChange"))
+    }
+}
+
+impl Validate for DisplayRecordingChange {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::Start(value) => value.validate(),
+            Self::Stop(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DisplayRecordingChangeStart {
+    pub step: String,
+}
+
+impl Validate for DisplayRecordingChangeStart {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.step, "step", &[Check::Const("\"start\"")])?;
+        self.step.validate().map_err(|e| e.within("step"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DisplayRecordingChangeStop {
+    pub recording: CapabilityHandle,
+    pub step: String,
+}
+
+impl Validate for DisplayRecordingChangeStop {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.recording.validate().map_err(|e| e.within("recording"))?;
+        validate::field(&self.step, "step", &[Check::Const("\"stop\"")])?;
+        self.step.validate().map_err(|e| e.within("step"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DisplayRecordingId {
+    pub recording: CapabilityHandle,
+}
+
+impl Validate for DisplayRecordingId {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.recording.validate().map_err(|e| e.within("recording"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DisplayRecordingRead {
+    pub limit: u64,
+    pub offset: CapabilityOffset,
+    pub recording: CapabilityHandle,
+    pub step: String,
+}
+
+impl Validate for DisplayRecordingRead {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(4294967295))])?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.offset.validate().map_err(|e| e.within("offset"))?;
+        self.recording.validate().map_err(|e| e.within("recording"))?;
+        validate::field(&self.step, "step", &[Check::Const("\"read\"")])?;
+        self.step.validate().map_err(|e| e.within("step"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DisplayRecordingReady {
+    pub manifest: TransferManifest,
+    pub recording: CapabilityHandle,
+}
+
+impl Validate for DisplayRecordingReady {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.manifest.validate().map_err(|e| e.within("manifest"))?;
+        self.recording.validate().map_err(|e| e.within("recording"))?;
         Ok(())
     }
 }
@@ -4350,14 +5312,6 @@ pub enum ErrorCode {
     VolumeReportStale,
     #[serde(rename = "volume_report_authority")]
     VolumeReportAuthority,
-    #[serde(rename = "volume_snapshot_in_progress")]
-    VolumeSnapshotInProgress,
-    #[serde(rename = "volume_snapshot_in_use")]
-    VolumeSnapshotInUse,
-    #[serde(rename = "volume_snapshot_not_ready")]
-    VolumeSnapshotNotReady,
-    #[serde(rename = "volume_snapshot_unsupported")]
-    VolumeSnapshotUnsupported,
     #[serde(rename = "secret_quota")]
     SecretQuota,
     #[serde(rename = "secret_in_use")]
@@ -4617,7 +5571,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -4671,10 +5625,6 @@ impl ErrorCode {
             Self::VolumeDetachHeld => "volume_detach_held",
             Self::VolumeReportStale => "volume_report_stale",
             Self::VolumeReportAuthority => "volume_report_authority",
-            Self::VolumeSnapshotInProgress => "volume_snapshot_in_progress",
-            Self::VolumeSnapshotInUse => "volume_snapshot_in_use",
-            Self::VolumeSnapshotNotReady => "volume_snapshot_not_ready",
-            Self::VolumeSnapshotUnsupported => "volume_snapshot_unsupported",
             Self::SecretQuota => "secret_quota",
             Self::SecretInUse => "secret_in_use",
             Self::SecretUnresolved => "secret_unresolved",
@@ -13428,12 +14378,10 @@ pub enum VolumeCondition {
     ManagementDrift,
     #[serde(rename = "nearly_full")]
     NearlyFull,
-    #[serde(rename = "restore_pending")]
-    RestorePending,
 }
 
 impl VolumeCondition {
-    pub const ALL: &'static [Self] = &[Self::AllocationPending, Self::ProvisionPending, Self::GrowthPending, Self::DeletionPending, Self::AttachmentPending, Self::DetachUnconfirmed, Self::Unavailable, Self::EngineRefused, Self::StaleCopy, Self::ManagementDrift, Self::NearlyFull, Self::RestorePending];
+    pub const ALL: &'static [Self] = &[Self::AllocationPending, Self::ProvisionPending, Self::GrowthPending, Self::DeletionPending, Self::AttachmentPending, Self::DetachUnconfirmed, Self::Unavailable, Self::EngineRefused, Self::StaleCopy, Self::ManagementDrift, Self::NearlyFull];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -13449,7 +14397,6 @@ impl VolumeCondition {
             Self::StaleCopy => "stale_copy",
             Self::ManagementDrift => "management_drift",
             Self::NearlyFull => "nearly_full",
-            Self::RestorePending => "restore_pending",
         }
     }
 }
@@ -13469,8 +14416,6 @@ pub struct VolumeCreate {
     pub name: Option<VolumeName>,
     pub placement: VolumePlacement,
     pub size_bytes: VolumeBytes,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<Id>,
 }
 
 impl Validate for VolumeCreate {
@@ -13479,7 +14424,6 @@ impl Validate for VolumeCreate {
         self.name.validate().map_err(|e| e.within("name"))?;
         self.placement.validate().map_err(|e| e.within("placement"))?;
         self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
-        self.snapshot_id.validate().map_err(|e| e.within("snapshotId"))?;
         Ok(())
     }
 }
@@ -13733,8 +14677,6 @@ pub struct VolumeResource {
     #[serde(deserialize_with = "validate::present")]
     pub observed: Option<VolumeObservation>,
     pub project: ProjectScope,
-    #[serde(deserialize_with = "validate::present")]
-    pub restored_from: Option<Id>,
     pub spec: VolumeSpec,
     pub state: VolumeState,
     #[serde(deserialize_with = "validate::present")]
@@ -13751,259 +14693,10 @@ impl Validate for VolumeResource {
         self.managed_by.validate().map_err(|e| e.within("managedBy"))?;
         self.observed.validate().map_err(|e| e.within("observed"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
-        self.restored_from.validate().map_err(|e| e.within("restoredFrom"))?;
         self.spec.validate().map_err(|e| e.within("spec"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.usage.validate().map_err(|e| e.within("usage"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum VolumeSnapshotBlock {
-    #[serde(rename = "volume_not_ready")]
-    VolumeNotReady,
-    #[serde(rename = "volume_unused")]
-    VolumeUnused,
-    #[serde(rename = "snapshot_in_progress")]
-    SnapshotInProgress,
-    #[serde(rename = "node_unavailable")]
-    NodeUnavailable,
-    #[serde(rename = "node_outdated")]
-    NodeOutdated,
-    #[serde(rename = "node_full")]
-    NodeFull,
-    #[serde(rename = "over_quota")]
-    OverQuota,
-}
-
-impl VolumeSnapshotBlock {
-    pub const ALL: &'static [Self] = &[Self::VolumeNotReady, Self::VolumeUnused, Self::SnapshotInProgress, Self::NodeUnavailable, Self::NodeOutdated, Self::NodeFull, Self::OverQuota];
-
-    /// The value on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::VolumeNotReady => "volume_not_ready",
-            Self::VolumeUnused => "volume_unused",
-            Self::SnapshotInProgress => "snapshot_in_progress",
-            Self::NodeUnavailable => "node_unavailable",
-            Self::NodeOutdated => "node_outdated",
-            Self::NodeFull => "node_full",
-            Self::OverQuota => "over_quota",
-        }
-    }
-}
-
-impl Validate for VolumeSnapshotBlock {
-    fn validate(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VolumeSnapshotCreate {
-    pub volume_id: Id,
-}
-
-impl Validate for VolumeSnapshotCreate {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.volume_id.validate().map_err(|e| e.within("volumeId"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum VolumeSnapshotFailure {
-    #[serde(rename = "no_room")]
-    NoRoom,
-    #[serde(rename = "pause_too_long")]
-    PauseTooLong,
-    #[serde(rename = "volume_unused")]
-    VolumeUnused,
-    #[serde(rename = "volume_changed")]
-    VolumeChanged,
-    #[serde(rename = "node_failed")]
-    NodeFailed,
-    #[serde(rename = "node_lost")]
-    NodeLost,
-}
-
-impl VolumeSnapshotFailure {
-    pub const ALL: &'static [Self] = &[Self::NoRoom, Self::PauseTooLong, Self::VolumeUnused, Self::VolumeChanged, Self::NodeFailed, Self::NodeLost];
-
-    /// The value on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::NoRoom => "no_room",
-            Self::PauseTooLong => "pause_too_long",
-            Self::VolumeUnused => "volume_unused",
-            Self::VolumeChanged => "volume_changed",
-            Self::NodeFailed => "node_failed",
-            Self::NodeLost => "node_lost",
-        }
-    }
-}
-
-impl Validate for VolumeSnapshotFailure {
-    fn validate(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VolumeSnapshotPage {
-    pub items: Vec<VolumeSnapshotResource>,
-    #[serde(deserialize_with = "validate::present")]
-    pub next_cursor: Option<Cursor>,
-    #[serde(deserialize_with = "validate::present")]
-    pub watch_cursor: Option<Cursor>,
-}
-
-impl Validate for VolumeSnapshotPage {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.items.validate().map_err(|e| e.within("items"))?;
-        self.next_cursor.validate().map_err(|e| e.within("nextCursor"))?;
-        self.watch_cursor.validate().map_err(|e| e.within("watchCursor"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VolumeSnapshotPreview {
-    #[serde(deserialize_with = "validate::present")]
-    pub block: Option<VolumeSnapshotBlock>,
-    pub copy_seconds: u64,
-    pub max_pause_seconds: u64,
-    pub measured: bool,
-    pub needed_bytes: u64,
-    #[serde(deserialize_with = "validate::present")]
-    pub pause_seconds: Option<u64>,
-    pub reserved_bytes: u64,
-}
-
-impl Validate for VolumeSnapshotPreview {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.block.validate().map_err(|e| e.within("block"))?;
-        validate::field(&self.copy_seconds, "copySeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
-        self.copy_seconds.validate().map_err(|e| e.within("copySeconds"))?;
-        validate::field(&self.max_pause_seconds, "maxPauseSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
-        self.max_pause_seconds.validate().map_err(|e| e.within("maxPauseSeconds"))?;
-        self.measured.validate().map_err(|e| e.within("measured"))?;
-        validate::field(&self.needed_bytes, "neededBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
-        self.needed_bytes.validate().map_err(|e| e.within("neededBytes"))?;
-        validate::field(&self.pause_seconds, "pauseSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
-        self.pause_seconds.validate().map_err(|e| e.within("pauseSeconds"))?;
-        validate::field(&self.reserved_bytes, "reservedBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
-        self.reserved_bytes.validate().map_err(|e| e.within("reservedBytes"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VolumeSnapshotResource {
-    pub created_at: Timestamp,
-    #[serde(deserialize_with = "validate::present")]
-    pub failure: Option<VolumeSnapshotFailure>,
-    pub id: Id,
-    pub node_id: Id,
-    pub project: ProjectScope,
-    #[serde(deserialize_with = "validate::present")]
-    pub result: Option<VolumeSnapshotResult>,
-    pub size_bytes: VolumeBytes,
-    pub state: VolumeSnapshotState,
-    pub version: Version,
-    pub volume: VolumeSnapshotSource,
-}
-
-impl Validate for VolumeSnapshotResource {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.created_at.validate().map_err(|e| e.within("createdAt"))?;
-        self.failure.validate().map_err(|e| e.within("failure"))?;
-        self.id.validate().map_err(|e| e.within("id"))?;
-        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
-        self.project.validate().map_err(|e| e.within("project"))?;
-        self.result.validate().map_err(|e| e.within("result"))?;
-        self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
-        self.state.validate().map_err(|e| e.within("state"))?;
-        self.version.validate().map_err(|e| e.within("version"))?;
-        self.volume.validate().map_err(|e| e.within("volume"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VolumeSnapshotResult {
-    #[serde(deserialize_with = "validate::present")]
-    pub paused_milliseconds: Option<u64>,
-    pub shares_data: bool,
-    pub stored_bytes: u64,
-    pub taken_at: Timestamp,
-    pub took_seconds: u64,
-}
-
-impl Validate for VolumeSnapshotResult {
-    fn validate(&self) -> Result<(), Invalid> {
-        validate::field(&self.paused_milliseconds, "pausedMilliseconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
-        self.paused_milliseconds.validate().map_err(|e| e.within("pausedMilliseconds"))?;
-        self.shares_data.validate().map_err(|e| e.within("sharesData"))?;
-        validate::field(&self.stored_bytes, "storedBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
-        self.stored_bytes.validate().map_err(|e| e.within("storedBytes"))?;
-        self.taken_at.validate().map_err(|e| e.within("takenAt"))?;
-        validate::field(&self.took_seconds, "tookSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
-        self.took_seconds.validate().map_err(|e| e.within("tookSeconds"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VolumeSnapshotSource {
-    pub id: Id,
-    pub name: VolumeName,
-}
-
-impl Validate for VolumeSnapshotSource {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.id.validate().map_err(|e| e.within("id"))?;
-        self.name.validate().map_err(|e| e.within("name"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum VolumeSnapshotState {
-    #[serde(rename = "creating")]
-    Creating,
-    #[serde(rename = "ready")]
-    Ready,
-    #[serde(rename = "failed")]
-    Failed,
-    #[serde(rename = "deleting")]
-    Deleting,
-}
-
-impl VolumeSnapshotState {
-    pub const ALL: &'static [Self] = &[Self::Creating, Self::Ready, Self::Failed, Self::Deleting];
-
-    /// The value on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Creating => "creating",
-            Self::Ready => "ready",
-            Self::Failed => "failed",
-            Self::Deleting => "deleting",
-        }
-    }
-}
-
-impl Validate for VolumeSnapshotState {
-    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -14510,8 +15203,6 @@ pub enum WatchSubjectKind {
     Route,
     #[serde(rename = "volume")]
     Volume,
-    #[serde(rename = "volume_snapshot")]
-    VolumeSnapshot,
     #[serde(rename = "database")]
     Database,
     #[serde(rename = "secret")]
@@ -14519,7 +15210,7 @@ pub enum WatchSubjectKind {
 }
 
 impl WatchSubjectKind {
-    pub const ALL: &'static [Self] = &[Self::Installation, Self::Node, Self::Organisation, Self::OrganisationMember, Self::Project, Self::ProjectMember, Self::ProjectKey, Self::SetupAudit, Self::Ephemeral, Self::Vm, Self::Service, Self::Route, Self::Volume, Self::VolumeSnapshot, Self::Database, Self::Secret];
+    pub const ALL: &'static [Self] = &[Self::Installation, Self::Node, Self::Organisation, Self::OrganisationMember, Self::Project, Self::ProjectMember, Self::ProjectKey, Self::SetupAudit, Self::Ephemeral, Self::Vm, Self::Service, Self::Route, Self::Volume, Self::Database, Self::Secret];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -14537,7 +15228,6 @@ impl WatchSubjectKind {
             Self::Service => "service",
             Self::Route => "route",
             Self::Volume => "volume",
-            Self::VolumeSnapshot => "volume_snapshot",
             Self::Database => "database",
             Self::Secret => "secret",
         }
@@ -14591,7 +15281,6 @@ pub enum WatchUpsertResource {
     ServiceResource(ServiceResource),
     RouteResource(RouteResource),
     VolumeResource(VolumeResource),
-    VolumeSnapshotResource(VolumeSnapshotResource),
     DatabaseResource(DatabaseResource),
     SecretResource(SecretResource),
 }
@@ -14678,12 +15367,6 @@ impl<'de> Deserialize<'de> for WatchUpsertResource {
             }
             fallback.get_or_insert(Self::VolumeResource(variant));
         }
-        if let Some((variant, valid)) = validate::variant::<VolumeSnapshotResource>(&value) {
-            if valid {
-                return Ok(Self::VolumeSnapshotResource(variant));
-            }
-            fallback.get_or_insert(Self::VolumeSnapshotResource(variant));
-        }
         if let Some((variant, valid)) = validate::variant::<DatabaseResource>(&value) {
             if valid {
                 return Ok(Self::DatabaseResource(variant));
@@ -14716,7 +15399,6 @@ impl Validate for WatchUpsertResource {
             Self::ServiceResource(value) => value.validate(),
             Self::RouteResource(value) => value.validate(),
             Self::VolumeResource(value) => value.validate(),
-            Self::VolumeSnapshotResource(value) => value.validate(),
             Self::DatabaseResource(value) => value.validate(),
             Self::SecretResource(value) => value.validate(),
         }

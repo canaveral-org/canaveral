@@ -24,6 +24,8 @@ pub mod installation;
 pub mod map;
 #[path = "../compute/screens/new_service.rs"]
 pub mod new_service;
+#[path = "../storage/screens/new_volume.rs"]
+pub mod new_volume;
 #[path = "../cluster/screens/node.rs"]
 pub mod node;
 #[path = "../cluster/screens/nodes.rs"]
@@ -38,6 +40,8 @@ pub mod permanent;
 pub mod placement;
 #[path = "../access/screens/project.rs"]
 pub mod project;
+#[path = "../access/screens/project_cards.rs"]
+pub mod project_cards;
 #[path = "../access/screens/projects.rs"]
 pub mod projects;
 #[path = "../compute/screens/queue.rs"]
@@ -72,6 +76,7 @@ use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as
 
 use crate::{
     api::Session,
+    home::screen::HomeScreen,
     kit::{self, MainAction},
     model::{route::Route, text},
     project_canvas::screen::ProjectCanvas,
@@ -103,6 +108,7 @@ struct OneService {
 /// The screens that are built, each made on its first visit.
 pub struct Screens {
     navigate: Navigate,
+    home: Option<Entity<HomeScreen>>,
     connection: Entity<ConnectionScreen>,
     account: Option<Entity<AccountScreen>>,
     installation: Option<Entity<InstallationScreen>>,
@@ -140,6 +146,7 @@ impl Screens {
     pub fn new<V: 'static>(navigate: Navigate, window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
             navigate,
+            home: None,
             connection: cx.new(|cx| ConnectionScreen::new(window, cx)),
             account: None,
             installation: None,
@@ -181,6 +188,13 @@ impl Screens {
             nodes.update(cx, |nodes, cx| nodes.leave(cx));
         }
         match route {
+            Route::Home => {
+                let navigate = self.navigate.clone();
+                self.home
+                    .get_or_insert_with(|| cx.new(|cx| HomeScreen::new(navigate, cx)))
+                    .clone()
+                    .into_any_element()
+            }
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self
                 .account
@@ -501,8 +515,14 @@ impl Screens {
 
     /// Lets a screen that `route` leaves behind stop what only its cards need.
     pub fn left_for(&self, route: Route, cx: &mut App) {
+        if let Some(home) = self.home.as_ref().filter(|_| route != Route::Home) {
+            home.update(cx, |screen, cx| screen.rest(cx));
+        }
         if let Some(projects) = self.projects().filter(|_| route != Route::Projects) {
-            projects.update(cx, |screen, _| screen.rest());
+            projects.update(cx, |screen, cx| screen.rest(cx));
+        }
+        if let Some(routes) = self.routes().filter(|_| route != Route::Routes) {
+            routes.update(cx, |screen, _| screen.rest());
         }
     }
 
@@ -568,6 +588,8 @@ impl Screens {
                 Some(screen.update(cx, |screen, cx| screen.tools(cx)))
             }
             Route::Services => ServicesScreen::tools(self.services()?, cx),
+            Route::VirtualMachines => VmsScreen::tools(self.vms()?, cx),
+            Route::Routes => RoutesScreen::tools(self.routes()?, cx),
             Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
             _ => None,
         }
@@ -580,7 +602,10 @@ impl Screens {
         match route {
             Route::Projects => ProjectsScreen::main_action(self.projects()?, cx),
             Route::Services => ServicesScreen::main_action(self.services()?, cx),
+            Route::VirtualMachines => VmsScreen::main_action(self.vms()?, cx),
+            Route::Routes => RoutesScreen::main_action(self.routes()?, cx),
             Route::Databases => DatabasesScreen::main_action(self.databases()?, cx),
+            Route::Organisations => OrganisationsScreen::main_action(self.organisations()?, cx),
             _ => None,
         }
     }
