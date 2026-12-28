@@ -3,9 +3,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
-    point, px, test::TestWindowExt as _, App, AppContext as _, Entity, Focusable as _, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput,
-    Point, ScrollDelta, ScrollEvent, TestAppContext, Window,
+    point, px, size, test::TestWindowExt as _, App, AppContext as _, Entity, Focusable as _,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext, Window,
 };
 
 use super::{super::view::Gesture, *};
@@ -637,6 +637,41 @@ fn a_block_that_breaks_or_is_unknown_leaves_the_rest_working(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone(cx: &mut TestAppContext) {
+    let events = stage(cx, |stage, window, cx| {
+        let change = |cx: &mut App, change: &dyn Fn(&mut Canvas) -> Result<(), Refusal>| {
+            stage
+                .view
+                .update(cx, |view, cx| view.update(cx, change).unwrap());
+        };
+        let from = stage.on(READOUT, 60., 30., cx);
+        let to = from + point(px(43.), px(28.));
+        press(from, Modifiers::none(), window, cx);
+        glide(from, to, window, cx);
+        let place = BlockPosition { x: 500., y: 150. };
+        change(cx, &|canvas| canvas.place_block(READOUT, place));
+        glide(from, to, window, cx);
+        release(to, window, cx);
+        assert_eq!(stage.position(READOUT, cx), (540., 180.));
+
+        let from = stage.on(READOUT, 60., 30., cx);
+        let to = from + point(px(43.), px(28.));
+        press(from, Modifiers::none(), window, cx);
+        glide(from, to, window, cx);
+        change(cx, &|canvas| canvas.forget_block(READOUT));
+        assert!(stage.selection(cx).is_empty());
+        assert_eq!(
+            stage.notice(cx).as_deref(),
+            Some("This block is no longer shown.")
+        );
+        release(to, window, cx);
+        assert!(stage.view.read(cx).block_bounds(READOUT).is_none());
+    });
+    let moved = |event: &&CanvasEvent| matches!(event, CanvasEvent::Moved(_));
+    assert_eq!(events.iter().filter(moved).count(), 1);
+}
+
+#[gpui_kit::test]
 fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         let drawn = |window: &mut Window, cx: &mut App| {
@@ -657,6 +692,111 @@ fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
         assert_eq!(drawn(window, cx), before);
         keys(&["f"], window, cx);
         assert!(drawn(window, cx) > before);
+    });
+}
+
+#[gpui_kit::test]
+fn the_selected_block_stays_in_sight_when_the_view_gets_smaller(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let whole = window.viewport_size();
+        let resize = |width: Pixels, window: &mut Window, cx: &mut App| {
+            window.resize(size(width, whole.height));
+            window.bounds_changed(cx);
+            window.render_frame(cx);
+        };
+        let readout = |cx: &App| stage.view.read(cx).block_bounds(READOUT).unwrap();
+        let first = readout(cx);
+        let narrow = first.right() - px(100.);
+
+        // Nothing is selected, so nothing moves.
+        resize(narrow, window, cx);
+        assert_eq!(readout(cx), first);
+        resize(whole.width, window, cx);
+
+        let select = |cx: &mut App| {
+            stage
+                .view
+                .update(cx, |view, cx| view.select(Some(READOUT), cx));
+        };
+        select(cx);
+        resize(narrow, window, cx);
+        assert!(readout(cx).right() <= narrow);
+        assert_eq!(readout(cx).size, first.size);
+        let moved = readout(cx);
+        resize(narrow - px(1.), window, cx);
+        resize(whole.width, window, cx);
+        assert!((readout(cx).left() - moved.left()).abs() <= px(1.));
+
+        // A drag has the block in hand, and one that was out of sight stays.
+        let from = stage.on(READOUT, 60., 30., cx);
+        press(from, Modifiers::none(), window, cx);
+        glide(from, from + point(px(40.), px(0.)), window, cx);
+        let held = readout(cx);
+        resize(held.right() - px(100.), window, cx);
+        assert_eq!(readout(cx), held);
+        keys(&["escape"], window, cx);
+        resize(whole.width, window, cx);
+        select(cx);
+        let away = ScrollEvent {
+            position: from,
+            delta: ScrollDelta::Pixels(point(whole.width * 2., px(0.))),
+            ..Default::default()
+        };
+        window.dispatch_event(PlatformInput::Scroll(away), cx);
+        window.render_frame(cx);
+        let away = readout(cx);
+        resize(narrow, window, cx);
+        assert_eq!(readout(cx), away);
+    });
+}
+
+#[gpui_kit::test]
+fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let drawn = |window: &mut Window, cx: &mut App| {
+            window.render_frame(cx);
+            window.painted_quads().len()
+        };
+        let rest = drawn(window, cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        let both = drawn(window, cx) - rest;
+        assert!(both > 0);
+        stage.refresh(cx);
+        assert_eq!(drawn(window, cx), rest + both, "new data hides nothing");
+        window.simulate_mouse_move(stage.on(COUNTER, 240., 28., cx), cx);
+        stage.refresh(cx);
+        assert!(stage.view.read(cx).hovered_port.is_some());
+        window.simulate_mouse_move(stage.on(COUNTER, 300., 150., cx), cx);
+        assert_eq!(drawn(window, cx), rest);
+
+        stage.view.update(cx, |view, cx| {
+            let (start, end) = points();
+            view.update(cx, |canvas| canvas.observe_connection(start, end))
+                .unwrap();
+        });
+        assert!(drawn(window, cx) > rest, "the line and both its ports");
+        let connected = drawn(window, cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        assert_eq!((drawn(window, cx) - connected) * 2, both, "one is left");
+    });
+}
+
+#[gpui_kit::test]
+fn copies_are_drawn_one_by_one_until_there_are_too_many(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.readout.warning.set(true);
+        let mut drawn = |copies| {
+            stage.readout.copies.set(copies);
+            stage.refresh(cx);
+            window.render_frame(cx);
+            window.painted_quads().len()
+        };
+        let none = drawn(0);
+        let one = drawn(1) - none;
+        assert!(one > 0);
+        assert_eq!(drawn(3), none + 3 * one);
+        assert_eq!(drawn(8), none + 8 * one);
+        assert_eq!(drawn(9), none);
     });
 }
 
