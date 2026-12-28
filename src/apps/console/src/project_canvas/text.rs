@@ -8,10 +8,11 @@ use canaveral_sdk::types::{
     ServiceResource, VmResource, VolumeResource,
 };
 
-use super::map::Thing;
+use super::{changes::BadFolder, map::Thing};
 use crate::{
-    canvas::{BlockState, BlockVisual, Tone},
+    canvas::{BlockState, BlockVisual, Refusal, Tone},
     model::{
+        errors::Wording,
         format,
         services::Copy,
         text::{permanent, services, vms, volumes},
@@ -38,9 +39,14 @@ pub const ARRIVING: &str = "The service you just created is not on the canvas ye
 /// Why a line stays that leads from an address.
 pub const LINE_OF_ADDRESS: &str =
     "An address always leads somewhere. Open the address to send it somewhere else.";
-/// Why a line stays that leads to a volume.
-pub const LINE_OF_VOLUME: &str =
-    "The volume is part of what uses it, which cannot be changed on the canvas yet.";
+/// Why a line stays that leads from a virtual machine to its volume.
+pub const LINE_OF_VM: &str =
+    "A virtual machine gets other volumes on its own screen, not on the canvas yet.";
+/// Why no line is drawn from where a service receives.
+pub const SENT_FROM_ADDRESS: &str = "Open the address to choose where it sends its visitors.";
+pub const BEING_REMOVED: &str = "It is being removed.";
+/// Why a change that was planned is dropped.
+pub const NOTHING_TO_CHANGE: &str = "What this change was for is not here any more.";
 
 pub fn port_gone(service: &str, port: &str) -> String {
     format!("{service} has no port {port}")
@@ -62,6 +68,21 @@ pub fn manager(manager: &PermanentManager) -> Option<&'static str> {
     }
 }
 
+/// Why a service that `manager` changes stays as it is here, such as "Git".
+pub fn changed_there(manager: &str) -> String {
+    format!("{manager} manages this service, so it is changed there.")
+}
+
+pub fn too_many_copies(copies: u64) -> String {
+    format!(
+        "It has {copies} copies, and only one copy can write to a volume. Make it one copy first."
+    )
+}
+
+pub fn already_used(user: &str) -> String {
+    format!("{user} already uses this volume, and only one can.")
+}
+
 /// The node by its name, or several by their number. Nothing when it is not
 /// known what the only one is called.
 pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
@@ -72,6 +93,98 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
             Some(node.name.clone())
         }
         (_, others) => Some(format!("{} machines", others + 1)),
+    }
+}
+
+// Lines that are drawn or taken away, and applied later.
+
+pub const ATTACH: &str = "Attach a volume";
+pub const FOLDER: &str = "Folder";
+pub const CONTAINER: &str = "Container";
+pub const ADD_TO_CHANGES: &str = "Add to the changes";
+pub const CANCEL: &str = "Cancel";
+pub const REVIEW: &str = "Review changes";
+pub const APPLY: &str = "Apply";
+pub const NOT_YET: &str = "Not yet";
+pub const APPLYING: &str = "The changes are being applied.";
+pub const APPLIED: &str = "Every change is made.";
+pub const TAKE_BACK: &str = "Take back";
+pub const OK: &str = "OK";
+pub const RESTARTS: &str = "It restarts, so it is away for a moment.";
+pub const STAYS_STOPPED: &str = "It is stopped and stays stopped.";
+
+pub fn where_in(service: &str) -> String {
+    format!("{service} finds the volume in this folder. Nothing changes before you apply it.")
+}
+
+/// Why a volume cannot be in the folder that was typed.
+pub fn bad_folder(problem: BadFolder) -> &'static str {
+    match problem {
+        BadFolder::Form => {
+            "Type one folder in small letters, such as /data. Digits and dashes may follow."
+        }
+        BadFolder::System => {
+            "The container needs this folder itself. Choose another, such as /data."
+        }
+        BadFolder::Taken => "Another volume is in this folder already.",
+        BadFolder::Container => "The container for it is not there any more.",
+        BadFolder::Full => "The container has as many volumes as it can have.",
+    }
+}
+
+/// How many changes wait.
+pub fn waiting(changes: usize) -> String {
+    match changes {
+        0 => "No changes wait.".into(),
+        1 => "1 change is not applied yet.".into(),
+        _ => format!("{changes} changes are not applied yet."),
+    }
+}
+
+/// What a service gets, such as "Gets Volume 3c00 in /data".
+pub fn attaches(volume: &str, folder: &str, container: Option<&str>) -> String {
+    let of = container.map(|container| format!(" of its container {container}"));
+    format!(
+        "Gets the volume {volume} in {folder}{}.",
+        of.unwrap_or_default()
+    )
+}
+
+pub fn detaches(volume: &str) -> String {
+    format!("Loses the volume {volume}. What is in the volume stays.")
+}
+
+/// Why the changes of a service did not happen.
+pub fn not_applied(service: &str, why: &Wording) -> String {
+    format!("{service} did not change. {} {}", why.what, why.then)
+}
+
+/// The answer to the changes of a service was lost.
+pub fn maybe_applied(service: &str) -> String {
+    format!(
+        "{service} may have changed, because the answer was lost. Look at its lines before you \
+         apply this again."
+    )
+}
+
+/// Why a line that was just drawn is not there.
+pub fn no_line(service: &str, why: &str) -> String {
+    format!("{service} cannot have this volume. {why}")
+}
+
+pub const TWO_MACHINES: &str =
+    "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
+
+/// A change that is not possible any more.
+pub fn dropped(service: &str, why: &str) -> String {
+    format!("A change of {service} was taken back. {why}")
+}
+
+/// What the canvas refuses, as what the API refuses is worded.
+pub fn refused(why: &Refusal) -> Wording {
+    Wording {
+        what: why.reason.clone().into(),
+        then: "Review the changes again.".into(),
     }
 }
 

@@ -85,7 +85,7 @@ impl EphemeralScreen {
         let dialog = change_dialog::open(change, window, cx);
         self.dialog = Some(dialog.downgrade());
         if let Some(request) = self.request.read(cx).state().loaded() {
-            let name = words::row_main(request);
+            let name = words::name(request);
             change_dialog::about(&self.dialog, name, cx);
         }
     }
