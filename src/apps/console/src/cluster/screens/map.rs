@@ -114,7 +114,7 @@ fn strength(item: &Tile, lit: Option<Id>) -> f32 {
 
 /// Each of the `tiles` on a machine or in a group, with its place, which stays
 /// the same while others come and go.
-fn placed<'a>(on: &str, tiles: Vec<&'a Tile>) -> Vec<(SharedString, &'a Tile)> {
+pub(super) fn placed<'a>(on: &str, tiles: Vec<&'a Tile>) -> Vec<(SharedString, &'a Tile)> {
     let place = |(index, item): (usize, &&'a Tile)| {
         // An app can have two volumes on one machine.
         let same = |other: &&&Tile| (other.app, other.kind) == (item.app, item.kind);
@@ -740,7 +740,7 @@ impl MapView {
             .ml(px(-7.))
             .gap_x(px(2.))
             .gap_y(px(2.))
-            .children(map.apps().into_iter().enumerate().map(|(index, item)| {
+            .children(map.apps().into_iter().map(|item| {
                 let name = words::tile(item);
                 let app = item.app;
                 let kept = self.light.kept == Some(app);
@@ -772,7 +772,12 @@ impl MapView {
                 .on_point(move |on, _, cx| {
                     let _ = point.update(cx, |this, cx| this.point(At::Legend, app, on, cx));
                 });
-                div().id(index).role(Role::ListItem).child(button)
+                // Of the app too, so that its button keeps the keyboard while
+                // others come and go.
+                div()
+                    .id(ElementId::Name(format!("app-{app}").into()))
+                    .role(Role::ListItem)
+                    .child(button)
             }))
             .into_any_element()
     }

@@ -11,7 +11,7 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use common::{
     click, dialog_open, machine_id, node_usage, nodes, open, operations, press, settle, spoken,
-    visit, Fixture, NODE_ONE,
+    spread, visit, Fixture, NODE_ONE,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -115,7 +115,8 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     // What runs there opens, and Back returns to the machine.
     assert_spoken(&tree, &["Open mailer of Example Website"]);
     fixture.answer_every_read(1);
-    click(cx, window, "open-tile-0");
+    let mailer = "2c000000-0000-4000-8000-000000000103";
+    click(cx, window, format!("open-tile-panel-{mailer}-App-0"));
     let opened = route(cx);
     assert!(matches!(opened, Route::Service(..)), "{opened:?}");
     cx.update_window(window, |_, window, cx| {
@@ -224,6 +225,65 @@ fn next_look(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     cx.executor().advance_clock(Duration::from_secs(15));
     settle(cx);
     spoken(cx, window)
+}
+
+/// What the keyboard is on, by its name.
+fn focused(tree: &str) -> String {
+    let at: serde_json::Value = serde_json::from_str(tree).unwrap();
+    let focus = at["gpui_focus"].as_str().unwrap();
+    let label = at["nodes"][focus]["aria"]["label"].as_str();
+    label.unwrap_or_default().to_owned()
+}
+
+/// Answers the next look at the cluster of `count` machines with `web` as its
+/// only app.
+fn answer_only_web(fixture: &Fixture, count: usize) {
+    let mut web = spread(0, "web", &[0, 1]);
+    web.as_object_mut().unwrap().remove("replicaSteps");
+    let only = json!({ "items": [web], "nextCursor": null });
+    let reply = FakeResponse::new(200, only);
+    fixture.api.reply("listServices", reply);
+    fixture.answer_cluster(count);
+}
+
+#[gpui_kit::test]
+async fn the_keyboard_stays_on_an_app_while_others_go(cx: &mut TestAppContext) {
+    // Above the map of many machines.
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, _) = on_map(cx, &fixture).await;
+    click(cx, window, "light-2c000000-0000-4000-8000-000000000100");
+    assert_eq!(focused(&spoken(cx, window)), "Stop lighting up web");
+    answer_only_web(&fixture, 40);
+    let tree = next_look(cx, window);
+    assert_spoken(&tree, &["web is on 2 machines"]);
+    assert!(!tree.contains("Light up "), "{tree}");
+    assert_eq!(focused(&tree), "Stop lighting up web");
+}
+
+#[gpui_kit::test]
+async fn the_keyboard_stays_on_an_app_in_the_panel_while_others_go(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(5, &machine_id(0));
+    click(cx, window, format!("open-{}", machine_id(0)));
+    spoken(cx, window);
+    // Past the button that closes the panel and past the first app.
+    press(cx, window, &["tab", "tab", "tab"]);
+    spoken(cx, window);
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert_eq!(focused(&tree), "Open web of Example Website");
+    assert_spoken(&tree, &["Open blog of Example Website", "web is on "]);
+
+    fixture.answer_machine(5, &machine_id(0));
+    answer_only_web(&fixture, 5);
+    let tree = next_look(cx, window);
+    assert!(!tree.contains("Open blog"), "{tree}");
+    assert_eq!(focused(&tree), "Open web of Example Website");
+    press(cx, window, &["escape"]);
+    assert_spoken(&spoken(cx, window), &[words::RINGS]);
 }
 
 /// Moves the pointer to the corner of the window, where nothing is.
