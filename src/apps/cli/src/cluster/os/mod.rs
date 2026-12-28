@@ -8,13 +8,14 @@ mod medium;
 mod reach;
 mod recovery;
 
-use super::{Failure, ProfileStore};
+use super::Failure;
+use canaveral_sdk::stored::state_directory;
 use clap::Subcommand;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, ErrorKind, Read, Write},
     net::IpAddr,
     path::{Path, PathBuf},
 };
@@ -30,7 +31,8 @@ pub(super) enum Os {
         /// The file canaveral-install_VERSION.raw of the release.
         #[arg(long)]
         image: PathBuf,
-        /// The id of a disk, from `canaveral os disks`.
+        /// The id of a disk, from `canaveral os disks`. It is good until the
+        /// disk is unplugged or its partitions change.
         #[arg(long, required_unless_present = "file", conflicts_with = "file")]
         disk: Option<String>,
         /// Agree to lose everything on that disk.
@@ -168,45 +170,87 @@ fn join_code(path: &Path) -> Result<String, Failure> {
     Ok(code.to_owned())
 }
 
+/// Keeps the keys in the place where the user looks for them without sudo.
+const SUDO: &str = "sudo --preserve-env=HOME,XDG_STATE_HOME";
+
+/// The user who called this program with sudo, and their group. What it makes
+/// belongs to them and not to root: they need it later, without sudo.
+#[cfg(unix)]
+fn caller() -> Option<(u32, u32)> {
+    if !rustix::process::geteuid().is_root() {
+        return None;
+    }
+    let id = |name| std::env::var(name).ok()?.parse().ok();
+    let user = id("SUDO_UID").filter(|&user| user != 0)?;
+    Some((user, id("SUDO_GID")?))
+}
+
 /// Where this user keeps the keys that this program made for them.
 fn kept(what: &str) -> Result<PathBuf, Failure> {
     #[cfg(unix)]
-    if rustix::process::geteuid().is_root() {
+    if let Some((user, _)) = caller() {
         use std::os::unix::fs::MetadataExt;
         // sudo may set the home of root, where the user would not find the key.
-        let user = std::env::var("SUDO_UID")
-            .ok()
-            .and_then(|id| id.parse().ok());
-        let home = std::env::var_os("HOME").and_then(|home| std::fs::metadata(home).ok());
-        if user.is_some_and(|user: u32| user != 0 && home.is_none_or(|home| home.uid() != user)) {
-            return Err(problem(
-                "use `sudo --preserve-env=HOME`, so that your keys are kept in your own \
-                 home directory"
-                    .to_owned(),
-            ));
+        let home = std::env::var_os("HOME").and_then(|home| fs::metadata(home).ok());
+        if home.is_none_or(|home| home.uid() != user) {
+            return Err(problem(format!(
+                "use `{SUDO}`, so that your keys are kept in your own home directory"
+            )));
         }
     }
-    let profiles = ProfileStore::shared()?;
-    let state = profiles.root().parent().unwrap_or(profiles.root());
-    Ok(state.join(what))
+    Ok(state_directory()?.join(what))
 }
 
-/// Writes a new file that only this user can read.
-fn save_private(path: &Path, contents: &impl Serialize) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
-        let mut folder = fs::DirBuilder::new();
-        folder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-        folder.create(directory)?;
+/// Makes a folder that only this user can look into, and the ones above it.
+fn private_folder(folder: &Path) -> io::Result<()> {
+    if folder.is_dir() {
+        return Ok(());
     }
+    if let Some(above) = folder.parent() {
+        private_folder(above)?;
+    }
+    let mut new = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    match new.create(folder) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(()),
+        made => made?,
+    }
+    #[cfg(unix)]
+    if let Some((user, group)) = caller() {
+        std::os::unix::fs::lchown(folder, Some(user), Some(group))?;
+    }
+    Ok(())
+}
+
+/// Makes a new file that only this user can read.
+fn private_file(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
-    file.write_all(&serde_json::to_vec(contents)?)?;
-    file.sync_all()
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    if let Some((user, group)) = caller() {
+        std::os::unix::fs::fchown(&file, Some(user), Some(group))?;
+    }
+    Ok(file)
+}
+
+/// Saves something in a new file that only this user can read.
+fn save_private(path: &Path, contents: &impl Serialize) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        private_folder(folder)?;
+    }
+    let mut file = private_file(path)?;
+    let saved = file
+        .write_all(&serde_json::to_vec(contents)?)
+        .and_then(|()| file.sync_all());
+    if saved.is_err() {
+        // Half a key helps nobody.
+        let _ = fs::remove_file(path);
+    }
+    saved
 }
 
 fn problem(message: String) -> Failure {

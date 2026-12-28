@@ -6,7 +6,7 @@
 
 use super::{
     disks::{self, Disk},
-    hex, problem, save_private, Failure,
+    hex, private_file, problem, save_private, Failure, SUDO,
 };
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
@@ -159,6 +159,21 @@ fn copy(
     Ok(digest.finalize().into())
 }
 
+/// Waits until everything is on the medium, and not only in this computer.
+fn settle(medium: &File, target: &Target) -> io::Result<()> {
+    // `sync_all` asks macOS for something that it only does for files.
+    #[cfg(target_os = "macos")]
+    if matches!(target, Target::Disk { .. }) {
+        return Ok(rustix::fs::fsync(medium)?);
+    }
+    let _ = target;
+    medium.sync_all()?;
+    // Otherwise Linux reads what it remembers, and not what the medium holds.
+    #[cfg(target_os = "linux")]
+    rustix::fs::fadvise(medium, 0, None, rustix::fs::Advice::DontNeed)?;
+    Ok(())
+}
+
 fn read_back(medium: &mut File, bytes: u64) -> io::Result<[u8; 32]> {
     medium.seek(SeekFrom::Start(0))?;
     let mut digest = Sha256::new();
@@ -186,8 +201,8 @@ pub(super) enum Target {
 fn choose(disks: Vec<Disk>, id: &str, erase: bool, bytes: u64) -> Result<Disk, Failure> {
     let Some(disk) = disks.into_iter().find(|disk| disk.id == id) else {
         return Err(problem(format!(
-            "no disk has the id {id}. It changes when a disk or what is on it changes. List the \
-             disks again with `canaveral os disks`"
+            "no disk has the id {id}. A disk gets another id when it is plugged in again or its \
+             partitions change. List the disks again with `canaveral os disks`"
         )));
     };
     let name = disk.device.display();
@@ -243,6 +258,16 @@ fn open(disk: &Disk) -> io::Result<File> {
 
 /// Writes the medium and returns what to show. `directory` keeps the keys.
 pub(super) fn create(image: &Path, target: Target, directory: &Path) -> Result<Value, Failure> {
+    create_on(image, &target, directory, disks::list)
+}
+
+/// The disks come from `list`, because a test has no real one.
+fn create_on(
+    image: &Path,
+    target: &Target,
+    directory: &Path,
+    list: impl Fn() -> io::Result<Vec<Disk>>,
+) -> Result<Value, Failure> {
     let unreadable =
         |error: io::Error| problem(format!("cannot read {}: {error}", image.display()));
     let mut source = File::open(image).map_err(unreadable)?;
@@ -252,46 +277,6 @@ pub(super) fn create(image: &Path, target: Target, directory: &Path) -> Result<V
             image.display()
         ))
     })?;
-
-    let (mut medium, path, disk) = match target {
-        Target::File(path) => {
-            let mut options = OpenOptions::new();
-            options.read(true).write(true).create_new(true);
-            // The key of the medium is in it.
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let file = options
-                .open(&path)
-                .map_err(|error| problem(format!("cannot create {}: {error}", path.display())))?;
-            (file, path, None)
-        }
-        Target::Disk { id, erase } => {
-            let list = || {
-                disks::list().map_err(|error| {
-                    problem(format!("cannot list the disks of this computer: {error}"))
-                })
-            };
-            let disk = choose(list()?, &id, erase, layout.bytes)?;
-            let device = disk.device.clone();
-            let file = open(&disk).map_err(|error| {
-                problem(match error.kind() {
-                    ErrorKind::PermissionDenied => format!(
-                        "writing to {} needs administrator rights. Run this command again with \
-                         `sudo --preserve-env=HOME`",
-                        device.display()
-                    ),
-                    ErrorKind::ResourceBusy => {
-                        format!("{} is in use. Eject what is on it first", device.display())
-                    }
-                    _ => format!("cannot open {}: {error}", device.display()),
-                })
-            })?;
-            // The name stays with this disk now that it is open. Make sure that
-            // it already was the chosen one.
-            choose(list()?, &id, erase, layout.bytes)?;
-            (file, device, Some(disk))
-        }
-    };
 
     let id: String = hex(&random::<16>()?);
     let key = SigningKey::from_bytes(&random()?);
@@ -309,6 +294,49 @@ pub(super) fn create(image: &Path, target: Target, directory: &Path) -> Result<V
             image.display()
         )));
     }
+
+    let (mut medium, path, disk) = match target {
+        Target::File(path) => {
+            // The key of the medium is in it.
+            let file = private_file(path)
+                .map_err(|error| problem(format!("cannot create {}: {error}", path.display())))?;
+            (file, path.clone(), None)
+        }
+        Target::Disk { id, erase } => {
+            let list = || {
+                list().map_err(|error| {
+                    problem(format!("cannot list the disks of this computer: {error}"))
+                })
+            };
+            let disk = choose(list()?, id, *erase, layout.bytes)?;
+            let device = disk.device.clone();
+            let file = open(&disk).map_err(|error| {
+                problem(match error.kind() {
+                    ErrorKind::PermissionDenied => format!(
+                        "writing to {} needs administrator rights. Run this command again with \
+                         `{SUDO}`",
+                        device.display()
+                    ),
+                    ErrorKind::ResourceBusy => format!(
+                        "{} is in use. {}",
+                        device.display(),
+                        disks::how_to_free(&device)
+                    ),
+                    _ => format!("cannot open {}: {error}", device.display()),
+                })
+            })?;
+            // The name stays with this disk now that it is open. Make sure that
+            // it already was the chosen one.
+            choose(list()?, id, *erase, layout.bytes)?;
+            (file, device, Some(disk))
+        }
+    };
+    let leave_no_file = || {
+        if disk.is_none() {
+            let _ = fs::remove_file(&path);
+        }
+    };
+
     // First, so that no medium exists without the key that it listens to.
     let record = keep(
         directory,
@@ -319,7 +347,8 @@ pub(super) fn create(image: &Path, target: Target, directory: &Path) -> Result<V
             medium: hex(key.verifying_key().as_bytes()),
             operator: hex(operator.as_bytes()),
         },
-    )?;
+    )
+    .inspect_err(|_| leave_no_file())?;
 
     let written = copy(&mut source, &layout, &settings, &mut medium)
         .and_then(|digest| {
@@ -328,7 +357,7 @@ pub(super) fn create(image: &Path, target: Target, directory: &Path) -> Result<V
                 medium.seek(SeekFrom::Start((disk.bytes / SECTOR - 1) * SECTOR))?;
                 medium.write_all(&[0; SECTOR as usize])?;
             }
-            medium.sync_all()?;
+            settle(&medium, target)?;
             Ok(digest)
         })
         .and_then(|digest| {
@@ -340,20 +369,26 @@ pub(super) fn create(image: &Path, target: Target, directory: &Path) -> Result<V
         });
     if let Err(error) = written {
         let _ = fs::remove_file(&record);
-        if disk.is_none() {
-            let _ = fs::remove_file(&path);
-        }
+        leave_no_file();
         return Err(problem(format!(
             "could not write the medium to {}: {error}",
             path.display()
         )));
     }
-    Ok(json!({
+    drop(medium);
+    let mut said = json!({
         "medium": id,
         "release": layout.release,
         "written": path,
         "keyFile": record,
-    }))
+    });
+    if let Some(ejected) = disk.and_then(|_| disks::let_go(&path)) {
+        said["ejected"] = json!(ejected);
+        if !ejected {
+            said["warning"] = json!("Eject the disk before you take it out");
+        }
+    }
+    Ok(said)
 }
 
 /// Saves the record where only this user can read it.
@@ -458,6 +493,97 @@ mod tests {
         assert!(again.err().unwrap().to_string().contains("cannot create"));
         assert_eq!(fs::read(&path).unwrap(), medium);
         assert_eq!(fs::read_dir(&keys).unwrap().count(), 2);
+    }
+
+    /// A disk image that macOS shows as a disk without mounting it.
+    #[cfg(target_os = "macos")]
+    struct Attached(PathBuf);
+
+    #[cfg(target_os = "macos")]
+    impl Attached {
+        fn new(image: &Path) -> Self {
+            let said = std::process::Command::new("/usr/bin/hdiutil")
+                .args(["attach", "-nomount", "-nobrowse", "-imagekey"])
+                .arg("diskimage-class=CRawDiskImage")
+                .arg(image)
+                .output()
+                .unwrap();
+            let said = String::from_utf8(said.stdout).unwrap();
+            let name = said.split_whitespace().next().unwrap();
+            Self(name.replace("/dev/", "/dev/r").into())
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Drop for Attached {
+        fn drop(&mut self) {
+            // Only when the test failed before it was ejected.
+            if self.0.exists() {
+                disks::let_go(&self.0);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_disk_gets_the_whole_medium_and_is_ejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let (source, disk, keys) = (
+            directory.path().join("image"),
+            directory.path().join("disk.img"),
+            directory.path().join("keys"),
+        );
+        let original = image(&["esp", "canaveral_7", SETTINGS]);
+        fs::write(&source, &original).unwrap();
+        fs::write(&disk, vec![9; 1 << 20]).unwrap();
+        let attached = Attached::new(&disk);
+        let target = Target::Disk {
+            id: "0a1b".into(),
+            erase: true,
+        };
+        let list = || {
+            Ok(vec![Disk {
+                id: "0a1b".into(),
+                device: attached.0.clone(),
+                model: "Example Stick".into(),
+                bytes: 1 << 20,
+                connection: "USB".into(),
+                serial: String::new(),
+                volumes: Vec::new(),
+                refused: None,
+            }])
+        };
+        let said = create_on(&source, &target, &keys, list).unwrap_or_else(|error| {
+            panic!("{error}");
+        });
+        assert_eq!(said["ejected"], true);
+        assert!(!attached.0.exists());
+        assert!(Path::new(said["keyFile"].as_str().unwrap()).exists());
+        let holds = fs::read(&disk).unwrap();
+        let place = (PLACE * SECTOR) as usize..((PLACE + ROOM) * SECTOR) as usize;
+        assert!(holds[..place.start] == original[..place.start]);
+        assert!(holds[place.end..original.len()] == original[place.end..]);
+        assert!(holds[place].starts_with(b"{\"version\":1,"));
+        // The rest stays, except for the spare partition table at the end.
+        let end = holds.len() - SECTOR as usize;
+        assert!(holds[original.len()..end].iter().all(|&byte| byte == 9));
+        assert!(holds[end..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn a_medium_without_a_key_on_this_computer_leaves_nothing_behind() {
+        let directory = tempfile::tempdir().unwrap();
+        let (source, path, keys) = (
+            directory.path().join("image"),
+            directory.path().join("medium"),
+            directory.path().join("keys"),
+        );
+        fs::write(&source, image(&["esp", "canaveral_7", SETTINGS])).unwrap();
+        // A file where the folder for the keys has to be.
+        fs::write(&keys, "").unwrap();
+        let said = create(&source, Target::File(path.clone()), &keys);
+        assert!(said.err().unwrap().to_string().contains("cannot keep"));
+        assert!(!path.exists());
     }
 
     #[test]
