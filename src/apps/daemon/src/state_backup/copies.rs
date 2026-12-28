@@ -6,9 +6,9 @@
 
 use super::{
     free, list, name, partial, prune, publish, refuse_without_room, remove_unfinished, sealed,
-    DIRECTORY, FETCHED,
+    AHEAD, DIRECTORY, FETCHED,
 };
-use crate::{local_cli::Failure, private_file};
+use crate::{local_cli::Failure, node_enrolment::now, private_file};
 use canaveral_domain::ErrorCode;
 use canaveral_store::Identity;
 use serde::{Deserialize, Serialize};
@@ -21,18 +21,20 @@ use std::{
 };
 use uuid::Uuid;
 
-/// One request gets one part, which keeps each within the few seconds the
-/// control node gives a connection.
-pub(crate) const PART_BYTES: u64 = 1 << 20;
+/// One request gets one part. A slow link has to carry it within the few
+/// seconds that the control node gives a connection.
+pub(crate) const PART_BYTES: u64 = 256 << 10;
 const ASK: Duration = Duration::from_secs(20);
 /// The control node answers a few requests of one machine every few seconds.
 const PAUSE: Duration = Duration::from_secs(2);
+/// How often to ask again for one part.
+const RETRIES: u32 = 5;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Request {
-    /// When the newest backup on the asking machine was made.
-    held: Option<u64>,
+    /// When each backup on the asking machine was made.
+    held: Vec<u64>,
     /// Where to go on in the backup it is fetching.
     next: Option<Next>,
 }
@@ -81,15 +83,18 @@ impl Copies {
         if node == self.identity.node_id {
             return Ok(None);
         }
-        let backups = match list(&self.directory, self.identity.installation_id) {
+        let mut backups = match list(&self.directory, self.identity.installation_id) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             backups => backups?,
         };
+        let limit = now() + AHEAD;
+        backups.retain(|(at, _)| *at <= limit);
         let Some((latest, _)) = backups.first() else {
             return Ok(None);
         };
-        if let Some(held) = request.held.filter(|held| held <= latest) {
-            self.newest.fetch_max(held, Ordering::Relaxed);
+        let held = request.held.iter().filter(|held| *held <= latest).max();
+        if let Some(held) = held {
+            self.newest.fetch_max(*held, Ordering::Relaxed);
         }
         let next = request.next.unwrap_or(Next {
             created_at: *latest,
@@ -97,7 +102,7 @@ impl Copies {
         });
         let wanted = backups
             .iter()
-            .find(|(at, _)| *at == next.created_at && Some(*at) > request.held);
+            .find(|(at, _)| *at == next.created_at && Some(at) > held);
         let Some((created_at, path)) = wanted else {
             return Ok(None);
         };
@@ -120,6 +125,8 @@ impl Copies {
 enum Problem {
     /// No usable answer from the control node.
     Contact,
+    /// It sent a part, and then no more.
+    CutOff,
     /// It could not be kept here.
     Here(io::Error),
 }
@@ -130,21 +137,35 @@ impl From<io::Error> for Problem {
     }
 }
 
-/// Fetch the newest backup, if it is newer than the one here.
+/// Files are written apart from the task that also keeps this machine's place
+/// in the cluster, which a slow disk must not hold up.
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)?
+}
+
+/// Fetch the newest backup, if it is not here yet.
 async fn fetch(
     directory: &Path,
     installation: Uuid,
     contact: &impl AsyncFn(Request) -> Result<Option<(Part, Vec<u8>)>, Failure>,
 ) -> Result<bool, Problem> {
-    private_file::private_state_dir(directory)?;
-    let mut request = Request {
-        held: list(directory, installation)?.first().map(|(at, _)| *at),
-        next: None,
-    };
+    let folder = directory.to_owned();
+    let held = on_disk(move || {
+        private_file::private_state_dir(&folder)?;
+        let backups = list(&folder, installation)?;
+        Ok(backups.into_iter().map(|(at, _)| at).collect())
+    })
+    .await?;
+    let mut request = Request { held, next: None };
     let mut out = None;
     let mut written = 0;
+    let mut failures = 0;
     loop {
-        let (part, bytes) = match contact(request).await {
+        let (part, bytes) = match contact(request.clone()).await {
             Ok(Some(part)) => part,
             // Also when the control node removed it in the meantime.
             Ok(None) => return Ok(false),
@@ -152,8 +173,15 @@ async fn fetch(
                 tokio::time::sleep(PAUSE).await;
                 continue;
             }
-            Err(_) => return Err(Problem::Contact),
+            Err(_) if out.is_none() => return Err(Problem::Contact),
+            Err(_) if failures == RETRIES => return Err(Problem::CutOff),
+            Err(_) => {
+                failures += 1;
+                tokio::time::sleep(PAUSE).await;
+                continue;
+            }
         };
+        failures = 0;
         let other = request
             .next
             .is_some_and(|next| next.created_at != part.created_at);
@@ -161,14 +189,19 @@ async fn fetch(
         if other || part.length == 0 || written > part.size {
             return Err(Problem::Contact);
         }
-        let mut file = match out.take() {
-            Some(file) => file,
-            None => {
-                refuse_without_room(part.size, free(directory)?).map_err(io::Error::other)?;
-                partial(directory, FETCHED)?
-            }
-        };
-        file.write_all(&bytes)?;
+        let (folder, started) = (directory.to_owned(), out.take());
+        let file = on_disk(move || {
+            let mut file = match started {
+                Some(file) => file,
+                None => {
+                    refuse_without_room(part.size, free(&folder)?).map_err(io::Error::other)?;
+                    partial(&folder, FETCHED)?
+                }
+            };
+            file.write_all(&bytes)?;
+            Ok(file)
+        })
+        .await?;
         if written < part.size {
             request.next = Some(Next {
                 created_at: part.created_at,
@@ -177,20 +210,22 @@ async fn fetch(
             out = Some(file);
             continue;
         }
-        let (header, _) = sealed::read_header(&mut File::open(file.path())?)?;
-        if (header.request.installation_id, header.request.created_at)
-            != (installation, part.created_at)
-        {
-            return Err(Problem::Contact);
-        }
-        let directory = directory.to_owned();
-        tokio::task::spawn_blocking(move || {
-            publish(file, &directory.join(name(part.created_at)))?;
-            prune(&directory, installation, crate::node_enrolment::now())
-        })
-        .await
-        .map_err(|_| Problem::Contact)??;
-        return Ok(true);
+        let folder = directory.to_owned();
+        let kept = on_disk(move || {
+            let (header, _) = sealed::read_header(&mut File::open(file.path())?)?;
+            if (header.request.installation_id, header.request.created_at)
+                != (installation, part.created_at)
+            {
+                return Ok(false);
+            }
+            publish(file, &folder.join(name(part.created_at)))?;
+            prune(&folder, installation, now())?;
+            Ok(true)
+        });
+        return match kept.await? {
+            true => Ok(true),
+            false => Err(Problem::Contact),
+        };
     }
 }
 
@@ -201,7 +236,12 @@ pub(crate) async fn follow(
     contact: impl AsyncFn(Request) -> Result<Option<(Part, Vec<u8>)>, Failure>,
 ) {
     let directory = state.join(DIRECTORY);
-    remove_unfinished(&directory, &[FETCHED]);
+    let folder = directory.clone();
+    let _ = on_disk(move || {
+        remove_unfinished(&folder, &[FETCHED]);
+        Ok(())
+    })
+    .await;
     let mut timer = tokio::time::interval(ASK);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut problem = None;
@@ -218,11 +258,16 @@ pub(crate) async fn follow(
             }
         };
         let now = match result {
+            Ok(_) => None,
             Err(Problem::Here(error)) => Some(error.to_string()),
+            Err(Problem::CutOff) => Some(
+                "the control node sent only a part of it; the connection is too slow or breaks off"
+                    .into(),
+            ),
             // Without an answer there is nothing to copy. The regular reports
             // of this machine already say when the control node is away, and
             // one on an older version does not know the question.
-            _ => None,
+            Err(Problem::Contact) => continue,
         };
         if now != problem {
             if let Some(problem) = &now {

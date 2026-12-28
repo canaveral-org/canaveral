@@ -50,5 +50,52 @@
     {
       "step": "unknown"
     }
+  ],
+  "recording": [
+    {
+      "step": "start"
+    },
+    {
+      "step": "stop",
+      "recording": 1
+    },
+    {
+      "step": "read",
+      "recording": 1,
+      "offset": 0,
+      "limit": 32768
+    },
+    {
+      "step": "unknown"
+    }
+  ],
+  "setting": [
+    {
+      "setting": "rotation",
+      "value": "landscape_left"
+    },
+    {
+      "setting": "appearance",
+      "value": "dark"
+    },
+    {
+      "setting": "language",
+      "language": "nl",
+      "region": "NL"
+    },
+    {
+      "setting": "location",
+      "latitude": 52.5,
+      "longitude": 4.75
+    },
+    {
+      "setting": "permission",
+      "app": "example.app",
+      "permission": "camera",
+      "allowed": true
+    },
+    {
+      "setting": "unknown"
+    }
   ]
 }

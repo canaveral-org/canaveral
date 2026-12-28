@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use super::{
+    arrows,
     look::{hsla, palette, Symbol},
     system::is_lined,
     OnSelect,
@@ -62,19 +63,8 @@ fn walk(
     orientation: Orientation,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
     let handles: Vec<_> = places.iter().map(|place| place.focus.clone()).collect();
-    move |event, window, cx| {
-        let Some(at) = handles.iter().position(|handle| handle.is_focused(window)) else {
-            return;
-        };
-        let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
-            return;
-        }
-        if let Some(next) = step(&keystroke.key, at, handles.len(), orientation) {
-            window.focus(&handles[next], cx);
-            cx.stop_propagation();
-        }
-    }
+    let count = handles.len();
+    arrows::walk(handles, move |key, at| step(key, at, count, orientation))
 }
 
 /// The place that Tab stops at: the one with the focus, or else the current.

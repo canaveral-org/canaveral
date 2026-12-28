@@ -380,7 +380,7 @@ impl Run<'_> {
             of_kind!(
                 run,
                 kind,
-                grow_volume,
+                edit_volume,
                 edit_service,
                 edit_route,
                 (held.id, held.version, Body::raw(body.clone()))
@@ -474,8 +474,8 @@ impl Run<'_> {
             Manager::Stack(id) => json!({"kind": "stack", "id": id}),
             _ => json!({"kind": "direct"}),
         };
-        // The API has no manager for volumes yet. `Support::volumes` says so, and
-        // a plan that needs one is blocked.
+        // Stack files do not make volumes yet. `Support::volumes` says so, and a
+        // plan that needs one is blocked.
         if kind == Kind::Volume {
             return Err(ApplyFailure::Refused);
         }

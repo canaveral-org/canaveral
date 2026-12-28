@@ -24,7 +24,10 @@ use crate::{
         palette::{Appearance, Rgb},
         route::Route,
         services::{self, Copy, CopyState, Rest},
-        text::{new_service as form, permanent as shared, services as list_words, TRY_AGAIN},
+        text::{
+            new_service as form, permanent as shared, services as list_words,
+            volume_use as volume_words, TRY_AGAIN,
+        },
         usage::{self, Measure, Usage},
     },
     screens,
@@ -41,15 +44,6 @@ const COLUMN: f32 = 300.;
 
 type Act = fn(&mut ServicePanel, &mut Window, &mut Context<ServicePanel>);
 type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
-
-/// The items of a list that was read, also when there are none.
-fn answered<T>(state: &LiveState<Vec<T>>) -> Option<&[T]> {
-    match state {
-        LiveState::Loaded(items) => Some(items),
-        LiveState::Empty => Some(&[]),
-        _ => None,
-    }
-}
 
 impl ServicePanel {
     fn act(
@@ -116,7 +110,9 @@ impl ServicePanel {
         cx: &App,
     ) -> AnyElement {
         let (tone, state, squares) = list_words::standing_with(service, copies.to_vec());
+        let late = self.service.read(cx).late(cx);
         let more = match services::rest(service) {
+            _ if late => Some(words::READING_AGAIN.into()),
             _ if service.state == PermanentState::Deleting => {
                 Some(format!("{} left", list_words::count(copies.len())))
             }
@@ -147,6 +143,10 @@ impl ServicePanel {
                     .text_size(kit::points(12.))
                     .text_color(colors(cx).quiet)
             }))
+            .child(kit::announcement(
+                "late-said",
+                if late { words::READING_AGAIN } else { "" },
+            ))
             .when(squares.len() > 1, |this| {
                 this.child(kit::copies("squares", name, &squares, Kind::Service, cx))
             })
@@ -600,8 +600,8 @@ impl ServicePanel {
         let has_port = facts::has_port(service);
         let routes = self.routes.read(cx).state();
         let services = self.services.read(cx).state();
-        let name = facts::name_use(service, answered(services));
-        let addresses = facts::addresses(service, answered(routes).unwrap_or(&[]), name);
+        let name = facts::name_use(service, services.items());
+        let addresses = facts::addresses(service, routes.items().unwrap_or(&[]), name);
         let unread = |state: &'static str, text, live: Reload| self.unread(state, text, live, cx);
         let mut notes = Vec::new();
         if matches!(routes, LiveState::Failed(_)) {
@@ -664,10 +664,13 @@ impl ServicePanel {
     fn volumes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
         let state = self.volumes.as_ref();
         let state = state.map(|volumes| volumes.read(cx).state());
-        let volumes = facts::volumes(service, state.and_then(answered));
-        if volumes.is_empty() {
+        let volumes = facts::volumes(service, state.and_then(LiveState::items));
+        let adding = self.add_volume(service, cx);
+        if volumes.is_empty() && adding.is_empty() {
             return None;
         }
+        let enabled =
+            self.service.read(cx).signed_in(cx) && service.state != PermanentState::Deleting;
         let colors = colors(cx);
         let rows = volumes.iter().enumerate().map(|(index, volume)| {
             let (size, state) = match volume.known.clone() {
@@ -679,15 +682,26 @@ impl ServicePanel {
             let size = said("size", size.map(format::exact_bytes).unwrap_or_default())
                 .flex_none()
                 .text_color(colors.quiet);
-            ended(
-                ElementId::named_usize("volume", index),
-                Kind::Volume,
-                text,
-                size,
-                cx,
-            )
+            let (id, folder) = (volume.id, words::volume(volume));
+            let name = Some(volume_words::named(volume_words::TAKE, &folder));
+            let take = cx.listener(move |this, _, window, cx| {
+                let taken = (id, folder.clone());
+                this.service
+                    .update(cx, |service, cx| service.take_volume(taken, window, cx));
+            });
+            let take = kit::action("take", volume_words::TAKE, name, enabled, take);
+            div()
+                .id(ElementId::named_usize("volume", index))
+                .role(Role::ListItem)
+                .flex()
+                .flex_col()
+                .gap(kit::points(8.))
+                .child(headed(Kind::Volume, text, size, cx))
+                .child(kit::row("actions", vec![take.into_any_element()]))
+                .into_any_element()
         });
-        let rows = self.listed("volume-rows", words::VOLUMES, rows.collect(), cx);
+        let rows: Vec<_> = rows.collect();
+        let rows = (!rows.is_empty()).then(|| self.listed("volume-rows", words::VOLUMES, rows, cx));
         let unread = matches!(state, Some(LiveState::Failed(_))).then(|| {
             let reload: Reload = |this, cx| {
                 if let Some(volumes) = &this.volumes {
@@ -700,8 +714,9 @@ impl ServicePanel {
             .flex()
             .flex_col()
             .gap(kit::points(8.))
-            .child(rows)
-            .children(unread);
+            .children(rows)
+            .children(unread)
+            .children(adding);
         Some(kit::wide_section("volumes", words::VOLUMES, content, cx).into_any_element())
     }
 
@@ -1092,7 +1107,7 @@ fn hsla(Rgb(color): Rgb) -> Hsla {
 }
 
 /// Text that is also read out. Plain text is not.
-fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     let text = text.into();
     div()
         .id(id)
@@ -1121,16 +1136,21 @@ fn ended(
     end: impl IntoElement,
     cx: &App,
 ) -> AnyElement {
-    div()
+    headed(kind, text, end, cx)
         .id(id)
         .role(Role::ListItem)
+        .into_any_element()
+}
+
+/// The same, for a row that has more below it.
+fn headed(kind: Kind, text: impl IntoElement, end: impl IntoElement, cx: &App) -> Div {
+    div()
         .flex()
         .items_center()
         .gap(kit::points(12.))
         .child(kit::symbol_tile(Symbol::Kind(kind), cx))
         .child(text)
         .child(end)
-        .into_any_element()
 }
 
 impl Render for ServicePanel {
