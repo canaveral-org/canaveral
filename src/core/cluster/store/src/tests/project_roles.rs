@@ -54,6 +54,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }),
         manager: PermanentManager::Direct,

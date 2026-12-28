@@ -892,6 +892,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             mutation,
+            rules,
         ),
     }
 }

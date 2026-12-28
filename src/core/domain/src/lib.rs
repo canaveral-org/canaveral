@@ -114,10 +114,11 @@ pub use container::{
     ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
     RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
     ServiceEndpointPage, ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec,
-    ServiceVolumeRef, VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES,
+    ServiceVolumeRef, VisitAction, VisitPlacement, INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES,
     MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
     SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
-    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE,
+    SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    SERVICE_SECRETS_FEATURE,
 };
 pub use container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
@@ -146,8 +147,9 @@ pub use recovery_key::{
     RecoveryKey, RecoveryKeyStatus, MAX_RECOVERY_ROTATIONS, RECOVERY_ROTATION_CONTEXT,
 };
 pub use remote_service::{
-    PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal, RemoteResult,
-    RemoteVolumeWork, ServiceVolumeCopy,
+    MoveReason, PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal,
+    RemoteResult, RemoteVolumeWork, ServiceMove, ServiceMoves, ServiceVolumeCopy, StandIn,
+    WithdrawnSlot,
 };
 pub use store::LocalVolumeCursor;
 pub use store::MAX_OPEN_PERMITS;

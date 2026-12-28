@@ -261,6 +261,36 @@ fn only_the_host_of_a_start_that_has_not_run_gets_its_secrets() {
     }
 }
 
+/// A drain that begins during a start does not take its secrets away, or the
+/// copy would fail while its host still keeps it. Once control told the copy
+/// to leave, it gets nothing more.
+#[test]
+fn a_draining_host_gets_the_secrets_of_a_start_until_the_copy_must_leave() {
+    let mut start = Start::new();
+    let work = start.work;
+    start.report(1, RemoteResult::Accepted);
+    report_features(&mut start.tx, SECOND, &SERVICE_FEATURES);
+    let mut node = fixture_node(&start.tx, HOST);
+    node.cluster.placement.draining = true;
+    put_node(&mut start.tx, node);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    assert!(start.read(Actor::Node(HOST), 0).is_ok());
+
+    // The step that tells a copy to leave, without the extra copy before it.
+    let held = WithdrawnSlot {
+        node: HOST,
+        revision: work.permit.reservation_revision,
+    };
+    let moves = ServiceMoves {
+        withdrawn: [(0, held)].into(),
+        ..ServiceMoves::default()
+    };
+    let key = RecordKey::ServiceMoves(start.service);
+    start.tx.put(key, Record::ServiceMoves(moves)).unwrap();
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
+    assert_eq!(start.read(Actor::Node(HOST), 0), Err(REFUSED));
+}
+
 #[test]
 fn what_a_host_received_outlives_the_service_until_the_secret_goes() {
     let mut start = Start::new();
