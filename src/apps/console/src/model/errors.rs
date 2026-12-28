@@ -975,7 +975,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ModelNotFound => w(
             "The publisher does not offer this model and revision.",
-            "Check the name and the full commit.",
+            "Check the name, including its capitals, and the full commit.",
         ),
         ModelPublisherUnavailable => w(
             "The model publisher did not give a usable answer.",

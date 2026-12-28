@@ -104,7 +104,7 @@ impl ModelSpec {
             .is_some_and(|(owner, name)| name_part(owner) && name_part(name))
             && lower_hex(&self.revision, 40)
             && self.license.as_deref().is_none_or(|license| {
-                (1..=256).contains(&license.len()) && !license.chars().any(char::is_control)
+                (1..=256).contains(&license.len()) && license.bytes().all(|byte| (b' '..=b'~').contains(&byte))
             })
             && (1..=MAX_MODEL_FILES).contains(&self.files.len())
             && self.files.iter().all(ModelFile::valid)
@@ -223,12 +223,13 @@ mod tests {
     #[test]
     fn a_model_spec_names_exact_files_once() {
         assert!(spec().valid());
-        let refused: [fn(&mut ModelSpec); 11] = [
+        let refused: [fn(&mut ModelSpec); 12] = [
             |spec| spec.repository = "tiny".into(),
             |spec| spec.repository = "example/../tiny".into(),
             |spec| spec.revision = "main".into(),
             |spec| spec.license = Some(String::new()),
             |spec| spec.license = Some("bad\u{1b}[2J".into()),
+            |spec| spec.license = Some("\u{202e}tim".into()),
             |spec| spec.files.clear(),
             |spec| spec.files.reverse(),
             |spec| spec.files[1].path = "a.gguf".into(),

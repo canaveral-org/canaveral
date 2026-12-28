@@ -108,6 +108,7 @@ struct ModelListing {
     license: Option<String>,
     needs_account: bool,
     files: Vec<ModelFile>,
+    omitted_files: usize,
 }
 
 impl From<Listing> for ModelListing {
@@ -117,6 +118,7 @@ impl From<Listing> for ModelListing {
             revision: listing.name.revision().into(),
             license: listing.license,
             needs_account: listing.needs_account,
+            omitted_files: listing.omitted_files,
             files: listing
                 .files
                 .into_iter()

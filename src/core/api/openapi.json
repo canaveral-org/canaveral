@@ -5054,6 +5054,12 @@
             "description": "Downloading needs an account that has accepted the publisher's terms.",
             "type": "boolean"
           },
+          "omittedFiles": {
+            "description": "How many more GGUF files with a checksum there are. They are left out because their name is not supported or the list is full.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "repository": {
             "$ref": "#/components/schemas/ModelRepository"
           },
@@ -5066,7 +5072,8 @@
           "revision",
           "license",
           "needsAccount",
-          "files"
+          "files",
+          "omittedFiles"
         ],
         "type": "object"
       },
@@ -5168,7 +5175,7 @@
                 "type": "null"
               }
             ],
-            "description": "The licence as published, or null when the publisher states none."
+            "description": "The licence as published, or null when the publisher states none. A licence of the publisher's own starts with \"other\"."
           },
           "nodes": {
             "items": {

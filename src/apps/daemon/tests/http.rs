@@ -6533,6 +6533,7 @@ async fn a_model_is_looked_up_before_anything_is_downloaded() {
             "files": [
                 {"path": "tiny-q4.gguf", "sizeBytes": 4096, "sha256": "ab".repeat(32)},
             ],
+            "omittedFiles": 0,
         })
     );
     for (query, code) in [

@@ -3935,6 +3935,8 @@ pub struct ModelListing {
     pub license: Option<String>,
     #[serde(rename = "needsAccount")]
     pub needs_account: bool,
+    #[serde(rename = "omittedFiles")]
+    pub omitted_files: u64,
     #[serde(rename = "repository")]
     pub repository: ModelRepository,
     #[serde(rename = "revision")]
@@ -3947,6 +3949,7 @@ impl Fits for ModelListing {
             && self.files.fits()
             && self.license.fits()
             && self.needs_account.fits()
+            && self.omitted_files.fits()
             && self.repository.fits()
             && self.revision.fits()
     }

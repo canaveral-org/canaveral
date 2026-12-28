@@ -6221,6 +6221,7 @@ pub struct ModelListing {
     #[serde(deserialize_with = "validate::present")]
     pub license: Option<String>,
     pub needs_account: bool,
+    pub omitted_files: u64,
     pub repository: ModelRepository,
     pub revision: ModelCommit,
 }
@@ -6232,6 +6233,8 @@ impl Validate for ModelListing {
         validate::field(&self.license, "license", &[Check::MinLength(1), Check::MaxLength(256)])?;
         self.license.validate().map_err(|e| e.within("license"))?;
         self.needs_account.validate().map_err(|e| e.within("needsAccount"))?;
+        validate::field(&self.omitted_files, "omittedFiles", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.omitted_files.validate().map_err(|e| e.within("omittedFiles"))?;
         self.repository.validate().map_err(|e| e.within("repository"))?;
         self.revision.validate().map_err(|e| e.within("revision"))?;
         Ok(())
