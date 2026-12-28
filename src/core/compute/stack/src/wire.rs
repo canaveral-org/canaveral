@@ -387,6 +387,7 @@ impl Row {
             drift: self.drift.as_ref().map(Owner::manager),
             deleting: self.state == "deleting",
             published: false,
+            stopped: self.spec["workload"]["config"]["stopped"] == true,
             spec,
         }
     }

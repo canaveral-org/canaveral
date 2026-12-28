@@ -67,6 +67,7 @@ fn applied(file: &File) -> Live {
                 drift: None,
                 deleting: false,
                 published: false,
+                stopped: false,
                 spec: Ok(spec.clone()),
             })
             .collect()
@@ -680,7 +681,7 @@ fn an_exported_app_is_adopted_without_changes() {
     }
     live.routes.clear();
     live.volumes[0].manager = Manager::Direct;
-    let exported = export("mine", &live);
+    let exported = export("mine", stack_id(PROJECT, "mine"), &live, &[]);
     assert!(exported.left_out.is_empty(), "{:?}", exported.left_out);
     let choices = Choices {
         take_over: items(["service/web", "service/worker", "volume/uploads"]),
@@ -696,21 +697,99 @@ fn an_exported_app_is_adopted_without_changes() {
 
     // The file would start a stopped service, so that is said.
     live.services[0].spec.as_mut().unwrap().stopped = true;
-    let stopped = export("mine", &live);
+    let stopped = export("mine", stack_id(PROJECT, "mine"), &live, &[]);
     assert_eq!(stopped.text, exported.text);
     assert_eq!(
         stopped.left_out,
-        ["service \"web\" is stopped, and a file describes an app that runs"]
+        ["service \"web\" is stopped now, but in the file it is one that runs"]
     );
     live.services[0].spec.as_mut().unwrap().stopped = false;
 
     // What a file cannot say is named, also when the rest then misses it.
     live.volumes[0].spec = Err("a size that a file cannot hold".into());
-    let exported = export("mine", &live);
+    let exported = export("mine", stack_id(PROJECT, "mine"), &live, &[]);
     assert_eq!(exported.left_out.len(), 2);
     assert_eq!(
         exported.left_out[0],
-        "volume \"uploads\" has a size that a file cannot hold"
+        format!(
+            "volume \"uploads\" with the ID {} is not in the file, because it has a size that a \
+             file cannot hold",
+            live.volumes[0].id
+        )
     );
     assert!(exported.left_out[1].contains("volume \"uploads\", which is not defined"));
+}
+
+/// Whoever applies the file has to know what that does to the rest.
+#[test]
+fn an_export_says_what_applying_it_does_to_what_it_leaves_out() {
+    let shop = shop();
+    let id = stack_id(PROJECT, "shop");
+    let removals = |text: &str, live: &Live| {
+        let plan = compare(&file(text), live);
+        assert!(plan.ready(), "{plan:#?}");
+        let steps = steps(&plan).into_iter();
+        let removed = steps.filter(|(action, _)| *action == Action::Remove);
+        removed.map(|(_, name)| name).collect::<Vec<_>>()
+    };
+
+    // Only a part of the stack.
+    let live = applied(&shop);
+    let part = export("shop", id, &live, &["service/worker".parse().unwrap()]);
+    let why = "is not in the file, because it was not asked for. Applying the file";
+    let note = |what: &str, id: Uuid, does: &str| format!("{what} with the ID {id} {why} {does}");
+    assert_eq!(
+        part.left_out,
+        [
+            note(
+                "volume \"uploads\"",
+                live.volumes[0].id,
+                "does not delete it"
+            ),
+            note("service \"web\"", live.services[0].id, "removes it"),
+            note("route \"site\"", live.routes[0].id, "removes it"),
+        ]
+    );
+    assert_eq!(removals(&part.text, &live), ["route/site", "service/web"]);
+
+    // A service that a file cannot hold.
+    let mut live = applied(&shop);
+    live.services[1].spec = Err("secrets, which a file cannot name yet".into());
+    let rest = export("shop", id, &live, &[]);
+    assert_eq!(
+        rest.left_out,
+        [format!(
+            "service \"worker\" with the ID {} is not in the file, because it has secrets, which a \
+             file cannot name yet. Applying the file removes it",
+            live.services[1].id
+        )]
+    );
+    assert_eq!(removals(&rest.text, &live), ["service/worker"]);
+}
+
+/// The file has what the stack runs, and not what somebody made beside it.
+#[test]
+fn an_export_takes_its_own_of_two_with_the_same_name() {
+    let shop = shop();
+    let id = stack_id(PROJECT, "shop");
+    let mut live = applied(&shop);
+    let mut beside = live.services[1].clone();
+    beside.id = Uuid::nil();
+    beside.manager = Manager::Direct;
+    beside.spec.as_mut().unwrap().replicas = 7;
+    live.services.insert(0, beside);
+    let both = export("shop", id, &live, &[]);
+    assert!(compare(&file(&both.text), &live).matches());
+    let other =
+        "service \"worker\" with the ID 00000000-0000-0000-0000-000000000000 is not in the \
+                 file, because there is another service with that name";
+    assert_eq!(both.left_out, [other]);
+
+    // It does not take the place of one that a file cannot hold either.
+    live.services[2].spec = Err("an image by its ID".into());
+    let neither = export("shop", id, &live, &[]);
+    assert!(!neither.text.contains("worker"), "{}", neither.text);
+    assert_eq!(neither.left_out.len(), 2);
+    assert!(neither.left_out[0].ends_with("an image by its ID. Applying the file removes it"));
+    assert_eq!(neither.left_out[1], other);
 }

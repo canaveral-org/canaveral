@@ -4,7 +4,7 @@ use super::{
 };
 use canaveral_sdk::stack::{
     export, read, stack_id, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done,
-    File, Item, Kind, Listener, Live, Manager, Plan, Resource, State, Step,
+    Exported, File, Item, Kind, Listener, Live, Plan, State, Step,
 };
 use canaveral_sdk::Error;
 use clap::{Args, Subcommand};
@@ -85,16 +85,14 @@ impl Command {
             Self::Apply { options, yes } => (options, true, yes),
             Self::Export { name, items } => {
                 let client = api.client.with_credentials(api.session()?);
-                let mut live = client.stack_project(organisation, project).await?.live;
-                let mut notes = choose(&mut live, stack_id(project, &name), &items)?;
-                let file = export(&name, &live);
-                notes.extend(file.left_out);
+                let live = client.stack_project(organisation, project).await?.live;
+                let file = exported(&name, project, &live, &items)?;
                 // A pipe is where the file goes, so only a request gives JSON.
                 if format == Format::Json {
-                    return Ok(Some(json!({"file": file.text, "notes": notes})));
+                    return Ok(Some(json!({"file": file.text, "notes": file.left_out})));
                 }
                 print!("{}", file.text);
-                for note in notes {
+                for note in file.left_out {
                     eprintln!("Note: {}.", safe(&note));
                 }
                 return Ok(None);
@@ -196,34 +194,8 @@ fn agreed(question: &str) -> bool {
     ["y", "yes"].contains(&answer.trim().to_lowercase().as_str())
 }
 
-/// Keep what belongs in the file of `stack`. Returns a sentence for
-/// everything that somebody could miss in it.
-fn choose(live: &mut Live, stack: Uuid, items: &[Item]) -> Result<Vec<String>, Failure> {
-    fn keep<T>(
-        kind: Kind,
-        rows: &mut Vec<Resource<T>>,
-        stack: Uuid,
-        items: &[Item],
-        notes: &mut Vec<String>,
-    ) {
-        rows.retain(|row| {
-            let ours = [Manager::Direct, Manager::Stack(stack)].contains(&row.manager);
-            let named = |item: &Item| item.kind == kind && item.name == row.name;
-            let wanted = items.iter().any(named) || items.is_empty();
-            if wanted && !ours {
-                notes.push(format!(
-                    "{kind} {:?} is not in the file, because something else manages it",
-                    row.name
-                ));
-            } else if wanted && row.deleting {
-                notes.push(format!(
-                    "{kind} {:?} is not in the file, because it is being removed",
-                    row.name
-                ));
-            }
-            wanted && ours && !row.deleting
-        });
-    }
+/// The file for a stack, from what a project has.
+fn exported(name: &str, project: Uuid, live: &Live, items: &[Item]) -> Result<Exported, Failure> {
     let has = |item: &Item| match item.kind {
         Kind::Volume => live.volumes.iter().any(|row| row.name == item.name),
         Kind::Service => live.services.iter().any(|row| row.name == item.name),
@@ -232,11 +204,7 @@ fn choose(live: &mut Live, stack: Uuid, items: &[Item]) -> Result<Vec<String>, F
     if let Some(item) = items.iter().find(|item| !has(item)) {
         return Err(Failure::StackMissing(title(item)));
     }
-    let mut notes = Vec::new();
-    keep(Kind::Volume, &mut live.volumes, stack, items, &mut notes);
-    keep(Kind::Service, &mut live.services, stack, items, &mut notes);
-    keep(Kind::Route, &mut live.routes, stack, items, &mut notes);
-    Ok(notes)
+    Ok(export(name, stack_id(project, name), live, items))
 }
 
 fn open(path: &Path) -> Result<String, Failure> {
@@ -775,10 +743,10 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         );
     }
 
-    fn exported(live: &mut Live, items: &[&str]) -> Result<(String, Vec<String>), Failure> {
+    fn exported(live: &Live, items: &[&str]) -> Result<(String, Vec<String>), Failure> {
         let items: Vec<_> = items.iter().map(|item| item.parse().unwrap()).collect();
-        let notes = choose(live, stack_id(PROJECT, "shop"), &items)?;
-        Ok((export("shop", live).text, notes))
+        let file = super::exported("shop", PROJECT, live, &items)?;
+        Ok((file.text, file.left_out))
     }
 
     #[test]
@@ -794,7 +762,8 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             ];
             services[1]["state"] = json!("deleting");
             let mut live = Live::from_api(&[], &services, &[]).unwrap();
-            let web = read(&shop()).unwrap().stack.services["web"].clone();
+            let mut web = read(&shop()).unwrap().stack.services["web"].clone();
+            web.containers.get_mut("web").unwrap().volumes.clear();
             for row in &mut live.services {
                 row.spec = Ok(web.clone());
             }
@@ -806,21 +775,23 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             rows.map(|line| line.trim_end_matches(':').to_owned())
                 .collect::<Vec<_>>()
         };
-        let (text, notes) = exported(&mut live(), &[]).unwrap();
+        let left_out = format!("with the ID {} is not in the file", Uuid::from_u128(9));
+        let (text, notes) = exported(&live(), &[]).unwrap();
         assert_eq!(names(&text), ["free", "mine"]);
         assert_eq!(
             notes,
             [
-                "service \"gone\" is not in the file, because it is being removed",
-                "service \"taken\" is not in the file, because something else manages it",
+                format!("service \"gone\" {left_out}, because it is being removed"),
+                format!("service \"taken\" {left_out}, because something else manages it"),
             ]
         );
 
-        let (text, notes) = exported(&mut live(), &["service/free"]).unwrap();
+        let (text, notes) = exported(&live(), &["service/free"]).unwrap();
         assert_eq!(names(&text), ["free"]);
-        assert!(notes.is_empty());
+        let effect = "because it was not asked for. Applying the file removes it";
+        assert_eq!(notes, [format!("service \"mine\" {left_out}, {effect}")]);
 
-        let failure = exported(&mut live(), &["route/free"]).unwrap_err();
+        let failure = exported(&live(), &["route/free"]).unwrap_err();
         assert_eq!(failure.to_string(), "this project has no route free");
         assert_eq!(failure.exit_code(), 4);
     }

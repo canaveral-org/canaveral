@@ -408,14 +408,20 @@ async fn an_error_says_when_the_service_may_be_stopped() {
     // A run before this one stopped it, so this one has nothing to undo.
     let (_, mut service, route) = small(&Fixture::new()).await;
     service["spec"]["workload"]["config"]["stopped"] = json!(true);
-    let fixture = Fixture::new();
-    let on = fixture.project(vec![service], vec![route]).await;
-    fixture.api.reply("editService", refused());
-    let plan = on.plan(&shop(), &Choices::default());
-    assert!(!plan.steps[0].stops);
-    let error = on.apply(&shop(), &plan, |_| ()).await.unwrap_err();
-    assert!(error.stopped);
-    assert_eq!(fixture.sent().len(), 1);
+    // That is known also when a file cannot hold the other settings.
+    let mut other = service.clone();
+    other["spec"]["workload"]["config"]["newSetting"] = json!(1);
+    for (service, replaces) in [(service, false), (other, true)] {
+        let fixture = Fixture::new();
+        let on = fixture.project(vec![service], vec![route.clone()]).await;
+        fixture.api.reply("editService", refused());
+        let plan = on.plan(&shop(), &Choices::default());
+        assert_eq!(plan.steps[0].replaces.is_some(), replaces);
+        assert!(!plan.steps[0].stops);
+        let error = on.apply(&shop(), &plan, |_| ()).await.unwrap_err();
+        assert!(error.stopped);
+        assert_eq!(fixture.sent().len(), 1);
+    }
 }
 
 #[tokio::test]
