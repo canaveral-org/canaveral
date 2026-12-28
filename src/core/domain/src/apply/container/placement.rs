@@ -1225,7 +1225,7 @@ pub(in crate::apply) fn prepare(
             let target = standing(reader, node)?;
             if slot.generation != generation
                 || !eligible(&target, value.project)
-                || !supported(&target, &value.spec)
+                || !supported(&target, &slot.spec)
                 || storage::pinned_images(reader, object, generation)?.is_none()
                 || !admitted(reader, &target, clock, controller, time)?
                 || !registry_allowed(reader, quota, value.project)?
