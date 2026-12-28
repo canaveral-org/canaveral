@@ -171,6 +171,7 @@ async fn execute_local(
             {
                 let view = store.view().await.map_err(membership_error)?;
                 keep_services_running(store, &view.committed, &change).await?;
+                keep_one_voter(&view.committed, &change)?;
                 refuse_slow_voter(store, &view.progress, &change).await?;
             }
             let position = store
@@ -192,6 +193,7 @@ async fn execute_local(
                 .filter(|pending| pending.intent.operation_id == id && pending.joint.is_none())
             {
                 keep_services_running(store, &view.committed, &pending.intent.change).await?;
+                keep_one_voter(&view.committed, &pending.intent.change)?;
             }
             let receipt = store
                 .apply_membership(id, expected_revision)
@@ -335,6 +337,23 @@ async fn refuse_slow_voter(
         })),
         ..ErrorCode::OperationConflict.into()
     })
+}
+
+/// Refuses a change after which no current voter stays one. Until a change is
+/// final, only a voter of both lists may act for clients, so nobody could
+/// finish such a change.
+fn keep_one_voter(committed: &Configuration, change: &MembershipChange) -> Result<(), ErrorCode> {
+    match change {
+        MembershipChange::Transition { voters, .. }
+            if committed
+                .voter_sets
+                .iter()
+                .all(|current| current.is_disjoint(voters)) =>
+        {
+            Err(ErrorCode::InvalidRequest)
+        }
+        _ => Ok(()),
+    }
 }
 
 async fn validate_learner(
@@ -544,6 +563,39 @@ mod tests {
             identity: identity(3),
         };
         assert_eq!(slow_voter(&progress, &remove), None);
+    }
+
+    #[test]
+    fn a_change_must_keep_one_of_the_current_voters() {
+        let voters = |ids: &[u128]| ids.iter().copied().map(Uuid::from_u128).collect();
+        let committed = |voter_sets| Configuration {
+            revision: None,
+            voter_sets,
+            learners: BTreeMap::new(),
+            peers: BTreeMap::new(),
+            leaf_pins: BTreeMap::new(),
+            alternate_leaf_pins: BTreeMap::new(),
+            endpoints: BTreeMap::new(),
+            api_endpoints: BTreeMap::new(),
+        };
+        let transition = |ids: &[u128]| MembershipChange::Transition {
+            voters: voters(ids),
+            departing: BTreeMap::new(),
+        };
+        let refused = Err(ErrorCode::InvalidRequest);
+        let sole = committed(vec![voters(&[1])]);
+        assert_eq!(keep_one_voter(&sole, &transition(&[2])), refused);
+        assert!(keep_one_voter(&sole, &transition(&[1, 2])).is_ok());
+        let three = committed(vec![voters(&[1, 2, 3])]);
+        assert_eq!(keep_one_voter(&three, &transition(&[4, 5, 6])), refused);
+        assert!(keep_one_voter(&three, &transition(&[3, 4, 5])).is_ok());
+        // A change that is already halfway can always be repeated.
+        let joint = committed(vec![voters(&[1]), voters(&[2])]);
+        assert!(keep_one_voter(&joint, &transition(&[2])).is_ok());
+        let remove = MembershipChange::RemoveLearner {
+            identity: identity(2),
+        };
+        assert!(keep_one_voter(&sole, &remove).is_ok());
     }
 
     #[test]

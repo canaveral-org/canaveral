@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Runs the microVM tests of the daemon on real KVM. Use a disposable Linux
+# machine with /dev/kvm and sudo. It removes what it installs.
+set -euo pipefail
+
+[[ $(uname -s) == Linux ]] || { echo 'Requires Linux' >&2; exit 1; }
+sudo -n test -c /dev/kvm || { echo 'Required /dev/kvm is absent' >&2; exit 1; }
+[[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]] || { echo 'Requires cgroup v2' >&2; exit 1; }
+arch=$(uname -m)
+work=$(mktemp -d)
+fixture=$(sudo -n mktemp -d /var/lib/canaveral-microvm-fixture.XXXXXXXX)
+trap 'rm -rf -- "$work"; sudo -n rm -rf -- "$fixture"' EXIT
+sudo -n chmod 0755 "$fixture"
+
+read -r url digest < <(node -e '
+  const source = require("node:fs").readFileSync("src/core/compute/backends/vm/providers/kvm/firecracker.rs", "utf8");
+  const pin = source.match(new RegExp(`"(https://[^"]+-${process.argv[1]}\\.tgz)",\\s*"([0-9a-f]{64})"`));
+  if (!pin) process.exit(1);
+  console.log(pin[1], pin[2]);
+' "$arch")
+curl --fail --silent --show-error --location --retry 3 -o "$work/engine.tgz" "$url"
+printf '%s  %s\n' "$digest" "$work/engine.tgz" | sha256sum --check --quiet
+sudo -n install -m 0444 "$work/engine.tgz" "$fixture/engine.tgz"
+
+rustup target add "$arch-unknown-linux-musl"
+RUSTFLAGS='-C target-feature=+crt-static -C relocation-model=static' \
+  cargo build --locked --release --target "$arch-unknown-linux-musl" -p canaveral-agent --bin canaveral-agent
+target=${CARGO_TARGET_DIR:-target}
+sudo -n bash tools/build/microvm-image/build.sh "$fixture/image" \
+  "$target/$arch-unknown-linux-musl/release/canaveral-agent"
+
+cargo test -p canaverald --test microvm_native --locked --no-run
+test_bin=$(
+  cargo test -p canaverald --test microvm_native --locked --no-run --message-format=json 2>/dev/null |
+    node -e '
+      const lines = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
+      const target = lines.find(line => line.reason === "compiler-artifact" &&
+        line.target.name === "microvm_native" && line.executable);
+      if (!target) process.exit(1);
+      console.log(target.executable);
+    '
+)
+sudo -n env "CNV_MICROVM_FIXTURE=$fixture" "$test_bin" --ignored --nocapture --test-threads=1 "$@"
