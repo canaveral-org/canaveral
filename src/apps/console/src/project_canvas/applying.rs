@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::{
     types::{Id, ServiceResource},
-    Error,
+    Error, ErrorCode,
 };
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -243,7 +243,7 @@ impl ProjectCanvas {
         self.waiting.changes = changes;
         let drawn = self.on_blocks(cx, |blocks, canvas| blocks.changed(canvas));
         self.waiting.changes.shown(&drawn.unwrap_or_default());
-        if applied && !self.has_waiting() {
+        if applied && self.is_applied() {
             kit::announce(words::APPLIED, cx);
         }
         for (line, why) in impossible.into_iter().chain(refused.into_iter().flatten()) {
@@ -350,10 +350,7 @@ impl ProjectCanvas {
                 self.waiting.sent.insert(id, sent);
                 self.adding.send(id, cx);
             }
-            Err(why) => {
-                let why = words::not_created(&self.service_name(id), &why);
-                self.adding.fail(id, why, cx);
-            }
+            Err(why) => self.adding.refuse(id, why, cx),
         }
     }
 
@@ -444,23 +441,20 @@ impl ProjectCanvas {
         let mutations = Mutations::global(cx);
         let mut unknown = false;
         for (service, id) in self.waiting.sent.clone() {
-            let planned = self.adding.has(service);
+            if self.adding.has(service) {
+                unknown |= self.settle_made(service, id, cx);
+                continue;
+            }
             let name = self.service_name(service);
             let outcome = match mutations.read(cx).state(id) {
                 Some(MutationState::Sending) => continue,
                 Some(MutationState::Failed(Error::UncertainMutation(_))) => {
                     unknown = true;
-                    Err(match planned {
-                        true => words::maybe_created(&name),
-                        false => words::maybe_applied(&name),
-                    })
+                    Err(words::maybe_applied(&name))
                 }
                 Some(MutationState::Failed(error)) => {
                     let why = errors::describe_service_change(error);
-                    Err(match planned {
-                        true => words::not_created(&name, &why),
-                        false => words::not_applied(&name, &why),
-                    })
+                    Err(words::not_applied(&name, &why))
                 }
                 // An answer without a version counts as soon as it is read.
                 Some(MutationState::Done(answer)) => Ok(answer["version"].as_u64().unwrap_or(0)),
@@ -469,8 +463,6 @@ impl ProjectCanvas {
             self.waiting.sent.remove(&service);
             mutations.update(cx, |mutations, _| mutations.forget(id));
             match outcome {
-                Ok(_) if planned => self.adding.made(service, cx),
-                Err(why) if planned => self.adding.fail(service, why, cx),
                 Ok(version) => {
                     self.waiting.landed.insert(service, version);
                 }
@@ -483,6 +475,65 @@ impl ProjectCanvas {
             self.things()
                 .clone()
                 .update(cx, |things, cx| things.reload(cx));
+        }
+    }
+
+    /// Follows a planned service that is on its way. Answers whether the project
+    /// has to be read to know what became of it.
+    fn settle_made(&mut self, service: Id, id: MutationId, cx: &mut Context<Self>) -> bool {
+        let mutations = Mutations::global(cx);
+        let refused = match mutations.read(cx).state(id) {
+            Some(MutationState::Sending) => return false,
+            Some(MutationState::Failed(error)) => Some(error.clone()),
+            Some(MutationState::Done(_)) | None => None,
+        };
+        self.waiting.sent.remove(&service);
+        mutations.update(cx, |mutations, _| mutations.forget(id));
+        cx.notify();
+        let Some(error) = refused else {
+            self.adding.made(service, cx);
+            return false;
+        };
+        let before = self.adding.may_be_made(service);
+        match error {
+            Error::UncertainMutation(_) => self.adding.lose(service, false, cx),
+            // After a lost answer the ID is only taken when that one made it.
+            _ if before && error.code() == Some(ErrorCode::AlreadyExists) => {
+                self.adding.lose(service, true, cx);
+            }
+            _ => {
+                let why = errors::describe_service_change(&error);
+                self.adding.refuse(service, why, cx);
+                return before;
+            }
+        }
+        true
+    }
+
+    /// Forgets the changes, also what is on its way.
+    pub(super) fn forget_changes(&mut self, cx: &mut App) {
+        let waiting = std::mem::take(&mut self.waiting);
+        Mutations::global(cx).update(cx, |mutations, _| {
+            for id in waiting.sent.into_values() {
+                mutations.forget(id);
+            }
+        });
+    }
+
+    /// Whether nothing is left to apply, and nothing of it went wrong.
+    fn is_applied(&self) -> bool {
+        !self.has_waiting() && self.waiting.dropped.is_empty()
+    }
+
+    /// Tells what became of the planned services that the project has now, and
+    /// whether each is surely as its form said.
+    pub(super) fn tell_made(&mut self, there: &[(Id, bool)], cx: &mut App) {
+        for (service, _) in there.iter().filter(|(_, same)| !same) {
+            let name = self.service_name(*service);
+            self.waiting.dropped.push(words::made_before(&name));
+        }
+        if self.is_applied() {
+            kit::announce(words::APPLIED, cx);
         }
     }
 

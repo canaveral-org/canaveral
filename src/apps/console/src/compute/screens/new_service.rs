@@ -193,11 +193,14 @@ impl NewServiceScreen {
     }
 
     /// Nothing can be changed while the canvas makes the service.
-    pub fn set_sending(&mut self, sending: bool, cx: &mut Context<Self>) {
-        self.stage = match sending {
-            true => Stage::Sending,
-            false => Stage::Editing(None),
-        };
+    pub fn set_sending(&mut self, cx: &mut Context<Self>) {
+        self.stage = Stage::Sending;
+        cx.notify();
+    }
+
+    /// The canvas did not make the service, or not as far as it knows.
+    pub fn set_editing(&mut self, problem: Option<Wording>, cx: &mut Context<Self>) {
+        self.stage = Stage::Editing(problem);
         cx.notify();
     }
 
@@ -454,6 +457,20 @@ impl NewServiceScreen {
     /// The service as the form describes it, or all that is in the way and in
     /// which part, from the top of the form.
     fn entry(&self, cx: &App) -> Result<ServiceEntry, Vec<(Option<Part>, Wording)>> {
+        self.entry_on(&self.chosen_machines(cx), cx)
+    }
+
+    /// The service as it was typed, if it can be one. Whether a machine has
+    /// room for it changes by itself, so that does not count here.
+    pub fn typed(&self, cx: &App) -> Option<ServiceEntry> {
+        self.entry_on(&Machines::default(), cx).ok()
+    }
+
+    fn entry_on(
+        &self,
+        machines: &Machines,
+        cx: &App,
+    ) -> Result<ServiceEntry, Vec<(Option<Part>, Wording)>> {
         if self.renamed(cx) {
             return Err(vec![(None, errors::IMAGE_RENAMED)]);
         }
@@ -485,7 +502,7 @@ impl NewServiceScreen {
             variables: &variables,
         };
         let mut wrong = Vec::new();
-        if form::size(&cpu, &memory).is_ok_and(|size| !self.chosen_machines(cx).fit(size)) {
+        if form::size(&cpu, &memory).is_ok_and(|size| !machines.fit(size)) {
             wrong.push((Part::Size, errors::NO_MACHINE_FITS));
         }
         if let Some(Err(wording)) = self.typed_port(cx) {

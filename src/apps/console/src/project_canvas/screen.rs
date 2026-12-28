@@ -383,11 +383,11 @@ impl ProjectCanvas {
     }
 
     /// Forgets what is in the project, and everything made from it.
-    fn forget(&mut self) {
+    fn forget(&mut self, cx: &mut App) {
         self.known = None;
         self.lost = false;
         self.adding = Adding::default();
-        self.waiting = Waiting::default();
+        self.forget_changes(cx);
         self.asked = false;
         self.places = Places::default();
         self.saving = None;
@@ -415,7 +415,7 @@ impl ProjectCanvas {
         if self.account != account {
             // Someone else may sign in, so nothing of this person stays.
             self.account = account;
-            self.forget();
+            self.forget(cx);
             self.nodes = None;
             self.name = None;
             self.admin = None;
@@ -450,7 +450,7 @@ impl ProjectCanvas {
                 self.lost = false;
                 self.settle_planned(cx);
             }
-            LiveState::Failed(_) if things.refused() => self.forget(),
+            LiveState::Failed(_) if things.refused() => self.forget(cx),
             LiveState::Failed(_) => self.lost = true,
             _ => {}
         }
@@ -617,17 +617,16 @@ impl ProjectCanvas {
         let Some((things, _)) = &self.known else {
             return;
         };
-        let there = self.adding.read(things.services.iter().map(|one| one.id));
+        let services = things.services.iter().map(|one| one.id);
+        let there = self.adding.read(services, cx);
         if there.is_empty() {
             return;
         }
         let shown = self.shown(cx);
         self.places
-            .moved(there.into_iter().map(Thing::Service), &shown);
+            .moved(there.iter().map(|(id, _)| Thing::Service(*id)), &shown);
         self.save_soon(cx);
-        if !self.has_waiting() {
-            kit::announce(words::APPLIED, cx);
-        }
+        self.tell_made(&there, cx);
     }
 
     /// Makes the canvas the same as what is known.

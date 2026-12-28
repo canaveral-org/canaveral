@@ -186,6 +186,15 @@ pub fn maybe_created(service: &str) -> String {
     )
 }
 
+/// A service whose answer was lost was changed here after that, and turned out
+/// to be made.
+pub fn made_before(service: &str) -> String {
+    format!(
+        "{service} was made before its last changes here, so they may be missing. Open it to check \
+         its settings."
+    )
+}
+
 /// The answer to the changes of a service was lost.
 pub fn maybe_applied(service: &str) -> String {
     format!(
@@ -289,6 +298,15 @@ pub fn not_made(copies: usize) -> BlockState {
         false => "Not created yet".into(),
     };
     state(Tone::Idle, text)
+}
+
+/// A planned service that was refused, or whose answer was lost. Its form says
+/// more.
+pub fn not_made_yet(lost: bool) -> BlockState {
+    match lost {
+        true => state(Tone::Warning, "May be made already"),
+        false => state(Tone::Danger, "Was not made"),
+    }
 }
 
 /// A service that was made a moment ago, and was not read since.

@@ -368,6 +368,113 @@ async fn a_lost_answer_never_makes_a_planned_service_twice(cx: &mut TestAppConte
     assert_eq!(positions(cx, &screen).len(), 4);
 }
 
+/// What the planned block says about its service.
+fn said_on_block(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) -> String {
+    cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        match view.canvas().view(BlockId(3), Zoom::Normal) {
+            Some(BlockView::Known(block)) => block.state.clone().unwrap().text.to_string(),
+            other => panic!("the block is not known: {other:?}"),
+        }
+    })
+}
+
+#[gpui_kit::test]
+async fn what_changed_after_a_lost_answer_is_not_called_made(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let form = plan(cx, &fixture, window, &screen, "blog");
+    add(cx, window);
+    fixture.api.disconnect("createService");
+    fixture.api.disconnect("createService");
+    shop.answer(&fixture);
+    apply(cx, window);
+    let first = asked(&fixture, 2).remove(0);
+    settle(cx);
+    assert_eq!(said_on_block(cx, &screen), "May be made already");
+    let tree = select(cx, window, &screen, 3);
+    let lost = "The service may be made already, because the answer was lost.";
+    assert!(tree.contains(lost), "the form says it too: {tree}");
+
+    // It is changed, and the ID turns out to be taken by the first one.
+    let name = cx.update(|cx| form.read(cx).fields()[0].clone());
+    retype(cx, window, &name, "news");
+    add(cx, window);
+    let taken = FakeResponse::problem(409, "already_exists");
+    fixture.api.reply("createService", taken);
+    shop.answer(&fixture);
+    apply(cx, window);
+    asked(&fixture, 3);
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("news may be made already"), "{tree}");
+    assert!(!tree.contains("Use another name"), "{tree}");
+
+    shop.take_in(&first);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    let tree = spoken(cx, window);
+    let old = "blog was made before its last changes here, so they may be missing.";
+    assert!(tree.contains(old), "{tree}");
+    assert!(!tree.contains("Every change is made."), "{tree}");
+    assert!(!tree.contains("not applied yet."), "{tree}");
+    assert_eq!(positions(cx, &screen).len(), 4);
+}
+
+#[gpui_kit::test]
+async fn a_service_that_was_made_as_it_is_here_is_applied(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    plan(cx, &fixture, window, &screen, "blog");
+    add(cx, window);
+    fixture.api.disconnect("createService");
+    fixture.api.disconnect("createService");
+    shop.answer(&fixture);
+    apply(cx, window);
+    let first = asked(&fixture, 2).remove(0);
+    settle(cx);
+    shop.take_in(&first);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Every change is made."), "{tree}");
+    assert!(!tree.contains("made before its last changes"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_refused_service_says_why_until_it_is_another(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let form = plan(cx, &fixture, window, &screen, "blog");
+    add(cx, window);
+    let refused = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("createService", refused);
+    apply(cx, window);
+    asked(&fixture, 1);
+    settle(cx);
+    assert_eq!(said_on_block(cx, &screen), "Was not made");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("blog was not made."), "{tree}");
+    let tree = select(cx, window, &screen, 3);
+    let why = "Only admins of this project change its services.";
+    assert!(tree.contains(why), "the form says it too: {tree}");
+
+    // Nothing is another, so it still counts.
+    add(cx, window);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("blog was not made."), "{tree}");
+    select(cx, window, &screen, 3);
+    let name = cx.update(|cx| form.read(cx).fields()[0].clone());
+    retype(cx, window, &name, "news");
+    add(cx, window);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("was not made."), "{tree}");
+    assert_eq!(said_on_block(cx, &screen), "Not created yet");
+}
+
 #[gpui_kit::test]
 async fn a_planned_service_is_over_once_the_project_has_it(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();

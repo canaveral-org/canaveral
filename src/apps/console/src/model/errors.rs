@@ -156,6 +156,12 @@ pub const SERVICE_MAY_EXIST: Wording = w(
     "Look for it in the list of services. If it is not there, make it again.",
 );
 
+/// The same for one that is planned on a canvas, which keeps its ID.
+pub const PLANNED_MAY_EXIST: Wording = w(
+    "The service may be made already, because the answer was lost.",
+    "Applying it again does not make it twice.",
+);
+
 /// A role that the installation does not define. The command line tool
 /// refuses it too.
 pub const ROLES_INVALID: Wording = w(
@@ -1656,6 +1662,7 @@ mod tests {
             variable_value("A"),
             CHANGE_UNCERTAIN,
             SERVICE_MAY_EXIST,
+            PLANNED_MAY_EXIST,
             NO_MACHINE_FITS,
             PORT_NOT_ADDED,
             IMAGE_BLOCKED,
