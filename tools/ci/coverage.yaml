@@ -5076,6 +5076,7 @@ coverage:
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
           - canaverald-bin::node_enrolment::control::tests::tls_enrolment_recovers_lost_reply_and_rejects_other_claims
           - canaverald-bin::node_enrolment::member::tests::a_host_that_is_cut_off_reports_early_once_in_each_interval
+          - canaverald-bin::node_enrolment::member::tests::a_host_is_cut_off_when_no_voter_would_answer
   - capabilities:
       - feature:learner-staging-trust-from-any-voter
     checks:

@@ -1182,7 +1182,9 @@ fn noticed<T>(
     result: Result<T, Failure>,
 ) -> Result<T, Failure> {
     if let Err(
-        Failure::Network | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials),
+        Failure::Network
+        | Failure::Local(CONTROL_ENDPOINT_UNREACHABLE | CONTROL_TLS_INCOMPLETE)
+        | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials),
     ) = &result
     {
         cut_off.send_replace(());
@@ -3119,6 +3121,25 @@ mod tests {
             let last = Duration::from_secs(3) + REPORT_INTERVAL * reports;
             assert_eq!(start.elapsed(), last);
         }
+    }
+
+    #[test]
+    fn a_host_is_cut_off_when_no_voter_would_answer() {
+        let (cut_off, mut soon) = tokio::sync::watch::channel(());
+        let mut counts = |failure| {
+            noticed::<()>(&cut_off, Err(failure)).unwrap_err();
+            let counts = soon.has_changed().unwrap();
+            soon.mark_unchanged();
+            counts
+        };
+        assert!(counts(Failure::Network));
+        assert!(counts(Failure::Api(ErrorCode::Unavailable)));
+        assert!(counts(Failure::Api(ErrorCode::InvalidCredentials)));
+        // A read of the mesh or of published ports names the connection.
+        assert!(counts(local(CONTROL_ENDPOINT_UNREACHABLE)));
+        assert!(counts(local(CONTROL_TLS_INCOMPLETE)));
+        assert!(!counts(Failure::Api(ErrorCode::NotFound)));
+        assert!(!counts(local("unexpected mesh reply")));
     }
 
     #[tokio::test(start_paused = true)]
