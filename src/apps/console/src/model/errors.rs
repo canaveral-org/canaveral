@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use canaveral_sdk::{stored::StoreError, ConfigError, Error, ErrorCode};
+use canaveral_sdk::{stored::StoreError, CertificateProblem, ConfigError, Error, ErrorCode};
 
 /// What happened, and what the person can do about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +136,13 @@ pub const CHANGE_UNCERTAIN: Wording = w(
     "The Console has read it again. If the change is not there, make it again.",
 );
 
+/// The session ended before it was known whether a service was made. The form
+/// is empty again by then.
+pub const SERVICE_MAY_EXIST: Wording = w(
+    "The service may have been made, but its answer was lost.",
+    "Look for it in the list of services. If it is not there, make it again.",
+);
+
 /// A role that the installation does not define. The command line tool
 /// refuses it too.
 pub const ROLES_INVALID: Wording = w(
@@ -205,6 +212,81 @@ pub const CHECK_INVALID: Wording = w(
     "The numbers of the health check are not possible.",
     "Check every 1 to 3600 seconds, wait no longer than that for an answer, and count 1 to 20 in a row.",
 );
+
+/// A look-up without an image to look for.
+pub const IMAGE_MISSING: Wording = w(
+    "No image is named yet.",
+    "Enter the image to run, such as nginx:1.29, then look it up.",
+);
+
+/// The field names another image than the one that was found.
+pub const IMAGE_RENAMED: Wording = w(
+    "This is not the image that was looked up.",
+    "Look it up again, to see what it is and fill in the rest.",
+);
+
+/// A name that the contract does not take for a service.
+pub const SERVICE_NAME_INVALID: Wording = w(
+    "The name cannot be used.",
+    "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as my-site.",
+);
+
+/// CPUs that are not a number of thousandths.
+pub const CPUS_INVALID: Wording = w(
+    "The number of CPUs is not possible.",
+    "Enter a number above zero, such as 0.25 or 2, with at most three digits after the point.",
+);
+
+/// An amount of memory that is not a size.
+pub const MEMORY_INVALID: Wording = w(
+    "The amount of memory is not possible.",
+    "Enter a number and a unit, such as 256 MiB or 1 GiB.",
+);
+
+/// A command that the contract does not take.
+pub const COMMAND_INVALID: Wording = w(
+    "The command cannot be used.",
+    "Start with the full path of a program, such as /usr/bin/app --port 8080, and close every quote.",
+);
+
+/// An image that names no program, without a command.
+pub const COMMAND_MISSING: Wording = w(
+    "This image needs a command.",
+    "Enter the full path of the program to start, such as /usr/bin/app.",
+);
+
+/// More variables than one container takes.
+pub const VARIABLES_TOO_LARGE: Wording = w(
+    "The environment variables are too large.",
+    "Use at most 64, with at most 16 KiB of names and values together.",
+);
+
+/// A variable with a name that the contract does not take.
+pub fn variable_name(name: &str) -> Wording {
+    Wording {
+        what: match name {
+            "" => "A variable has a value but no name.".into(),
+            name => format!("{name} cannot be the name of a variable.").into(),
+        },
+        then: "Use letters, digits and underscores, and do not start with a digit.".into(),
+    }
+}
+
+/// Two variables with one name.
+pub fn variable_twice(name: &str) -> Wording {
+    Wording {
+        what: format!("The variable {name} is there twice.").into(),
+        then: "Remove one of them.".into(),
+    }
+}
+
+/// A variable with a value that the contract does not take.
+pub fn variable_value(name: &str) -> Wording {
+    Wording {
+        what: format!("The value of {name} is too long.").into(),
+        then: "Use at most 4096 bytes.".into(),
+    }
+}
 
 /// A change of a service that lost to another one. The reports of its nodes
 /// count as changes too.
@@ -540,6 +622,9 @@ const ASK_OPERATOR: &str = "Ask the operator of the installation to look at it."
 
 /// The text for a failed request.
 pub fn describe(error: &Error) -> Wording {
+    if let Some(problem) = error.certificate_problem() {
+        return certificate(problem);
+    }
     match error {
         Error::UncertainMutation(_) => w(
             "The change may have been made, but its answer was lost.",
@@ -599,16 +684,30 @@ pub fn describe_without_receipt(error: &Error) -> Wording {
     }
 }
 
+/// The text for a server whose certificate the SDK refused. Nothing was sent.
+pub fn certificate(problem: CertificateProblem) -> Wording {
+    match problem {
+        CertificateProblem::Untrusted => w(
+            "The certificate at this address is not the one that this cluster should have. Nothing was sent.",
+            "If the cluster got a new certificate, ask its admin for a new connection link. If not, something else may be answering at its address.",
+        ),
+        CertificateProblem::OtherAddress => w(
+            "The certificate at this address is for another address. Nothing was sent.",
+            "Ask the cluster's admin for a connection link with an address that the certificate names.",
+        ),
+        CertificateProblem::OutOfDate => w(
+            "The cluster's certificate has expired or is not valid yet. Nothing was sent.",
+            "Check the clock of this computer. If it is right, ask the cluster's admin to renew the certificate.",
+        ),
+    }
+}
+
 /// The text for an address or certificate the SDK refused.
 pub fn config(error: ConfigError) -> Wording {
     match error {
         ConfigError::InvalidOrigin => w(
             "The installation's address cannot be used.",
             "Use an https address, or an http address on this computer, without a path.",
-        ),
-        ConfigError::CaCertificateRequired => w(
-            "An https address needs the installation's certificate authority.",
-            "Set CANAVERAL_CORE_CA_CERT to the certificate file, as for the command line tool.",
         ),
         ConfigError::InvalidCaCertificate => w(
             "The certificate authority file is not a certificate.",
@@ -665,6 +764,18 @@ pub fn store(error: StoreError) -> Option<Wording> {
         StoreError::UnwritableProfile => w(
             "The Console could not save the profile.",
             "Check that you can write to your home folder, then try again.",
+        ),
+        StoreError::InvalidClusterName => w(
+            "The name cannot be used.",
+            "Enter a name of 1 to 64 characters.",
+        ),
+        StoreError::ClusterNameTaken => w(
+            "Another saved cluster has this name.",
+            "If you expected to find that one, check the link with the cluster's admin. If they are two clusters, give this one another name.",
+        ),
+        StoreError::ClusterChanged => w(
+            "The link gives a saved cluster another address or certificate.",
+            "If you did not expect that, ask the cluster's admin before you go on.",
         ),
         // Only reading a credential file reports this, which the Console does not do.
         StoreError::UnreadableCredential => w(
@@ -1275,7 +1386,6 @@ mod tests {
     fn store_and_address_problems_have_wording() {
         for error in [
             ConfigError::InvalidOrigin,
-            ConfigError::CaCertificateRequired,
             ConfigError::InvalidCaCertificate,
             ConfigError::Unavailable,
         ] {
@@ -1296,10 +1406,16 @@ mod tests {
             StoreError::InvalidProfileName,
             StoreError::UnreadableProfile,
             StoreError::UnwritableProfile,
+            StoreError::InvalidClusterName,
+            StoreError::ClusterNameTaken,
+            StoreError::ClusterChanged,
         ] {
             sentences(&store(error).unwrap());
         }
         for wording in [
+            certificate(CertificateProblem::Untrusted),
+            certificate(CertificateProblem::OtherAddress),
+            certificate(CertificateProblem::OutOfDate),
             SESSION_FILE_AND_PROFILE,
             ACCOUNT_ID_INVALID,
             DISPLAY_NAME_MISSING,
@@ -1316,7 +1432,20 @@ mod tests {
             INVITATION_REFUSED,
             CHANGED_MEANWHILE,
             SERVICE_MOVED,
+            IMAGE_MISSING,
+            IMAGE_RENAMED,
+            SERVICE_NAME_INVALID,
+            CPUS_INVALID,
+            MEMORY_INVALID,
+            COMMAND_INVALID,
+            COMMAND_MISSING,
+            VARIABLES_TOO_LARGE,
+            variable_name(""),
+            variable_name("A B"),
+            variable_twice("A"),
+            variable_value("A"),
             CHANGE_UNCERTAIN,
+            SERVICE_MAY_EXIST,
             CHOICE_MISSING,
             CREDENTIAL_UNAVAILABLE,
             PROJECT_NOT_EMPTY,

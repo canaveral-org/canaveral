@@ -145,6 +145,7 @@
     "canaverald::host": "cluster converted",
     "canaverald::ingress": "network converted",
     "canaverald::limits": "foundation converted",
+    "canaverald::metrics": "container converted",
     "canaverald::openapi": "foundation converted",
     "canaverald::reconcile": "host converted",
     "canaverald::reconcile::attachments": "host converted",

@@ -30,7 +30,7 @@ async fn exchange(
     .unwrap()
 }
 
-async fn exchange_request(
+pub(super) async fn exchange_request(
     endpoint: SocketAddr,
     root: &PublicControlCa,
     host: Option<(&KeyPair, &Issued)>,
@@ -50,7 +50,7 @@ fn signed(reply: Reply) -> Signed {
     }
 }
 
-async fn assert_applied_trust_serves_only_promises(
+async fn assert_applied_trust_claims_nothing_current(
     endpoint: SocketAddr,
     root: &PublicControlCa,
     host: &(KeyPair, Issued, Heartbeat),
@@ -372,7 +372,7 @@ async fn authenticated_pair_promises_cross_a_voter_restart_heal_and_second_cut()
         elapsed >= Duration::from_secs(2) && elapsed < Duration::from_secs(4),
         "dropped probe took {elapsed:?}"
     );
-    assert_applied_trust_serves_only_promises(
+    assert_applied_trust_claims_nothing_current(
         endpoints[0],
         &roots[0],
         &hosts[0],
