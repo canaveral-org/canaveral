@@ -204,27 +204,13 @@ fn card(vm: &VmResource, open: OnSelect, cx: &App) -> AnyElement {
     let (tone, state) = words::standing(vm);
     let id = |part: &str| ElementId::Name(format!("{part}-{}", vm.id).into());
     let kind = Symbol::Kind(look::Kind::Vm);
-    let sizes = words::sizes(vm).into_iter().map(|(name, size)| {
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(kit::quiet(name, cx))
-            .child(div().text_sm().child(size))
-    });
     kit::card(
         id("open"),
         words::card_name(vm),
         Some(open),
         vec![
             kit::card_head(kind, vm.spec.name.clone(), words::runs(vm), cx).into_any_element(),
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_x_6()
-                .gap_y_2()
-                .children(sizes)
-                .into_any_element(),
+            kit::facts(words::sizes(vm).into(), cx).into_any_element(),
             kit::status(id("state"), tone, state, cx)
                 .wraps()
                 .into_any_element(),
