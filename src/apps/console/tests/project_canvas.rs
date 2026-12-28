@@ -247,6 +247,9 @@ async fn a_selected_address_is_there_to_copy_and_opens(cx: &mut TestAppContext) 
     fixture.api.reply("getRoute", FakeResponse::new(200, route));
     let status = FakeResponse::problem(404, "not_found");
     fixture.api.reply("getHostname", status);
+    // The screen names the service that the address leads to.
+    let services = FakeResponse::new(200, common::services());
+    fixture.api.reply("listServices", services);
     click(cx, window, format!("open-{address}"));
     let route = Route::RouteDetail(parsed(LAB), parsed(PROJECT), address);
     cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
