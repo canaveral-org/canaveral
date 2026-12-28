@@ -231,6 +231,11 @@ impl InternetPath {
         let ruleset = self.host_ruleset()?;
         self.owned_table(&ruleset)?;
         self.owned_table(&self.mesh_ruleset()?)?;
+        // The host's rules refuse its own addresses by their kind. The mesh
+        // side names them as well, for when the host's rules are gone.
+        let (own, broadcasts) = self.host_addresses()?;
+        let named: BTreeSet<Ipv4Addr> = denied.iter().chain(&own).copied().collect();
+        let denied = &named.into_iter().collect::<Vec<_>>()[..];
         let links = self.host_links()?;
         let handoff = match self.ready_handoff(&links)? {
             Some(handoff) => handoff,
@@ -287,7 +292,13 @@ impl InternetPath {
             }
             None => false,
         };
-        self.install_host(handoff, way, denied, guard)?;
+        // Also refused while the link is closed, because the probes ask for it.
+        let refused: Vec<_> = denied
+            .iter()
+            .copied()
+            .chain(decided.as_ref().ok().map(|way| way.gateway))
+            .collect();
+        self.install_host(handoff, way, &refused, guard)?;
         self.restore_forwarding(way.filter(|_| guard).map(|way| way.name.as_str()))?;
         if let Some(way) = way {
             if guard {
@@ -297,6 +308,19 @@ impl InternetPath {
                 }
             }
             write_setting(&forwarding(&way.name), "1")?;
+        }
+        if decided.is_ok() {
+            // Before a new link carries anything, and before this machine is
+            // offered to a workload. A link that fails this later is closed
+            // by the caller.
+            let arrivals = || {
+                let list = ["-j", "list", "chain", "inet", TABLE, "arrive"];
+                self.tools.nft.run(&list, None)
+            };
+            let targets: Vec<_> = refused.iter().chain(&broadcasts).copied().collect();
+            internet_probe::isolated(&self.mesh, arrivals, &targets)?;
+        }
+        if way.is_some() {
             self.install_mesh(denied, Some(resolvers))?;
         }
         Ok(match decided {
@@ -385,6 +409,34 @@ impl InternetPath {
             (inside == Some(handoff.inside()) && self.mesh_routes_match(handoff)?)
                 .then_some(handoff),
         )
+    }
+
+    /// Every IPv4 address of the machine but the loopback ones, and the
+    /// broadcast addresses of their networks. A network of one or two
+    /// addresses has none, and neither has a card that is off.
+    fn host_addresses(&self) -> Result<(Vec<Ipv4Addr>, Vec<Ipv4Addr>), Error> {
+        let interfaces: Vec<Value> =
+            parse(&self.tools.ip.run(&["-j", "-4", "addr", "show"], None)?)?;
+        let (mut own, mut broadcasts) = (Vec::new(), Vec::new());
+        for interface in &interfaces {
+            let up = interface["flags"]
+                .as_array()
+                .is_some_and(|flags| flags.iter().any(|flag| flag == "UP"));
+            for entry in interface["addr_info"].as_array().into_iter().flatten() {
+                let address = entry["local"].as_str().and_then(|text| text.parse().ok());
+                let (Some(address), Some(prefix)) = (address, entry["prefixlen"].as_u64()) else {
+                    continue;
+                };
+                if Ipv4Addr::is_loopback(&address) {
+                    continue;
+                }
+                own.push(address);
+                if up && prefix <= 30 {
+                    broadcasts.push(Ipv4Addr::from(u32::from(address) | (u32::MAX >> prefix)));
+                }
+            }
+        }
+        Ok((own, broadcasts))
     }
 
     /// The /30 the host's end of the link has an address in.
