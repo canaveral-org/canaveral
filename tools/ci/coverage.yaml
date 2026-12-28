@@ -4751,6 +4751,7 @@ coverage:
       - command:SetProjectPriorityMaximum
       - command:SetWorkPriority
       - command:NoteWaiting
+      - error:priority_level_not_allowed
     checks:
       - job: core/foundation
         tests:

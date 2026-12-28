@@ -977,6 +977,7 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
                 | Mutation::ConfirmControlSet { .. }
                 | Mutation::ObserveHost { .. }
                 | Mutation::IssueIngressProjection { .. }
+                | Mutation::NoteWaiting { .. }
         )
         && !matches!(
             (&command.mutation, identity),
