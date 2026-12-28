@@ -38,3 +38,8 @@ opt-level = 1
 # Environment's crate.
 [profile.test.package.canaveral-domain-environment]
 opt-level = 1
+
+# The inventory oracle replays over nine million action sequences. Optimize its
+# own code while keeping debug assertions and overflow checks.
+[profile.test.package.canaveral-supervisor]
+opt-level = 1
