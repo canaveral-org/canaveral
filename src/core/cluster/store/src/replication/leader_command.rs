@@ -301,6 +301,7 @@ impl Replication {
         let _membership = if loss {
             if renewal
                 || super::clock_bound(self.options.gate.as_ref(), &command)
+                || self.options.gate.requires_single_voter(&command)
                 || !super::loss_history::has_operation(&command)
             {
                 return Err(refused());

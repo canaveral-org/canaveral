@@ -376,6 +376,14 @@ impl ConsensusGate for TestGate {
         )
     }
 
+    fn requires_single_voter(&self, command: &Command) -> bool {
+        matches!(command,
+            Command::V2(command) if matches!(command.mutation,
+                canaveral_domain::Mutation::SignIn { session_id, .. } if session_id == Uuid::from_u128(6_204)
+            )
+        )
+    }
+
     fn is_renewal(&self, command: &Command) -> bool {
         let Command::V2(command) = command;
         match &command.mutation {
@@ -4416,6 +4424,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceStop,
         ),
         (
+            serde_json::json!({"service_clients": {"command": bare}}),
+            None,
+            CommandRules::ServiceClients,
+        ),
+        (
+            serde_json::json!({"service_clients": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceClients,
+        ),
+        (
             serde_json::json!({"route_redirects": {"command": bare}}),
             None,
             CommandRules::RouteRedirects,
@@ -4424,6 +4442,11 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             serde_json::json!({"route_redirects": {"forwarded_by": peer_value, "command": bare}}),
             Some(peer),
             CommandRules::RouteRedirects,
+        ),
+        (
+            serde_json::json!({"service_secrets": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSecrets,
         ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
@@ -4447,7 +4470,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::RouteRedirects, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceSecrets, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4458,6 +4481,8 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
         serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
+        serde_json::json!({"service_clients": {"command": bare, "later": true}}),
+        serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -8549,6 +8574,46 @@ async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
     assert!(admitted(read(successor).await));
     assert_eq!(read(0).await, ErrorCode::Unavailable);
     group.close().await;
+}
+
+/// Several voters may move the clock, and still none of them may do what only
+/// a sole voter can, such as registering the key of the secrets.
+#[tokio::test(start_paused = true)]
+async fn a_command_of_a_sole_voter_is_refused_beside_another_voter() {
+    let command = |session: u128| {
+        let Command::V2(mut body) = leader_test_command();
+        let canaveral_domain::Mutation::SignIn { session_id, .. } = &mut body.mutation else {
+            unreachable!();
+        };
+        *session_id = Uuid::from_u128(session);
+        Command::V2(body)
+    };
+    for voters in [1, 3] {
+        let group = Group::start_group(275, voters, GateMode::Test, true).await;
+        let leader = group.node(0);
+        assert_eq!(
+            leader.propose(command(6_204)).await.unwrap(),
+            rejected_leader_command()
+        );
+        let authority = leader.leader_command_authority().await.unwrap();
+        let result = leader
+            .propose_leader_command(authority, command(6_204))
+            .await;
+        if voters == 1 {
+            let outcome = result.unwrap().outcome;
+            assert!(matches!(
+                outcome,
+                Outcome::V1(canaveral_domain::Applied::Session(_))
+            ));
+        } else {
+            assert_eq!(result.unwrap_err(), StoreError::Unavailable);
+            let clock_bound = leader
+                .propose_leader_command(authority, command(6_201))
+                .await;
+            assert!(clock_bound.is_ok());
+        }
+        group.close().await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

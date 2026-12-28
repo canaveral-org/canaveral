@@ -199,6 +199,11 @@ impl ConsensusGate for ControlRenewalGate {
         )
     }
 
+    fn requires_single_voter(&self, Command::V2(body): &Command) -> bool {
+        // Only the control node that made the secrets key has it.
+        matches!(body.mutation, Mutation::RegisterSecretsKey { .. })
+    }
+
     fn renewal_execution_key(&self, command: &Command) -> Option<uuid::Uuid> {
         renewal_command(command).map(|(_, renewal, _)| renewal.execution.execution_generation)
     }
@@ -842,6 +847,20 @@ mod tests {
             .loss_timing(&command, &admission, &rows)
             .unwrap()
             .is_some());
+    }
+
+    #[test]
+    fn the_secrets_key_needs_a_sole_voter_and_its_leader() {
+        let gate = ControlRenewalGate::new(OrdinaryRenewal::Disabled, AuthorityEpoch::BOOTSTRAP);
+        assert!(gate.requires_single_voter(&Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            mutation: Mutation::RegisterSecretsKey {
+                key_id: canaveral_domain::SecretsKeyId([1; 32]),
+            },
+            operation: None,
+            if_match: None,
+        })));
     }
 
     #[test]

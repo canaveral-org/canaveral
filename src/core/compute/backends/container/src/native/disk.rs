@@ -62,6 +62,11 @@ impl Disk {
         require_space(&self.cache, minimum)
     }
 
+    pub(super) fn cache_size(&self) -> Result<u64, Error> {
+        let mount = fs::fstatvfs(&self.cache)?;
+        Ok(mount.f_blocks.saturating_mul(mount.f_frsize))
+    }
+
     pub(super) fn cache_block_size(&self) -> Result<u64, Error> {
         Ok(fs::fstatvfs(&self.cache)?.f_frsize)
     }

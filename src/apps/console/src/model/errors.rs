@@ -107,6 +107,12 @@ pub const NOT_SIGNED_IN: Wording = w(
     "Sign in on the Connection screen.",
 );
 
+/// No port of this computer could be opened for a service.
+pub const NO_LOCAL_PORT: Wording = w(
+    "This computer has no port free for the service.",
+    "Close a program that you do not need, then try again.",
+);
+
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
     "The Console has not read this yet.",
@@ -172,30 +178,6 @@ pub const NOTHING_CHANGED: Wording = w(
 
 /// A change of a service that changes nothing.
 pub const SERVICE_NOT_CHANGED: Wording = w("Nothing was changed.", "Change something, or cancel.");
-
-/// A number of copies that is not one the contract takes.
-pub const COPIES_INVALID: Wording = w(
-    "The number of copies must be a whole number from 1 to 32.",
-    "Enter how many copies to run.",
-);
-
-/// No copies at all, which would stop the service.
-pub const COPIES_ZERO: Wording = w(
-    "A service has at least one copy.",
-    "Stop the service to run none. It keeps its settings and its number of copies.",
-);
-
-/// More than one copy of a service that writes to a volume.
-pub const COPIES_WITH_VOLUME: Wording = w(
-    "This service uses a volume, and only one copy can write to it.",
-    "Keep it at one copy.",
-);
-
-/// A container that asks for nothing.
-pub const AMOUNTS_ZERO: Wording = w(
-    "A container has to ask for something.",
-    "Enter the CPU and the memory that it needs.",
-);
 
 /// Ports that are not a name and a number each.
 pub const PORTS_INVALID: Wording = w(
@@ -415,24 +397,6 @@ pub const NO_CHECKPOINT_REQUIRED: Wording = w(
     "Apply the change instead.",
 );
 
-/// A placement query without an architecture.
-pub const ARCHITECTURE_INVALID: Wording = w(
-    "An architecture is needed, of at most 64 characters.",
-    "Enter one, such as x86_64 or aarch64.",
-);
-
-/// A placement query whose role is not one host role.
-pub const ROLE_INVALID: Wording = w(
-    "The role is not a host role the installation knows.",
-    "Enter one of vm, container, mobile-device, browser, model, volume, bucket, database, share, ingress and relay.",
-);
-
-/// A placement query whose bucket is neither permanent nor ephemeral.
-pub const BUCKET_INVALID: Wording = w(
-    "The bucket is neither permanent nor ephemeral.",
-    "Enter permanent or ephemeral.",
-);
-
 /// A placement query whose CPU is not a whole number of millicores.
 pub const CPU_INVALID: Wording = w(
     "The CPU is not a whole number of millicores.",
@@ -443,24 +407,6 @@ pub const CPU_INVALID: Wording = w(
 pub const SIZE_INVALID: Wording = w(
     "A size is not one the Console can read.",
     "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
-);
-
-/// An organisation ID that is not a UUID.
-pub const ORGANISATION_ID_INVALID: Wording = w(
-    "The organisation is not an organisation ID.",
-    "Enter the organisation's ID, or leave the field empty.",
-);
-
-/// A node ID that is not a UUID.
-pub const NODE_ID_INVALID: Wording = w(
-    "The required node is not a node ID.",
-    "Enter the node's ID, or leave the field empty.",
-);
-
-/// A yes-or-no field with something else in it.
-pub const YES_NO_INVALID: Wording = w(
-    "Failover takes yes or no.",
-    "Enter yes or no, or leave the field empty for no.",
 );
 
 /// A form that needs one of its choices made, such as a role.
@@ -1428,6 +1374,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The key that protects certificates is not available.",
             ASK_OPERATOR,
         ),
+        SecretQuota => w(
+            "The project has as many secrets as it may.",
+            "Delete one that no service uses.",
+        ),
+        SecretInUse => w(
+            "A service still uses this secret.",
+            "Remove it from the service first.",
+        ),
+        SecretUnresolved => w(
+            "The service names a secret that this project does not have.",
+            "Choose a secret of this project.",
+        ),
+        SecretsSingleControl => w(
+            "Secrets need a cluster with one control node for now.",
+            ASK_OPERATOR,
+        ),
+        SecretsKeyUnavailable => w(
+            "This control node does not have the key that protects secrets.",
+            ASK_OPERATOR,
+        ),
         SharedWebListenerRequired => w(
             "The node needs a shared web listener for this.",
             "Reserve a shared web listener on the node first.",
@@ -1435,6 +1401,28 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        // Connecting to a service from this computer.
+        ClientPortClosed => w(
+            "This port is not open to computers outside the cluster.",
+            "Ask an admin of the project to open it in the service's ports.",
+        ),
+        ClientNoHealthyCopy => w(
+            "No copy of the service is ready.",
+            "Look at the service to see why, or try again when it runs.",
+        ),
+        ClientHostUnreachable => w(
+            "The machine that runs the service did not answer.",
+            TRY_AGAIN,
+        ),
+        ClientCopyLost => w("The connection to the service was lost.", TRY_AGAIN),
+        ClientConnectionRefused => w(
+            "The service did not accept the connection.",
+            "Check that it listens on this port.",
+        ),
+        ClientConnectionLimit => w(
+            "Too many connections to services are open.",
+            "Close some that you no longer need, or try again in a moment.",
         ),
         _ => return None,
     })

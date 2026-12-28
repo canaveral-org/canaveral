@@ -1151,7 +1151,7 @@ impl RaftStateMachine<Types> for Backend {
                                         )
                                 }
                             };
-                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.clock_bound(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
+                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.clock_bound(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
                                 // A command that needs leader proof applies
                                 // only through its confirmation entry.
                                 crate::replication::rejected_leader_command()
@@ -1190,8 +1190,17 @@ impl RaftStateMachine<Types> for Backend {
                                 let renewal = gate.is_renewal(&request.command);
                                 let loss = gate.loss_subject(&request.command);
                                 let clock_bound = crate::replication::clock_bound(gate.as_ref(), &request.command);
-                                if !gate.requires_leader_proof(&request.command) && !clock_bound && !renewal && loss.is_none() {
+                                let single_voter = gate.requires_single_voter(&request.command);
+                                if !gate.requires_leader_proof(&request.command) && !clock_bound && !single_voter && !renewal && loss.is_none() {
                                     return Err(StoreError::Unavailable);
+                                }
+                                if single_voter {
+                                    let membership: Membership = raft_state(&tx, MEMBERSHIP)?.ok_or(StoreError::Corrupt)?;
+                                    if !crate::replication::votes_alone(&membership) {
+                                        previous = Some(entry.log_id);
+                                        responses.push((Some(crate::replication::rejected_leader_command()), responder));
+                                        continue;
+                                    }
                                 }
                                 let roster_evidence = if renewal {
                                     let (evidence, required) = crate::replication::renewal::renewal_apply_roster(&tx, &database, &request)?;
@@ -1223,6 +1232,7 @@ impl RaftStateMachine<Types> for Backend {
                                 } else if let Some(subject) = loss {
                                     if !loss_operation || renewal
                                         || clock_bound
+                                        || single_voter
                                         || !crate::replication::loss_history::loss_apply_eligible(&tx, subject, request.authority)?
                                         || !gate.validate_loss_target(subject, &request.command, &rows)
                                     {
@@ -1575,6 +1585,15 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 68 checks the secrets a service names. An entry from before may
+    // have been answered without that check.
+    ServiceSecrets {
+        service_secrets: RuleCommand,
+    },
+    // Schema 67 recognizes ports open to clients in raw service patches.
+    ServiceClients {
+        service_clients: RuleCommand,
+    },
     // Schema 66 recognizes a redirect choice in raw route patches.
     RouteRedirects {
         route_redirects: RuleCommand,
@@ -1642,10 +1661,20 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceClients { service_clients } => Self::Command {
+                command: Box::new(service_clients.command),
+                forwarded_by: service_clients.forwarded_by,
+                rules: CommandRules::ServiceClients,
+            },
             EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
+                command: Box::new(service_secrets.command),
+                forwarded_by: service_secrets.forwarded_by,
+                rules: CommandRules::ServiceSecrets,
             },
             EncodedCommand::ServiceStop { service_stop } => Self::Command {
                 command: Box::new(service_stop.command),
@@ -1728,9 +1757,29 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
+                rules: CommandRules::ServiceClients,
+            } => Self::ServiceClients {
+                service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceSecrets,
+            } => Self::ServiceSecrets {
+                service_secrets: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

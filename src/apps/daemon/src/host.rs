@@ -216,19 +216,26 @@ async fn propose_at(
 }
 
 impl NodeIdentity {
-    /// Supervised local host role. The identity can report only its own inventory.
+    /// Supervised local host role. The identity can report only its own
+    /// inventory, and does so in every interval in which `due` says that no
+    /// other part of the daemon reports this machine.
     pub async fn report(
         self,
         store: &impl Store,
         state_directory: &Path,
         changes: Option<ChangeSignal>,
+        executor_volumes: bool,
+        due: impl AsyncFn() -> bool,
     ) {
         let mut timer = tokio::time::interval(HEARTBEAT);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             timer.tick().await;
+            if !due().await {
+                continue;
+            }
             let result = async {
-                let inventory = inventory(state_directory, true).await?;
+                let inventory = host_inventory(state_directory, executor_volumes).await?;
                 propose_at(
                     store,
                     Actor::Node(self.0),
@@ -265,6 +272,19 @@ pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, 
     })
     .await
     .map_err(|_| ErrorCode::Internal)
+}
+
+/// What a host reports, through control or from its own store. A control node
+/// says with `executor_volumes` that its executor serves its volumes.
+pub async fn host_inventory(
+    directory: &Path,
+    executor_volumes: bool,
+) -> Result<NodeInventory, ErrorCode> {
+    let mut inventory = inventory(directory, true).await?;
+    if executor_volumes {
+        inventory.features.insert(EXECUTOR_VOLUMES_FEATURE.into());
+    }
+    Ok(inventory)
 }
 
 /// The file where a host executor names the spec features it carries out,

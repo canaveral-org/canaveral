@@ -1,10 +1,10 @@
 //! ACME I/O for the certificate order driver. The caller owns committed
 //! intent, wrapping keys, challenge acknowledgements and retry scheduling.
 
-use canaveral_domain::canonical_hostname;
+use canaveral_domain::{canonical_hostname, HostnameOrderFailure as Failure};
 use instant_acme::{
-    Account, AuthorizationStatus, ChallengeType, Identifier, Key, LetsEncrypt, NewOrder, Order,
-    OrderStatus,
+    Account, AuthorizationStatus, Challenge, ChallengeType, Identifier, Key, LetsEncrypt, NewOrder,
+    Order, OrderStatus, Problem,
 };
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use std::fmt;
@@ -83,6 +83,8 @@ pub enum AuthorityError {
     InvalidCsr,
     InvalidCertificate,
     Rejected,
+    /// The authority refused and said why.
+    Refused(Failure),
     WrappingKeyUnavailable(canaveral_domain::HostnameWrappingKeyIssue),
     Unavailable,
     /// An effect may have reached the authority. Reconcile before retrying.
@@ -106,7 +108,7 @@ impl fmt::Display for AuthorityError {
             Self::ChallengeTimedOut => "ACME challenge acknowledgement timed out",
             Self::InvalidCsr => "ACME certificate request is invalid",
             Self::InvalidCertificate => "ACME certificate chain is invalid",
-            Self::Rejected => "ACME operation was rejected",
+            Self::Rejected | Self::Refused(_) => "ACME operation was rejected",
             Self::WrappingKeyUnavailable(canaveral_domain::HostnameWrappingKeyIssue::Missing) => {
                 "hostname wrapping key is missing"
             }
@@ -369,6 +371,9 @@ impl OrderAuthority for AcmeAuthority {
     ) -> Result<Observation, AuthorityError> {
         let mut order = self.open(locator, hostname).await?;
         let phase = order.state().status.into();
+        if phase == Phase::Invalid {
+            return Err(failed_validation(&mut order).await?);
+        }
         let challenge = if phase == Phase::Pending {
             let mut auths = order.authorizations();
             let mut authorization = bounded(
@@ -391,7 +396,7 @@ impl OrderAuthority for AcmeAuthority {
                         .ok_or(AuthorityError::InvalidChallenge)?,
                     )
                 }
-                _ => return Err(AuthorityError::Rejected),
+                _ => return Err(validation_refusal(&authorization.challenges)),
             }
         } else {
             None
@@ -408,7 +413,7 @@ impl OrderAuthority for AcmeAuthority {
     ) -> Result<(), AuthorityError> {
         let mut order = self.open(locator, hostname).await?;
         if order.state().status == OrderStatus::Invalid {
-            return Err(AuthorityError::Rejected);
+            return Err(failed_validation(&mut order).await?);
         }
         if order.state().status != OrderStatus::Pending {
             return authorize.await;
@@ -423,7 +428,7 @@ impl OrderAuthority for AcmeAuthority {
         match authorization.status {
             AuthorizationStatus::Valid => return authorize.await,
             AuthorizationStatus::Pending => {}
-            _ => return Err(AuthorityError::Rejected),
+            _ => return Err(validation_refusal(&authorization.challenges)),
         }
         let mut handle = authorization
             .challenge(ChallengeType::Http01)
@@ -435,7 +440,7 @@ impl OrderAuthority for AcmeAuthority {
         }
         use instant_acme::ChallengeStatus;
         match handle.status {
-            ChallengeStatus::Invalid => Err(AuthorityError::Rejected),
+            ChallengeStatus::Invalid => Err(challenge_refusal(&handle)),
             ChallengeStatus::Valid | ChallengeStatus::Processing => authorize.await,
             ChallengeStatus::Pending => {
                 authorize.await?;
@@ -488,6 +493,48 @@ impl OrderAuthority for AcmeAuthority {
     }
 }
 
+/// Ask why an invalid order's validation failed.
+async fn failed_validation(order: &mut Order) -> Result<AuthorityError, AuthorityError> {
+    let mut auths = order.authorizations();
+    let authorization = bounded(
+        async { auths.next().await.transpose() },
+        AuthorityError::Unavailable,
+    )
+    .await?
+    .ok_or(AuthorityError::InvalidAuthorization)?;
+    Ok(validation_refusal(&authorization.challenges))
+}
+
+fn validation_refusal(challenges: &[Challenge]) -> AuthorityError {
+    challenges
+        .iter()
+        .find(|challenge| challenge.r#type == ChallengeType::Http01)
+        .map_or(AuthorityError::Rejected, challenge_refusal)
+}
+
+/// What the authority saw when it asked port 80 for the challenge.
+fn challenge_refusal(challenge: &Challenge) -> AuthorityError {
+    let reason = challenge
+        .error
+        .iter()
+        .flat_map(problem_kinds)
+        .find_map(|kind| {
+            Some(match kind {
+                "dns" => Failure::AddressNotFound,
+                "connection" | "tls" => Failure::PortUnreachable,
+                "unauthorized" | "incorrectResponse" => Failure::WrongAnswer,
+                _ => return None,
+            })
+        });
+    reason.map_or(AuthorityError::Rejected, AuthorityError::Refused)
+}
+
+fn problem_kinds(problem: &Problem) -> impl Iterator<Item = &str> {
+    std::iter::once(problem.r#type.as_deref())
+        .chain(problem.subproblems.iter().map(|row| row.r#type.as_deref()))
+        .filter_map(|kind| kind?.strip_prefix("urn:ietf:params:acme:error:"))
+}
+
 fn exact_hostname(hostname: &str) -> Result<(), AuthorityError> {
     if canonical_hostname(hostname).as_deref() != Ok(hostname) {
         return Err(AuthorityError::InvalidHostname);
@@ -523,9 +570,29 @@ async fn order_post<T>(
     match tokio::time::timeout(OPERATION_TIMEOUT, future).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(instant_acme::Error::Api(problem))) if definitive(problem.r#type.as_deref()) => {
-            Err(AuthorityError::Rejected)
+            if problem_kinds(&problem).any(|kind| kind == "rateLimited") {
+                Err(AuthorityError::Refused(Failure::AuthorityLimited))
+            } else {
+                Err(AuthorityError::Rejected)
+            }
         }
         _ => Err(AuthorityError::Uncertain),
+    }
+}
+
+/// The authority's own reason, where it explains a failure of this step.
+fn explained(failure: Failure, error: AuthorityError) -> Failure {
+    use Failure::*;
+    match (failure, error) {
+        (
+            ValidationRejected,
+            AuthorityError::Refused(reason @ (AddressNotFound | PortUnreachable | WrongAnswer)),
+        )
+        | (
+            OrderRejected | FinalisationRejected,
+            AuthorityError::Refused(reason @ AuthorityLimited),
+        ) => reason,
+        _ => failure,
     }
 }
 
@@ -533,6 +600,7 @@ fn rejected(error: AuthorityError) -> bool {
     matches!(
         error,
         AuthorityError::Rejected
+            | AuthorityError::Refused(_)
             | AuthorityError::InvalidAuthorization
             | AuthorityError::InvalidChallenge
             | AuthorityError::InvalidCertificate

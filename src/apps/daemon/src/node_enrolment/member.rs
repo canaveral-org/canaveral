@@ -255,7 +255,7 @@ impl MemberState {
     }
 
     /// Read the state that `account` keeps in `directory`.
-    fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
+    pub(super) fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
         let state: Option<Self> = load_from(&directory.join(FILE), account)?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0
@@ -273,12 +273,10 @@ impl MemberState {
 
     /// The node enrolled in `directory`, as the files of `account` say it.
     #[cfg(target_os = "linux")]
-    pub(super) fn subject_of(directory: &Path, account: u32) -> Result<SubjectId, Failure> {
-        let state = Self::read_from(directory, account)?;
-        let (subject, _) = state
-            .ok_or_else(|| local("node is not enrolled"))?
-            .local_identity()?;
-        Ok(subject)
+    pub(super) fn subject_of(directory: &Path, account: u32) -> Result<Option<SubjectId>, Failure> {
+        Self::read_from(directory, account)?
+            .map(|state| Ok(state.local_identity()?.0))
+            .transpose()
     }
 
     pub(crate) fn vm_placement(directory: &Path) -> Result<serde_json::Value, Failure> {
@@ -879,6 +877,9 @@ where
 /// How long a voter may take to answer a read before the next one is asked as
 /// well. A name in a container waits for that read.
 const NEXT_VOTER: Duration = Duration::from_millis(300);
+/// An early report waits this long after the last one. Control refuses two
+/// within five seconds, by the clock of whichever voter receives them.
+const REPORT_SPACING: Duration = Duration::from_secs(6);
 
 /// Like [`any_voter`], but also asks the next voter once one takes longer than
 /// `patience`, and takes the first answer.
@@ -967,20 +968,9 @@ async fn contact(
         directory,
         key,
         renew_before,
-        member_inventory(directory, false),
+        canaverald::host_inventory(directory, false),
     )
     .await
-}
-
-async fn member_inventory(
-    directory: &Path,
-    executor_volumes: bool,
-) -> Result<NodeInventory, ErrorCode> {
-    let mut inventory = canaverald::inventory(directory, true).await?;
-    if executor_volumes {
-        inventory.features.insert(EXECUTOR_VOLUMES_FEATURE.into());
-    }
-    Ok(inventory)
 }
 
 async fn contact_with(
@@ -1153,7 +1143,7 @@ pub(crate) async fn run_member(
         }) => Ok(()),
         _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
-            async move { noticed(cut_off, contact_placement(&state?, key, request, probe).await) }
+            async move { contact_placement(&state?, key, request, probe).await }
         }) => Ok(()),
         _ = async {
             #[cfg(target_os = "linux")]
@@ -1167,7 +1157,7 @@ pub(crate) async fn run_member(
             |controller| mesh::probe_live_grant(&ingress_probe, controller),
             |request| {
                 let state = pinned_state(&ingress_latest, epoch);
-                async move { noticed(cut_off, contact_ingress(&state?, key, request).await) }
+                async move { contact_ingress(&state?, key, request).await }
             },
         ) => Ok(()),
         _ = async {
@@ -1213,29 +1203,32 @@ pub(super) async fn contact_mesh(
     }
 }
 
-/// Asks for an early report when no voter would answer this host.
-fn noticed<T>(
+/// Asks for an early report when no voter would answer this host. Its request
+/// for the network plan shows that, because any voter can answer it. Requests
+/// for work fail all the time beside several voters, and would use the early
+/// report up.
+fn noticed(
     cut_off: &tokio::sync::watch::Sender<()>,
-    result: Result<T, Failure>,
-) -> Result<T, Failure> {
-    if let Err(
-        Failure::Network
-        | Failure::Local(CONTROL_ENDPOINT_UNREACHABLE | CONTROL_TLS_INCOMPLETE)
-        | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials),
-    ) = &result
-    {
+    plan: Result<mesh::Plan, Failure>,
+) -> Result<mesh::Plan, Failure> {
+    let cut = matches!(
+        plan,
+        Err(Failure::Network
+            | Failure::Local(CONTROL_ENDPOINT_UNREACHABLE | CONTROL_TLS_INCOMPLETE)
+            | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials))
+    );
+    if cut {
         cut_off.send_replace(());
     }
-    result
+    plan
 }
 
-/// When a host reports: every interval, and at once when it is cut off.
+/// When a host reports: every interval, and early when it is cut off.
 ///
 /// The report tells it who controls the cluster now, and gives it a new
 /// certificate when the voter that issued the last one left. One early report
 /// for each interval is enough for that, also in a long outage. The next
-/// ordinary one then waits a whole interval: control refuses two within five
-/// seconds.
+/// ordinary one then waits a whole interval.
 struct ReportTurns {
     interval: tokio::time::Interval,
     soon: tokio::sync::watch::Receiver<()>,
@@ -1259,7 +1252,8 @@ impl ReportTurns {
             soon,
             early_from,
         } = self;
-        let from = *early_from;
+        // The caller comes back when the last report has ended.
+        let from = (*early_from).max(tokio::time::Instant::now() + REPORT_SPACING);
         let early = async {
             tokio::time::sleep_until(from).await;
             if soon.changed().await.is_err() {
@@ -1293,7 +1287,7 @@ async fn report_inventory(
     let mut refused = false;
     loop {
         turns.next().await;
-        let inventory = member_inventory(directory, executor_volumes);
+        let inventory = canaverald::host_inventory(directory, executor_volumes);
         let result = contact_with(state, directory, key, renew_before, inventory).await;
         let success = result.is_ok();
         match result {
@@ -2000,7 +1994,7 @@ fn handshake_error(error: &std::io::Error) -> Option<Failure> {
     })
 }
 
-type Connection = tokio_rustls::client::TlsStream<TcpStream>;
+pub(super) type Connection = tokio_rustls::client::TlsStream<TcpStream>;
 
 pub(super) async fn connect(
     endpoints: &[SocketAddr],
@@ -2080,7 +2074,10 @@ pub(super) async fn exchange(
             | Reply::MeshV1 { .. }
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
+            | Reply::MicroVmV1 { .. }
             | Reply::OutputOfferV1 { .. }
+            | Reply::ModelsV1 { .. }
+            | Reply::ClientOfferV1 { .. }
             | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }
     })
@@ -2254,6 +2251,39 @@ fn pinned_voter(
     Ok(subject.actor())
 }
 
+/// Asks one control node about this machine's AI models.
+pub(super) async fn contact_models(
+    state: &MemberState,
+    request: models::Request,
+) -> Result<models::Reply, Failure> {
+    let key = state.local_identity()?.1;
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    tokio::time::timeout(DEADLINE, async {
+        let mut stream = connect(
+            &state.endpoints,
+            &state.authorities,
+            Some((&key, certificate)),
+        )
+        .await?;
+        pinned_voter(
+            &stream,
+            state.installation_id,
+            &state.authorities,
+            state.checkpoint.as_ref(),
+        )?;
+        write_frame(&mut stream, &Request::ModelsV1 { request }, REQUEST_LIMIT).await?;
+        match read_frame(&mut stream, REPLY_LIMIT).await? {
+            Reply::ModelsV1 { reply } => Ok(reply),
+            Reply::Rejected { code } => Err(Failure::Api(code)),
+            _ => Err(crypto_error()),
+        }
+    })
+    .await
+    .map_err(|_| Failure::Network)?
+}
+
 /// Sends one part of the measurements to every control node, since the API can
 /// be read on each of them. Answers how soon the most eager one wants more, or
 /// `None` when none took them or this node is not enrolled.
@@ -2291,15 +2321,13 @@ pub(super) async fn send_metrics(
         .min()
 }
 
+/// Connect to control with this node's certificate, for a process beside the
+/// daemon that reads the enrolment from disk.
 #[cfg(target_os = "linux")]
-pub(super) async fn poll_output(
+pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,
-    retained: Vec<canaverald::container_output::Slot>,
-    read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
-    expire: impl Fn(Vec<canaverald::container_output::Slot>),
-) -> Result<(), Failure> {
-    use canaverald::container_output::{Tail, FRAME_BYTES};
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
     let (subject, key) = state.local_identity()?;
     if subject != expected {
         return Err(crypto_error());
@@ -2307,7 +2335,7 @@ pub(super) async fn poll_output(
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
-    let mut stream = connect(
+    let stream = connect(
         &state.endpoints,
         &state.authorities,
         Some((&key, certificate)),
@@ -2319,6 +2347,19 @@ pub(super) async fn poll_output(
         &state.authorities,
         state.checkpoint.as_ref(),
     )?;
+    Ok(stream)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn poll_output(
+    state: &MemberState,
+    expected: SubjectId,
+    retained: Vec<canaverald::container_output::Slot>,
+    read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
+    expire: impl Fn(Vec<canaverald::container_output::Slot>),
+) -> Result<(), Failure> {
+    use canaverald::container_output::{Tail, FRAME_BYTES};
+    let mut stream = connect_as(state, expected).await?;
     write_frame(
         &mut stream,
         &Request::OutputPollV1 {
@@ -2356,6 +2397,42 @@ pub(super) async fn poll_output(
         .await?;
     }
     Ok(())
+}
+
+/// Asks control for one client connection to a copy on this host. The
+/// returned connection waits for the host's answer to the offer.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) async fn poll_client(
+    state: &MemberState,
+    subject: SubjectId,
+    key: &KeyPair,
+) -> Result<Option<(canaverald::client_stream::Offer, Connection)>, Failure> {
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    let mut stream = connect(
+        &state.endpoints,
+        &state.authorities,
+        Some((key, certificate)),
+    )
+    .await?;
+    pinned_voter(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    write_frame(&mut stream, &Request::ClientPollV1, REQUEST_LIMIT).await?;
+    let Reply::ClientOfferV1 { offer } = read_frame(&mut stream, REPLY_LIMIT).await? else {
+        return Err(crypto_error());
+    };
+    match offer {
+        None => Ok(None),
+        Some(offer) if offer.work.node() == subject.actor() && offer.port != 0 => {
+            Ok(Some((offer, stream)))
+        }
+        Some(_) => Err(crypto_error()),
+    }
 }
 
 // Only a regular placement poll can establish a direct mesh proof. A volume
@@ -2586,6 +2663,10 @@ async fn exchange_placement(
             placement::Request::FenceFloor { nonce, executions } => {
                 Some((*nonce, executions.clone()))
             }
+            _ => None,
+        };
+        let pinned_images = match &request {
+            placement::Request::PinnedImages { nonce, images } => Some((*nonce, images.clone())),
             _ => None,
         };
         let settled = match &request {
@@ -2826,6 +2907,28 @@ async fn exchange_placement(
                     controller,
                     recipient,
                     fenced,
+                })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    placement::Reply::PinnedImages {
+                        nonce,
+                        controller,
+                        recipient,
+                        pinned,
+                    },
+            } if pinned_images.as_ref().is_some_and(|(request, images)| {
+                *request == nonce
+                    && controller == serving
+                    && recipient == certificate.subject
+                    && pinned.is_subset(images)
+            }) =>
+            {
+                Ok(placement::Reply::PinnedImages {
+                    nonce,
+                    controller,
+                    recipient,
+                    pinned,
                 })
             }
             Reply::PlacementV1 {
@@ -3113,28 +3216,27 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_host_that_is_cut_off_reports_early_once_in_each_interval() {
         let (cut_off, soon) = tokio::sync::watch::channel(());
-        let refused = |code| noticed::<()>(&cut_off, Err(Failure::Api(code))).unwrap_err();
+        let refused = |code| noticed(&cut_off, Err(Failure::Api(code))).err().unwrap();
         let start = tokio::time::Instant::now();
         let mut turns = ReportTurns::new(soon);
-        turns.next().await;
-        assert_eq!(start.elapsed(), Duration::ZERO);
-
-        tokio::time::advance(Duration::from_secs(2)).await;
-        refused(ErrorCode::NotFound);
-        noticed(&cut_off, Ok(())).unwrap();
-        assert!(tokio::time::timeout(Duration::from_secs(1), turns.next())
-            .await
-            .is_err());
+        // Control would refuse a second report right after the first one.
         refused(ErrorCode::Unavailable);
         turns.next().await;
-        assert_eq!(start.elapsed(), Duration::from_secs(3));
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        refused(ErrorCode::NotFound);
+        turns.next().await;
+        assert_eq!(start.elapsed(), REPORT_INTERVAL);
+        refused(ErrorCode::Unavailable);
+        turns.next().await;
+        // Control refuses two reports within five seconds.
+        let early = REPORT_INTERVAL + Duration::from_secs(6);
+        assert_eq!(start.elapsed(), early);
 
         // Still cut off: the next one waits a whole interval.
         for reports in 1..=2 {
             refused(ErrorCode::InvalidCredentials);
             turns.next().await;
-            let last = Duration::from_secs(3) + REPORT_INTERVAL * reports;
-            assert_eq!(start.elapsed(), last);
+            assert_eq!(start.elapsed(), early + REPORT_INTERVAL * reports);
         }
     }
 
@@ -3142,7 +3244,7 @@ mod tests {
     fn a_host_is_cut_off_when_no_voter_would_answer() {
         let (cut_off, mut soon) = tokio::sync::watch::channel(());
         let mut counts = |failure| {
-            noticed::<()>(&cut_off, Err(failure)).unwrap_err();
+            noticed(&cut_off, Err(failure)).err().unwrap();
             let counts = soon.has_changed().unwrap();
             soon.mark_unchanged();
             counts
@@ -3150,7 +3252,7 @@ mod tests {
         assert!(counts(Failure::Network));
         assert!(counts(Failure::Api(ErrorCode::Unavailable)));
         assert!(counts(Failure::Api(ErrorCode::InvalidCredentials)));
-        // A read of the mesh or of published ports names the connection.
+        // A read of the mesh names the connection.
         assert!(counts(local(CONTROL_ENDPOINT_UNREACHABLE)));
         assert!(counts(local(CONTROL_TLS_INCOMPLETE)));
         assert!(!counts(Failure::Api(ErrorCode::NotFound)));
@@ -3456,7 +3558,9 @@ mod tests {
     async fn a_control_node_says_when_its_executor_serves_its_volumes() {
         let directory = tempfile::tempdir().unwrap();
         for executor in [true, false] {
-            let inventory = member_inventory(directory.path(), executor).await.unwrap();
+            let inventory = canaverald::host_inventory(directory.path(), executor)
+                .await
+                .unwrap();
             assert_eq!(
                 inventory.features.contains(EXECUTOR_VOLUMES_FEATURE),
                 executor
