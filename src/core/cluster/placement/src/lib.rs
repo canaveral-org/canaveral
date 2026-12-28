@@ -23,6 +23,7 @@ mod placement;
 mod protected;
 mod resources;
 pub mod settings;
+mod work;
 
 pub use capacity::*;
 pub use consensus::*;
@@ -34,3 +35,4 @@ pub use permit::*;
 pub use placement::*;
 pub use protected::*;
 pub use resources::*;
+pub use work::*;

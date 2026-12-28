@@ -4727,6 +4727,31 @@ coverage:
         tests:
           - http::openapi_conformance
   - capabilities:
+      - api:getWorkQueue
+      - api:getProjectWorkQueue
+      - query:WorkQueue
+      - query:ProjectWorkQueue
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::ephemeral_http_hides_foreign_requests_and_reservations
+  - capabilities:
+      - feature:work-queue-order-and-reasons
+      - feature:work-queue-tenant-isolation
+      - feature:work-queue-smallest-room
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::work_queue::work_queue_order_is_the_order_requests_are_admitted_in
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::work_queue::work_queue_says_why_each_request_waits
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::work_queue::work_queue_keeps_other_tenants_out_of_sight
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_says_what_runs_and_what_an_app_waits_for
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_says_why_a_virtual_machine_waits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_run
+          - canaveral_domain_cluster::work::tests::making_room_names_no_more_work_than_is_needed
+          - canaveral_domain_cluster::work::tests::making_room_names_nothing_when_it_would_not_be_enough
+  - capabilities:
       - api:explainPlacement
     checks:
       - job: core/foundation
@@ -12187,6 +12212,7 @@ coverage:
       - cli:environment policy
       - cli:environment set-policy
       - cli:queue
+      - cli:work
       - cli:org policy
       - cli:org set-policy
       - cli:org ceiling
