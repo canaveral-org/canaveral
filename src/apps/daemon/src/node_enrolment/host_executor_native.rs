@@ -446,6 +446,20 @@ impl Drop for FinishWorker {
     }
 }
 
+/// The names of what this fixture's organisation has in containerd.
+fn owned(root: &Path, project: ProjectScope, kind: &str) -> String {
+    let output = std::process::Command::new(root.join("bin/ctr"))
+        .arg("--address")
+        .arg(root.join("run/containerd.sock"))
+        .args(["--timeout", "5s", "--namespace"])
+        .arg(format!("org-{}", project.organisation_id.simple()))
+        .args([kind, "list", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "fixture {kind} inventory");
+    String::from_utf8(output.stdout).unwrap()
+}
+
 fn owned_tasks(root: &Path, project: ProjectScope) -> String {
     let output = std::process::Command::new(root.join("bin/ctr"))
         .arg("--address")
@@ -706,7 +720,7 @@ impl RestartedHost<'_> {
         node: NodeActor,
         object: Object,
         pass: &mut impl AsyncFnMut(&mut Self),
-    ) {
+    ) -> FixtureProcess {
         let slot = |last: RemoteProgress| canaverald::container_output::Slot {
             object,
             generation: last.work.generation(),
@@ -785,7 +799,7 @@ impl RestartedHost<'_> {
         .await;
         assert_ne!(server_pid(self.root, self.project), pid);
         assert!(config.exists());
-        drop(executor);
+        executor
     }
 }
 
@@ -1326,10 +1340,20 @@ async fn run(case: Case) {
             tokio::time::sleep(member.next_pause(passed)).await;
         };
         let run = host.run(&config, &output_relay, subject.actor(), object, &mut pass);
-        run.await;
-        drop(keeper);
+        let last = run.await;
+        // Nobody renews a container without control, and the executor ends it.
         drop(stop);
         server.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !owned(&root, project, "containers").is_empty() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("the last container did not end");
+        assert_eq!(owned(&root, project, "tasks"), "");
+        drop(last);
+        drop(keeper);
         clock_worker.abort();
         return;
     }
@@ -2826,24 +2850,8 @@ async fn run(case: Case) {
     // Stop, destroy, detach and namespace removal were each proven.
     assert_eq!(queue.observe(&dispatch).await, RemoteResult::Absent);
     assert!(!namespace_pin.exists());
-    let namespace = format!("org-{}", project.organisation_id.simple());
-    for command in ["tasks", "containers"] {
-        let output = std::process::Command::new(root.join("bin/ctr"))
-            .arg("--address")
-            .arg(root.join("run/containerd.sock"))
-            .args([
-                "--timeout",
-                "5s",
-                "--namespace",
-                &namespace,
-                command,
-                "list",
-                "--quiet",
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "fixture {command} inventory");
-        assert!(output.stdout.is_empty(), "fixture left owned {command}");
+    for kind in ["tasks", "containers"] {
+        assert_eq!(owned(&root, project, kind), "", "fixture left owned {kind}");
     }
     let links = std::process::Command::new("ip")
         .args(["-j", "link", "show", "type", "veth"])
