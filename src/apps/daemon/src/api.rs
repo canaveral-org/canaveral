@@ -1628,8 +1628,8 @@ mod tests {
                     "lookUpModel",
                     "removeModel",
                     "replaceSecret",
-                    "setModelNodes",
                     "setDatabaseRunning",
+                    "setModelNodes",
                 ],
             ),
             (

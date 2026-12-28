@@ -3937,9 +3937,9 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + DeleteSecret + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListModels + ListSecrets + ListVolumes + LookUpModel + RemoveModel + ReplaceSecret + SetModelNodes {}
+pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + DeleteDatabase + DeleteSecret + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListModels + ListSecrets + ListVolumes + LookUpModel + RemoveModel + ReplaceSecret + SetDatabaseRunning + SetModelNodes {}
 
-impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + DeleteSecret + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListModels + ListSecrets + ListVolumes + LookUpModel + RemoveModel + ReplaceSecret + SetModelNodes> StorageApi for T {}
+impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + DeleteDatabase + DeleteSecret + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListModels + ListSecrets + ListVolumes + LookUpModel + RemoveModel + ReplaceSecret + SetDatabaseRunning + SetModelNodes> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3949,6 +3949,7 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_create_database(registrar, Arc::clone(&handler));
     register_create_secret(registrar, Arc::clone(&handler));
     register_create_volume(registrar, Arc::clone(&handler));
+    register_delete_database(registrar, Arc::clone(&handler));
     register_delete_secret(registrar, Arc::clone(&handler));
     register_delete_volume(registrar, Arc::clone(&handler));
     register_discard_volume_copy(registrar, Arc::clone(&handler));
@@ -3965,5 +3966,6 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_look_up_model(registrar, Arc::clone(&handler));
     register_remove_model(registrar, Arc::clone(&handler));
     register_replace_secret(registrar, Arc::clone(&handler));
+    register_set_database_running(registrar, Arc::clone(&handler));
     register_set_model_nodes(registrar, Arc::clone(&handler));
 }
