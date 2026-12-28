@@ -175,18 +175,30 @@ pub fn run(
     ));
     fixture.running(&mut runtime, 2);
     fixture.end(&mut runtime, 2);
-    // Without that container the layer is replaced, and used again from then.
+    // Create takes the layer as the preparer left it, and notes nothing down.
     let [image] = images;
     fixture.start(&mut runtime, 3, image);
     fixture.end(&mut runtime, 3);
+    assert!(matches!(
+        fixture.find(&runtime, project, &pin),
+        LocalImage::Absent
+    ));
+    // Without a container on it, the next preparer replaces the layer. It is
+    // used again from then.
+    let (pin, fetched) = native_registry::pinned(root, project);
+    let images = [fetched];
+    preparer.prepare(&images).unwrap();
+    let [image] = images;
+    fixture.start(&mut runtime, 4, image);
+    fixture.end(&mut runtime, 4);
     fixture.ready(&runtime, &pin);
 
     // Another run of the program reads the files again.
-    drop(runtime);
+    drop((runtime, preparer));
     let mut runtime = open();
     let image = fixture.ready(&runtime, &pin);
-    fixture.start(&mut runtime, 4, image);
-    fixture.end(&mut runtime, 4);
+    fixture.start(&mut runtime, 5, image);
+    fixture.end(&mut runtime, 5);
     let views = ctr(root, &["snapshots", "list"]);
     assert!(!views.contains("canaveral-layers-"), "{views}");
 
@@ -205,14 +217,14 @@ pub fn run(
     // Fetched again from a registry on another port, so by another name and
     // with the same layer: the damaged copy is replaced, not used again.
     let (again, fetched) = native_registry::pinned(root, project);
-    fixture.start(&mut runtime, 5, fetched);
+    fixture.start(&mut runtime, 6, fetched);
     let [file] = fixture.unpacked().try_into().unwrap();
     assert_eq!(fs::read(&file).unwrap(), sound);
     assert!(matches!(
         fixture.find(&runtime, project, &pin),
         LocalImage::Absent
     ));
-    fixture.end(&mut runtime, 5);
+    fixture.end(&mut runtime, 6);
     fs::write(root.join(PIN), serde_json::to_vec(&again).unwrap()).unwrap();
     println!("{CASE} passed");
 }
@@ -234,12 +246,12 @@ pub fn after_reboot(
     let pin: ResolvedImage = serde_json::from_slice(&fs::read(root.join(PIN)).unwrap()).unwrap();
     let mut runtime = open();
     let image = fixture.ready(&runtime, &pin);
-    fixture.start(&mut runtime, 6, image);
-    fixture.end(&mut runtime, 6);
+    fixture.start(&mut runtime, 7, image);
+    fixture.end(&mut runtime, 7);
 
     // Nothing used it for six days, twice, with a start in between.
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-    for permit in [7, 8] {
+    for permit in [8, 9] {
         assert_eq!(fixture.unused(&runtime).sweep(DAY).unwrap(), 0);
         assert_eq!(fixture.unused(&runtime).sweep(6 * DAY).unwrap(), 0);
         let image = fixture.ready(&runtime, &pin);

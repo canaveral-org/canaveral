@@ -127,6 +127,15 @@ impl Condition {
     fn complete(&self) -> bool {
         self.registered && self.documents && !self.missing && self.damaged.is_empty()
     }
+
+    /// A damaged layer stays while a running container needs it.
+    async fn stuck<S: Store>(&self, store: &S) -> Result<bool, Error> {
+        if self.damaged.is_empty() {
+            return Ok(false);
+        }
+        let used = used(&store.layers().await?);
+        Ok(self.damaged.iter().any(|layer| used.contains(layer)))
+    }
 }
 
 /// Finds `pin` on this machine, as it was fetched for `project`. Changes
@@ -184,8 +193,13 @@ pub(crate) async fn import<S: Store>(
     // The preparer replaced every layer without a digest that it could. Nobody
     // looks after the containers while create holds the lock of the runtime, so
     // it neither waits for another image nor unpacks this one for the rest.
-    if importer == Importer::Create && found.complete() && !found.intact() {
-        return Ok(());
+    if importer == Importer::Create && !found.intact() {
+        if found.complete() {
+            return Ok(());
+        }
+        if found.stuck(store).await? {
+            return Err(Error::EngineUnavailable);
+        }
     }
     let _import;
     if !found.intact() {
@@ -194,13 +208,12 @@ pub(crate) async fn import<S: Store>(
     }
     if !found.intact() {
         store.release().await?;
-        let used = used(&store.layers().await?);
-        // A damaged layer stays while a running container needs it.
-        if found.damaged.iter().any(|layer| used.contains(layer)) {
+        if found.stuck(store).await? {
             return Err(Error::EngineUnavailable);
         }
-        // So does a layer from before this machine kept digests. It runs as
-        // it did then, but the next start fetches the image again.
+        // A layer from before this machine kept digests stays as well. It runs
+        // as it did then, but the next start fetches the image again.
+        let used = used(&store.layers().await?);
         let old = found.unknown.iter().any(|layer| used.contains(layer));
         found.unknown.retain(|layer| !used.contains(layer));
         if !found.intact() {
