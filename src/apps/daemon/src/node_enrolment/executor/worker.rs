@@ -4,6 +4,7 @@ use canaveral_domain::network::{disjoint_workload_range, HostProjectNetwork};
 use canaveral_network as network;
 use canaveral_supervisor::{self as ss, renewal as wire};
 use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
+use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -1441,6 +1442,8 @@ impl Host {
             let checkpoint = member.verified_checkpoint()?;
             // Before any control contact, which would only answer unavailable.
             let (control, roster, epoch) = sole_control_voter(checkpoint)?;
+            let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
+                .ok_or_else(crypto_error)?;
             self.refresh_floor(vec![intent.generation])?;
             if self
                 .networks()?
@@ -1606,6 +1609,7 @@ impl Host {
                 &mut cut,
                 &driver,
                 &mut binding,
+                trust,
                 &launch,
             );
             drop(binding);
@@ -1646,6 +1650,7 @@ impl Host {
         cut: &mut Cut,
         driver: &Arc<ContainerDriver>,
         binding: &mut ss::DriverBinding<'_, ContainerDriver, ss::FileStore>,
+        mut trust: HostRenewalTrust,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
         let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
@@ -1876,6 +1881,14 @@ impl Host {
         // The supervisor boot, lease due and last observation of the task.
         let mut lease: Option<(Uuid, Instant, Instant)> = None;
         let mut last_renewal = None;
+        let ending = Ending {
+            driver,
+            intent,
+            network_id,
+            assignment,
+            private,
+            cut_file,
+        };
         loop {
             #[cfg(all(test, feature = "native-host-fixture"))]
             if let Some(control) = &self.fixture_control {
@@ -1975,6 +1988,7 @@ impl Host {
                     match liveness::after_unconfirmed_renewal(fenced_here, transient, cutoff, now) {
                         liveness::DeadlineRenewal::Retry => {}
                         liveness::DeadlineRenewal::Fenced => {
+                            self.end_cleanly(&ending, due);
                             self.queue.record_authority_loss(
                                 intent,
                                 liveness::AuthorityLoss::AssignmentFenced,
@@ -2052,6 +2066,7 @@ impl Host {
                     .fenced_assignments
                     .contains(&assignment);
                 if fenced_here {
+                    self.end_cleanly(&ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2081,6 +2096,7 @@ impl Host {
                     let network = self.networks().ok()?;
                     Some(network.floors.fenced_assignments.contains(&assignment))
                 }) {
+                    self.end_cleanly(&ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2088,13 +2104,33 @@ impl Host {
                     )?;
                     return Ok(());
                 }
+                // Control renews only for its current voters. A task whose
+                // voters changed keeps its deadline until it has followed.
+                let member = self.member()?;
+                let followed = member.follow_voters(&mut trust, |previous, next| {
+                    binding.activate_renewal_configuration(previous, next)
+                });
+                match followed {
+                    None => {}
+                    Some(Ok(())) => tracing::info!(
+                        condition = "host_executor_voters_followed",
+                        permit = work.permit.id,
+                        roster = trust.configuration().roster.id.index,
+                        "container follows the current control nodes"
+                    ),
+                    Some(Err(outcome)) => tracing::warn!(
+                        condition = "host_executor_voters_not_followed",
+                        permit = work.permit.id,
+                        ?outcome,
+                        "container cannot follow the current control nodes"
+                    ),
+                }
                 let request = binding.renewal_client().record_request(None);
                 match (
                     self.queue.track_renewal_recording(intent, request)?,
                     renew.take(),
                 ) {
                     (Some(heartbeat), Some(mut worker)) => {
-                        let member = self.member()?;
                         let (_, key) = member.local_identity()?;
                         let io = Arc::clone(&self.io);
                         let clock = self.queue.clock.clone();
@@ -2297,18 +2333,58 @@ impl Host {
                             })
                         })
                         .ok_or_else(|| local("host_executor_committed_image_missing"))?;
-                    pulled.insert(
-                        image,
-                        client
-                            .pull(&registry::ResolvedImage::from(pin))
+                    let pin = registry::ResolvedImage::from(pin);
+                    let found = self.local_image(&pin, scope, execution).await?;
+                    let ready = match found {
+                        Some(ready) => ready,
+                        None => client
+                            .pull(&pin)
                             .await
                             .map_err(|_| local("host_executor_registry_pull_refused"))?,
-                    );
+                    };
+                    pulled.insert(image, ready);
                 }
                 Err(refusal) => return Err(launch_refused(refusal)),
             }
         };
         Ok((replica, pulled.into_values().collect()))
+    }
+
+    /// The pinned image, if this machine still has it as it fetched it for
+    /// this project. Starting from it asks no registry anything.
+    async fn local_image(
+        &self,
+        pin: &registry::ResolvedImage,
+        scope: registry::RegistryProject,
+        execution: containers::Execution,
+    ) -> Result<Option<registry::PulledImage>, Failure> {
+        let preparer = self
+            .runtime
+            .lock()
+            .map_err(engine_unavailable)?
+            .image_preparer(execution);
+        let Some(preparer) = preparer else {
+            return Ok(None);
+        };
+        let wanted = pin.clone();
+        // Reading an image from a slow disk takes seconds.
+        let found = tokio::task::spawn_blocking(move || preparer.find(scope, &wanted))
+            .await
+            .map_err(engine_unavailable)?;
+        let error = match found {
+            Ok(registry::LocalImage::Ready(image)) => return Ok(Some(*image)),
+            Ok(registry::LocalImage::Absent) => return Ok(None),
+            Ok(registry::LocalImage::Damaged) => None,
+            Err(error) => Some(error),
+        };
+        tracing::warn!(
+            condition = "host_executor_local_image_unusable",
+            project = %Uuid::from(scope.project),
+            image = pin.image_digest().ok().as_ref().map(|image| image.as_str()),
+            ?error,
+            "the image this machine has is damaged or could not be checked; fetching it again"
+        );
+        Ok(None)
     }
 
     fn registry_client(
@@ -2365,6 +2441,85 @@ impl Host {
             Some(until) => self.queue.save_started(intent, boot, until),
             None => Ok(()),
         }
+    }
+
+    /// Gives a task that control ends on purpose the time to end by itself:
+    /// SIGTERM, then a wait of at most [`liveness::CLEAN_END_NS`] while its
+    /// lease still runs. It decides nothing. Whatever happens here, the caller
+    /// goes on to contain and remove the task, and its supervisor still stops
+    /// it when the lease runs out.
+    ///
+    /// Its network goes first. Until this endpoint is fenced, the controller
+    /// refuses the work of every other execution on this host.
+    fn end_cleanly(&self, ending: &Ending<'_>, lease_due: Instant) {
+        let driver = ending.driver;
+        let mut cleanup = Cleanup {
+            host: self,
+            intent: ending.intent,
+            execution: driver.execution,
+            network_id: ending.network_id,
+            assignment: ending.assignment,
+            private: ending.private,
+            cut_file: ending.cut_file,
+            retain_output: false,
+        };
+        if recovery::Cleanup::withdraw_endpoints(&mut cleanup).is_err()
+            || recovery::Cleanup::fence_network(&mut cleanup).is_err()
+        {
+            return;
+        }
+        // From here an exit is the answer to the request, not one of its own.
+        driver.ending();
+        let asked = match self.runtime.lock() {
+            Ok(mut runtime) => runtime.request_exit(driver.execution).unwrap_or_default(),
+            Err(_) => return,
+        };
+        // Another execution can have held the runtime, so count from the request.
+        let Some((_, began)) = self.queue.sample() else {
+            return;
+        };
+        let mut left = asked.len();
+        while left != 0 {
+            let Some((_, now)) = self.queue.sample() else {
+                break;
+            };
+            if !liveness::may_end_cleanly(began, now, lease_due) {
+                break;
+            }
+            // Another execution can hold the runtime. The next look follows.
+            let seen = self.runtime.try_lock().ok().and_then(|mut runtime| {
+                runtime
+                    .observe_current(driver.execution, &container_floors())
+                    .ok()
+            });
+            if let Some(seen) = seen {
+                left = seen
+                    .members
+                    .iter()
+                    .filter(|member| {
+                        asked.contains(&member.member)
+                            && !matches!(
+                                member.lifecycle,
+                                containers::Lifecycle::Exited { .. }
+                                    | containers::Lifecycle::Absent { .. }
+                            )
+                    })
+                    .count();
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let waited_ms = self
+            .queue
+            .sample()
+            .map(|(_, now)| now.0.saturating_sub(began.0) / 1_000_000);
+        tracing::info!(
+            condition = "host_executor_ended_on_request",
+            permit = ending.intent.dispatch.work.permit.id,
+            asked = asked.len(),
+            left,
+            waited_ms,
+            "asked the containers to end before removing them"
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2452,6 +2607,16 @@ impl Host {
             .find(|endpoint| endpoint.spec.assignment == assignment)
             .map(|endpoint| endpoint.handle))
     }
+}
+
+/// What ending a running task on request needs.
+struct Ending<'a> {
+    driver: &'a ContainerDriver,
+    intent: &'a Intent,
+    network_id: network::Network,
+    assignment: network::AssignmentId,
+    private: &'a Path,
+    cut_file: &'a Path,
 }
 
 struct Cleanup<'a> {

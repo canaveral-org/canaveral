@@ -366,7 +366,11 @@ impl ConnectionScreen {
     /// The cluster in use while nothing is saved for it here.
     fn unsaved_card(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);
-        let (title, address) = (session.title().to_owned(), session.address().to_owned());
+        let title = session.title().to_owned();
+        let address = match session.address() {
+            "" => text::ADDRESS_LOST.to_owned(),
+            address => address.to_owned(),
+        };
         let signed_in = session.state().me().is_some();
         let name = format!("{title}, {address}");
         let mut content =

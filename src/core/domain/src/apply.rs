@@ -1538,6 +1538,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             check(reader, identity, Action::Internal, Target::Public)?;
             permanent::settled_permits(reader, node)?
         }
+        QueryKind::LostPermit { object, replica } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::LostPermit(permanent::lost_permit(reader, object, replica)?)
+        }
         QueryKind::ExplainPlacement(request) => {
             check(
                 reader,
@@ -2189,6 +2193,10 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+                // The rows can come from the index of live services.
+                let object = obj(collection, permanent.id);
+                container::placement::project_expected_holds(reader, object, permanent)
+                    .map_err(projection_failure)?;
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {
