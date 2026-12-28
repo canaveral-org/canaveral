@@ -668,6 +668,11 @@ fn every_problem_is_listed_and_the_launch_rule_agrees() {
     assert_eq!(stateful.launch_problem(&mounted("/other")), missing);
     assert_eq!(stateful.launch_problem(&mounted("/data")), None);
 
+    // Of two directories, only the one without a temporary folder is named.
+    let two = config(json!({"Entrypoint": ["/app"], "Volumes": {"/cache": {}, "/data": {}}}));
+    let cached = member(&|member| member["temporaryFolders"] = json!(["/cache"]));
+    assert_eq!(two.launch_problem(&cached), missing);
+
     // An image can list as many directories as fit in its configuration. The
     // answer, which is kept in memory, stays small.
     let volumes: serde_json::Map<_, _> =

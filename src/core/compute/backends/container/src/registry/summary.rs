@@ -159,7 +159,7 @@ impl ImageConfig {
             .collect();
         let temporary = member.temporary_folders.as_deref().unwrap_or_default();
         match image_process_with_mounts(&self.0, &mounts, temporary) {
-            Err(refusal) => self.problem(refusal, &mounts),
+            Err(refusal) => self.problem(refusal, &mounts, temporary),
             Ok(process) => {
                 let command = member.launch_arguments(&process.entrypoint, &process.cmd);
                 (!canaveral_domain::start_arguments_valid(&command))
@@ -173,6 +173,7 @@ impl ImageConfig {
         &self,
         refusal: ImageProcessRefusal,
         mounts: &[VolumeMount],
+        temporary: &[String],
     ) -> Option<ImageProblem> {
         Some(match refusal {
             ImageProcessRefusal::Config | ImageProcessRefusal::Platform => return None,
@@ -180,10 +181,10 @@ impl ImageConfig {
             ImageProcessRefusal::Environment => ImageProblem::Environment,
             ImageProcessRefusal::WorkingDirectory => ImageProblem::WorkingDirectory,
             ImageProcessRefusal::Volumes => ImageProblem::ImageVolumes(ImageVolumes::new(
-                self.hints()
-                    .volumes
-                    .into_keys()
-                    .filter(|path| !mounts.iter().any(|mount| mount.destination == *path)),
+                self.hints().volumes.into_keys().filter(|path| {
+                    !temporary.contains(path)
+                        && !mounts.iter().any(|mount| mount.destination == *path)
+                }),
             )),
         })
     }
@@ -220,7 +221,7 @@ impl ImageConfig {
                 Err(refusal) => refusal,
             };
             problems.push(
-                self.problem(refusal, &[])
+                self.problem(refusal, &[], &[])
                     .ok_or(PullError::InvalidDocument)?,
             );
             let config = document["config"]

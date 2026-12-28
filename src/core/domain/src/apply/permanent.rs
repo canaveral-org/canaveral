@@ -406,7 +406,7 @@ fn validate_spec(
     }
     spec.validate()?;
     // Before schema 67, these values were invalid. Replay that refusal even
-    // if its original receipt was lost.
+    // if its original receipt was lost. It comes last, as it did then.
     if !rules.service_folders()
         && matches!(&spec.workload, PermanentConfig::Service(service)
             if service.required_features().contains(SERVICE_FOLDERS_FEATURE))
@@ -2726,6 +2726,21 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for temporary folders before schema 67, whatever else the
+            // edit has: nothing after this may answer first.
+            if kind == PermanentKind::Service
+                && !rules.service_folders()
+                && merged
+                    .pointer("/workload/config/containers")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|members| {
+                        members
+                            .iter()
+                            .any(|member| member.get("temporaryFolders").is_some())
+                    })
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             let spec = PermanentSpec::decode_write(merged)?;
             // Likewise for a volume destination before schema 59.
             if !rules.service_volume_destinations()
@@ -2735,10 +2750,13 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for a registry image or a variable before schema 61.
+            // Likewise for a registry image or a variable before schema 61. What
+            // later versions added is not for this rule to refuse.
             if !rules.service_inputs()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if !service.required_features().is_empty())
+                    if [SERVICE_IMAGE_FEATURE, SERVICE_ENVIRONMENT_FEATURE]
+                        .iter()
+                        .any(|feature| service.required_features().contains(feature)))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }

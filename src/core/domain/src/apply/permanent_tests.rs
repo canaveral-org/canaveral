@@ -135,6 +135,84 @@ fn a_create_replays_the_folder_rule_of_its_entry() {
     }
 }
 
+/// An edit logged before schema 67 keeps the exact refusal it got then, also
+/// when it has another fault that the earlier version found first.
+#[test]
+fn an_edit_replays_the_exact_refusal_of_its_entry() {
+    use ErrorCode::{InvalidRequest, VolumeWriterBusy};
+    let earlier = [
+        CommandRules::AdminsBuild,
+        CommandRules::ServiceInputs,
+        CommandRules::ServiceStop,
+        CommandRules::RouteRedirects,
+    ];
+    // The changed field, and the refusal with two replicas and with one.
+    let changes = [
+        (
+            "temporaryFolders",
+            serde_json::json!(["/var/cache/web"]),
+            InvalidRequest,
+            InvalidRequest,
+        ),
+        (
+            "temporaryFolders",
+            serde_json::json!(null),
+            InvalidRequest,
+            InvalidRequest,
+        ),
+        (
+            "command",
+            serde_json::json!(["server"]),
+            VolumeWriterBusy,
+            InvalidRequest,
+        ),
+        (
+            "volumes",
+            serde_json::json!([{"id": id(996), "destination": "/var/lib/web"}]),
+            VolumeWriterBusy,
+            InvalidRequest,
+        ),
+    ];
+    let (mut tx, _, owner, project) = fixture_with_project();
+    let object = object(project, PermanentKind::Service, 995);
+    let mut service = spec(PermanentKind::Service, 10);
+    let PermanentConfig::Service(config) = &mut service.workload else {
+        unreachable!()
+    };
+    for container in &mut config.containers {
+        container.secrets.clear();
+    }
+    let created = create(object, service.clone(), PermanentManager::Direct);
+    let created = Command::V2(command(owner, 9001, None, created));
+    let Outcome::V1(created) = apply(&mut tx, created).unwrap();
+    let created = resource_reply(created);
+    let mut sequence = 9001;
+    for (field, value, two, one) in changes {
+        for (replicas, expected) in [(2, two), (1, one)] {
+            let mut merged = serde_json::to_value(&service).unwrap();
+            let config = &mut merged["workload"]["config"];
+            config["replicas"] = serde_json::json!(replicas);
+            config["containers"][0]["volumes"] = serde_json::json!([{"id": id(996)}]);
+            config["containers"][0][field] = value.clone();
+            let mutation = Mutation::EditPermanent {
+                object,
+                manager: PermanentManager::Direct,
+                patch: serde_json::json!({"workload": {"config": config}}),
+            };
+            for rules in earlier {
+                sequence += 1;
+                let edit = command(owner, sequence, Some(created.version), mutation.clone());
+                let Outcome::V1(outcome) = apply_under(&mut tx, Command::V2(edit), rules).unwrap();
+                assert_eq!(
+                    outcome,
+                    Applied::Rejected(expected),
+                    "{field} {replicas} {rules:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn cluster_vm_create_and_edit_require_stateless_linux() {
     let (mut tx, _, owner, project) = fixture_with_project();
