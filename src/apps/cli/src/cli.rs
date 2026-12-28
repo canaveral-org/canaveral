@@ -13,7 +13,7 @@ use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
-    io::ErrorKind,
+    io::{ErrorKind, IsTerminal},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -1244,7 +1244,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
-    let elsewhere = args.api.is_some() || args.session_file.is_some() || args.profile.is_some();
+    let elsewhere = args.api.is_some()
+        || args.ca_cert.is_some()
+        || args.session_file.is_some()
+        || args.profile.is_some();
     let (mut api, signing) = open(
         args.api,
         args.session_file,
@@ -1316,9 +1319,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 }
             };
             let account = result?;
-            if api.person && !accept {
+            if api.person && std::io::stderr().is_terminal() && !accept {
                 let options = if elsewhere {
-                    ", with the same --api, --profile or --session-file"
+                    ", with the same --api, --ca-cert, --profile or --session-file"
                 } else {
                     ""
                 };
