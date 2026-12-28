@@ -4447,6 +4447,26 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::VmSettings,
         ),
         (
+            serde_json::json!({"host_drain": {"command": bare}}),
+            None,
+            CommandRules::HostDrain,
+        ),
+        (
+            serde_json::json!({"host_drain": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::HostDrain,
+        ),
+        (
+            serde_json::json!({"service_internet": {"command": bare}}),
+            None,
+            CommandRules::ServiceInternet,
+        ),
+        (
+            serde_json::json!({"service_internet": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceInternet,
+        ),
+        (
             serde_json::json!({"level_order": {"command": bare}}),
             None,
             CommandRules::LevelOrder,

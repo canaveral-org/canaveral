@@ -159,6 +159,7 @@ pub enum RecordKey {
     ServiceReplicaSpan(Object),
     ServiceHealth(Version),
     ServiceRestartStreak(Object, u16),
+    ServiceMoves(Object),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -442,6 +443,7 @@ pub enum Record {
         generation: Version,
         count: u32,
     },
+    ServiceMoves(ServiceMoves),
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,
@@ -867,6 +869,7 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// Project admins build, and role changes are recorded.
     AdminsBuild,
     /// Also recognizes registry images and environment variables in an edit.
     ServiceInputs,
@@ -880,6 +883,10 @@ pub enum CommandRules {
     ServiceSecrets,
     /// Also recognizes a stopped VM and its SSH keys in an edit.
     VmSettings,
+    /// A drain also accepts hosts with services, and moves them.
+    HostDrain,
+    /// Also recognizes the internet access of a service in an edit.
+    ServiceInternet,
     /// Borrowed environments wait by priority level instead of by number.
     LevelOrder,
 }
@@ -898,6 +905,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
             | Self::LevelOrder => true,
         }
     }
@@ -911,6 +920,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
             | Self::LevelOrder => true,
         }
     }
@@ -927,6 +938,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
             | Self::LevelOrder => true,
         }
     }
@@ -940,9 +953,29 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings | Self::LevelOrder => {
-                true
-            }
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::LevelOrder => true,
+        }
+    }
+
+    /// Whether a drain accepts a host that runs more than VMs.
+    fn drains_services(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
+            Self::HostDrain | Self::ServiceInternet | Self::LevelOrder => true,
         }
     }
 
@@ -958,6 +991,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
             | Self::LevelOrder => true,
         }
     }
@@ -972,7 +1007,11 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::VmSettings | Self::LevelOrder => true,
+            Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::LevelOrder => true,
         }
     }
 
@@ -987,7 +1026,24 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::LevelOrder => true,
+            Self::VmSettings | Self::HostDrain | Self::ServiceInternet | Self::LevelOrder => true,
+        }
+    }
+
+    fn service_internet(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain => false,
+            Self::ServiceInternet | Self::LevelOrder => true,
         }
     }
 
@@ -1002,7 +1058,9 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => false,
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => false,
             Self::LevelOrder => true,
         }
     }
@@ -1018,9 +1076,23 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
             | Self::LevelOrder => ProjectRules::AdminsBuild,
         }
     }
+}
+
+/// Whether the copy in `replica` may stay where it is: the service wants it
+/// and has not told it to leave its host.
+pub(crate) fn keeps_copy(
+    reader: &dyn Reader,
+    object: Object,
+    value: &PermanentResource,
+    replica: u16,
+) -> StorageResult<bool> {
+    Ok(container::moves::wanted(reader, object, value, replica)?
+        && !container::moves::slot(reader, object, value, replica)?.withdrawn)
 }
 
 pub fn apply(tx: &mut impl Transaction, command: Command) -> StorageResult<Outcome> {
@@ -1244,20 +1316,38 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
 
 /// The committed outcome of `command`'s operation, if it has one. The daemon
 /// asks before refusing new work, so a retry of a committed operation still
-/// gets its outcome while the work itself would be refused.
-fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>> {
+/// gets its outcome while the work itself would be refused. New work needs room
+/// for this many `receipts`.
+fn replay(reader: &impl Reader, command: &CommandV2, receipts: u16) -> Decision<Option<Outcome>> {
     Ok(match settle(reader, command, ProjectRules::CURRENT)? {
         Settled::Replay(outcome) => Some(outcome),
         Settled::New { receipt_key, .. } => {
             if let Some(key) = receipt_key {
                 let budget = receipt_budget(reader, key.principal, &command.mutation)?;
-                if !maintenance::has_room(reader, budget, command.at)? {
+                if !maintenance::has_room(reader, budget, command.at, receipts)? {
                     return Err(ErrorCode::ReceiptQuotaExceeded.into());
                 }
             }
             None
         }
     })
+}
+
+/// Answers a lookup by `actor`, which must be the command's: a caller can replay
+/// only its own operations. Apply judges a command at the committed clock, and
+/// so does this lookup.
+fn replay_view(
+    reader: &impl Reader,
+    actor: Actor,
+    mut command: CommandV2,
+    at: Timestamp,
+    receipts: u16,
+) -> Decision<View> {
+    if command.actor != actor {
+        return Err(ErrorCode::Forbidden.into());
+    }
+    command.at = at;
+    Ok(View::Replay(replay(reader, &command, receipts)?))
 }
 
 fn apply_command(
@@ -1623,6 +1713,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             replica,
             time,
         )?,
+        QueryKind::ServiceMove { object, time } => {
+            container::placement::next_move(reader, &environment::Holds, identity, object, time)?
+        }
         QueryKind::RemoteDispatch {
             after,
             ref enrolment_key,
@@ -1742,6 +1835,8 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                         _ => value.visited_slots(),
                     },
                     retiring,
+                    standins: container::moves::standin_slots(reader, object)?,
+                    moving: container::moves::moving(reader, object, &value)?,
                 });
                 next_after = Some(index.id);
             }
@@ -2034,16 +2129,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::WatchCheckpoint(scope) => {
             View::WatchCheckpoint(check_watch(reader, identity, scope)?)
         }
-        QueryKind::Replay(command) => {
-            // The query's actor must be the command's: a caller can replay
-            // only its own operations. Apply judges a command at the
-            // committed clock, and so does this lookup.
-            if command.actor != query.actor {
-                return Err(ErrorCode::Forbidden.into());
-            }
-            let mut command = *command;
-            command.at = at;
-            View::Replay(replay(reader, &command)?)
+        QueryKind::Replay(command) => replay_view(reader, query.actor, *command, at, 1)?,
+        QueryKind::ReplayWithRoom { command, receipts } => {
+            replay_view(reader, query.actor, *command, at, receipts)?
         }
     };
     Ok(Versioned {

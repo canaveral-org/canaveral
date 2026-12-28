@@ -287,6 +287,31 @@ fn build_list() -> Vec<Value> {
         ),
         target_tool("files_delete", "Delete a target file.", &[path()], true),
         target_tool(
+            "ports_open",
+            "Open a TCP port of a program on the target, such as a test website, on this \
+             computer. Only programs on this computer can connect to the address in the \
+             answer. waiting is true if no program on the target answered the last connection.",
+            &[
+                ("port", integer(1, 65_535), true),
+                (
+                    "localPort",
+                    json!({"type":"integer","minimum":1,"maximum":65_535,"description":
+                        "Port on this computer. Default: a free one."}),
+                    false,
+                ),
+            ],
+            false,
+        ),
+        tool(
+            "ports_close",
+            "Close a port that ports_open opened, and its connections.",
+            &[
+                request_id(),
+                ("leaseId", id(), true),
+                ("port", integer(1, 65_535), true),
+            ],
+        ),
+        target_tool(
             "commands_run",
             "Run a program on the lease and return its command ID. Optionally wait for a result.",
             &[
@@ -799,11 +824,26 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
             }
         }
     }
+    let port = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_u64)
+            .map(|port| port as u16)
+    };
+    if name == "ports_close" {
+        let port = port("port").expect("validated port");
+        let closed = client.close_port(request, lease, port).await;
+        return Ok(tool_success(json!({"closed": closed}), false));
+    }
     let target = client.target(request, lease).await?;
     if name == "capabilities_list" {
         return Ok(tool_success(target.advertisement().await?, false));
     }
     let channel = channel.expect("validated channel");
+    if name == "ports_open" {
+        let (port, wanted) = (port("port").expect("validated port"), port("localPort"));
+        let opened = target.open_port(channel, port, wanted).await?;
+        return Ok(tool_success(opened, false));
+    }
     let (capability, action) = name.split_once('_').expect("capability tool name");
     let operation = format!("{capability}.{action}");
     if capability == "device" {

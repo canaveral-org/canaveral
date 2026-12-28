@@ -815,6 +815,7 @@ pub async fn hostname_project_fixture(
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         ),
         (

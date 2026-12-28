@@ -2455,6 +2455,8 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_volume_names::VM_DISPATCH_ALPN,
         crate::format::before_service_inputs::ALPN,
         crate::format::before_service_inputs::VM_DISPATCH_ALPN,
+        crate::format::before_service_internet::ALPN,
+        crate::format::before_service_internet::VM_DISPATCH_ALPN,
         crate::format::before_client_ports::ALPN,
         crate::format::before_client_ports::VM_DISPATCH_ALPN,
         crate::format::before_hostname_backends::ALPN,
@@ -2469,6 +2471,8 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_secrets::VM_DISPATCH_ALPN,
         crate::format::before_vm_settings::ALPN,
         crate::format::before_vm_settings::VM_DISPATCH_ALPN,
+        crate::format::before_service_moves::ALPN,
+        crate::format::before_service_moves::VM_DISPATCH_ALPN,
         crate::format::before_priority_levels::ALPN,
         crate::format::before_priority_levels::VM_DISPATCH_ALPN,
     ] {
