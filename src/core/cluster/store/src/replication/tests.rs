@@ -5493,13 +5493,13 @@ async fn durable_gate_records_self_vote_and_holds_through_apply() {
 
 #[test]
 fn replication_has_no_clock_lease_authority() {
-    // Six metrics readers are known. `has_leader`, `local_role_term` and `leader_contact_age`
-    // supply local diagnostics, `running` reads the server state, and
+    // Seven metrics readers are known. `has_leader`, `local_role_term` and `leader_contact_age`
+    // supply local diagnostics, `running` reads the server state, `stopped` waits for its end, and
     // `unmatched` and `await_matched` read the matched log ids of the
     // leader's acknowledged replication. None of them is a lease.
     let raft = include_str!("../raft.rs");
     assert_eq!(raft.matches("let metrics = raft.metrics();").count(), 5);
-    assert_eq!(raft.matches("let mut changes = raft.metrics();").count(), 1);
+    assert_eq!(raft.matches("let mut changes = raft.metrics();").count(), 2);
     let source = [
         include_str!("mod.rs").to_owned(),
         include_str!("membership.rs").to_owned(),
