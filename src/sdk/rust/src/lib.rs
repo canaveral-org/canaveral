@@ -20,6 +20,8 @@ mod link;
 #[cfg(feature = "local-port")]
 #[path = "networking/local_port.rs"]
 mod local_port;
+#[path = "access/machine_keys.rs"]
+mod machine_keys;
 mod mutation;
 #[path = "networking/network.rs"]
 mod network;
@@ -59,6 +61,7 @@ pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringEr
 pub use link::{ConnectionLink, LinkError};
 #[cfg(feature = "local-port")]
 pub use local_port::{LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress};
+pub use machine_keys::MachineKeys;
 pub use mutation::{
     establishes_outcome, refused_before_change, UncertainMutationError, UncertainReason,
 };
@@ -70,7 +73,6 @@ pub use operations::{routes, Route};
 pub use pages::{collect_pages, pages, Collected, Page};
 pub use secret::Secret;
 pub use stream::EventStream;
-pub use transport::MachineKeys;
 pub use url::Url;
 pub use uuid::Uuid;
 pub use watch::{WatchEvent, WatchKind, WatchMessage, WatchScope, WatchSubject};

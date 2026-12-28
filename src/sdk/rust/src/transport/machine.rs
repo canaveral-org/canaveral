@@ -1,6 +1,7 @@
 //! TLS with one machine instead of a cluster. Each side shows one Ed25519 key
 //! that the other side knows, so there are no names and no authorities.
 
+use crate::MachineKeys;
 use rustls::{
     client::{
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -15,21 +16,6 @@ use rustls::{
 };
 use std::sync::Arc;
 use zeroize::Zeroizing;
-
-/// Who the machine is and who asks. The installation of a machine makes both.
-#[derive(Clone)]
-pub struct MachineKeys {
-    /// The public key of the machine. Nobody else gets a request.
-    pub machine: [u8; 32],
-    /// The private key of the operator.
-    pub operator: Zeroizing<[u8; 32]>,
-}
-
-impl std::fmt::Debug for MachineKeys {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str("MachineKeys([redacted])")
-    }
-}
 
 /// What comes before a key in the format that TLS wants.
 const PUBLIC: [u8; 12] = [

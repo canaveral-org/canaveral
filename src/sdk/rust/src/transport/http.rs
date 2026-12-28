@@ -88,7 +88,7 @@ impl Http {
     pub fn new(
         origin: &ApiOrigin,
         ca_certificate: Option<&[u8]>,
-        machine: Option<&super::MachineKeys>,
+        machine: Option<&crate::MachineKeys>,
         timeout: Duration,
     ) -> Result<Self, ConfigError> {
         let mut builder = reqwest::Client::builder()

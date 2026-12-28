@@ -19,7 +19,14 @@ use rustls::{
     sign::CertifiedKey,
     DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
 };
-use std::{collections::VecDeque, io, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    io,
+    net::{IpAddr, Ipv6Addr},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     net::{TcpListener, TcpStream},
     task::{AbortHandle, JoinSet},
@@ -34,8 +41,12 @@ const CONNECTION: Duration = Duration::from_secs(60);
 /// The process ends after this long without a connection. The system keeps the
 /// socket and starts it again.
 const IDLE: Duration = Duration::from_secs(30);
-/// Connections that have not shown a key. The oldest one goes when there are
-/// more, because refusing new ones would let strangers lock an operator out.
+/// The process takes nobody new after this long, also when it is never idle.
+/// The next one reads the keys again, so a removed key stops working.
+const LIFE: Duration = Duration::from_secs(5 * 60);
+/// Connections that have not shown a key. When there are more, the network with
+/// the most of them loses its oldest one. Refusing new ones, or dropping the
+/// oldest of all, would let one stranger lock an operator out.
 const STRANGERS: usize = 32;
 const OPERATORS: usize = 8;
 const MOST_KEYS: usize = 16;
@@ -165,30 +176,49 @@ impl Door {
         })
     }
 
-    /// Serves everybody who shows a known key, until nobody came for a while.
+    /// Serves everybody who shows a known key, until nobody came for a while or
+    /// its time is over.
     pub async fn serve(self, listener: TcpListener, router: Router) {
-        self.serve_until(listener, router, IDLE).await;
+        self.serve_until(listener, router, IDLE, LIFE).await;
     }
 
-    async fn serve_until(self, listener: TcpListener, router: Router, idle: Duration) {
+    async fn serve_until(
+        self,
+        listener: TcpListener,
+        router: Router,
+        idle: Duration,
+        life: Duration,
+    ) {
         let mut handshakes = JoinSet::new();
-        let mut order = VecDeque::<AbortHandle>::new();
+        let mut waiting = VecDeque::<(IpAddr, AbortHandle)>::new();
         let mut connections = JoinSet::new();
+        let end = tokio::time::sleep(life);
+        tokio::pin!(end);
         loop {
             let alone = handshakes.is_empty() && connections.is_empty();
+            // Who comes now waits in the socket for the next process.
+            let over = end.is_elapsed();
+            if over && alone {
+                return;
+            }
             tokio::select! {
-                accepted = listener.accept() => {
-                    let Ok((stream, _)) = accepted else {
+                () = &mut end, if !over => {}
+                accepted = listener.accept(), if !over => {
+                    let Ok((stream, from)) = accepted else {
                         // For example too many open files.
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
                     };
-                    order.retain(|one| !one.is_finished());
-                    while order.len() >= STRANGERS {
-                        order.pop_front().expect("there are some").abort();
+                    waiting.retain(|(_, one)| !one.is_finished());
+                    if waiting.len() >= STRANGERS {
+                        let networks: Vec<_> = waiting.iter().map(|(from, _)| *from).collect();
+                        if let Some((_, one)) = waiting.remove(first_to_go(&networks)) {
+                            one.abort();
+                        }
                     }
                     let tls = TlsAcceptor::from(self.tls.clone());
-                    order.push_back(handshakes.spawn(handshake(tls, stream)));
+                    let one = handshakes.spawn(handshake(tls, stream));
+                    waiting.push_back((network(from.ip()), one));
                 }
                 Some(done) = handshakes.join_next() => {
                     let Ok(Some(stream)) = done else { continue };
@@ -206,6 +236,26 @@ impl Door {
             }
         }
     }
+}
+
+/// Who can have many addresses counts as one: a whole network in IPv6.
+fn network(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(address) => {
+            Ipv6Addr::from_bits(address.to_bits() & !u128::from(u64::MAX)).into()
+        }
+        address => address,
+    }
+}
+
+/// The place of the oldest one from the network that has the most.
+fn first_to_go(waiting: &[IpAddr]) -> usize {
+    let count = |from: &IpAddr| waiting.iter().filter(|other| *other == from).count();
+    let most = waiting.iter().map(count).max();
+    let mut places = waiting.iter();
+    places
+        .position(|from| Some(count(from)) == most)
+        .unwrap_or_default()
 }
 
 async fn handshake(tls: TlsAcceptor, stream: TcpStream) -> Option<TlsStream<TcpStream>> {
@@ -385,7 +435,7 @@ mod tests {
         let router = crate::machine_router(id, &boundary(folder.path()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let served = tokio::spawn(door.serve_until(listener, router, Duration::from_secs(1)));
+        let served = tokio::spawn(door.serve_until(listener, router, Duration::from_secs(1), LIFE));
 
         // Whoever says nothing keeps nobody out.
         let mut strangers = Vec::new();
@@ -428,6 +478,36 @@ mod tests {
         // The system starts it again when somebody comes.
         let ended = tokio::time::timeout(Duration::from_secs(10), served).await;
         ended.expect("it ends when nobody comes").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stranger_keeps_no_process_with_old_keys_alive() {
+        let door = Door::new(MACHINE, &seed(1), &line(2, "me")).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (idle, life) = (Duration::from_secs(1), Duration::from_secs(2));
+        let served = tokio::spawn(door.serve_until(listener, Router::new(), idle, life));
+        let stranger = tokio::spawn(async move {
+            while let Ok(_stream) = TcpStream::connect(address).await {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
+        let ended = tokio::time::timeout(Duration::from_secs(20), served).await;
+        ended.expect("it ends although somebody comes").unwrap();
+        stranger.await.unwrap();
+    }
+
+    #[test]
+    fn a_flood_drops_its_own_connections_first() {
+        let from = |text: &str| network(text.parse().unwrap());
+        let (operator, flood) = (from("192.0.2.7"), from("198.51.100.9"));
+        assert_eq!(first_to_go(&[operator, flood, flood]), 1);
+        assert_eq!(first_to_go(&[flood, operator, flood]), 0);
+        // One each: the oldest.
+        assert_eq!(first_to_go(&[operator, flood]), 0);
+        assert_eq!(from("::ffff:192.0.2.7"), operator);
+        assert_eq!(from("2001:db8::1"), from("2001:db8::ffff:0:0:1"));
+        assert_ne!(from("2001:db8::1"), from("2001:db8:0:1::1"));
     }
 
     #[test]

@@ -12472,6 +12472,8 @@ coverage:
           - canaverald::node_system::look::tests::hardware_is_read_from_the_kernel_and_the_network_service
           - canaverald::node_system::direct::tests::only_a_known_key_reaches_this_one_machine
           - canaverald::node_system::direct::tests::damaged_keys_open_nothing
+          - canaverald::node_system::direct::tests::a_stranger_keeps_no_process_with_old_keys_alive
+          - canaverald::node_system::direct::tests::a_flood_drops_its_own_connections_first
           - canaverald-bin::node_enrolment::system::tests::a_request_reaches_the_machine_and_its_answer_the_caller
           - canaverald-bin::node_enrolment::system::tests::control_refuses_a_report_that_does_not_fit_the_contract
           - canaverald-bin::node_enrolment::system::tests::a_control_node_serves_its_own_machine

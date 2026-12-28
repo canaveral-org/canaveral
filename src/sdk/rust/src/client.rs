@@ -1,8 +1,8 @@
 use crate::{
     mutation::{self, Progress},
     secret::Body as Secret,
-    transport::{MachineKeys, Request, Response, Socket, Transport, Upgrade},
-    ApiError, Credentials, Decoded, Error, InvalidResponseError, Problem, Route, Url,
+    transport::{Request, Response, Socket, Transport, Upgrade},
+    ApiError, Credentials, Decoded, Error, InvalidResponseError, MachineKeys, Problem, Route, Url,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;

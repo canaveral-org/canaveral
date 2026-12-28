@@ -1,7 +1,7 @@
 //! Reaches one machine with Canaveral OS without its cluster, with the keys
 //! that its installation left on this computer.
 
-use super::{Api, Failure, ProfileStore, SessionStore};
+use super::{read_credential, Api, Failure, ProfileStore, SessionStore};
 use crate::local;
 use canaveral_sdk::{ApiOrigin, CanaveralClient, ClientOptions, Credentials, MachineKeys};
 use serde::Deserialize;
@@ -54,8 +54,8 @@ fn key(text: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-fn read(path: &Path) -> Option<Saved> {
-    let saved: Saved = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+fn parse(text: &str) -> Option<Saved> {
+    let saved: Saved = serde_json::from_str(text).ok()?;
     (saved.version == 1).then_some(saved)
 }
 
@@ -63,7 +63,7 @@ fn read(path: &Path) -> Option<Saved> {
 fn known(folder: &Path) -> String {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let mut names: Vec<_> = files
-        .filter_map(|file| read(&file.path()))
+        .filter_map(|file| parse(read_credential(&file.path()).ok()?.expose()))
         .map(|saved| format!("{} ({})", saved.id, saved.name.escape_debug()))
         .collect();
     names.sort();
@@ -82,7 +82,13 @@ fn keys(folder: &Path, machine: Uuid) -> Result<MachineKeys, Failure> {
             known(folder)
         )));
     }
-    read(&path)
+    let text = read_credential(&path).map_err(|_| {
+        Failure::Direct(format!(
+            "could not read {}, or somebody else can read it too",
+            path.display()
+        ))
+    })?;
+    parse(text.expose())
         .filter(|saved| saved.id == machine.simple().to_string())
         .and_then(|saved| {
             Some(MachineKeys {
@@ -129,13 +135,21 @@ fn open_with(
 mod tests {
     use super::*;
 
+    fn only_owner(path: &Path, only: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if only { 0o600 } else { 0o644 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     #[test]
     fn keys_are_for_one_machine_and_an_unknown_one_lists_the_others() {
         let folder = tempfile::tempdir().unwrap();
         let machine = Uuid::from_u128(0xabc);
         let id = machine.simple().to_string();
         let write = |name: &str, content: String| {
-            std::fs::write(folder.path().join(format!("{name}.json")), content).unwrap();
+            let path = folder.path().join(format!("{name}.json"));
+            std::fs::write(&path, content).unwrap();
+            only_owner(&path, true);
         };
         let Err(failure) = keys(folder.path(), machine) else {
             panic!("there are no keys yet");
@@ -148,6 +162,12 @@ mod tests {
         write(&id, saved.clone());
         let found = keys(folder.path(), machine).ok().unwrap();
         assert_eq!((found.machine, *found.operator), ([0x11; 32], [0x22; 32]));
+        // A private key that others can read is not used.
+        let path = folder.path().join(format!("{id}.json"));
+        only_owner(&path, false);
+        let failure = keys(folder.path(), machine).err().unwrap().to_string();
+        assert!(failure.contains("somebody else"), "{failure}");
+        only_owner(&path, true);
 
         let other = Uuid::from_u128(0xdef);
         let failure = keys(folder.path(), other).err().unwrap().to_string();

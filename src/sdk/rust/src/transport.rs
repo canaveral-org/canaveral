@@ -6,14 +6,12 @@ mod machine;
 
 #[cfg(feature = "testing")]
 use crate::testing::{FakeApi, FakeSocket};
-use crate::{ApiOrigin, ConfigError, Error, InvalidResponseError};
+use crate::{ApiOrigin, ConfigError, Error, InvalidResponseError, MachineKeys};
 use std::{
     task::{Context, Poll},
     time::Duration,
 };
 use zeroize::Zeroizing;
-
-pub use machine::MachineKeys;
 
 /// A request below `/api/v1`, complete and ready to be sent again.
 pub(crate) struct Request {
