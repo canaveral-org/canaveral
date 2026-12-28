@@ -537,6 +537,7 @@ mod tests {
                 generation: 1,
                 operation: 1,
                 proof: None,
+                no_room: false,
             };
             let reply = member.writer(&store, None, Some(&receipt), time, || {});
             let error = reply.await.unwrap_err();

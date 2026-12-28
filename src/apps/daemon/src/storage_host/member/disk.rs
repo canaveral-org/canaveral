@@ -486,7 +486,7 @@ mod tests {
                 #[cfg(target_os = "linux")]
                 writer_after: None,
                 #[cfg(target_os = "linux")]
-                last: Turn::default(),
+                haste: Haste::default(),
             };
             let mut events = Vec::new();
             let result = disk
