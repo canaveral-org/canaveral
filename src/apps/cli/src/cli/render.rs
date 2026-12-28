@@ -123,7 +123,7 @@ fn paint(text: &str, code: &str, style: Style) -> String {
 
 /// Text that cannot steer the terminal: other people choose names. A
 /// backslash stays, so output that a host escaped is not escaped twice.
-fn safe(text: &str) -> String {
+pub fn safe(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch != '\\' && terminal_control(ch) {
