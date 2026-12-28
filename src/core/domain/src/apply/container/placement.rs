@@ -445,6 +445,7 @@ pub(in crate::apply) fn project_status(
     value: &mut PermanentResource,
 ) -> Decision<()> {
     permanent::strip_retired_conditions(value);
+    super::readiness::project_silence(reader, object, value)?;
     project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
@@ -1047,8 +1048,12 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     })
 }
 
+const VOLUME_WORK_PAGE: usize = 32;
+
 /// Walk the same node index as dispatch, without treating a volume request
-/// as permission to start a replica. Each read examines at most one run.
+/// as permission to start a replica. Each read passes over the runs without
+/// volume work, at most a page of them, so a host with many replicas does not
+/// need a request for each to find the one whose volume changes hands.
 pub(in crate::apply) fn volume_work(
     reader: &impl Reader,
     quota: &impl TenantQuota,
@@ -1059,46 +1064,53 @@ pub(in crate::apply) fn volume_work(
     time: PlacementTime,
 ) -> Decision<View> {
     let (actor, node) = dispatch_host(reader, identity, enrolment_key, controller)?;
-    let Some((index, record)) = reader
-        .objects(Collection::PermanentRuns { node: actor }, after, 1)?
-        .pop()
-    else {
-        return Ok(View::RemoteVolumeWork {
-            step: None,
-            next_after: None,
-        });
-    };
-    let step = match record {
-        Record::PermanentWork(work) if work.node() == actor => match work.object.collection {
+    let page = reader.objects(
+        Collection::PermanentRuns { node: actor },
+        after,
+        VOLUME_WORK_PAGE,
+    )?;
+    let more = page.len() == VOLUME_WORK_PAGE;
+    let mut last = None;
+    for (index, record) in page {
+        last = Some(index.id);
+        let work = match record {
+            Record::PermanentWork(work) if work.node() == actor => work,
+            Record::PermanentCleanupRun { .. } => continue,
+            _ => return Err(StoreError::Corrupt.into()),
+        };
+        if !matches!(
+            work.object.collection,
             Collection::Permanent {
                 resource_kind: PermanentKind::Service,
                 ..
-            } => {
-                let view = permanent::execution(reader, identity, work.object, work.replica)?;
-                // A draining host still has to release a stopped writer.
-                if view.permit != Some(work.permit)
-                    || !serves(&node, view.resource.project)
-                    || !admitted(
-                        reader,
-                        &node,
-                        maintenance::clock(reader)?.at,
-                        controller,
-                        time,
-                    )?
-                {
-                    None
-                } else {
-                    volume_step(reader, quota, work, &view)?
-                }
             }
-            _ => None,
-        },
-        Record::PermanentCleanupRun { .. } => None,
-        _ => return Err(StoreError::Corrupt.into()),
-    };
+        ) {
+            continue;
+        }
+        let view = permanent::execution(reader, identity, work.object, work.replica)?;
+        // A draining host still has to release a stopped writer.
+        if view.permit != Some(work.permit)
+            || !serves(&node, view.resource.project)
+            || !admitted(
+                reader,
+                &node,
+                maintenance::clock(reader)?.at,
+                controller,
+                time,
+            )?
+        {
+            continue;
+        }
+        if let Some(step) = volume_step(reader, quota, work, &view)? {
+            return Ok(View::RemoteVolumeWork {
+                step: Some(Box::new(step)),
+                next_after: last,
+            });
+        }
+    }
     Ok(View::RemoteVolumeWork {
-        step: step.map(Box::new),
-        next_after: Some(index.id),
+        step: None,
+        next_after: last.filter(|_| more),
     })
 }
 

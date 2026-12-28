@@ -97,6 +97,29 @@ impl Cluster {
         Ok(())
     }
 
+    /// Checks the certificate of a host whose identity and key are known.
+    ///
+    /// A voter that leaves takes its authority along, and the hosts that it
+    /// enrolled show a certificate that nobody can check until their next
+    /// report replaces it. That is no refusal: a refused host closes its
+    /// private network, its ports and its names at once.
+    fn verify_host(
+        &self,
+        leaf: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+    ) -> Result<(), Failure> {
+        let verified =
+            self.client_verifier()?
+                .verify_client_cert(leaf, intermediates, UnixTime::now());
+        match verified {
+            Ok(_) => Ok(()),
+            Err(rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {
+                Err(Failure::Api(ErrorCode::Unavailable))
+            }
+            Err(_) => Err(Failure::Api(ErrorCode::InvalidCredentials)),
+        }
+    }
+
     fn trust(&self) -> Trust {
         let material = JoinMaterial::from_nodes(self.installation_id, &self.nodes);
         let (endpoints, authorities) = self.checkpoint.as_ref().map_or(
@@ -552,7 +575,8 @@ pub(crate) struct Listener {
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) clients: Arc<canaverald::client_stream::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
-    pub(crate) microvms: Arc<canaverald::ephemeral_scheduler::Offers>,
+    pub(crate) systems: Arc<canaverald::node_system::Hub>,
+    pub(crate) microvms: Arc<super::microvm_agents::MicroVms>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -585,6 +609,7 @@ impl Listener {
             output: Arc::default(),
             clients: Arc::default(),
             metrics: Arc::default(),
+            systems: Arc::default(),
             microvms: Arc::default(),
             #[cfg(test)]
             fail_once: false,
@@ -907,6 +932,7 @@ pub(crate) async fn listen(
                 let output = Arc::clone(&listener.output);
                 let clients = Arc::clone(&listener.clients);
                 let metrics = Arc::clone(&listener.metrics);
+                let systems = Arc::clone(&listener.systems);
                 let microvms = Arc::clone(&listener.microvms);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 let secrets = listener.secrets.clone();
@@ -919,7 +945,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, secrets: secrets.as_deref(), output: &output, clients: &clients, metrics: &metrics, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, secrets: secrets.as_deref(), output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1029,7 +1055,10 @@ struct Admission {
     output: std::sync::Mutex<MemberWindow>,
     clients: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
+    systems: std::sync::Mutex<MemberWindow>,
     microvms: std::sync::Mutex<MemberWindow>,
+    /// Connections to agents, apart from the polls that announce them.
+    microvm_agents: std::sync::Mutex<MemberWindow>,
     models: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
@@ -1168,8 +1197,11 @@ impl Default for Admission {
             // web page that opens many at once still gets through.
             clients: MemberWindow::new(128).into(),
             metrics: MemberWindow::new(8).into(),
-            // One poll each second, and up to four while a lease changes.
+            systems: MemberWindow::new(8).into(),
+            // One poll each second, and up to four while a lease changes. A Mac
+            // that lends simulators polls at most as often.
             microvms: MemberWindow::new(32).into(),
+            microvm_agents: MemberWindow::new(64).into(),
             models: MemberWindow::new(32).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
@@ -1398,7 +1430,8 @@ struct Services<'a> {
     output: &'a canaverald::container_output::Relay,
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
-    microvms: &'a canaverald::ephemeral_scheduler::Offers,
+    systems: &'a canaverald::node_system::Hub,
+    microvms: &'a super::microvm_agents::MicroVms,
     wrapping_key_file: &'a Path,
     secrets: Option<&'a crate::service_secrets::Custody>,
 }
@@ -1626,6 +1659,17 @@ async fn connection(
         )
         .await;
     }
+    if let Request::SystemV1 { system } = request {
+        let chain = peer.as_deref().ok_or_else(crypto_error)?;
+        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+        let (subject, _) = captured.authenticate(leaf)?;
+        captured
+            .client_verifier()?
+            .verify_client_cert(leaf, intermediates, UnixTime::now())
+            .map_err(|_| crypto_error())?;
+        Admission::node_request(&limits.systems, subject.node_id)?;
+        return super::system::serve(&mut stream, services.systems, subject.actor(), *system).await;
+    }
     if let Request::ModelsV1 { request } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
@@ -1647,7 +1691,8 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
-    if let Request::OutputPollV1 { retained } = request {
+    let output_session = matches!(request, Request::OutputPollV2 { .. });
+    if let Request::OutputPollV1 { retained } | Request::OutputPollV2 { retained } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
         let (accepted, _) = captured.authenticate(leaf)?;
@@ -1672,14 +1717,20 @@ async fn connection(
             ca.node,
             subject.actor(),
             organisation_id,
-            retained,
+            super::output::Poll {
+                retained,
+                session: output_session,
+            },
         )
         .await;
     }
-    if let Request::MicroVmV1 { poll } = request {
+    if matches!(
+        request,
+        Request::MicroVmV1 { .. } | Request::SimulatorsV1 { .. }
+    ) {
         let reply = match peer {
-            Some(chain) => match microvm_reply(services, captured, &chain, poll).await {
-                Ok(leases) => Reply::MicroVmV1 { leases },
+            Some(chain) => match lease_reply(services, captured, &chain, request).await {
+                Ok(reply) => reply,
                 Err(Failure::Api(code)) => Reply::Rejected { code },
                 Err(_) => Reply::Rejected {
                     code: ErrorCode::Unavailable,
@@ -1690,6 +1741,18 @@ async fn connection(
             },
         };
         return write_frame(&mut stream, &reply, super::microvm::REPLY_BYTES).await;
+    }
+    if let Request::MicroVmAgentV1 { ticket } = request {
+        let chain = peer.ok_or_else(crypto_error)?;
+        let budget = &services.limits.microvm_agents;
+        let node = lending_node(services, captured, &chain, budget).await?;
+        let Some(waiting) = services.microvms.waiting(node, ticket) else {
+            let code = ErrorCode::NotFound;
+            return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
+        };
+        write_frame(&mut stream, &Reply::MicroVmAgentV1 {}, REPLY_LIMIT).await?;
+        let _ = waiting.send(stream);
+        return Ok(());
     }
     if matches!(request, Request::ClientPollV1) {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
@@ -1888,16 +1951,41 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-/// Authenticate a node against current trust and answer its microVM poll.
-async fn microvm_reply(
+/// Authenticate a node against current trust and answer its poll for leases.
+async fn lease_reply(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
-    poll: super::microvm::Poll,
-) -> Result<super::microvm::Leases, Failure> {
+    request: Request,
+) -> Result<Reply, Failure> {
+    let node = lending_node(services, captured, chain, &services.limits.microvms).await?;
+    let (store, signal, microvms) = (services.store, services.signal, services.microvms);
+    let controller = services.ca.node;
+    Ok(match request {
+        Request::MicroVmV1 { poll } => Reply::MicroVmV1 {
+            leases: super::microvm::answer(store, signal, microvms, controller, node, poll).await?,
+        },
+        Request::SimulatorsV1 { poll } => {
+            let offers = &microvms.offers;
+            Reply::SimulatorsV1 {
+                leases: super::simulators::answer(store, signal, offers, controller, node, poll)
+                    .await?,
+            }
+        }
+        _ => return Err(Failure::Api(ErrorCode::InvalidRequest)),
+    })
+}
+
+/// Authenticate a node that runs microVMs or simulators against current trust.
+async fn lending_node(
+    services: Services<'_>,
+    captured: &Cluster,
+    chain: &[CertificateDer<'_>],
+    budget: &std::sync::Mutex<MemberWindow>,
+) -> Result<NodeActor, Failure> {
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (accepted, _) = captured.authenticate(leaf)?;
-    Admission::node_request(&services.limits.microvms, accepted.node_id)?;
+    Admission::node_request(budget, accepted.node_id)?;
     let current = cluster_for(services.store, services.replicated).await?;
     let (subject, _) = current.authenticate(leaf)?;
     current
@@ -1907,15 +1995,7 @@ async fn microvm_reply(
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
-    super::microvm::answer(
-        services.store,
-        services.signal,
-        services.microvms,
-        services.ca.node,
-        subject.actor(),
-        poll,
-    )
-    .await
+    Ok(subject.actor())
 }
 
 async fn placement_reply(
@@ -1957,14 +2037,26 @@ async fn placement_reply(
         &services.limits.placement
     };
     Admission::node_request(window, subject.node_id)?;
-    current
-        .client_verifier()?
-        .verify_client_cert(leaf, intermediates, UnixTime::now())
-        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    current.verify_host(leaf, intermediates)?;
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
     let controller = services.ca.node;
+    // Another voter would refuse these later on, or act on what it was granted
+    // while it still led. The host asks the next voter.
+    let leads = match &request {
+        placement::Request::Poll { .. }
+        | placement::Request::Report { .. }
+        | placement::Request::Authorize { .. }
+        | placement::Request::Volume { .. }
+        | placement::Request::NetworkSync {
+            change: Some(_), ..
+        } if services.replicated => store.leader_command_authority().await.is_ok(),
+        _ => true,
+    };
+    if !leads {
+        return Err(Failure::Api(ErrorCode::Unavailable));
+    }
     let result = match request {
         placement::Request::Poll { nonce, after } => {
             if nonce.is_nil() {
@@ -2471,6 +2563,9 @@ async fn placement_reply(
                     || {
                         if let Some(signal) = services.signal {
                             signal.notify();
+                            // A released or attached volume lets its
+                            // service go on.
+                            signal.notify_placement();
                         }
                     },
                 )
@@ -2507,6 +2602,25 @@ async fn placement_reply(
                 (nonce, work, container),
             )
             .await?
+        }
+        placement::Request::Tenancy { nonce } => {
+            if nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let node = current
+                .nodes
+                .iter()
+                .find(|node| node.id == subject.node_id)
+                .ok_or(Failure::Api(ErrorCode::InvalidCredentials))?;
+            placement::Reply::Tenancy {
+                nonce,
+                controller,
+                recipient: subject,
+                organisation_id: match node.cluster.tenancy {
+                    NodeTenancy::Dedicated { organisation_id } => Some(organisation_id),
+                    NodeTenancy::Shared => None,
+                },
+            }
         }
         placement::Request::FenceFloor { nonce, executions } => {
             if !services.replicated || nonce.is_nil() || executions.len() > 1024 {
@@ -2599,10 +2713,7 @@ async fn mesh_reply(
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (subject, key) = current.authenticate(leaf)?;
     Admission::node_request(&services.limits.mesh, subject.node_id)?;
-    current
-        .client_verifier()?
-        .verify_client_cert(leaf, intermediates, UnixTime::now())
-        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    current.verify_host(leaf, intermediates)?;
     if !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
@@ -3365,6 +3476,17 @@ fn admitted_learner(current: &Cluster, subject: SubjectId) -> bool {
                 .iter()
                 .any(|voters| voters.contains(&subject.node_id))
     })
+}
+
+/// Whether this control node reports its machine from its own store. Its host
+/// role reports to control, and [`report`] records that only from a voter. A
+/// node that can't tell reports once too often, and control ignores the older
+/// of two reports.
+pub(crate) async fn reports_from_its_store(store: &SqliteStore, node: NodeActor) -> bool {
+    !matches!(
+        store.applied_control_snapshot().await,
+        Ok(Some(applied)) if applied.voters.iter().any(|voters| voters.contains(&node.node_id))
+    )
 }
 
 fn renewed(
@@ -4141,6 +4263,26 @@ pub(super) mod tests {
             (HostRole::Container, None),
         )
         .await;
+        let state =
+            MemberState::placement_fixture(endpoint, trusted[0].clone(), certificate.clone());
+        // A new node serves everyone, so the host has no organisation yet.
+        let queue = tempfile::tempdir().unwrap();
+        // Like the executor, ask again until the listener knows the new host.
+        let organisation = || async {
+            tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    match executor::organisation::ask(queue.path(), &state, &signing).await {
+                        Ok(organisation) => return organisation,
+                        Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+                    }
+                }
+            })
+            .await
+            .expect("control did not answer the host")
+        };
+        let known = || executor::organisation::known(queue.path(), None).unwrap();
+        assert_eq!(organisation().await, None);
+        assert_eq!(known(), None);
         let subject = certificate.subject;
         let current = cluster(&store).await.unwrap();
         let version = current
@@ -4198,7 +4340,8 @@ pub(super) mod tests {
                 let _ = response.send(Some(mesh::placement_test_grant(15_000)));
             }
         });
-        let state = MemberState::placement_fixture(endpoint, trusted[0].clone(), certificate);
+        assert_eq!(organisation().await, Some(project.organisation_id));
+        assert_eq!(known(), Some(project.organisation_id));
         let poll = || async {
             match contact_placement(
                 &state,
@@ -5812,6 +5955,72 @@ pub(super) mod tests {
         (store, operator)
     }
 
+    /// Control as in `fixture`, and a worker with this one role that counts
+    /// as a Mac, whatever these tests run on.
+    pub(in crate::node_enrolment) async fn fixture_with_mac(
+        directory: &Path,
+        db: &Path,
+        role: HostRole,
+    ) -> (Arc<SqliteStore>, Actor, [NodeActor; 2]) {
+        let (store, operator) = fixture(directory, db).await;
+        let ca = control_identity(&store, directory, true, None).await;
+        let ca = ca.unwrap().unwrap();
+        let (endpoint, stop, transport) =
+            test_listener(&store, directory, TestPeers::default()).await;
+        let mut inventory = canaverald::inventory(directory, true).await.unwrap();
+        inventory.platform = canaveral_domain::HostPlatform::Macos;
+        inventory.memory_bytes = 64 << 30;
+        inventory.disk = Some(canaveral_domain::DiskInventory {
+            total_bytes: 64 << 30,
+            available_bytes: 64 << 30,
+        });
+        let trusted = [ca.certificate];
+        let (_, mac) = enrol_host(
+            &store,
+            operator,
+            &inventory,
+            endpoint,
+            &trusted,
+            [21; 32],
+            (role, None),
+        )
+        .await;
+        stop.send(()).unwrap();
+        transport.await.unwrap();
+        (store, operator, [ca.node, mac.subject.actor()])
+    }
+
+    /// A write that a fixture needs before its scenario starts. A busy machine
+    /// can hold up a leader for longer than its lease, and it then refuses
+    /// writes for a moment.
+    pub(super) async fn setup_write(
+        store: &SqliteStore,
+        if_match: Option<u64>,
+        actor: Actor,
+        mutation: Mutation,
+        operation: Option<Operation>,
+    ) -> Applied {
+        let applied = renewal_tests::settle(
+            store,
+            Command::V2(CommandV2 {
+                actor,
+                at: now(),
+                operation,
+                if_match,
+                mutation,
+            }),
+        )
+        .await;
+        match (actor, applied) {
+            // A setup credential works once, also for the same operation. Then
+            // the first attempt was applied and only its reply was lost: the
+            // sign-in that follows needs its account.
+            (Actor::Setup(_), Applied::Rejected(ErrorCode::InvalidCredentials)) => Applied::Empty,
+            (_, Applied::Rejected(code)) => panic!("setup write refused: {code:?}"),
+            (_, applied) => applied,
+        }
+    }
+
     pub(super) async fn bootstrap_operator(store: &SqliteStore, directory: &Path) -> Actor {
         bootstrap_operator_with_loss_policy(store, directory, canaverald::LossBootstrap::default())
             .await
@@ -5837,7 +6046,7 @@ pub(super) mod tests {
             .verifier(&loaded.setup_credential.unwrap())
             .unwrap();
         let account_id = bootstrap.setup_account_id();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Setup(bootstrap),
@@ -5848,12 +6057,11 @@ pub(super) mod tests {
             },
             operation(b"setup"),
         )
-        .await
-        .unwrap();
+        .await;
         let operator_session = CredentialKind::Session
             .verifier(&CredentialKind::Session.generate().unwrap())
             .unwrap();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Internal,
@@ -5866,8 +6074,7 @@ pub(super) mod tests {
             },
             operation(b"session"),
         )
-        .await
-        .unwrap();
+        .await;
         Actor::Session(operator_session)
     }
 
@@ -6534,6 +6741,8 @@ pub(super) mod tests {
         .await;
 
         let snapshot = Arc::new(cluster(&store).await.unwrap());
+        let host = leaf_der(&issued.certificate).unwrap();
+        snapshot.verify_host(&host, &[]).unwrap();
         let verifier = Verifier {
             webpki: snapshot.client_verifier().unwrap(),
             cluster: snapshot,
@@ -6584,6 +6793,12 @@ pub(super) mod tests {
             .unwrap()
             .cluster
             .control_ca = Some(other_ca);
+        // The authority of the certificate left. The host is still known.
+        rotated_bundle.authenticate(&presented).unwrap();
+        assert!(matches!(
+            rotated_bundle.verify_host(&presented, &[]),
+            Err(Failure::Api(ErrorCode::Unavailable))
+        ));
         let rotated_bundle = Arc::new(rotated_bundle);
         let trust = Verifier {
             webpki: rotated_bundle.client_verifier().unwrap(),

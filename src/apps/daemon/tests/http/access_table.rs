@@ -102,6 +102,7 @@ getModel                          401   401   401   404   404   404   404   404 
 getNode                           401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getNodeMetrics                    404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+getNodeSystem                     404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getNodeUsage                      404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getOpenApi                        401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 getOperator                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -120,6 +121,7 @@ getRoute                          401   401   401   404   404   404   404   ok  
 getSecret                         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   ok    404
 getService/read_permanent         401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404   404   404   404
 getService/read_service_output    401   401   401   404   404   404   404   403   ok    404   404   404   ok    404   404   404   404   404
+getServiceLogs                    401   401   401   404   404   404   404   403   ok    404   404   404   ok    404   404   404   404   404
 getServiceMetrics                 401   401   401   404   404   404   404   403   ok    404   404   404   ok    404   404   404   404   404
 getSetupAudit                     401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404   404   404   404
 getSharedWebListeners             401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -127,6 +129,7 @@ getVm                             401   401   401   404   404   404   404   ok  
 getVolume                         401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404   404   404   404
 getVolumeRecovery                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getWorkQueue                      401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+goBackNodeSystem                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 growVolume                        401   401   401   404   404   404   404   403   ok    404   404   404   404   404   ok    404   404   404
 inviteOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 invokeCapability                  404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
@@ -135,6 +138,7 @@ issueLeaseKey                     401   401   401   404   404   404   404   404 
 issueSetupCredential              401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404   404   404   404
 listDatabases                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   404   404   404   404   404
 listEphemeral                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
+listEphemeralChoices              401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 listGrantCandidates               404   404   404   404   404   404   404   404   ok    ok    404   404   404   404   404   404   404   404
 listJoinTokens                    404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listModels                        401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -169,6 +173,7 @@ removeNode                        404   404   404   404   404   404   404   404 
 removeOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 renewEphemeral                    401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 replaceSecret                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   ok    404
+restartNode                       404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 revokeJoinToken                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 rotateNodeIdentity                404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 rotateRecoveryKey                 401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403   403   403   403
@@ -180,6 +185,7 @@ setIngressPermission              401   401   401   404   404   404   404   404 
 setModelNodes                     401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setNodePlacement                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+setNodeUpdateSettings             404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
 setProjectEphemeralPolicy         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
@@ -188,6 +194,7 @@ signIn                            ok    401   401   401   401   401   401   401 
 signOut                           401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 streamCapabilities                404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
 submitEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
+updateNodeSystem                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 verifyHostname                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 watchResources/watch_installation 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 watchResources/watch_organisation 401   401   401   404   404   404   ok    ok    ok    ok    404   404   404   404   404   404   404   404
@@ -527,11 +534,11 @@ async fn lease_and_recovery_key_answers() {
         // Refusals come before the accepted change.
         actors.sort_by_key(|actor| answers.answer(operation, policy, actor) == Some("ok"));
         // A server that just started issues no lease key before it has seen the
-        // clock move.
+        // clock move. It tells that to someone signed in who gets no key.
         let deadline = Instant::now() + Duration::from_secs(20);
         while *name == "issueLeaseKey"
             && server
-                .send(method.clone(), &path, &Auth::default(), body.clone(), None)
+                .send(method.clone(), &path, f.auth("member"), body.clone(), None)
                 .await
                 .status
                 == ErrorCode::EphemeralClockUnavailable.status()

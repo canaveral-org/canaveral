@@ -3,11 +3,12 @@
 //! microVM's own watchdog ends it at its deadline whatever happens here.
 
 use super::{
-    member::{self, MemberState},
+    member::MemberState,
     microvm::{
-        Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES, MAX_IMAGE_NAME, MAX_REPORTS,
-        REPLY_BYTES,
+        exchange, Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES, MAX_IMAGE_NAME,
+        MAX_REPORTS,
     },
+    microvm_agents::AgentRequest,
     *,
 };
 use canaveral_domain::{EphemeralImage, EphemeralRequest, EphemeralState};
@@ -27,6 +28,10 @@ const IDLE: Duration = Duration::from_secs(1);
 const BUSY: Duration = Duration::from_millis(250);
 /// How long to wait before looking again for KVM or the engine.
 const RETRY: Duration = Duration::from_secs(60);
+/// How many connections to agents the node opens at a time. Control takes few
+/// handshakes from one address.
+const CONNECTS: usize = 2;
+const RECONNECT: Duration = Duration::from_millis(250);
 
 /// Every field has a default except the images, so an empty file runs a node
 /// that offers nothing yet.
@@ -154,6 +159,12 @@ fn engine_unavailable(error: impl std::fmt::Debug) -> Failure {
     local("microvm_host_engine_unavailable")
 }
 
+/// Usual when the lease ends while control asks for its agent.
+fn guest_unreachable(error: impl std::fmt::Debug) -> Failure {
+    tracing::debug!(?error, "microVM agent unreachable");
+    local("microvm_host_guest_unreachable")
+}
+
 /// Logs a condition once until it changes.
 #[derive(Default)]
 struct Condition(Option<String>);
@@ -225,6 +236,7 @@ impl super::microvm::Host {
             images,
             runtime,
             condition,
+            connects: Arc::new(tokio::sync::Semaphore::new(CONNECTS)),
         }
         .run()
         .await
@@ -238,6 +250,7 @@ struct Worker {
     images: BTreeSet<EphemeralImage>,
     runtime: Arc<LinuxMicroVm>,
     condition: Condition,
+    connects: Arc<tokio::sync::Semaphore>,
 }
 
 /// One step of one lease, and what to report about it.
@@ -272,11 +285,13 @@ impl Worker {
             // The lease deadlines in the answer count from this sample.
             let sampled = self.runtime.clock_sample().map_err(engine_unavailable)?;
             let mut pause = IDLE;
-            match tokio::time::timeout(DEADLINE, exchange(member, poll))
+            let request = Request::MicroVmV1 { poll };
+            match tokio::time::timeout(DEADLINE, exchange(member, request))
                 .await
                 .unwrap_or(Err(Failure::Network))
             {
-                Ok(answer) => {
+                Ok(mut answer) => {
+                    self.join_agents(std::mem::take(&mut answer.agents));
                     if self.runtime.probe().is_ok() {
                         self.condition.working();
                     }
@@ -315,9 +330,54 @@ impl Worker {
         }
     }
 
+    /// Join connections that control asked for to the agents in the guests.
+    fn join_agents(&self, asked: Vec<AgentRequest>) {
+        for request in asked {
+            let runtime = Arc::clone(&self.runtime);
+            let state_dir = self.state_dir.clone();
+            let subject = self.subject;
+            let connects = Arc::clone(&self.connects);
+            tokio::spawn(async move {
+                let opened = async {
+                    let agent = tokio::task::spawn_blocking(move || {
+                        runtime.connect_agent(request.lease_id)
+                    })
+                    .await
+                    .map_err(engine_unavailable)?
+                    .map_err(guest_unreachable)?;
+                    agent.set_nonblocking(true).map_err(guest_unreachable)?;
+                    let agent =
+                        tokio::net::UnixStream::from_std(agent).map_err(guest_unreachable)?;
+                    let _turn = connects.acquire().await.map_err(engine_unavailable)?;
+                    loop {
+                        match open_agent_channel(&state_dir, subject, request.ticket).await {
+                            Ok(control) => break Ok((agent, control)),
+                            // Nobody waits for it any more.
+                            Err(error @ Failure::Api(ErrorCode::NotFound)) => break Err(error),
+                            Err(_) => tokio::time::sleep(RECONNECT).await,
+                        }
+                    }
+                };
+                match tokio::time::timeout(DEADLINE, opened)
+                    .await
+                    .unwrap_or(Err(Failure::Network))
+                {
+                    // It ends when either side closes, at the latest with the
+                    // guest.
+                    Ok((mut agent, mut control)) => {
+                        let _ = tokio::io::copy_bidirectional(&mut agent, &mut control).await;
+                    }
+                    Err(error) => {
+                        tracing::warn!(condition = "microvm_host_agent_unreachable", lease = %request.lease_id, %error, "control could not reach a microVM");
+                    }
+                }
+            });
+        }
+    }
+
     fn start_steps(
         &self,
-        Leases { at, leases }: Leases,
+        Leases { at, leases, .. }: Leases,
         sampled: ContinuousInstant,
         steps: &mut tokio::task::JoinSet<Step>,
         busy: &mut BTreeSet<Uuid>,
@@ -395,6 +455,22 @@ fn step(
     }
 }
 
+async fn open_agent_channel(
+    state_dir: &Path,
+    expected: SubjectId,
+    ticket: Uuid,
+) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, Failure> {
+    let (state, _) = enrolled(state_dir)?;
+    let mut stream = member::connect_as(&state, expected).await?;
+    let request = Request::MicroVmAgentV1 { ticket };
+    write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
+    match read_frame(&mut stream, REPLY_LIMIT).await? {
+        Reply::MicroVmAgentV1 {} => Ok(stream),
+        Reply::Rejected { code } => Err(Failure::Api(code)),
+        _ => Err(crypto_error()),
+    }
+}
+
 /// The node enrolled in `state_dir`. The daemon usually runs under an account
 /// of its own, and its files belong to the same account as the directory.
 fn enrolled(state_dir: &Path) -> Result<(MemberState, SubjectId), Failure> {
@@ -404,19 +480,4 @@ fn enrolled(state_dir: &Path) -> Result<(MemberState, SubjectId), Failure> {
     let state = MemberState::read_from(state_dir, account)?.ok_or_else(missing)?;
     let (subject, _) = state.local_identity()?;
     Ok((state, subject))
-}
-
-/// Poll control over the node's own certificate.
-async fn exchange(
-    member: Result<(MemberState, SubjectId), Failure>,
-    poll: Poll,
-) -> Result<Leases, Failure> {
-    let (state, subject) = member?;
-    let mut stream = member::connect_as(&state, subject).await?;
-    write_frame(&mut stream, &Request::MicroVmV1 { poll }, REQUEST_LIMIT).await?;
-    match read_frame(&mut stream, REPLY_BYTES).await? {
-        Reply::MicroVmV1 { leases } => Ok(leases),
-        Reply::Rejected { code } => Err(Failure::Api(code)),
-        _ => Err(crypto_error()),
-    }
 }

@@ -3,6 +3,7 @@ use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
     registry_fixture::{reply, request, Registry},
 };
+use canaveral_domain::container_output::{LogPage, LogPosition, LogStream, LOG_PAGE_BYTES};
 use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::PathBuf};
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -216,6 +217,27 @@ fn fixture_registry(root: &Path) -> (Registry, [String; 2]) {
     (registry, digests)
 }
 
+async fn read_lines(
+    relay: &canaverald::container_output::Relay,
+    node: NodeActor,
+    slot: canaverald::container_output::Slot,
+    from: Option<LogPosition>,
+) -> LogPage {
+    use canaverald::container_output::{LogRead, Read, Tail};
+    let read = Read {
+        slot,
+        prefer_exit: false,
+        log: Some(LogRead {
+            from,
+            bytes: LOG_PAGE_BYTES,
+        }),
+    };
+    match relay.read(node, vec![read]).await.unwrap().pop() {
+        Some(Tail::Log { page }) => page,
+        _ => panic!("the host sent no lines"),
+    }
+}
+
 fn tool(path: PathBuf) -> serde_json::Value {
     let path = path.canonicalize().unwrap();
     serde_json::json!({"path": path, "sha256":hex(&std::fs::read(path).unwrap())})
@@ -283,7 +305,12 @@ impl Drop for FixtureProcess {
 }
 
 fn all_features() -> std::collections::BTreeSet<String> {
-    SERVICE_FEATURES.map(String::from).into()
+    let daemon = [canaverald::CONTROL_CHANGE_FEATURE];
+    SERVICE_FEATURES
+        .iter()
+        .chain(&daemon)
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -681,7 +708,9 @@ async fn run(case: Case) {
         fixture.store.clone(),
         fixture.directory.path().join("service-secrets-key"),
     ));
+    let changes = ChangeSignal::default();
     let serve = |socket| {
+        let changes = changes.clone();
         let custody = Arc::clone(&custody);
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
@@ -712,7 +741,7 @@ async fn run(case: Case) {
                     &control_state,
                     true,
                     600,
-                    None,
+                    Some(changes),
                     receiver,
                 )
                 .await;
@@ -1080,12 +1109,16 @@ async fn run(case: Case) {
         false,
     )
     .unwrap();
-    let mut imports = crate::remote_placement::ImageResolver::open(
-        (!managed).then_some(catalogue.as_path()),
-        local.path(),
-    )
-    .unwrap();
-    imports.fixture_ca = Some(ca.clone());
+    let resolver = || {
+        let mut images = crate::remote_placement::ImageResolver::open(
+            (!managed).then_some(catalogue.as_path()),
+            local.path(),
+        )
+        .unwrap();
+        images.fixture_ca = Some(ca.clone());
+        images
+    };
+    let imports = resolver();
     let poll = || placement::Request::Poll {
         nonce: Uuid::new_v4(),
         after: None,
@@ -1183,7 +1216,7 @@ async fn run(case: Case) {
         } else {
             120
         });
-        tokio::time::timeout(bound, async {
+        let passes = async {
             loop {
                 assert!(
                     worker
@@ -1271,10 +1304,6 @@ async fn run(case: Case) {
                     .pass(&probe, Some(executor.as_ref()), &mut exchange)
                     .await
                     .is_ok();
-                planner
-                    .step(&fixture.store, true, Some(&imports), None)
-                    .await
-                    .unwrap();
                 let due = match asks.as_slice() {
                     [_, _] => {
                         mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
@@ -1355,6 +1384,16 @@ async fn run(case: Case) {
                 }
                 tokio::time::sleep(host_member.next_pause(passed)).await;
             }
+        };
+        // Control keeps its own pace, as it does in the daemon.
+        let images = resolver();
+        let control =
+            crate::remote_placement::run(&fixture.store, controller, true, images, Some(&changes));
+        tokio::time::timeout(bound, async {
+            tokio::select! {
+                () = passes => {}
+                () = control => unreachable!("control stopped placing"),
+            }
         })
         .await
         .expect("service did not restart, reread the marker and release its writer");
@@ -1372,6 +1411,7 @@ async fn run(case: Case) {
                 vec![Read {
                     slot,
                     prefer_exit: true,
+                    log: None,
                 }],
             )
             .await
@@ -1471,6 +1511,7 @@ async fn run(case: Case) {
         let request = Read {
             slot: running_slot,
             prefer_exit: false,
+            log: None,
         };
         let mut other = Box::pin(output_relay.read(stale, vec![request]));
         assert!(futures_util::poll!(other.as_mut()).is_pending());
@@ -1478,11 +1519,17 @@ async fn run(case: Case) {
             reservation_revision: running_slot.reservation_revision + 1,
             ..running_slot
         };
+        let polled = Default::default();
         let (current, fetched) = tokio::join!(
             output_relay.read(subject.actor(), vec![request]),
             member::poll_output(
                 &state,
                 subject,
+                member::OutputPoll {
+                    endpoint: 0,
+                    session: false,
+                    polled: &polled,
+                },
                 vec![running_slot, old_reservation],
                 |read| {
                     assert_eq!(read.slot, running_slot);
@@ -1491,7 +1538,7 @@ async fn run(case: Case) {
                 |expired| assert_eq!(expired, vec![old_reservation]),
             ),
         );
-        assert!(fetched.is_ok());
+        assert_eq!(fetched.unwrap(), member::OutputPolled::Served);
         assert!(matches!(current.unwrap().as_slice(), [Tail::TailGone]));
         assert!(futures_util::poll!(other.as_mut()).is_pending());
     }
@@ -1687,6 +1734,7 @@ async fn run(case: Case) {
                     vec![canaverald::container_output::Read {
                         slot: running_slot,
                         prefer_exit: false,
+                        log: None,
                     }],
                 )
                 .await
@@ -1704,6 +1752,9 @@ async fn run(case: Case) {
     })
     .await
     .expect("running output did not arrive through the authenticated host");
+    let page = read_lines(&output_relay, subject.actor(), running_slot, None).await;
+    assert!(!page.runs[0].exited);
+    assert_eq!(page.runs[0].lines[0].text, "fixture: running output");
     // What the server really uses arrives on the same connection. Its rates
     // need two rounds.
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -2412,6 +2463,7 @@ async fn run(case: Case) {
                 vec![Read {
                     slot,
                     prefer_exit: true,
+                    log: None,
                 }],
             )
             .await
@@ -2422,6 +2474,16 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert!(members[0].stdout.text.is_empty());
         assert_eq!(members[0].stderr.text, "fixture: known container stderr\n");
+        let page = read_lines(&output_relay, subject.actor(), slot, None).await;
+        let [run] = page.runs.as_slice() else {
+            panic!("expected the lines of one ended run");
+        };
+        assert!(run.exited && !page.more && !page.dropped);
+        assert_eq!(run.lines.len(), 1);
+        assert_eq!(run.lines[0].text, "fixture: known container stderr");
+        assert!(run.lines[0].stream == LogStream::Stderr && run.lines[0].at != 0);
+        let next = read_lines(&output_relay, subject.actor(), slot, Some(page.next)).await;
+        assert!(next.runs[0].lines.is_empty() && !next.dropped);
 
         // The worker asks control what it may forget. The records of the
         // finished container go, those of the older running server stay.

@@ -1,12 +1,14 @@
 //! A project on its canvas, against a fake API with a made-up shop.
 
+#[path = "project_canvas/adding.rs"]
+mod adding;
 mod common;
 
 use std::time::Duration;
 
 use canaveral_console::{
     api::Session,
-    canvas::{BlockId, BlockPosition},
+    canvas::{BlockId, BlockPosition, BlockView, Zoom},
     model::route::Route,
     project_canvas::{map::Thing, screen::ProjectCanvas},
     shell::Shell,
@@ -139,8 +141,8 @@ fn positions(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) -> Vec<Blo
     cx.update(|cx| {
         let view = screen.read(cx).view().expect("the canvas is drawn");
         let canvas = view.read(cx).canvas();
-        (0..)
-            .map_while(|block| canvas.block_position(BlockId(block)))
+        (0..100)
+            .filter_map(|block| canvas.block_position(BlockId(block)))
             .collect()
     })
 }
@@ -245,6 +247,9 @@ async fn a_selected_address_is_there_to_copy_and_opens(cx: &mut TestAppContext) 
     fixture.api.reply("getRoute", FakeResponse::new(200, route));
     let status = FakeResponse::problem(404, "not_found");
     fixture.api.reply("getHostname", status);
+    // The screen names the service that the address leads to.
+    let services = FakeResponse::new(200, common::services());
+    fixture.api.reply("listServices", services);
     click(cx, window, format!("open-{address}"));
     let route = Route::RouteDetail(parsed(LAB), parsed(PROJECT), address);
     cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
@@ -616,6 +621,11 @@ async fn someone_removed_from_the_project_sees_nothing_of_it(cx: &mut TestAppCon
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply(operation, gone);
     }
+    // A list that is gone could also mean an older installation. It is not one.
+    let contract = common::contract(common::known(""));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
     fixture.answer_me();
     fixture.answer_projects();
     wait(cx);

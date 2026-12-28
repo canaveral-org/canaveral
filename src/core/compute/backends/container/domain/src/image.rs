@@ -26,8 +26,12 @@ pub const SERVICE_SECRETS_FEATURE: &str = "service_secrets";
 /// A host with this feature also sets the environment variables that secrets
 /// are named for.
 pub const SERVICE_SECRET_ENVIRONMENT_FEATURE: &str = "service_secret_environment";
-/// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 4] = [
+/// A host executor with this feature keeps its containers through a change of
+/// the control nodes and starts them under several. No spec asks for it.
+pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
+/// The features this version's host executor carries out in full.
+pub const SERVICE_FEATURES: [&str; 5] = [
+    EXECUTOR_CONTROL_CHANGE_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_IMAGE_FEATURE,
     SERVICE_SECRET_ENVIRONMENT_FEATURE,

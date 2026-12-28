@@ -19,15 +19,17 @@ use crate::{
         hue,
         mark::mark,
         meter::{gauge_bar, meter},
+        timeline::{timeline, Line},
     },
     model::{
         fills::{self, Fills, Takes, Uses},
         forms::{self, BudgetForm},
         live::LiveState,
+        look::{Tone, ALMOST_FULL},
         map::{Condition, Gauge, Kind, Machine, Share, Tile},
         route::Route,
         text::{map, nodes as words},
-        tone::Tone,
+        usage::{MachineHour, Measure},
     },
 };
 
@@ -40,21 +42,25 @@ use super::{
 struct Reads {
     node: Entity<Live<Node>>,
     usage: Entity<Live<NodeUsage>>,
-    _observing: [Subscription; 2],
+    /// What it used during the last hour.
+    hour: Entity<Live<MachineHour>>,
+    _observing: [Subscription; 3],
 }
 
 /// The read of what each app on the machine uses now.
 struct Apps {
     of: Vec<(Id, Id, Id)>,
     live: Entity<Live<Uses>>,
+    /// Whether it has not answered yet.
+    first: bool,
     _observing: Subscription,
 }
 
 /// Says that an app is pointed at, or no longer.
 pub(super) type Point = Rc<dyn Fn(Id, bool, &mut App)>;
 
-/// How wide the bars beside an app are.
-const BAR: f32 = 88.;
+/// How wide a bar beside an app is, with its number.
+const BAR: f32 = 92.;
 
 pub struct NodeScreen {
     session: Entity<Session>,
@@ -119,19 +125,25 @@ impl NodeScreen {
         }
         let node = live::node(self.id, cx);
         let usage = live::node_usage(self.id, cx);
+        let hour = api::machine_hour(self.id, cx);
         self.reads = Some(Reads {
             _observing: [
                 cx.observe(&node, |_, _, cx| cx.notify()),
                 cx.observe(&usage, |_, _, cx| cx.notify()),
+                cx.observe(&hour, |_, _, cx| cx.notify()),
             ],
             node,
             usage,
+            hour,
         });
     }
 
     /// What the map has of it now. The Nodes screen says so before each time
     /// that this is drawn.
     pub(super) fn show(&mut self, machine: Option<Machine>, cx: &mut Context<Self>) {
+        if let Some(reads) = &self.reads {
+            reads.hour.update(cx, |live, cx| live.seen(cx));
+        }
         // Where the machine is not measured, its apps are not either.
         let measured = machine
             .as_ref()
@@ -153,21 +165,42 @@ impl NodeScreen {
             self.apps = None;
             self.uses.clear();
         } else if self.apps.as_ref().is_none_or(|apps| apps.of != of) {
-            // The numbers of the apps that stay are kept until the new answer.
             let live = api::service_uses(of.clone(), cx);
-            let observing = cx.observe(&live, |this, live, cx| {
-                this.uses = live.read(cx).state().loaded().cloned().unwrap_or_default();
+            let observing = cx.observe(&live, |this, _, cx| {
+                this.take_uses(cx);
                 cx.notify();
             });
             self.apps = Some(Apps {
                 of,
                 live,
+                first: true,
                 _observing: observing,
             });
         }
-        if let Some(apps) = &self.apps {
-            apps.live.update(cx, |live, cx| live.seen(cx));
+        let Some(apps) = &self.apps else {
+            return;
+        };
+        let live = apps.live.clone();
+        live.update(cx, |live, cx| live.seen(cx));
+        // A read that rested starts now, and what it said may be hours old.
+        if live.read(cx).state().is_loading() {
+            self.take_uses(cx);
         }
+    }
+
+    /// Takes over what the apps use from their read.
+    fn take_uses(&mut self, cx: &App) {
+        let Some(apps) = &mut self.apps else {
+            return;
+        };
+        let state = apps.live.read(cx).state();
+        // The numbers of the apps that stay are kept until the first answer
+        // about the new list.
+        if state.is_loading() && apps.first {
+            return;
+        }
+        apps.first = false;
+        self.uses = state.loaded().cloned().unwrap_or_default();
     }
 
     pub fn node(&self) -> Option<&Entity<Live<Node>>> {
@@ -309,6 +342,7 @@ impl NodeScreen {
             outcome: None,
         };
         self.open(change, about, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 }
 
@@ -319,7 +353,7 @@ fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .id(ElementId::Name(text.clone()))
         .role(Role::Status)
         .aria_label(text.clone())
-        .text_size(px(12.))
+        .text_size(kit::points(12.))
         .text_color(kit::colors(cx).quiet)
         .child(text)
 }
@@ -352,7 +386,7 @@ impl NodeScreen {
             .child(
                 div()
                     .flex_none()
-                    .when(gone, |this| this.opacity(0.5))
+                    .when(gone, |this| this.opacity(kit::system::faded(0.5, cx)))
                     .child(kit::machine::machine(machine.shape, 64., lamp)),
             )
             .child(
@@ -372,7 +406,7 @@ impl NodeScreen {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(kit::points(12.))
                             .text_color(colors.quiet)
                             .child(map::unbroken(&about)),
                     ),
@@ -391,11 +425,15 @@ impl NodeScreen {
                 .min_w_0()
                 .child(gauge(part(of.used), part(of.reserved), 56., color, cx))
                 .child(
-                    div().min_w_0().text_size(px(12.)).child(name).child(
-                        div()
-                            .text_color(colors.quiet)
-                            .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
-                    ),
+                    div()
+                        .min_w_0()
+                        .text_size(kit::points(12.))
+                        .child(name)
+                        .child(
+                            div()
+                                .text_color(colors.quiet)
+                                .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
+                        ),
                 )
         };
         // Nothing is ever reserved on a machine that only runs the cluster.
@@ -408,7 +446,7 @@ impl NodeScreen {
             .flex()
             .flex_col()
             .gap_3()
-            .when(gone, |this| this.opacity(0.65))
+            .when(gone, |this| this.opacity(kit::system::faded(0.65, cx)))
             .child(
                 div()
                     .flex()
@@ -428,6 +466,7 @@ impl NodeScreen {
                         hue::memory(cx),
                     )),
             )
+            .children(self.hour(machine, cx))
             .children(machine.disk.map(|share| {
                 let text = map::disk(share);
                 div()
@@ -437,7 +476,7 @@ impl NodeScreen {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .child(
                         div()
                             .flex()
@@ -445,7 +484,7 @@ impl NodeScreen {
                             .child(map::DISK)
                             .child(div().text_color(colors.quiet).child(text)),
                     )
-                    .child(meter(share.fraction(), colors.strong, cx))
+                    .child(meter(Some(share.fraction()), colors.strong, cx))
             }));
         // One that is away says so already.
         let why = machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
@@ -472,7 +511,7 @@ impl NodeScreen {
                 }
                 this.children(
                     matches!(machine.condition, Condition::Away(_))
-                        .then(|| quiet(map::LAST_KNOWN, cx)),
+                        .then(|| quiet(map::last_known(machine), cx)),
                 )
                 .child(gauges)
                 .children(why)
@@ -481,16 +520,94 @@ impl NodeScreen {
             .into_any_element()
     }
 
+    /// How it was used during the last hour, each chart under its ring. The
+    /// lines of a machine that went silent end where it did.
+    fn hour(&self, machine: &Machine, cx: &Context<Self>) -> Option<AnyElement> {
+        let live = &self.reads.as_ref()?.hour;
+        let nothing = MachineHour::default();
+        let hour = match live.read(cx).state() {
+            LiveState::Loaded(hour) if !hour.is_empty() => hour,
+            // The place of the charts, so that nothing moves once they come.
+            LiveState::Loading if machine.unmeasured.is_none() => &nothing,
+            LiveState::Failed(why) => {
+                let (retry, what) = ("retry-hour", map::HOUR_FAILED);
+                return Some(super::map::failed(retry, what, why, live, cx));
+            }
+            _ => return None,
+        };
+        // The top of a chart is all that the machine has.
+        let limit = Some(1.);
+        let chart = |id: &'static str, name, measure, color| {
+            let place = div().flex_1().min_w_0();
+            // Half of the machine can be measured without the other half.
+            if !hour.is_empty() && hour.peak(measure).is_none() {
+                return place;
+            }
+            let parts = hour.lines(measure);
+            let last = parts.last().and_then(|part| part.last());
+            // As its ring, where it ends nearly full.
+            let full = last.is_some_and(|(_, used)| *used >= ALMOST_FULL);
+            let color = if full { hue::full(cx) } else { color };
+            let line = Line { parts, first: true };
+            let name = map::hour(name, hour, measure);
+            place.child(timeline(id, name, vec![line], limit, color, cx))
+        };
+        let charts = div()
+            .flex()
+            .gap_3()
+            .child(chart(
+                "hour-processor",
+                map::PROCESSOR,
+                Measure::Processor,
+                hue::processor(cx),
+            ))
+            .child(chart(
+                "hour-memory",
+                map::MEMORY,
+                Measure::Memory,
+                hue::memory(cx),
+            ));
+        let below = div()
+            .text_size(px(11.))
+            .text_color(kit::colors(cx).quiet)
+            .child(map::HOUR);
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(charts)
+                .child(below)
+                .into_any_element(),
+        )
+    }
+
     /// What runs here: how much of the machine each app takes, and the rest.
     fn runs(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let quiet = kit::colors(cx).quiet;
         let Fills { apps, rest } = fills::fills(machine, &self.uses);
-        let column = || div().flex_none().w(px(BAR));
-        let line = || div().flex().items_center().gap(px(12.));
+        let column = || div().flex_none().w(kit::points(BAR));
+        let line = || div().flex().items_center().gap(kit::points(12.));
         let bars = |takes: &Takes| {
             let bar = |of: Gauge, color| {
                 let part = |share: Option<Share>| share.map(Share::fraction);
-                column().child(gauge_bar(part(of.used), part(of.reserved), color, cx))
+                let bar = gauge_bar(part(of.used), part(of.reserved), color, cx);
+                // Not known is not the same as nothing.
+                let number = of
+                    .used
+                    .map_or("–".into(), |share| format!("{}%", share.percent()));
+                let number = div()
+                    .flex_none()
+                    .w(kit::points(32.))
+                    .text_right()
+                    .text_size(kit::points(11.))
+                    .text_color(quiet)
+                    .child(number);
+                column()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().child(bar))
+                    .child(number)
             };
             [
                 bar(takes.processor, hue::processor(cx)),
@@ -500,7 +617,7 @@ impl NodeScreen {
         let heads = (!apps.is_empty()).then(|| {
             let head = |text: &'static str| column().child(text);
             line()
-                .text_size(px(11.))
+                .text_size(kit::points(11.))
                 .text_color(quiet)
                 .child(div().flex_1())
                 .child(head(map::PROCESSOR))
@@ -534,11 +651,15 @@ impl NodeScreen {
         // Without apps it is all there is, and the rings say that.
         let known = !rows.is_empty() && rest != Takes::default();
         let rest = known.then(|| {
-            let name = div().flex_1().min_w_0().pl(px(10.)).text_color(quiet);
+            let name = div()
+                .flex_1()
+                .min_w_0()
+                .pl(kit::points(10.))
+                .text_color(quiet);
             item("runs-rest".into(), map::takes(map::REST.into(), &rest)).child(
                 line()
-                    .h(px(26.))
-                    .text_size(px(12.))
+                    .h(kit::points(26.))
+                    .text_size(kit::points(12.))
                     .child(name.truncate().child(map::REST))
                     .children(bars(&rest)),
             )
@@ -549,7 +670,7 @@ impl NodeScreen {
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(4.))
+                .gap(kit::points(4.))
                 .children(others.into_iter().map(|(place, tile)| {
                     item(place.clone(), map::tile_name(tile))
                         .max_w_full()
@@ -583,8 +704,10 @@ impl NodeScreen {
                     // The edge of each tile, so that the first is where the
                     // heading is.
                     .ml(px(-1.))
-                    .gap(px(4.))
-                    .when(machine.condition.is_gone(), |this| this.opacity(0.75))
+                    .gap(kit::points(4.))
+                    .when(machine.condition.is_gone(), |this| {
+                        this.opacity(kit::system::faded(0.75, cx))
+                    })
                     .children(heads)
                     .children(rows)
                     .children(rest)
