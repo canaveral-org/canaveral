@@ -3,20 +3,19 @@
 # copy of a backup that a worker keeps. Each machine is a network and mount
 # namespace with an address of its own on one bridge. Two workers run real
 # containers: a service with a volume and one without on the first, and one
-# without on the second. Needs root, containerd's pinned release and docker.io.
+# without on the second. Needs root, containerd's pinned release and mirror.gcr.io.
 set -Eeuo pipefail
 
 [[ $# == 1 && -x $1/canaverald && -x $1/canaveral ]]
 [[ $EUID == 0 ]] || exec sudo -n bash "$0" "$1"
 daemon=$1/canaverald client=$1/canaveral
 pins=$(dirname "$0")/../../../src/core/compute/backends/container/runtime-pins.json
-# busybox 1.37 for both architectures.
-digest=${CANAVERAL_TEST_IMAGE:?the digest of docker.io/library/busybox}
+digest=${CANAVERAL_TEST_IMAGE:-sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028} # busybox 1.37
 umask 077
 scratch=$(mktemp -d /var/lib/canaveral-restore.XXXXXXXX)
 tag=cvlr$$
 net=10.213.77
-cgroup=/sys/fs/cgroup/$tag
+cgroup=/sys/fs/cgroup/$tag # and the name of a worker
 declare -A holder=()
 pids=()
 say() { printf '%6ds %s\n' "$SECONDS" "$*"; }
@@ -30,12 +29,13 @@ cleanup() {
   fi
   for pid in "${pids[@]}"; do kill -KILL "$pid" 2>/dev/null || true; done
   # Containers outlive their containerd.
-  if [[ -d $cgroup ]]; then
-    find "$cgroup" -name cgroup.kill -exec sh -c 'echo 1 >"$1"' _ {} \; 2>/dev/null || true
-    pkill -KILL -f "$scratch/tools/containerd-shim-runc-v2" || true
+  pkill -KILL -f "$scratch/tools/containerd-shim-runc-v2" || true
+  for group in "$cgroup"-*; do
+    [[ -d $group ]] || continue
+    echo 1 >"$group/cgroup.kill" || true
     sleep 1
-    find "$cgroup" -depth -type d -exec rmdir {} \; 2>/dev/null || true
-  fi
+    find "$group" -depth -type d -exec rmdir {} \; 2>/dev/null || true
+  done
   for name in "${!holder[@]}"; do
     kill -KILL "${holder[$name]}" 2>/dev/null || true
     ip netns del "$tag-$name" 2>/dev/null || true
@@ -79,10 +79,20 @@ machine() {
   ip -n "$ns" link set lan0 up
   ip -n "$ns" route add default via "$net.1"
   nsenter --net="/run/netns/$ns" sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0
+  if nsenter --net="/run/netns/$ns" test -e /proc/sys/net/bridge/bridge-nf-call-iptables; then
+    nsenter --net="/run/netns/$ns" sysctl -qw net.bridge.bridge-nf-call-iptables=0
+  fi
   # shellcheck disable=SC2016
   nsenter --net="/run/netns/$ns" unshare --mount --propagation private bash -c '
-    mount --bind "$1" "$(realpath /etc/resolv.conf)"; touch "$2/up"; exec sleep infinity' _ \
-    "$scratch/resolv.conf" "$dir" &
+    set -e
+    resolver=$(realpath -m /etc/resolv.conf)
+    mount -t tmpfs -o mode=0755 tmpfs /run
+    mkdir -p "$(dirname "$resolver")"
+    [[ -e $resolver ]] || touch "$resolver"
+    mount --bind "$1" "$resolver"
+    mkdir -m 0700 /run/mesh-bpffs
+    mount -t bpf -o mode=0700 bpf /run/mesh-bpffs
+    touch "$2/up"; exec sleep infinity' _ "$scratch/resolv.conf" "$dir" &
   holder[$name]=$!
   wait_for 10 test -e "$dir/up"
 }
@@ -97,7 +107,8 @@ unplug() { ip link set "$1$$" down; }
 plug() { ip link set "$1$$" up; }
 
 cp "$(realpath /run/systemd/resolve/resolv.conf 2>/dev/null || realpath /etc/resolv.conf)" "$scratch/resolv.conf"
-mkdir "$scratch/tools" "$cgroup"
+chmod 0644 "$scratch/resolv.conf"
+mkdir "$scratch/tools"
 arch=$(uname -m)
 for name in containerd runc; do
   pin=$(jq -c --arg a "$arch" --arg n $name '.[$a][] | select(.name == $n)' "$pins")
@@ -113,10 +124,25 @@ control() { # MACHINE, more arguments
   local name=$1
   shift
   on "$name" "$daemon" --output json serve --state-dir "$scratch/$name/state" --runtime-dir "$scratch/$name/run" \
-    --host false --bind 127.0.0.1:18080 --replication-bind 127.0.0.1:18444 --enrolment-bind "$net.10:18443" \
+    --host false --mesh-advertise 198.18.124.10:51820 --bind 127.0.0.1:18080 --replication-bind 127.0.0.1:18444 --enrolment-bind "$net.10:18443" \
     --ordinary-renewal true --backup-minutes 1 "$@" >>"$scratch/$name.log" 2>&1 &
   serving=$!
   pids+=("$serving")
+}
+# Give a machine its place in the mesh. ADDRESS is its last number.
+mesh() { # MACHINE ADDRESS NODE
+  local name=$1 other peers=()
+  for other in 10 11 12; do
+    [[ $other == "$2" ]] || peers+=(--peer "198.18.124.$other=$net.$other")
+  done
+  on "$name" bash "$(dirname "$0")/provision-linux.sh" prepare --acknowledge-host-forwarding --namespace mesh \
+    --host-link mesh-host --installation "$installation" --node "$3" --endpoint "198.18.124.$2" \
+    --gateway 169.254.241.1 "${peers[@]}" >"$scratch/$name-mesh.log" 2>&1
+  mkdir "$scratch/$name/adapter"
+  on "$name" ip netns exec mesh "$daemon" --output json mesh-worker --socket "$scratch/$name/run/mesh.sock" \
+    --bpffs /run/mesh-bpffs --adapter-runtime "$scratch/$name/adapter" --inside g-in --outside g-out \
+    --underlay mesh-lan >>"$scratch/$name-mesh.log" 2>&1 &
+  pids+=("$!")
 }
 answers() { on "$1" curl -s -o /dev/null http://127.0.0.1:18080/api/v1/installation; }
 at=control
@@ -132,6 +158,9 @@ printf 'Restore fixture operator password\n' >"$scratch/password"
 cli setup --credential-file "$scratch/control/state/operator-setup.token" --password-file "$scratch/password" \
   --recovery-key-file "$scratch/recovery-key" --display-name 'Fixture operator' >"$scratch/account"
 cli login "$(jq -er .id "$scratch/account")" --password-file "$scratch/password" >/dev/null
+first=$(cli node list | jq -er '.items[0].id')
+installation=$(cli status | jq -er '.installation.id')
+mesh control 10 "$first"
 org=10000000-0000-4000-8000-000000000001
 project=10000000-0000-4000-8000-000000000002
 cli org create fixture --id $org --self-owner >/dev/null
@@ -156,8 +185,7 @@ worker() { # NAME INDEX
   on "$name" mount --bind "$host/mounts" "$host/mounts"
   on "$name" mount --make-private "$host/mounts"
   echo '+cpu +memory +pids' >/sys/fs/cgroup/cgroup.subtree_control
-  echo '+cpu +memory +pids' >"$cgroup/cgroup.subtree_control"
-  mkdir "$cgroup/$name"
+  mkdir "$cgroup-$name"
   cat >"$dir/containerd.toml" <<C
 version = 3
 root = "$host/images"
@@ -170,7 +198,7 @@ C
   pids+=("$!")
   wait_for 60 test -S "$host/sockets/containerd.sock"
   chmod 0600 "$host/sockets/containerd.sock"
-  jq -n --arg org $org --arg h "$host" --arg v "$version" --arg cg "$cgroup/$name" --arg base "10.8$2.0.0" \
+  jq -n --arg org $org --arg h "$host" --arg v "$version" --arg cg "$cgroup-$name" --arg base "10.8$2.0.0" \
     --argjson ctr "$(tool ctr)" --argjson shim "$(tool containerd-shim-runc-v2)" --argjson runc "$(tool runc)" \
     --argjson ip "$(tool ip)" --argjson nft "$(tool nft)" --argjson nsenter "$(tool nsenter)" \
     --argjson conntrack "$(tool conntrack)" --argjson mkfs "$(tool mke2fs)" '
@@ -181,8 +209,9 @@ C
      range: {base: $base, prefix: 24, project_prefix: 28},
      ctr: $ctr, shim: $shim, runc: $runc, ip: $ip, nft: $nft, nsenter: $nsenter, conntrack: $conntrack}' >"$dir/executor.json"
   on "$name" env CANAVERAL_HOST_EXECUTOR_QUEUE="$dir/queue" "$daemon" --output json serve --control false --host true \
-    --state-dir "$dir/state" --runtime-dir "$dir/run" >>"$scratch/$name.log" 2>&1 &
+    --mesh-advertise "198.18.124.1$2:51820" --state-dir "$dir/state" --runtime-dir "$dir/run" >>"$scratch/$name.log" 2>&1 &
   pids+=("$!")
+  mesh "$name" "1$2" "${node[$name]}"
   executor "$name"
   local role
   jq -n --arg org $org '{kind: "dedicated", organisationId: $org}' >"$scratch/tenancy"
@@ -212,7 +241,7 @@ cli "${volumes[@]}" create $volume --spec "$scratch/volume" >/dev/null
 service() { # ID NAME VOLUME SCRIPT
   jq -n --arg name "$2" --arg volume "$3" --arg script "$4" --arg digest "$digest" --arg arch "$arch" '
     {schemaVersion: 1, name: $name, workload: {kind: "service", config: {architecture: $arch, replicas: 1, containers: [{
-      name: $name, image: {registry: "docker.io", repository: "library/busybox", digest: $digest},
+      name: $name, image: {registry: "mirror.gcr.io", repository: "library/busybox", digest: $digest},
       command: ["/bin/sh", "-c", $script],
       resources: {cpuMillicores: 100, memoryBytes: 33554432, diskBytes: 8388608, gpuMemoryBytes: 0},
       ports: [{name: "http", port: 8080}],
@@ -286,14 +315,20 @@ exec 7>&-
 wait "$restoring"
 control fresh
 restored=$serving
+mesh fresh 10 "$first"
 at=fresh
 wait_for 30 answers fresh
 say "restored after $((SECONDS - lost)) s"
 cli org list | jq -e '[.items[].name] == ["fixture"]' >/dev/null
 [[ $(cli "${services[@]}" list | jq -c '[.items[].spec.name] | sort') == '["plain","writer"]' ]]
 
+# Nothing is called ready on the word of the lost node.
+unready() { ! ready writer && ! ready plain; }
+unready
+
 # The permits of the lost node end before anything new starts.
 wait_for 120 stopped
+unready
 say "everything the lost node allowed has stopped, $((SECONDS - lost)) s after the loss"
 wait_for 240 ready writer
 say "the writer is back, $((SECONDS - lost)) s after the loss"
@@ -340,7 +375,7 @@ grep -q 'which took its place' "$scratch/control.log"
 unplug control
 plug fresh
 echo 'ASSERT LOST_CONTROL_STOPS_AT_THE_SHARED_ADDRESS'
-sleep 20
+sleep 20 # longer than two polls of a worker
 kill -0 "$restored"
 for name in writer plain late; do wait_for 120 ready "$name"; done
 written | awk '$1 == "start" { writers++ } END { exit writers < 2 }'

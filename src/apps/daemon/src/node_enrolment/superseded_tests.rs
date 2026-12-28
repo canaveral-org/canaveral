@@ -45,11 +45,19 @@ async fn a_control_node_stops_for_good_only_when_a_restored_one_took_its_place()
 
     // Somebody else's key, or another installation, proves nothing.
     let stranger = Authority::generate(own.node, newer.installation_id).unwrap();
-    let forged = signed(newer.clone(), &stranger).await;
+    let mut forged = newer.clone();
+    let node = own.node.node_id;
+    forged
+        .authorities
+        .insert(node, stranger.certificate.clone());
+    let forged = signed(forged, &stranger).await;
     assert!(fence.answer(&fixture.store, own, &forged).await.is_err());
     running();
     let mut elsewhere = newer.clone();
     elsewhere.installation_id = Uuid::from_u128(1);
+    for peer in elsewhere.peers.values_mut() {
+        peer.identity.installation_id = elsewhere.installation_id;
+    }
     let elsewhere = signed(elsewhere, own).await;
     let _ = fence.answer(&fixture.store, own, &elsewhere).await;
     running();
