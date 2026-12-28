@@ -267,7 +267,7 @@ impl Borrower {
         // The API runs on a node that does not hold the lease.
         let connector = Arc::new(CarriedConnector {
             targets: Arc::clone(&targets),
-            others: Arc::new(canaverald::RefusingConnector),
+            others: Arc::new(canaveral_domain_access::RefusingConnector),
         });
         let server = start(f.s.clone(), id(6299), connector, ChangeSignal::default()).await;
         let agent = Peer::new(&server.base, f.project, &f.key);

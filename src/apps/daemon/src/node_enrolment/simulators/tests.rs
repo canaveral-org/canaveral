@@ -639,8 +639,8 @@ fn one_offer_starts_one_simulator() {
 async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     use canaveral_capability::{Bytes, Error, Manifest, Operation, Request as Call};
     use canaveral_domain::LeaseTarget;
+    use canaveral_domain_access::{RefusingConnector, TargetConnector};
     use canaverald::capability_lines::{CarriedConnector, CarriedTargets};
-    use canaverald::{RefusingConnector, TargetConnector};
     use serde_json::{json, Value};
 
     let mac = Mac::new();
