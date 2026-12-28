@@ -25,7 +25,10 @@ use crate::{
     },
 };
 
-gpui_kit::actions!(console, [GoBack, GoForward, Quit]);
+gpui_kit::actions!(
+    console,
+    [GoBack, GoForward, LargerText, Quit, SmallerText, UsualText]
+);
 
 /// Goes to a screen.
 #[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
@@ -34,15 +37,27 @@ pub struct GoTo(pub Route);
 
 const CONTEXT: &str = "Shell";
 
+/// Everywhere but on a canvas, where the same keys look closer.
+const OFF_CANVAS: &str = "!Canvas";
+
 /// Binds the keys and sets the application menu. The menu shows each key.
 /// `secondary` is Command on macOS and Control elsewhere.
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &LargerText, cx| step_text(true, cx));
+    cx.on_action(|_: &SmallerText, cx| step_text(false, cx));
+    cx.on_action(|_: &UsualText, cx| set_text(100, cx));
     let mut keys = vec![
         ("secondary-q".into(), Quit.boxed_clone(), None),
         ("secondary-[".into(), GoBack.boxed_clone(), Some(CONTEXT)),
         ("secondary-]".into(), GoForward.boxed_clone(), Some(CONTEXT)),
+        ("secondary--".into(), SmallerText.boxed_clone(), Some(OFF_CANVAS)),
+        ("secondary-0".into(), UsualText.boxed_clone(), Some(OFF_CANVAS)),
     ];
+    // Plus needs Shift on many keyboards. The menu shows the last of these.
+    for key in ["secondary-=", "secondary-shift-=", "secondary-+"] {
+        keys.push((key.into(), LargerText.boxed_clone(), Some(OFF_CANVAS)));
+    }
     if !cfg!(target_os = "macos") {
         keys.push(("alt-left".into(), GoBack.boxed_clone(), Some(CONTEXT)));
         keys.push(("alt-right".into(), GoForward.boxed_clone(), Some(CONTEXT)));
@@ -61,6 +76,19 @@ pub(crate) fn init(cx: &mut App) {
         .collect();
     cx.bind_keys(bindings);
     set_menus(None, cx);
+}
+
+fn step_text(larger: bool, cx: &mut App) {
+    if let Some(percent) = kit::text_size::step(larger, cx) {
+        set_text(percent, cx);
+    }
+}
+
+fn set_text(percent: u16, cx: &mut App) {
+    if percent != kit::text_size::percent(cx) {
+        kit::text_size::set(percent, cx);
+        kit::announce(text::text_size(percent), cx);
+    }
 }
 
 /// The application menu, with what this person is offered.
@@ -87,6 +115,11 @@ fn set_menus(me: Option<&Me>, cx: &mut App) {
             .chain([MenuItem::separator()])
             .chain(deeper),
         ),
+        Menu::new(text::VIEW_MENU).items([
+            MenuItem::action(text::LARGER_TEXT, LargerText),
+            MenuItem::action(text::SMALLER_TEXT, SmallerText),
+            MenuItem::action(text::USUAL_TEXT, UsualText),
+        ]),
     ]);
 }
 

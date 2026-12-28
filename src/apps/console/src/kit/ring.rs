@@ -31,7 +31,7 @@ pub fn ring(part: Option<f32>, size: f32, color: Hsla, cx: &App) -> impl IntoEle
     div()
         .relative()
         .flex_none()
-        .size(px(size))
+        .size(super::points(size))
         .flex()
         .items_center()
         .justify_center()
@@ -48,7 +48,7 @@ pub fn ring(part: Option<f32>, size: f32, color: Hsla, cx: &App) -> impl IntoEle
         .when(size >= 40., |this| {
             this.child(
                 div()
-                    .text_size(px(size * 0.225))
+                    .text_size(super::points(size * 0.225))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(!known, |this| this.text_color(theme.muted_foreground))
                     .child(text),

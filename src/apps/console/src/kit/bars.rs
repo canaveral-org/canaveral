@@ -112,7 +112,7 @@ pub fn side_bar(
             .justify_center()
             .gap_1()
             .w_16()
-            .h(px(52.))
+            .h(super::points(52.))
             .border_2()
             .border_color(gpui_kit::transparent_black())
             .rounded(px(12.))
@@ -134,7 +134,7 @@ pub fn side_bar(
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(super::points(11.))
                     .when(place.current, |this| this.font_medium())
                     .child(place.title),
             )
@@ -183,7 +183,7 @@ pub fn tabs(name: &'static str, places: Vec<Place>, window: &Window, cx: &App) -
             .flex()
             .items_center()
             .h_7()
-            .px(px(10.))
+            .px(super::points(10.))
             .border_2()
             .border_color(gpui_kit::transparent_black())
             .rounded(px(8.))
@@ -254,7 +254,7 @@ pub fn top_bar(
         .flex_none()
         .items_center()
         .gap_4()
-        .h(px(56.))
+        .h(super::points(56.))
         .px_6()
         // The arrow, not the edge of its button, lines up with the screen.
         .child(

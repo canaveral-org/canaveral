@@ -25,7 +25,7 @@ pub fn mark(tone: Tone, size: f32) -> impl IntoElement {
         move |bounds, _, window, cx| paint_mark(tone, bounds, window, cx),
     )
     .flex_none()
-    .size(px(size))
+    .size(super::points(size))
 }
 
 fn paint_mark(tone: Tone, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {

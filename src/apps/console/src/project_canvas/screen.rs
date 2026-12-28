@@ -546,7 +546,8 @@ impl ProjectCanvas {
         let (_, panel) = self.panel.as_ref().expect("just opened");
         div()
             .flex_none()
-            .w(px(service_panel::WIDTH))
+            .w(kit::points(service_panel::WIDTH))
+            .max_w(kit::most_beside())
             .h_full()
             .child(panel.clone())
             .into_any_element()
@@ -618,7 +619,15 @@ impl ProjectCanvas {
         let canvas = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| Self::close(&canvas, window, cx);
         let panel = kit::side_panel("details", shown.label.clone(), close, parts, cx);
-        Some(panel.into_any_element())
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .max_w(kit::most_beside())
+                .h_full()
+                .child(panel)
+                .into_any_element(),
+        )
     }
 }
 

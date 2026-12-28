@@ -77,8 +77,8 @@ impl ServicePanel {
         look::surface(id, self.ground(cx))
             .role(Role::List)
             .aria_label(name)
-            .gap(px(12.))
-            .p(px(12.))
+            .gap(kit::points(12.))
+            .p(kit::points(12.))
             .children(rows)
             .into_any_element()
     }
@@ -115,18 +115,18 @@ impl ServicePanel {
             .aria_label(SharedString::from(name))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(kit::points(4.))
             .min_w_0()
             .child(
                 div()
                     .when(large, |this| {
-                        this.text_size(px(20.)).font_weight(FontWeight::SEMIBOLD)
+                        this.text_size(kit::points(20.)).font_weight(FontWeight::SEMIBOLD)
                     })
                     .child(look::status("state", glance.tone(), word, cx)),
             )
             .children(count.map(|count| {
                 said("count", count)
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .text_color(colors.quiet)
             }))
             .into_any_element()
@@ -145,7 +145,7 @@ impl ServicePanel {
         let used = self.used.as_ref().unwrap_or(&unknown);
         let quiet = |id: usize, text: String| {
             said(("why", id), text)
-                .text_size(px(12.))
+                .text_size(kit::points(12.))
                 .text_color(colors.quiet)
         };
         let messages = used.messages();
@@ -165,7 +165,7 @@ impl ServicePanel {
             return div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(kit::points(8.))
                 .child(self.limits(service, cx))
                 .children(messages)
                 .children(unread)
@@ -184,8 +184,8 @@ impl ServicePanel {
             .aria_label(words::USE)
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(div().flex().flex_wrap().gap(px(16.)).children(charts))
+            .gap(kit::points(8.))
+            .child(div().flex().flex_wrap().gap(kit::points(16.)).children(charts))
             .children(old.map(|what| quiet(0, words::no_newer(what))))
             .children(messages)
             .into_any_element()
@@ -240,7 +240,7 @@ impl ServicePanel {
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(kit::points(4.))
                 .when(limit.is_some(), |this| {
                     this.child(kit::timeline::limit_mark(cx))
                         .child(words::LIMIT)
@@ -251,8 +251,8 @@ impl ServicePanel {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.))
-            .text_size(px(12.))
+            .gap(kit::points(8.))
+            .text_size(kit::points(12.))
             .text_color(colors.quiet)
             .child(words::HOUR_AGO)
             .child(mark)
@@ -261,22 +261,22 @@ impl ServicePanel {
             .id(id)
             .flex_grow(1.)
             .flex_shrink(1.)
-            .flex_basis(px(CHART))
+            .flex_basis(kit::points(CHART))
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(kit::points(8.))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.))
+                    .gap(kit::points(8.))
                     .child(
                         said("name", title)
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(kit::points(12.))
                             .text_color(colors.quiet),
                     )
                     .child(
@@ -305,15 +305,15 @@ impl ServicePanel {
             look::card(id, CARD, self.ground(cx))
                 .role(Role::ListItem)
                 .aria_label(SharedString::from(format!("{name}: {value}")))
-                .gap(px(4.))
+                .gap(kit::points(4.))
                 .child(
                     said("name", name)
-                        .text_size(px(12.))
+                        .text_size(kit::points(12.))
                         .text_color(colors(cx).quiet),
                 )
                 .child(
                     said("value", value)
-                        .text_size(px(20.))
+                        .text_size(kit::points(20.))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
                 .into_any_element()
@@ -342,7 +342,7 @@ impl ServicePanel {
         let main = list_words::copy_main(copy);
         let name = format!("{main}. {}", list_words::copy_detail(copy, nodes));
         let small = |id: &'static str, text: String| {
-            said(id, text).text_size(px(12.)).text_color(colors.quiet)
+            said(id, text).text_size(kit::points(12.)).text_color(colors.quiet)
         };
         div()
             .id(ElementId::Integer(copy.replica))
@@ -350,13 +350,13 @@ impl ServicePanel {
             .aria_label(SharedString::from(name))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(kit::points(4.))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.))
+                    .gap(kit::points(8.))
                     .child(look::status(
                         "state",
                         facts::tone(&copy.state),
@@ -411,11 +411,11 @@ impl ServicePanel {
                     .id(ElementId::named_usize("blocked", index))
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(kit::points(4.))
                     .child(look::status("what", Tone::Warning, what.clone(), cx))
                     .child(
                         said("then", then.clone())
-                            .text_size(px(12.))
+                            .text_size(kit::points(12.))
                             .text_color(colors.quiet),
                     )
             });
@@ -475,11 +475,11 @@ impl ServicePanel {
                         .id(index)
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
-                        .p(px(12.))
+                        .gap(kit::points(4.))
+                        .p(kit::points(12.))
                         .rounded(px(8.))
                         .bg(self.ground(cx))
-                        .text_size(px(12.))
+                        .text_size(kit::points(12.))
                         .child(said("of", list_words::error_of(copies)).text_color(colors.quiet))
                         .child(
                             said("words", list_words::last_error(error))
@@ -489,7 +489,7 @@ impl ServicePanel {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
+                    .gap(kit::points(8.))
                     .children(notes)
                     .into_any_element()
             },
@@ -512,11 +512,11 @@ impl ServicePanel {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.))
+            .gap(kit::points(8.))
             .child(
                 said("text", text)
                     .min_w_0()
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .text_color(colors(cx).quiet),
             )
             .child(kit::button(
@@ -548,7 +548,7 @@ impl ServicePanel {
         }
         let quiet = |id: &'static str, text: &'static str| {
             said(id, text)
-                .text_size(px(12.))
+                .text_size(kit::points(12.))
                 .text_color(colors.quiet)
                 .into_any_element()
         };
@@ -567,7 +567,7 @@ impl ServicePanel {
                 row(shown)
                     .child(
                         said("reach", reach)
-                            .text_size(px(12.))
+                            .text_size(kit::points(12.))
                             .text_color(colors.quiet),
                     )
                     .map(|text| {
@@ -589,7 +589,7 @@ impl ServicePanel {
         let content = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(kit::points(8.))
             .children(rows)
             .children(notes);
         look::part("addresses", words::ADDRESSES, None, content, cx)
@@ -609,7 +609,7 @@ impl ServicePanel {
                 None => (None, None),
             };
             let text = row(words::volume(volume)).children(health.map(|health: VolumeHealth| {
-                div().text_size(px(12.)).child(look::status(
+                div().text_size(kit::points(12.)).child(look::status(
                     "health",
                     health.tone(),
                     words::volume_health(health),
@@ -633,7 +633,7 @@ impl ServicePanel {
         let content = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(kit::points(8.))
             .child(rows)
             .children(unread);
         Some(look::part("volumes", words::VOLUMES, None, content, cx))
@@ -688,15 +688,15 @@ impl ServicePanel {
             let surface = div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
-                .px(px(12.))
-                .py(px(8.))
+                .gap(kit::points(4.))
+                .px(kit::points(12.))
+                .py(kit::points(8.))
                 .border_1()
                 .border_color(gpui_kit::transparent_black())
                 .rounded(px(8.))
                 .hover(|this| this.bg(colors.tile))
                 .child(what)
-                .child(div().text_size(px(12.)).text_color(colors.quiet).child(now));
+                .child(div().text_size(kit::points(12.)).text_color(colors.quiet).child(now));
             (name, surface)
         };
         let (name, surface) = change(
@@ -726,7 +726,7 @@ impl ServicePanel {
             kit::pressable(id, name, surface, press)
         });
         let choices = look::surface("change-choices", self.ground(cx))
-            .p(px(4.))
+            .p(kit::points(4.))
             .gap(px(0.))
             .child(copies)
             .children(containers.collect::<Vec<_>>());
@@ -755,8 +755,8 @@ impl ServicePanel {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(16.))
-                .text_size(px(12.))
+                .gap(kit::points(16.))
+                .text_size(kit::points(12.))
                 .child(kit::fields(
                     "service-fields",
                     list_words::details(service),
@@ -786,10 +786,10 @@ impl ServicePanel {
             .flex_none()
             .flex()
             .items_start()
-            .gap(px(12.))
-            .px(px(16.))
-            .pt(px(16.))
-            .pb(px(16.))
+            .gap(kit::points(12.))
+            .px(kit::points(16.))
+            .pt(kit::points(16.))
+            .pb(kit::points(16.))
             .child(look::kind_tile(Kind::Service, cx))
             .child(
                 div()
@@ -797,7 +797,7 @@ impl ServicePanel {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(kit::points(4.))
                     .children(name.map(|name| {
                         let name = SharedString::from(name);
                         div()
@@ -806,7 +806,7 @@ impl ServicePanel {
                             .aria_level(2)
                             .aria_label(name.clone())
                             .truncate()
-                            .text_size(px(20.))
+                            .text_size(kit::points(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name)
                     }))
@@ -861,8 +861,8 @@ impl ServicePanel {
                     .flex_none()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
-                    .p(px(16.))
+                    .gap(kit::points(16.))
+                    .p(kit::points(16.))
                     .border_t_1()
                     .border_color(colors.edge)
                     .children(self.changes(&service, cx))
@@ -887,14 +887,14 @@ impl ServicePanel {
             .flex_col()
             .bg(colors.grouped)
             .text_color(colors.ink)
-            .text_size(px(14.))
+            .text_size(kit::points(14.))
             .child(head)
             .child(kit::scrolling(
                 "panel-body",
                 div()
-                    .px(px(16.))
-                    .pb(px(24.))
-                    .child(div().flex().flex_col().gap(px(24.)).children(body)),
+                    .px(kit::points(16.))
+                    .pb(kit::points(24.))
+                    .child(div().flex().flex_col().gap(kit::points(24.)).children(body)),
             ))
             .children(foot)
             .into_any_element()
@@ -911,11 +911,11 @@ impl ServicePanel {
             div()
                 .flex_grow(share)
                 .flex_shrink(1.)
-                .flex_basis(px(COLUMN))
+                .flex_basis(kit::points(COLUMN))
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(32.))
+                .gap(kit::points(32.))
                 .children(parts)
         };
         let mut runs = vec![self.usage(&service, cx), self.copies(&service, &copies, cx)];
@@ -927,16 +927,16 @@ impl ServicePanel {
             .test_support()
             .flex()
             .flex_col()
-            .gap(px(32.))
-            .max_w(px(1100.))
-            .text_size(px(14.))
+            .gap(kit::points(32.))
+            .max_w(kit::points(1100.))
+            .text_size(kit::points(14.))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(16.))
+                    .gap(kit::points(16.))
                     .child(self.glance(&service, &copies, true, cx))
                     .child(self.actions(&service, cx)),
             )
@@ -947,7 +947,7 @@ impl ServicePanel {
                     .flex()
                     .flex_wrap()
                     .items_start()
-                    .gap(px(32.))
+                    .gap(kit::points(32.))
                     .child(column(2., runs))
                     .child(column(1., reached)),
             )
@@ -995,7 +995,7 @@ fn row(main: String) -> gpui_kit::Stateful<gpui_kit::Div> {
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(kit::points(4.))
         .child(said("main", main).truncate())
 }
 
@@ -1012,7 +1012,7 @@ fn ended(
         .role(Role::ListItem)
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(kit::points(12.))
         .child(look::kind_tile(kind, cx))
         .child(text)
         .child(end)

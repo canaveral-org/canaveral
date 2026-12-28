@@ -62,7 +62,9 @@ pub fn run() {
 /// opening a window.
 pub fn init(connection: api::Connection, cx: &mut App) {
     kit::init(cx);
+    let text_size = connection.text_size_file();
     api::init(connection, cx);
+    kit::text_size::kept_in(text_size, cx);
     update::init(cx);
     shell::init(cx);
 }

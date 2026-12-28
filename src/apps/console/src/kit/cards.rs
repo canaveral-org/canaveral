@@ -41,9 +41,9 @@ fn grid(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> Statefu
         div()
             .flex()
             .flex_grow(1.)
-            .flex_basis(px(260.))
+            .flex_basis(super::points(260.))
             .min_w_0()
-            .max_w(px(400.))
+            .max_w(super::points(400.))
     };
     let cards = cards
         .into_iter()
@@ -225,6 +225,12 @@ pub fn card_title(title: impl Into<SharedString>) -> impl IntoElement {
         .child(title.into())
 }
 
+/// The most that a panel takes of the width beside the work it belongs to. It
+/// grows with the text until then.
+pub fn most_beside() -> DefiniteLength {
+    relative(0.6)
+}
+
 /// Details of one thing, at the right of the work it belongs to. Its close
 /// button and Escape both call `on_close`.
 pub fn side_panel(
@@ -280,9 +286,9 @@ pub fn side_panel(
             }
         })
         .flex()
-        .flex_none()
+        .min_w_0()
         .flex_col()
-        .w(px(360.))
+        .w(super::points(360.))
         .h_full()
         .bg(hsla(palette(cx).grouped))
         .child(super::scrolling("panel-content", content))
@@ -383,8 +389,8 @@ fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .w(px(232.))
-        .h(px(88.))
+        .w(super::points(232.))
+        .h(super::points(88.))
         .child(
             gpui_kit::canvas(
                 |_, _, _| (),

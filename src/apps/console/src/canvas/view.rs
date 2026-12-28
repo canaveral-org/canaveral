@@ -1049,6 +1049,8 @@ impl Render for CanvasView {
             .test_support()
             .role(Role::Group)
             .aria_label("Canvas")
+            // Its keys for a closer look are those for larger text elsewhere.
+            .key_context("Canvas")
             .track_focus(&self.focus)
             .relative()
             .size_full()

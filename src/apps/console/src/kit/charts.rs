@@ -113,7 +113,7 @@ pub fn ring(
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(56.))
+                .size(super::points(56.))
                 .font_semibold()
                 .child(
                     gpui_kit::canvas(

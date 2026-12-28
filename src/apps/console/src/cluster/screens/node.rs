@@ -243,7 +243,7 @@ fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .id(ElementId::Name(text.clone()))
         .role(Role::Status)
         .aria_label(text.clone())
-        .text_size(px(12.))
+        .text_size(kit::points(12.))
         .text_color(kit::colors(cx).quiet)
         .child(text)
 }
@@ -296,7 +296,7 @@ impl NodeScreen {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(kit::points(12.))
                             .text_color(colors.quiet)
                             .child(map::unbroken(&about)),
                     ),
@@ -315,7 +315,7 @@ impl NodeScreen {
                 .min_w_0()
                 .child(gauge(part(of.used), part(of.reserved), 56., color, cx))
                 .child(
-                    div().min_w_0().text_size(px(12.)).child(name).child(
+                    div().min_w_0().text_size(kit::points(12.)).child(name).child(
                         div()
                             .text_color(colors.quiet)
                             .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
@@ -361,7 +361,7 @@ impl NodeScreen {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .child(
                         div()
                             .flex()
@@ -385,7 +385,7 @@ impl NodeScreen {
             .flex_wrap()
             // The edge of each tile, so that the first is where the heading is.
             .ml(px(-1.))
-            .gap(px(4.))
+            .gap(kit::points(4.))
             .when(gone, |this| this.opacity(0.75))
             .children(machine.tiles.iter().enumerate().map(|(index, item)| {
                 div()

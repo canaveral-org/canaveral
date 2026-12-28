@@ -18,6 +18,7 @@ mod paint;
 pub mod ring;
 mod said;
 pub mod search;
+pub mod text_size;
 pub mod theme;
 pub mod tile;
 pub mod timeline;
@@ -50,12 +51,13 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, person, quiet, quiet_name, side_panel,
+    card, card_head, card_text, card_title, cards, empty, most_beside, person, quiet, quiet_name, side_panel,
     spoken, technical, uneven_cards,
 };
 pub use charts::{chip, copies, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+pub use text_size::{in_points, points};
 pub use said::{announce, announced, announcement, problem, Announced};
 
 pub use colors::colors;
@@ -96,9 +98,9 @@ pub fn icon_button(
         .on_click(on_click)
 }
 
-/// The narrowest window where the bar above a screen has room for the words of
+/// The narrowest window, in points of the usual text, where the bar above a screen has room for the words of
 /// a second button.
-const ROOM_FOR_WORDS: Pixels = px(900.);
+const ROOM_FOR_WORDS: f32 = 900.;
 
 /// A button for the bar above a screen, beside the main one. In a small window
 /// it shows only its icon, and its words on hover, so that the names of the
@@ -112,12 +114,12 @@ pub struct Tool {
 }
 
 impl RenderOnce for Tool {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on_press = self.on_press;
         let button = Button::new(self.id)
             .outline()
             .on_click(move |_, window, cx| on_press(window, cx));
-        let button = if window.viewport_size().width < ROOM_FOR_WORDS {
+        let button = if in_points(window.viewport_size().width, cx) < ROOM_FOR_WORDS {
             button.icon(self.symbol.icon()).tooltip(self.label)
         } else {
             button.label(self.label)

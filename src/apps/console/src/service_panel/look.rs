@@ -109,7 +109,7 @@ pub fn kind_tile(kind: Kind, cx: &App) -> impl IntoElement {
     let colors = colors(cx);
     div()
         .flex_none()
-        .size(px(32.))
+        .size(kit::points(32.))
         .rounded(px(8.))
         .bg(colors.tile)
         .flex()
@@ -118,7 +118,7 @@ pub fn kind_tile(kind: Kind, cx: &App) -> impl IntoElement {
         .child(
             svg()
                 .path(kind.icon())
-                .size(px(16.))
+                .size(kit::points(16.))
                 .text_color(kind.color(&colors)),
         )
 }
@@ -135,7 +135,7 @@ fn tone_color(tone: Tone, colors: &Colors) -> Hsla {
 /// The mark of a state: full, half for something under way, or a ring.
 fn dot(tone: Tone, colors: &Colors) -> impl IntoElement {
     let color = tone_color(tone, colors);
-    let dot = div().flex_none().size(px(8.)).rounded_full();
+    let dot = div().flex_none().size(kit::points(8.)).rounded_full();
     match tone {
         Tone::Active | Tone::Warning | Tone::Danger => dot.bg(color),
         Tone::Idle => dot.border_1().border_color(color),
@@ -143,7 +143,7 @@ fn dot(tone: Tone, colors: &Colors) -> impl IntoElement {
             .border_1()
             .border_color(color)
             .overflow_hidden()
-            .child(div().h_full().w(px(3.)).bg(color)),
+            .child(div().h_full().w(kit::points(3.)).bg(color)),
     }
 }
 
@@ -162,7 +162,7 @@ pub fn status(
     div()
         .flex()
         .items_start()
-        .gap(px(8.))
+        .gap(kit::points(8.))
         .min_w_0()
         .child(
             // As high as one line, to stay beside the first of several.
@@ -181,7 +181,7 @@ pub fn copies(tones: impl Iterator<Item = Tone>, kind: Kind, cx: &App) -> impl I
     let colors = colors(cx);
     let color = kind.color(&colors);
     let squares = tones.map(|tone| {
-        let square = div().flex_none().size(px(8.)).rounded(px(2.));
+        let square = div().flex_none().size(kit::points(8.)).rounded(px(2.));
         match tone {
             Tone::Active => square.bg(color),
             _ => square.border_1().border_color(tone_color(tone, &colors)),
@@ -191,7 +191,7 @@ pub fn copies(tones: impl Iterator<Item = Tone>, kind: Kind, cx: &App) -> impl I
         .flex()
         .flex_wrap()
         .justify_end()
-        .gap(px(4.))
+        .gap(kit::points(4.))
         .children(squares.collect::<Vec<_>>())
 }
 
@@ -200,7 +200,7 @@ pub fn card(id: impl Into<ElementId>, narrowest: f32, ground: Hsla) -> Stateful<
     surface(id, ground)
         .flex_grow(1.)
         .flex_shrink(1.)
-        .flex_basis(px(narrowest))
+        .flex_basis(kit::points(narrowest))
 }
 
 /// A card as wide as its place, and as high as what is on it.
@@ -210,8 +210,8 @@ pub fn surface(id: impl Into<ElementId>, ground: Hsla) -> Stateful<Div> {
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(8.))
-        .p(px(16.))
+        .gap(kit::points(8.))
+        .p(kit::points(16.))
         .rounded(px(16.))
         .bg(ground)
 }
@@ -224,7 +224,7 @@ pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> im
         .aria_label(name)
         .flex()
         .flex_wrap()
-        .gap(px(8.))
+        .gap(kit::points(8.))
         .children(cards)
 }
 
@@ -242,17 +242,17 @@ pub fn part(
         .aria_label(title)
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap(kit::points(8.))
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(16.))
+                .gap(kit::points(16.))
                 .child(
                     said("title", title)
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(kit::points(12.))
                         .text_color(colors(cx).quiet),
                 )
                 .children(beside),
@@ -278,20 +278,20 @@ pub fn technical(
     let surface = div()
         .flex()
         .items_center()
-        .gap(px(4.))
-        .py(px(4.))
+        .gap(kit::points(4.))
+        .py(kit::points(4.))
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .rounded(px(8.))
-        .text_size(px(12.))
+        .text_size(kit::points(12.))
         .text_color(colors.quiet)
         .hover(|this| this.text_color(colors.ink))
-        .child(svg().path(chevron).size(px(14.)).text_color(colors.quiet))
+        .child(svg().path(chevron).size(kit::points(14.)).text_color(colors.quiet))
         .child(title);
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap(kit::points(8.))
         .child(kit::pressable("technical", title, surface, toggle).expanded(open))
         .when(open, |this| this.child(content()))
 }

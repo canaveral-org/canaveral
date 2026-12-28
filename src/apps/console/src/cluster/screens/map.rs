@@ -179,7 +179,7 @@ impl MapView {
         .h(px(0.))
     }
 
-    fn head(&self, map: &ClusterMap, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
+    fn head(&self, map: &ClusterMap, width: f32, cx: &Context<Self>) -> impl IntoElement {
         let work = self.work.read(cx).state();
         let known = work.loaded().is_some_and(|work| work.hidden == 0);
         let (tone, text) = words::summary(map, known);
@@ -196,7 +196,7 @@ impl MapView {
                     .aria_label(SharedString::from(text.clone()))
                     .flex_1()
                     // Beside an open panel there may be less than that.
-                    .min_w(px(280.).min(width))
+                    .min_w(kit::points(width.min(280.)))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -205,7 +205,7 @@ impl MapView {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .text_color(kit::colors(cx).quiet)
                     .child(words::RINGS),
             )
@@ -231,15 +231,15 @@ impl MapView {
         let name = words::machine_name(machine);
         let surface = surface
             .when(selected, |this| this.border_color(kit::colors(cx).ink))
-            .w(px(layout.card))
+            .w(kit::points(layout.card))
             .flex()
             .flex_col()
             .hover(|style| style.border_color(kit::colors(cx).strong))
             .map(|this| {
                 if layout.dense {
-                    this.p(px(10.)).gap(px(9.)).child(self.small(machine, cx))
+                    this.p(kit::points(10.)).gap(kit::points(9.)).child(self.small(machine, cx))
                 } else {
-                    this.p(px(16.)).gap(px(14.)).child(self.roomy(machine, cx))
+                    this.p(kit::points(16.)).gap(kit::points(14.)).child(self.roomy(machine, cx))
                 }
             });
         kit::pressable(id, name, surface, move |_, window, cx| {
@@ -275,7 +275,7 @@ impl MapView {
         div()
             .flex()
             .items_center()
-            .gap(px(if dense { 8. } else { 12. }))
+            .gap(kit::points(if dense { 8. } else { 12. }))
             .child(
                 div()
                     .flex_none()
@@ -289,7 +289,7 @@ impl MapView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(name))
+                            .text_size(kit::points(name))
                             .font_weight(FontWeight::SEMIBOLD)
                             .when(gone, |this| this.text_color(colors.quiet))
                             .child(machine.name.clone()),
@@ -297,7 +297,7 @@ impl MapView {
                     .child(
                         div()
                             .when(dense, |this| this.truncate())
-                            .text_size(px(small))
+                            .text_size(kit::points(small))
                             .text_color(match tone {
                                 Tone::Warning | Tone::Danger => kit::mark::color(tone, cx),
                                 _ => colors.quiet,
@@ -309,7 +309,7 @@ impl MapView {
                 div()
                     .flex_none()
                     .self_start()
-                    .pt(px(4.))
+                    .pt(kit::points(4.))
                     .child(mark(tone, if dense { 7. } else { 9. })),
             )
     }
@@ -321,11 +321,11 @@ impl MapView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(6.))
+                .gap(kit::points(6.))
                 .child(gauge(part(of.used), part(of.reserved), 54., color, cx))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(kit::points(11.))
                         .text_color(colors.quiet)
                         .child(name),
                 )
@@ -336,33 +336,33 @@ impl MapView {
             .flex()
             .flex_col()
             .justify_end()
-            .gap(px(6.))
+            .gap(kit::points(6.))
             .map(|this| match machine.disk {
                 Some(share) => this
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(kit::points(12.))
                             .child(words::disk(share)),
                     )
                     .child(meter(share.fraction(), colors.strong, cx)),
                 None => this.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(kit::points(12.))
                         .text_color(colors.quiet)
                         .child(words::NOT_REPORTED),
                 ),
             })
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(kit::points(11.))
                     .text_color(colors.quiet)
                     .child(words::DISK),
             );
         let gone = machine.condition.is_gone();
         let gauges = div()
             .flex()
-            .gap(px(16.))
+            .gap(kit::points(16.))
             .when(gone, |this| this.opacity(0.65))
             .child(gauge(
                 words::PROCESSOR,
@@ -376,21 +376,21 @@ impl MapView {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(kit::points(14.))
             .child(self.title(machine, false, cx))
             .when(!machine.only_control || measured(machine), |this| {
                 this.child(gauges)
             })
             .children(machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
                 div()
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .text_color(colors.quiet)
                     .child(words::unmeasured(why))
             }))
             .when(machine.only_control, |this| {
                 this.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(kit::points(12.))
                         .text_color(kit::colors(cx).quiet)
                         .child(words::no_apps(machine)),
                 )
@@ -403,7 +403,7 @@ impl MapView {
                 |this| {
                     this.child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(kit::points(12.))
                             .text_color(kit::colors(cx).quiet)
                             .child(words::NO_ROOM_SET),
                     )
@@ -426,15 +426,15 @@ impl MapView {
         div()
             .flex()
             .flex_wrap()
-            .gap(px(6.))
-            .min_h(px(24.))
+            .gap(kit::points(6.))
+            .min_h(kit::points(24.))
             .items_center()
             .when(gone, |this| this.opacity(0.75))
             .children(tiles.iter().take(shown).map(|tile| tile_of(tile, cx)))
             .when(more > 0, |this| {
                 this.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(kit::points(11.))
                         .text_color(quiet)
                         .child(words::more(more)),
                 )
@@ -442,7 +442,7 @@ impl MapView {
             .when(machine.empty, |this| {
                 this.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(kit::points(12.))
                         .text_color(quiet)
                         .child(words::NOTHING_HERE),
                 )
@@ -459,9 +459,9 @@ impl MapView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(5.))
+                .gap(kit::points(5.))
                 .child(gauge(part(of.used), part(of.reserved), 18., color, cx))
-                .child(div().text_size(px(11.)).child(text))
+                .child(div().text_size(kit::points(11.)).child(text))
         };
         let tiles = &machine.tiles;
         let shown = if tiles.len() == SQUARES + 1 {
@@ -473,20 +473,20 @@ impl MapView {
         div()
             .flex()
             .flex_col()
-            .gap(px(9.))
+            .gap(kit::points(9.))
             .child(self.title(machine, true, cx))
             .child(
                 div()
                     .flex()
-                    .gap(px(14.))
+                    .gap(kit::points(14.))
                     .when(gone, |this| this.opacity(0.65))
                     .map(|this| {
                         if machine.only_control && !measured(machine) {
                             // As high as the rings of the others.
                             return this.child(
                                 div()
-                                    .h(px(18.))
-                                    .text_size(px(11.))
+                                    .h(kit::points(18.))
+                                    .text_size(kit::points(11.))
                                     .text_color(colors.quiet)
                                     .child(words::NO_APPS),
                             );
@@ -499,8 +499,8 @@ impl MapView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .h(px(12.))
+                    .gap(kit::points(4.))
+                    .h(kit::points(12.))
                     .when(gone, |this| this.opacity(0.75))
                     .children(
                         tiles
@@ -511,7 +511,7 @@ impl MapView {
                     .when(more > 0, |this| {
                         this.child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(kit::points(10.))
                                 .text_color(colors.quiet)
                                 .child(words::more(more)),
                         )
@@ -525,8 +525,8 @@ impl MapView {
         let colors = kit::colors(cx);
         let add = self.add.clone();
         let surface = outline(cx)
-            .w(px(layout.card))
-            .min_h(px(if layout.dense { 88. } else { 120. }))
+            .w(kit::points(layout.card))
+            .min_h(kit::points(if layout.dense { 88. } else { 120. }))
             .flex()
             .items_center()
             .justify_center()
@@ -556,8 +556,8 @@ impl MapView {
             .aria_label(words::APPS)
             .flex()
             .flex_wrap()
-            .gap_x(px(14.))
-            .gap_y(px(6.))
+            .gap_x(kit::points(14.))
+            .gap_y(kit::points(6.))
             .children(apps.into_iter().enumerate().map(|(index, item)| {
                 let name = words::tile(item);
                 div()
@@ -566,8 +566,8 @@ impl MapView {
                     .aria_label(SharedString::from(name.clone()))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.))
+                    .gap(kit::points(6.))
+                    .text_size(kit::points(12.))
                     .child(square(hue::hue(item.colour, cx), Tone::Good))
                     .child(name)
             }))
@@ -584,17 +584,17 @@ impl MapView {
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap(px(4.))
+                .gap(kit::points(4.))
                 .child(tile_of(&item.tile, cx))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(kit::points(12.))
                         .text_color(quiet)
                         .child(words::reason(&item.reason)),
                 )
         });
         self.aside("waiting", words::WAITING, cx)
-            .child(div().flex().flex_col().gap(px(12.)).children(rows))
+            .child(div().flex().flex_col().gap(kit::points(12.)).children(rows))
     }
 
     fn elsewhere(&self, tiles: &[Tile], cx: &Context<Self>) -> impl IntoElement {
@@ -610,11 +610,11 @@ impl MapView {
         self.aside("elsewhere", words::ELSEWHERE, cx)
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .text_color(quiet)
                     .child(words::ELSEWHERE_WHY),
             )
-            .child(div().flex().flex_wrap().gap(px(6.)).children(tiles))
+            .child(div().flex().flex_wrap().gap(kit::points(6.)).children(tiles))
     }
 
     /// A group of what is on no machine.
@@ -628,13 +628,13 @@ impl MapView {
             .id(id)
             .role(Role::List)
             .aria_label(name)
-            .p(px(14.))
+            .p(kit::points(14.))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(kit::points(12.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
@@ -701,7 +701,7 @@ fn note(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
         .id(id)
         .role(Role::Status)
         .aria_label(SharedString::from(text.clone()))
-        .text_size(px(12.))
+        .text_size(kit::points(12.))
         .text_color(kit::colors(cx).quiet)
         .child(text)
 }
@@ -763,7 +763,8 @@ impl Render for MapView {
         let width = self
             .width
             .unwrap_or_else(|| window.viewport_size().width - px(260.));
-        let layout = map::layout(width.into(), map.machines.len(), on_none);
+        let width = kit::in_points(width, cx);
+        let layout = map::layout(width, map.machines.len(), on_none);
         let removed = |machine: &&Machine| machine.condition == Condition::Removed;
         let (gone, there): (Vec<_>, Vec<_>) = map.machines.iter().partition(removed);
         let cards: Vec<_> = there
@@ -782,19 +783,19 @@ impl Render for MapView {
             .min_w_0()
             .flex()
             .flex_wrap()
-            .gap(px(GAP))
+            .gap(kit::points(GAP))
             .children(cards)
             .child(self.add_card(layout, cx))
             .children(gone);
         let waiting = (!map.waiting.is_empty()).then(|| self.waiting(&map.waiting, cx));
         let elsewhere = (!map.elsewhere.is_empty()).then(|| self.elsewhere(&map.elsewhere, cx));
-        let body = div().flex().gap(px(GAP * 2.));
+        let body = div().flex().gap(kit::points(GAP * 2.));
         let body = if layout.beside {
             let aside = div()
                 .flex()
                 .flex_col()
-                .gap(px(GAP))
-                .w(px(BESIDE))
+                .gap(kit::points(GAP))
+                .w(kit::points(BESIDE))
                 .flex_none();
             body.child(machines)
                 .child(aside.children(waiting).children(elsewhere))

@@ -201,7 +201,9 @@ impl NodesScreen {
                     }
                 })
                 .relative()
+                .flex()
                 .flex_none()
+                .max_w(kit::most_beside())
                 .h_full()
                 .child(self.take_focus())
                 .child(kit::side_panel(
@@ -709,7 +711,7 @@ impl Render for NodesScreen {
             cluster::SETTINGS
         };
         let map = div()
-            .p(px(if panel.is_some() { 16. } else { 24. }))
+            .p(kit::points(if panel.is_some() { 16. } else { 24. }))
             .flex()
             .flex_col()
             .gap_8()
