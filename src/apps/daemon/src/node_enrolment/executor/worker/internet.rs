@@ -138,7 +138,7 @@ fn open_path(host: &Host, settings: &routed::Settings) -> Result<InternetPath, F
     };
     InternetPath::new(
         tools,
-        settings.namespace(host.daemon)?,
+        settings.namespace(host.daemon())?,
         host.queue.subject.node_id,
         &host.settings.network_root,
     )
@@ -149,7 +149,8 @@ fn open_path(host: &Host, settings: &routed::Settings) -> Result<InternetPath, F
 /// poll then starts anew.
 type Held = Option<(Keeper<InternetPath>, InternetChanges)>;
 
-fn poll(host: &Host, settings: &routed::Settings, held: &Mutex<Held>) -> Result<(), Failure> {
+/// Whether the link is open after this look at it.
+fn poll(host: &Host, settings: &routed::Settings, held: &Mutex<Held>) -> Result<bool, Failure> {
     let taken = held.lock().map_err(|_| crypto_error())?.take();
     let (mut keeper, changes) = match taken {
         Some(held) => held,
@@ -163,8 +164,74 @@ fn poll(host: &Host, settings: &routed::Settings, held: &Mutex<Held>) -> Result<
     let changed = changes.wait(WAIT).map_err(engine_unavailable)?;
     let mesh = mesh::internet_link(&settings.mesh_runtime, &host.state_dir, host.daemon_uid());
     keeper.step(changed, mesh, std::time::Instant::now());
+    let open = keeper.state == Some(State::Checked(Internet::Open));
     *held.lock().map_err(|_| crypto_error())? = Some((keeper, changes));
-    Ok(())
+    Ok(open)
+}
+
+/// Tells the daemon whether this machine offers the internet, and repeats it
+/// until the daemon can read it. The daemon only passes it on, so that no
+/// service which asks is placed here for nothing. The executor itself goes
+/// by the link.
+struct Announcer<P> {
+    publish: P,
+    /// What the daemon can read. The executor starts with a closed link.
+    told: Option<bool>,
+}
+
+impl<P: Fn(bool) -> Result<(), Failure>> Announcer<P> {
+    fn new(publish: P) -> Self {
+        Self {
+            publish,
+            told: Some(false),
+        }
+    }
+
+    fn tell(&mut self, open: bool) {
+        if self.told == Some(open) {
+            return;
+        }
+        match (self.publish)(open) {
+            Ok(()) => self.told = Some(open),
+            Err(error) => {
+                if self.told.take().is_some() {
+                    tracing::warn!(
+                        condition = "host_executor_features_unpublished",
+                        %error,
+                        "executor could not tell its daemon about the internet link"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Only a service that asks gets a way out. The control node signs its launch
+/// over the whole spec, so nothing on this machine can ask in its place.
+pub(super) fn egress(spec: &PermanentSpec) -> network::Egress {
+    match &spec.workload {
+        PermanentConfig::Service(service) if service.internet_access => network::Egress::Outbound,
+        _ => network::Egress::None,
+    }
+}
+
+impl Host {
+    /// Refuse a launch that asks for the internet while the link is not
+    /// open. The network refuses it too, but only after the images arrived.
+    pub(super) fn internet_ready(&self, egress: network::Egress) -> Result<(), Failure> {
+        let open = self.internet.load(std::sync::atomic::Ordering::Acquire);
+        if egress == network::Egress::Outbound && !open {
+            return Err(local("host_executor_internet_unavailable"));
+        }
+        Ok(())
+    }
+
+    fn publish_internet(&self, open: bool) -> Result<(), Failure> {
+        match &self.served {
+            Some(served) => served.publish_features(open).map_err(engine_unavailable),
+            None => super::super::publish_features(&self.queue.root, open),
+        }
+    }
 }
 
 /// Keep the link on a thread of its own, or nothing on a host without the
@@ -175,11 +242,22 @@ pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
     }
     let (host, held) = (host.clone(), Mutex::new(None));
     let failed = std::sync::atomic::AtomicBool::new(false);
+    let announcer = {
+        let host = host.clone();
+        Mutex::new(Announcer::new(move |open| host.publish_internet(open)))
+    };
     threads::Polling::start(&threads::INTERNET_LINK, move || {
         let Some(settings) = &host.settings.routed_network else {
             return;
         };
         let result = poll(&host, settings, &held);
+        // A link nobody can check counts as closed.
+        let open = matches!(result, Ok(true));
+        host.internet
+            .store(open, std::sync::atomic::Ordering::Release);
+        if let Ok(mut announcer) = announcer.lock() {
+            announcer.tell(open);
+        }
         let before = failed.swap(result.is_err(), std::sync::atomic::Ordering::Relaxed);
         if let Err(error) = result {
             if !before {
@@ -200,6 +278,31 @@ pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
 mod tests {
     use super::*;
     use network::InternetBlock;
+
+    #[test]
+    fn the_daemon_hears_each_change_until_it_can_read_it() {
+        let (said, broken) = (std::cell::RefCell::new(vec![]), std::cell::Cell::new(false));
+        let mut announcer = Announcer::new(|open| {
+            said.borrow_mut().push(open);
+            if broken.get() {
+                return Err(crypto_error());
+            }
+            Ok(())
+        });
+        announcer.tell(false);
+        assert!(said.borrow().is_empty());
+        announcer.tell(true);
+        announcer.tell(true);
+        assert_eq!(said.take(), [true]);
+        // The link closes, and the news must not get lost.
+        broken.set(true);
+        announcer.tell(false);
+        announcer.tell(false);
+        broken.set(false);
+        announcer.tell(false);
+        announcer.tell(false);
+        assert_eq!(said.take(), [false; 3]);
+    }
 
     #[derive(Default)]
     struct Fake {

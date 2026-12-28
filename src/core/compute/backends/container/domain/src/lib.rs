@@ -21,8 +21,9 @@ mod visit;
 
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
-    RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    RegistryImageRef, ServiceImage, INTERNET_OPEN_FEATURE, MAX_ENVIRONMENT_BYTES,
+    MAX_ENVIRONMENT_VARIABLES, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
 };
 pub use readiness::{healthy, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};

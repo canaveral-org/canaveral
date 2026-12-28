@@ -21,8 +21,17 @@ pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
 pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 /// A host with this feature passes a service's own environment variables.
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
+/// A host with this feature gives a service that asks for it the internet.
+pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
+/// A host with this feature has a checked, isolated internet link right now.
+/// It comes and goes, and a spec never requires it.
+pub const INTERNET_OPEN_FEATURE: &str = "internet_open";
 /// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 2] = [SERVICE_ENVIRONMENT_FEATURE, SERVICE_IMAGE_FEATURE];
+pub const SERVICE_FEATURES: [&str; 3] = [
+    SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_IMAGE_FEATURE,
+    SERVICE_INTERNET_FEATURE,
+];
 
 /// The image of one service container.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

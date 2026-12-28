@@ -37,7 +37,7 @@ impl Settings {
     /// that only the executor can change.
     pub(super) fn namespace(
         &self,
-        daemon: Option<Daemon>,
+        daemon: Option<socket::Daemon>,
     ) -> Result<network::NetNamespace, Failure> {
         if !self.namespace.is_absolute()
             || !self.mesh_runtime.is_absolute()
@@ -117,9 +117,14 @@ impl Sweep {
 }
 
 impl Host {
+    /// The daemon, when it has an account of its own.
+    pub(super) fn daemon(&self) -> Option<socket::Daemon> {
+        self.served.as_ref().map(|served| served.daemon)
+    }
+
     /// The account that writes the mesh report.
     pub(super) fn daemon_uid(&self) -> u32 {
-        self.daemon.map_or_else(
+        self.daemon().map_or_else(
             || rustix::process::geteuid().as_raw(),
             |daemon| daemon.account,
         )
@@ -133,7 +138,7 @@ impl Host {
     ) -> Result<(), Failure> {
         guard.publish(
             &settings.project_guard,
-            self.daemon.map(|daemon| daemon.group),
+            self.daemon().map(|daemon| daemon.group),
         )
     }
 
