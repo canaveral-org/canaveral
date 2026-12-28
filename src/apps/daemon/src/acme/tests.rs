@@ -28,7 +28,10 @@ struct FakeAuthority {
     finalise_calls: usize,
     certificate: String,
     lose_create_reply: bool,
+    create_problem: Option<(u16, &'static str)>,
     validation_problem: Option<(u16, &'static str)>,
+    /// What the authority saw when its own request to port 80 failed.
+    validation_error: Option<&'static str>,
     finalise_problem: Option<(u16, &'static str)>,
 }
 
@@ -43,7 +46,9 @@ impl FakeAuthority {
             finalise_calls: 0,
             certificate: issued.cert.pem(),
             lose_create_reply: false,
+            create_problem: None,
             validation_problem: None,
+            validation_error: None,
             finalise_problem: None,
         }))
     }
@@ -62,9 +67,17 @@ impl FakeAuthority {
         })
     }
 
+    fn validation(&self) -> &'static str {
+        match self.phase {
+            Phase::Pending => "pending",
+            Phase::Invalid => "invalid",
+            _ => "valid",
+        }
+    }
+
     fn challenge(&self) -> Value {
         json!({"type":"http-01", "url":url("/challenge/1"), "token":TOKEN,
-            "status":if self.phase == Phase::Pending {"pending"} else {"valid"}})
+            "status":self.validation(), "error":self.validation_error.map(problem)})
     }
 }
 
@@ -139,8 +152,15 @@ impl HttpClient for FakeHttp {
                     if authority.lose_create_reply {
                         return Err("fixture lost create reply".into());
                     }
-                    response = response.status(201).header("Location", url(ORDER));
-                    authority.order()
+                    if let Some((status, kind)) = authority.create_problem {
+                        response = response
+                            .status(status)
+                            .header("Content-Type", "application/problem+json");
+                        problem(kind)
+                    } else {
+                        response = response.status(201).header("Location", url(ORDER));
+                        authority.order()
+                    }
                 }
                 ORDER => {
                     assert!(payload.is_null());
@@ -148,7 +168,7 @@ impl HttpClient for FakeHttp {
                 }
                 "/authorization/1" => json!({
                     "identifier":{"type":"dns","value":HOSTNAME}, "wildcard":false,
-                    "status": if authority.phase == Phase::Pending {"pending"} else {"valid"},
+                    "status": authority.validation(),
                     "challenges":[authority.challenge()]
                 }),
                 "/challenge/1" => {
@@ -320,6 +340,40 @@ async fn authority_distinguishes_rejected_posts_from_uncertain_outcomes() {
                 .finalise(&locator, &request, async { Ok(()) })
                 .await,
             Err(expected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn authority_says_why_it_refused() {
+    let fake = FakeAuthority::new();
+    let authority = adapter(fake.clone(), &AccountKey::generate().unwrap()).await;
+    fake.lock().unwrap().create_problem = Some((429, "rateLimited"));
+    assert_eq!(
+        authority.new_order(HOSTNAME).await,
+        Err(AuthorityError::Refused(Failure::AuthorityLimited))
+    );
+    fake.lock().unwrap().create_problem = None;
+
+    let locator = authority.new_order(HOSTNAME).await.unwrap();
+    fake.lock().unwrap().phase = Phase::Invalid;
+    for (seen, expected) in [
+        ("dns", AuthorityError::Refused(Failure::AddressNotFound)),
+        (
+            "connection",
+            AuthorityError::Refused(Failure::PortUnreachable),
+        ),
+        (
+            "unauthorized",
+            AuthorityError::Refused(Failure::WrongAnswer),
+        ),
+        ("caa", AuthorityError::Rejected),
+    ] {
+        fake.lock().unwrap().validation_error = Some(seen);
+        assert_eq!(
+            authority.inspect(&locator, HOSTNAME).await.err(),
+            Some(expected),
+            "{seen}"
         );
     }
 }

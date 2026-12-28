@@ -52,8 +52,12 @@ pub mod scope;
 pub mod secret_dialog;
 #[path = "../compute/screens/service.rs"]
 pub mod service;
+#[path = "../compute/screens/service_size.rs"]
+pub mod service_size;
 #[path = "../compute/screens/services.rs"]
 pub mod services;
+#[path = "../compute/screens/sizing.rs"]
+pub mod sizing;
 #[path = "../access/screens/start.rs"]
 pub mod start;
 #[path = "../compute/screens/vm.rs"]
@@ -490,8 +494,8 @@ impl Screens {
             // It is the same map, and the panel has the name of the node.
             Route::Node(_) => Some(Route::Nodes.title().into()),
             Route::Service(organisation, project, id) => {
-                let service = self.service(organisation, project, id)?.read(cx).service();
-                let read = service.read(cx).state().loaded()?;
+                let service = self.service(organisation, project, id)?;
+                let read = service.read(cx).shown(cx)?;
                 Some(read.resource.spec.name.clone())
             }
             Route::ProjectCanvas(organisation, project) => {
