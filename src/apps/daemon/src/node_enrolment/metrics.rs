@@ -24,7 +24,7 @@ pub(super) async fn serve(
     part: Part,
     node_now: u64,
 ) -> Result<(), Failure> {
-    let (after, seconds) = hub.wanted(node, part, node_now.min(now() + CLOCK_SKEW_SECONDS));
+    let (after, seconds) = hub.wanted(node, part, node_now, now());
     write_frame(
         stream,
         &Reply::MetricsOfferV1 { after, seconds },
@@ -192,20 +192,23 @@ mod tests {
             node_id: Uuid::from_u128(1),
             incarnation: 1,
         };
-        assert_eq!(hub.wanted(node, Part::Copies, now()).0, at);
+        assert_eq!(hub.wanted(node, Part::Copies, now(), now()).0, at);
         // Reading asks the machine for every measurement.
         hub.copy(node, slot(2, 0));
         let (served, seconds) = round(&hub, &local, Part::Copies, organisation).await;
         served.unwrap();
         assert_eq!(seconds.unwrap(), EVERY);
-        assert_eq!(hub.wanted(node, Part::Copies, now()).0, at + 10);
+        assert_eq!(hub.wanted(node, Part::Copies, now(), now()).0, at + 10);
 
         let restarted = Hub::default();
         round(&restarted, &local, Part::Copies, organisation)
             .await
             .0
             .unwrap();
-        assert_eq!(restarted.wanted(node, Part::Copies, now()).0, at + 10);
+        assert_eq!(
+            restarted.wanted(node, Part::Copies, now(), now()).0,
+            at + 10
+        );
     }
 
     #[tokio::test]
@@ -227,7 +230,7 @@ mod tests {
                 .await
                 .0
                 .is_err());
-            assert_eq!(hub.wanted(node, Part::Copies, now()).0, 0);
+            assert_eq!(hub.wanted(node, Part::Copies, now(), now()).0, 0);
         }
     }
 }

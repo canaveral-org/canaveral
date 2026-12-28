@@ -892,7 +892,7 @@ components:
       enum: [current, outdated, none]
     MetricsReason:
       description: Why the numbers are outdated or absent. More reasons can be added.
-      enum: [starting, not_measured, unsupported_platform, unreachable, not_received, not_placed]
+      enum: [starting, not_measured, unsupported_platform, unreachable, not_received, not_running, wrong_clock, not_placed]
     MetricsSample:
       description: One measurement. A value that could not be measured is absent, never zero.
       type: object

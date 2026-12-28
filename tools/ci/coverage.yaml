@@ -11422,6 +11422,7 @@ coverage:
           - canaverald::metrics::tests::a_chart_shows_what_was_not_measured_as_a_gap
           - canaverald::metrics::tests::a_machine_without_numbers_says_why
           - canaverald::metrics::tests::a_copy_shows_only_the_numbers_of_the_machine_that_holds_it
+          - canaverald::metrics::tests::a_copy_that_does_not_run_says_so
           - canaverald::metrics::machine::tests::reads_a_machine_and_leaves_out_what_it_cannot_read
           - canaverald-bin::node_enrolment::metrics::tests::a_machine_sends_only_news_and_a_restarted_control_node_gets_all
           - canaverald-bin::node_enrolment::metrics::tests::control_refuses_copies_of_an_organisation_the_machine_does_not_serve

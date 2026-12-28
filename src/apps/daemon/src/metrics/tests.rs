@@ -114,7 +114,7 @@ fn the_hub_keeps_one_bounded_hour_of_every_machine() {
         .collect();
     send(&hub, actor(1), hours);
     assert!(hub.machine(actor(1)).0.len() <= RING);
-    assert_eq!(hub.wanted(actor(1), Part::Machine, NOW).0, NOW);
+    assert_eq!(hub.wanted(actor(1), Part::Machine, NOW, NOW).0, NOW);
     // The same measurement again, and one from a clock far ahead.
     send(
         &hub,
@@ -125,7 +125,8 @@ fn the_hub_keeps_one_bounded_hour_of_every_machine() {
     assert_eq!(ring.0.back(), Some(&sample(NOW, 2 * RING as u64 - 1)));
 
     // A machine whose clock was set back starts again from there.
-    assert_eq!(hub.wanted(actor(1), Part::Machine, NOW - 100).0, NOW - 100);
+    let back = NOW - 100;
+    assert_eq!(hub.wanted(actor(1), Part::Machine, back, back).0, back);
 
     let batch = |from: u16| Batch {
         copies: (from..from + MAX_COPIES as u16)
@@ -249,6 +250,54 @@ fn a_machine_without_numbers_says_why() {
     };
     assert_eq!(old(&lost), (json!("outdated"), json!("unreachable")));
     assert_eq!(old(&node(1)), (json!("outdated"), json!("not_received")));
+
+    // A clock that is far off: it sends nothing, and the reason names it.
+    for clock in [NOW + SKEW + 1, NOW - SKEW - 1] {
+        assert_eq!(hub.wanted(actor(1), Part::Machine, clock, NOW).0, clock);
+        assert_eq!(old(&node(1)), (json!("outdated"), json!("wrong_clock")));
+    }
+    hub.wanted(actor(2), Part::Machine, NOW - SKEW - 1, NOW);
+    hub.record_local(actor(3), &Local::default(), NOW);
+    assert_eq!(reason(&hub, &node(2)), none("wrong_clock"));
+    hub.wanted(actor(1), Part::Machine, NOW + SKEW, NOW);
+    assert_eq!(old(&node(1)), (json!("outdated"), json!("not_received")));
+}
+
+#[test]
+fn a_copy_that_does_not_run_says_so() {
+    let (hub, own) = (settled(), Local::default());
+    let shown = |now: u64, used: Option<Sample>| {
+        let empty = Sample {
+            at: now,
+            ..Sample::default()
+        };
+        own.record(None, vec![(slot(0), used.unwrap_or(empty))], now);
+        send(&hub, actor(1), vec![sample(now, 1)]);
+        let (after, _) = hub.wanted(actor(1), Part::Copies, now, now);
+        hub.record(actor(1), own.after(Part::Copies, after), now);
+        let mut holder = node(1);
+        holder.inventory.reported_at = now;
+        let place = Some((&holder, slot(0)));
+        let options = options(None).ok().unwrap();
+        let copy = describe_copy(&hub, 0, Some(holder.id), place, options, now);
+        serde_json::to_value(copy).unwrap()
+    };
+    // It is registered before its image is there, and has no group yet.
+    let waiting = shown(NOW, None);
+    assert_eq!(
+        (&waiting["state"], &waiting["reason"]),
+        (&json!("none"), &json!("starting"))
+    );
+    assert!(waiting.get("latest").is_none());
+    let runs = shown(NOW + 10, Some(sample(NOW + 10, 7)));
+    assert_eq!(runs["state"], "current");
+    // After it ended, its last numbers stay and are not called current.
+    let ended = shown(NOW + 90, None);
+    assert_eq!(
+        (&ended["state"], &ended["reason"]),
+        (&json!("outdated"), &json!("not_running"))
+    );
+    assert_eq!(ended["latest"]["at"], NOW + 10);
 }
 
 #[test]

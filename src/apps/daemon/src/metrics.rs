@@ -87,14 +87,25 @@ impl From<Sample> for Wire {
     }
 }
 
+impl Sample {
+    fn is_empty(&self) -> bool {
+        *self
+            == Self {
+                at: self.at,
+                ..Self::default()
+            }
+    }
+}
+
 /// The measurements of the last hour, oldest first.
 #[derive(Clone, Default)]
 pub struct Ring(VecDeque<Sample>);
 
 impl Ring {
-    /// Adds a newer measurement. One that is already here is ignored.
+    /// Adds a newer measurement. One that is already here is ignored, and so
+    /// is one without any value, such as of a copy that still gets its image.
     fn push(&mut self, sample: Sample) {
-        if self.newest().is_some_and(|newest| sample.at <= newest) {
+        if sample.is_empty() || self.newest().is_some_and(|newest| sample.at <= newest) {
             return;
         }
         if self.0.len() == RING {
@@ -213,7 +224,9 @@ impl Local {
             .copies
             .retain(|slot, _| copies.iter().any(|(measured, _)| measured == slot));
         for (slot, sample) in copies.into_iter().take(MAX_COPIES) {
-            rings.copies.entry(slot).or_default().push(sample);
+            if !sample.is_empty() {
+                rings.copies.entry(slot).or_default().push(sample);
+            }
         }
         drop(rings);
         self.measured.notify_one();
@@ -232,6 +245,15 @@ impl Local {
 struct Node {
     rings: Rings,
     watched: Option<Instant>,
+    /// When its clock was last seen to differ too much from this one.
+    wrong_clock: Option<Instant>,
+}
+
+impl Node {
+    fn has_wrong_clock(&self) -> bool {
+        self.wrong_clock
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(3 * IDLE))
+    }
 }
 
 /// What this control node heard from every machine.
@@ -259,13 +281,21 @@ impl Hub {
         act(nodes.entry(node).or_insert_with(|| Node {
             rings: Rings::default(),
             watched: None,
+            wrong_clock: None,
         }))
     }
 
     /// What a machine should send next: everything after this moment, and
     /// again after this many seconds. `node_now` is the machine's own clock.
-    pub fn wanted(&self, node: NodeActor, part: Part, node_now: u64) -> (u64, u64) {
+    /// With a clock that differs too much, its measurements have no place in
+    /// time here, so it should send none.
+    pub fn wanted(&self, node: NodeActor, part: Part, node_now: u64, now: u64) -> (u64, u64) {
         self.with(node, |known| {
+            if node_now.abs_diff(now) > SKEW {
+                known.wrong_clock = Some(Instant::now());
+                return (node_now, IDLE);
+            }
+            known.wrong_clock = None;
             known.rings.keep(node_now);
             let watched = known.watched.is_some_and(|at| at.elapsed() < WATCHED);
             (known.rings.newest(part), if watched { EVERY } else { IDLE })
@@ -294,11 +324,13 @@ impl Hub {
     /// Keeps the measurements of this machine itself, which need no message,
     /// and forgets machines that have sent nothing for an hour.
     pub fn record_local(&self, node: NodeActor, local: &Local, now: u64) {
-        let (after, _) = self.wanted(node, Part::Machine, now);
+        let (after, _) = self.wanted(node, Part::Machine, now, now);
         self.record(node, local.after(Part::Machine, after), now);
         self.nodes.lock().expect("metrics hub").retain(|_, known| {
             known.rings.keep(now + SKEW);
-            known.rings.newest(Part::Machine) > 0 || known.rings.newest(Part::Copies) > 0
+            known.has_wrong_clock()
+                || known.rings.newest(Part::Machine) > 0
+                || known.rings.newest(Part::Copies) > 0
         });
     }
 
@@ -310,14 +342,19 @@ impl Hub {
         })
     }
 
-    /// Reads one copy on the machine that holds it, and whether that machine
-    /// measures at all.
-    pub fn copy(&self, node: NodeActor, slot: Slot) -> (Ring, bool) {
+    /// Whether the clock of a machine that still calls differs too much.
+    fn has_wrong_clock(&self, node: NodeActor) -> bool {
+        self.with(node, |known| known.has_wrong_clock())
+    }
+
+    /// Reads one copy on the machine that holds it, and when that machine
+    /// last measured itself.
+    pub fn copy(&self, node: NodeActor, slot: Slot) -> (Ring, Option<u64>) {
         self.with(node, |known| {
             known.watched = Some(Instant::now());
             (
                 known.rings.copies.get(&slot).cloned().unwrap_or_default(),
-                known.rings.machine.newest().is_some(),
+                known.rings.machine.newest(),
             )
         })
     }

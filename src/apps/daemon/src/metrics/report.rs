@@ -50,6 +50,8 @@ enum Reason {
     UnsupportedPlatform,
     Unreachable,
     NotReceived,
+    NotRunning,
+    WrongClock,
     NotPlaced,
 }
 
@@ -69,6 +71,14 @@ impl Reason {
             Self::NotReceived => {
                 "This machine is in contact but has stopped sending numbers. \
                  These are its last ones."
+            }
+            Self::NotRunning => {
+                "This copy has not been measured lately, so it probably does not run. \
+                 These are its last numbers."
+            }
+            Self::WrongClock => {
+                "The clock of this machine differs more than a minute from the control node, \
+                 so its numbers cannot be shown. Correct the clock."
             }
             Self::NotPlaced => "This copy does not run on a machine yet.",
         }
@@ -169,7 +179,14 @@ fn points(samples: &[Sample], options: Options, disk: bool) -> Option<Points> {
 }
 
 impl Report {
-    fn new(ring: &Ring, options: Options, now: u64, disk: bool, absent: Reason) -> Self {
+    fn new(
+        ring: &Ring,
+        options: Options,
+        now: u64,
+        disk: bool,
+        absent: Reason,
+        stopped: Reason,
+    ) -> Self {
         let samples: Vec<_> = ring
             .0
             .iter()
@@ -184,8 +201,8 @@ impl Report {
         };
         let reason = match (state, absent) {
             (State::Current, _) => None,
-            (State::Outdated, Reason::Unreachable) => Some(Reason::Unreachable),
-            (State::Outdated, _) => Some(Reason::NotReceived),
+            (State::Outdated, Reason::Unreachable | Reason::WrongClock) => Some(absent),
+            (State::Outdated, _) => Some(stopped),
             (State::None, absent) => Some(absent),
         };
         Self {
@@ -202,6 +219,11 @@ impl Report {
 fn absent(hub: &Hub, node: &Node, measures: bool, now: u64) -> Reason {
     if node.inventory.platform != HostPlatform::Linux {
         Reason::UnsupportedPlatform
+    } else if hub.has_wrong_clock(NodeActor {
+        node_id: node.id,
+        incarnation: node.cluster.incarnation,
+    }) {
+        Reason::WrongClock
     } else if node.inventory.reported_at + CONTACT < now {
         Reason::Unreachable
     } else if measures || !hub.settled() || node.created_at + 3 * IDLE + EVERY > now {
@@ -248,7 +270,14 @@ pub(crate) fn describe_machine(
             memory_bytes: node.inventory.memory_bytes,
             disk_bytes: node.inventory.disk.as_ref().map(|disk| disk.total_bytes),
         },
-        report: Report::new(&ring, options, now, true, absent(hub, node, false, now)),
+        report: Report::new(
+            &ring,
+            options,
+            now,
+            true,
+            absent(hub, node, false, now),
+            Reason::NotReceived,
+        ),
     }
 }
 
@@ -273,14 +302,18 @@ pub(crate) fn describe_copy(
     options: Options,
     now: u64,
 ) -> CopyReport {
+    let mut stopped = Reason::NotReceived;
     let (ring, absent) = match place {
         Some((node, slot)) => {
             let actor = NodeActor {
                 node_id: node.id,
                 incarnation: node.cluster.incarnation,
             };
-            let (ring, measures) = hub.copy(actor, slot);
-            (ring, absent(hub, node, measures, now))
+            let (ring, measured) = hub.copy(actor, slot);
+            if measured.is_some_and(|at| at + CURRENT >= now) {
+                stopped = Reason::NotRunning;
+            }
+            (ring, absent(hub, node, measured.is_some(), now))
         }
         None if node_id.is_some() => (Ring::default(), Reason::Starting),
         None => (Ring::default(), Reason::NotPlaced),
@@ -288,6 +321,6 @@ pub(crate) fn describe_copy(
     CopyReport {
         replica,
         node_id,
-        report: Report::new(&ring, options, now, false, absent),
+        report: Report::new(&ring, options, now, false, absent, stopped),
     }
 }
