@@ -785,7 +785,7 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
             json!({ "bytes": bytes })
         }
         "apps_crash" => crash(&target, channel, &args).await?,
-        _ if matches!(capability, "apps" | "accessibility") => {
+        _ if matches!(capability, "apps" | "accessibility") || name == "input_gestures" => {
             let args = Value::Object(args);
             target
                 .invoke_slowly(channel, &operation, mutation, args, id)
@@ -1104,5 +1104,15 @@ mod tests {
         assert!(valid(buttons, &json!(0x7f)));
         assert!(!valid(buttons, &json!(0x80)));
         assert!(!valid(buttons, &json!(255)));
+    }
+
+    #[test]
+    fn a_latitude_is_a_place_on_earth() {
+        for place in [json!(-90), json!(52.5), json!(90)] {
+            assert!(valid(&degrees(90), &place), "{place}");
+        }
+        for nowhere in [json!(-90.5), json!(91), json!("52.5")] {
+            assert!(!valid(&degrees(90), &nowhere), "{nowhere}");
+        }
     }
 }

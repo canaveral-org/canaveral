@@ -467,7 +467,7 @@ impl Target<'_> {
         })
     }
 
-    /// Like [`Self::invoke`], for an app or the elements on the screen.
+    /// Like [`Self::invoke`], for what takes a device longer.
     pub async fn invoke_slowly(
         &self,
         channel: Uuid,

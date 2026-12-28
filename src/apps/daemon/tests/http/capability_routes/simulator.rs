@@ -586,12 +586,6 @@ async fn an_agent_sets_up_its_simulator_and_reads_what_an_app_left_behind() {
         let expected = (operation.to_owned(), arguments);
         assert_eq!(asks.recv().await.unwrap(), expected, "{tool}");
     }
-    let outside = json!({"latitude": 91, "longitude": 4});
-    let outside = with(&scope, Some(number + 1), outside);
-    assert_eq!(
-        agent.call("device_location", outside).await["isError"],
-        true
-    );
 
     // A button that this device lacks is an answer with what it has.
     let home = with(&scope, Some(number + 1), json!({"button": "home"}));

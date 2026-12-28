@@ -58,6 +58,14 @@ export function nativeGroups(selected, suites, skipped) {
   return [...groups, ...arm];
 }
 
+/** The map against the Console's compiled tests. The check allows no time to compile, so that comes first. */
+export function consoleCoverage(selected, suites) {
+  if (!selected.includes('core/console')) return [];
+  const { steps } = suites['core/console'], tests = steps.find(step => step.run.startsWith('cargo test '));
+  return [{ id: 'console-coverage', name: 'Console coverage map', cache: '', console: true, tools: true,
+    prepare: [bash(tests.run + ' --no-run', { 'working-directory': tests['working-directory'] })], checks: [bash(steps.at(-1).run)] }];
+}
+
 // These tests start programs that the plan builds first.
 const startsPrograms = new Set(['canaverald', 'canaveral-cli', 'canaveral-domain-access']);
 
@@ -311,7 +319,8 @@ async function plan() {
   const head = git('rev-parse', 'HEAD');
   const base = git('merge-base', 'refs/remotes/origin/main', head);
   const { checks, suites } = planChecks(process.cwd(), base, head);
-  const groups = [...groupChecks(checks.map(portable)), ...nativeGroups(suites, parse(readFileSync('tools/ci/local-suites.yaml', 'utf8')), skippedTests)];
+  const steps = parse(readFileSync('tools/ci/local-suites.yaml', 'utf8'));
+  const groups = [...groupChecks(checks.map(portable)), ...consoleCoverage(suites, steps), ...nativeGroups(suites, steps, skippedTests)];
   return { base, head, started: Math.floor(Date.now() / 1000), partial: partialSuites(suites), groups };
 }
 

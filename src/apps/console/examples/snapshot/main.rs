@@ -4,7 +4,10 @@ mod render;
 
 use std::{env, error::Error, process::ExitCode};
 
-use canaveral_console::model::{palette::Appearance, route::Route};
+use canaveral_console::model::{
+    palette::{Appearance, Contrast},
+    route::Route,
+};
 use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
 
 const USAGE: &str = "\
@@ -19,6 +22,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
+  --contrast <name>      usual or more [usual]
   --session <name>       signed-out, signed-in, connecting, expired or
                          unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
@@ -59,6 +63,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
+        contrast: Contrast::Usual,
         session: FakeSession::SignedOut,
         service: FakeService::Mixed,
         panel: false,
@@ -95,6 +100,13 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 snapshot.appearance = match value.as_str() {
                     "light" => Appearance::Light,
                     "dark" => Appearance::Dark,
+                    _ => return Err(unknown().into()),
+                }
+            }
+            "--contrast" => {
+                snapshot.contrast = match value.as_str() {
+                    "usual" => Contrast::Usual,
+                    "more" => Contrast::More,
                     _ => return Err(unknown().into()),
                 }
             }

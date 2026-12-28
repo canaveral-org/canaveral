@@ -940,9 +940,12 @@ dependencies = [
 name = "canaveral-console"
 version = "0.1.0"
 dependencies = [
+ "ashpd 0.13.13",
  "canaveral-sdk",
+ "futures-util",
  "gpui-kit",
  "image",
+ "objc2-app-kit 0.3.2",
  "ring",
  "rustix",
  "serde_json",

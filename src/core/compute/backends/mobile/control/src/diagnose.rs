@@ -9,8 +9,6 @@ use serde_json::{json, Value};
 
 /// How far back a log is read. The log of a whole system fills quickly.
 const PAST: &str = "10m";
-/// A longer line is cut.
-const LINE_BYTES: usize = 4096;
 
 /// A line as the simulator's `log` writes it.
 #[derive(Deserialize)]
@@ -174,16 +172,6 @@ fn second(cursor: &str) -> Result<String> {
     }
     let zone = cursor[19..].find(['+', '-']).map(|at| &cursor[19 + at..]);
     Ok(format!("{}{}", &cursor[..19], zone.unwrap_or_default()))
-}
-
-fn cut(mut text: String) -> String {
-    if text.len() > LINE_BYTES {
-        let end = (0..=LINE_BYTES)
-            .rev()
-            .find(|&end| text.is_char_boundary(end));
-        text.truncate(end.unwrap_or_default());
-    }
-    text
 }
 
 /// As many of the last lines as fit, and how many before them do not.
