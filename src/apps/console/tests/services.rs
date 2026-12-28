@@ -564,6 +564,16 @@ async fn a_service_that_waits_for_an_image_or_an_update_says_what_helps(cx: &mut
             &public,
             "Ask the operator to update Canaveral on the machines.",
         ),
+        (
+            "internet_access_unavailable",
+            &public,
+            "no machine has a checked internet connection now",
+        ),
+        (
+            "internet_access_unavailable",
+            &public,
+            "choose Change and turn off its internet access",
+        ),
     ] {
         let fixture = Fixture::signed_in();
         let steps = Some(vec![blocked(0, reason)]);
@@ -830,6 +840,7 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     // What is changed now waits for the start.
     for (what, intro) in [
         ("change-size", words::SIZE_LATER_INTRO),
+        ("change-internet", words::INTERNET_LATER),
         ("change-container-0", words::CONTAINER_LATER_INTRO),
     ] {
         change(cx, window, what);
@@ -852,6 +863,54 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     spec["workload"]["config"]["stopped"] = json!(false);
     assert_eq!(sent_spec(2), json!({ "spec": spec }));
     expect(&spoken(cx, window), &["1 of 1 copy healthy"]);
+}
+
+#[gpui_kit::test]
+async fn internet_access_is_turned_on_and_off_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let running = healthy();
+    let (window, _) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
+    assert!(!spoken(cx, window).contains(panel::INTERNET));
+    click(cx, window, "change");
+    let off = "Internet access. Off. It reaches only its own project.";
+    expect(&spoken(cx, window), &[off]);
+    click(cx, window, "change-internet");
+    let intro = [
+        words::INTERNET_ON_INTRO,
+        form::INTERNET_HELP,
+        form::INTERNET_WAITS,
+        words::INTERNET_REPLACES,
+    ];
+    expect(&spoken(cx, window), &intro);
+    assert!(sent(&fixture, "editService").is_empty(), "it asks first");
+
+    let with = |service: &Value, on: bool| {
+        let mut spec = service["spec"].clone();
+        spec["workload"]["config"]["internetAccess"] = json!(on);
+        spec
+    };
+    let mut open = running.clone();
+    open["spec"] = with(&running, true);
+    // The API leaves it out when it is off.
+    for (index, (read, on)) in [(&open, true), (&running, false)].into_iter().enumerate() {
+        fixture.api.reply("editService", ok(read.clone()));
+        fixture.api.reply("getService", ok(read.clone()));
+        answer_list(&fixture);
+        click(cx, window, "submit");
+        assert!(!dialog_open(cx, window));
+        let body = json!({ "spec": with(&running, on) });
+        assert_eq!(sent(&fixture, "editService")[index].body, body);
+        assert_eq!(spoken(cx, window).contains(panel::INTERNET), on);
+        if on {
+            change(cx, window, "change-internet");
+            let tree = spoken(cx, window);
+            expect(
+                &tree,
+                &[words::INTERNET_OFF_INTRO, words::INTERNET_REPLACES],
+            );
+            assert!(!tree.contains(form::INTERNET_WAITS), "{tree}");
+        }
+    }
 }
 
 #[gpui_kit::test]

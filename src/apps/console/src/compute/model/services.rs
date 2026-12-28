@@ -250,6 +250,12 @@ pub fn blocks(copies: &[Copy]) -> Vec<(PlacementBlockReason, usize)> {
     blocks
 }
 
+/// Whether a service may open connections to the internet. It is off unless the
+/// service says so.
+pub fn internet(spec: &ServiceSpec) -> bool {
+    spec.workload.config.internet_access == Some(true)
+}
+
 /// What one copy asks for: the resources of all its containers together.
 pub fn needs(spec: &ServiceSpec) -> PermanentResourceAmounts {
     let zero = PermanentResourceAmounts {

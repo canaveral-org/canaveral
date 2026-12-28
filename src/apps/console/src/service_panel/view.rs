@@ -569,6 +569,9 @@ impl ServicePanel {
         if addresses.is_empty() && notes.is_empty() {
             notes.push(quiet("addresses-loading", words::ADDRESSES_LOADING));
         }
+        if services::internet(&service.spec) {
+            notes.push(quiet("internet", words::INTERNET));
+        }
         let rows = (!addresses.is_empty()).then(|| {
             let rows = addresses.into_iter().enumerate().map(|(index, address)| {
                 let shown = words::address(&address.shown);
@@ -736,11 +739,23 @@ impl ServicePanel {
             let id = ElementId::Name(format!("change-container-{index}").into());
             kit::pressable(id, name, surface, press)
         });
+        let (name, surface) = change(
+            form::INTERNET.into(),
+            form::internet(services::internet(&service.spec)).into(),
+        );
+        let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            this.chosen(window, cx);
+            this.service
+                .update(cx, |service, cx| service.change_internet(window, cx));
+            cx.notify();
+        });
+        let internet = kit::pressable("change-internet", name, surface, press);
         let choices = look::surface("change-choices", self.ground(cx))
             .p(px(4.))
             .gap(px(0.))
             .child(size)
-            .children(containers.collect::<Vec<_>>());
+            .children(containers.collect::<Vec<_>>())
+            .child(internet);
         Some(look::part("changes", words::CHANGES, None, choices, cx))
     }
 

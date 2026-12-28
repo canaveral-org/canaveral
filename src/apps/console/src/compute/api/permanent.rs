@@ -227,7 +227,8 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
-                internet_access: None,
+                // Left out it is off.
+                internet_access: entry.internet.then_some(true),
             },
         },
     }
@@ -565,6 +566,21 @@ pub fn set_stopped(
 ) -> Result<MutationId, Wording> {
     let mut spec = read.clone();
     spec["workload"]["config"]["stopped"] = json!(stopped);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Lets a service open connections to the internet, or no longer. An edit
+/// keeps what it leaves out, so this says it also when it is off.
+pub fn set_internet(
+    place: Place,
+    version: u64,
+    read: &Value,
+    internet: bool,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    spec["workload"]["config"]["internetAccess"] = json!(internet);
     edit_service(place, version, read, spec, reload, cx)
 }
 

@@ -177,6 +177,40 @@ impl ServiceScreen {
         self.open(change, form, None, window, cx);
     }
 
+    /// Opens the dialog that lets the service open connections to the internet,
+    /// or that takes this away again.
+    pub fn change_internet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let on = !services::internet(&read.resource.spec);
+        let (title, intro, submit) = match on {
+            true => (
+                words::INTERNET_ON_TITLE,
+                words::INTERNET_ON_INTRO,
+                words::INTERNET_ON,
+            ),
+            false => (
+                words::INTERNET_OFF_TITLE,
+                words::INTERNET_OFF_INTRO,
+                words::INTERNET_OFF,
+            ),
+        };
+        let mut note = words::internet(&read.resource, on);
+        note.extend(words::managed(&read.resource));
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let (version, reload) = (version(cx)?, reload.clone());
+            api::set_internet(place, version, &read.spec, on, move |cx| reload(cx), cx)
+        });
+        let change = Change::new(title, intro, Vec::new(), submit, send);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
     /// Opens the dialog that changes how many copies there are and how much
     /// each of them gets.
     pub fn change_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
