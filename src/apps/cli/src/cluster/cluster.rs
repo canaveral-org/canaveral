@@ -243,6 +243,7 @@ async fn once<T: 'static>(
             status,
             refusal,
             named,
+            version,
             led,
             ..
         }) => {
@@ -252,6 +253,7 @@ async fn once<T: 'static>(
                 status,
                 refusal,
                 named,
+                version,
                 led,
             })
         }
@@ -269,6 +271,7 @@ async fn once<T: 'static>(
             status: None,
             refusal: None,
             named: None,
+            version: None,
             led: Default::default(),
         }),
     }
