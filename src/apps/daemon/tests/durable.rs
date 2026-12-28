@@ -8,6 +8,8 @@ use canaveral_store::{OpenOptions, SqliteStore};
 mod common;
 #[path = "durable/secrets.rs"]
 mod secrets;
+#[path = "durable/upgrade.rs"]
+mod upgrade;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 

@@ -4781,6 +4781,7 @@ coverage:
           - http::tenant_matrix
           - http::ephemeral_http_hides_foreign_requests_and_reservations
           - durable::joined_daemon_reports_over_mtls_and_survives_restart
+          - durable::upgrade::three_machines_are_updated_one_at_a_time_and_a_missing_one_pauses_it
           - canaverald::software::tests::a_process_says_which_file_it_runs_and_keeps_one_start_time
           - canaveral-bin::cli::upgrade::tests::machines_are_updated_one_after_the_other_from_control_to_worker
           - canaveral-bin::cli::upgrade::tests::it_waits_with_the_reason_and_goes_on_when_that_is_solved
