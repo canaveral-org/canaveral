@@ -1,7 +1,9 @@
 use crate::{auth, now, ApiResult, ChangeSignal};
 use canaveral_domain::*;
 use canaveral_store::{Identity, SqliteStore};
-use std::{path::Path, process::Command as Process, time::Duration};
+use std::{
+    collections::BTreeSet, io::Read, path::Path, process::Command as Process, time::Duration,
+};
 use uuid::Uuid;
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
@@ -255,9 +257,39 @@ impl NodeIdentity {
 
 pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, ErrorCode> {
     let path = directory.to_owned();
-    tokio::task::spawn_blocking(move || probe(&path, probes))
-        .await
-        .map_err(|_| ErrorCode::Internal)
+    let queue = probes
+        .then(|| std::env::var_os("CANAVERAL_HOST_EXECUTOR_QUEUE"))
+        .flatten();
+    tokio::task::spawn_blocking(move || NodeInventory {
+        features: queue.map_or_else(Default::default, |queue| {
+            executor_features(Path::new(&queue))
+        }),
+        ..probe(&path, probes)
+    })
+    .await
+    .map_err(|_| ErrorCode::Internal)
+}
+
+/// The file in its queue where a host executor names the spec features it
+/// carries out. The executor is a process of its own and can be older than
+/// this daemon, which reports for it. An older one writes no such file.
+pub const EXECUTOR_FEATURES_FILE: &str = "executor-features.json";
+
+/// The features the executor of this queue has, and none if that is unknown.
+fn executor_features(queue: &Path) -> BTreeSet<String> {
+    let read = || -> std::io::Result<BTreeSet<String>> {
+        let mut text = String::new();
+        std::fs::File::open(queue.join(EXECUTOR_FEATURES_FILE))?
+            .take(8 * 1024)
+            .read_to_string(&mut text)?;
+        Ok(serde_json::from_str(&text)?)
+    };
+    read().unwrap_or_else(|error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(%error, "the host executor's features are unreadable");
+        }
+        BTreeSet::new()
+    })
 }
 
 fn output(command: &mut Process) -> Option<String> {
@@ -375,6 +407,7 @@ fn probe(directory: &Path, probes: bool) -> NodeInventory {
     let logical_cpus = std::thread::available_parallelism()
         .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX));
     NodeInventory {
+        features: Default::default(),
         platform,
         architecture: std::env::consts::ARCH.to_owned(),
         logical_cpus,
@@ -392,6 +425,24 @@ fn probe(directory: &Path, probes: bool) -> NodeInventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The daemon reports what the executor beside it wrote, not what it
+    /// was built with, and reports nothing on doubt.
+    #[test]
+    fn executor_features_come_from_the_executor_alone() {
+        let queue = tempfile::tempdir().unwrap();
+        let file = queue.path().join(EXECUTOR_FEATURES_FILE);
+        assert!(executor_features(queue.path()).is_empty());
+        std::fs::write(&file, r#"["service_image","later"]"#).unwrap();
+        assert_eq!(
+            executor_features(queue.path()),
+            ["later", "service_image"].map(Into::into).into()
+        );
+        for unreadable in ["", "{}", &format!("[\"{}\"]", "x".repeat(8 * 1024))] {
+            std::fs::write(&file, unreadable).unwrap();
+            assert!(executor_features(queue.path()).is_empty());
+        }
+    }
 
     #[tokio::test]
     async fn bootstrap_setup_keeps_the_issuer_margin() {

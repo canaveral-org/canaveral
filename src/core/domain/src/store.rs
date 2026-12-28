@@ -789,6 +789,7 @@ mod tests {
                 installation_name: "Test installation".into(),
                 node_name: "Test node".into(),
                 inventory: NodeInventory {
+                    features: Default::default(),
                     platform: HostPlatform::Linux,
                     architecture: "aarch64".into(),
                     logical_cpus: 1,

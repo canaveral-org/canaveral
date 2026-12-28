@@ -97,6 +97,7 @@ fn grant(mark: u8) -> SetupGrant {
 
 fn inventory() -> NodeInventory {
     NodeInventory {
+        features: Default::default(),
         platform: HostPlatform::Linux,
         architecture: "aarch64".into(),
         logical_cpus: 2,

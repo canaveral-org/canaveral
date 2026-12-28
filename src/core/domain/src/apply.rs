@@ -831,15 +831,24 @@ pub enum CommandRules {
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
     AdminsBuild,
+    /// Also recognizes registry images and environment variables in an edit.
+    ServiceInputs,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::AdminsBuild;
+    pub const CURRENT: Self = Self::ServiceInputs;
 
     fn service_volume_destinations(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild => false,
-            Self::ServiceEdit | Self::AdminsBuild => true,
+            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs => true,
+        }
+    }
+
+    fn service_inputs(self) -> bool {
+        match self {
+            Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
+            Self::ServiceInputs => true,
         }
     }
 
@@ -847,7 +856,7 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild => ProjectRules::AdminsBuild,
+            Self::AdminsBuild | Self::ServiceInputs => ProjectRules::AdminsBuild,
         }
     }
 }
