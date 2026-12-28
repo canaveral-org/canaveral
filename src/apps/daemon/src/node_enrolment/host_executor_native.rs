@@ -589,10 +589,23 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires the prepared Linux host executor fixture with the PostgreSQL image"]
-async fn enrolled_host_runs_a_postgresql_database_and_keeps_its_data() {
-    run(Case::Database).await;
+fn enrolled_host_runs_a_postgresql_database_and_keeps_its_data() {
+    // The calls of this case nest deeper than the 2 MiB of a test thread.
+    let case = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(run(Case::Database));
+    };
+    std::thread::Builder::new()
+        .stack_size(4 << 20)
+        .spawn(case)
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[tokio::test]
