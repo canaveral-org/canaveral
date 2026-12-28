@@ -18916,17 +18916,24 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - project_canvas::changing::a_line_can_start_at_the_service_too
           - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
           - project_canvas::changing::a_line_without_a_folder_goes_away
           - project_canvas::changing::a_refused_edit_leaves_the_line_as_a_draft
+          - project_canvas::changing::a_refused_service_leaves_the_others_applied
+          - project_canvas::changing::a_lost_answer_is_not_called_a_refusal
           - project_canvas::changing::a_line_is_taken_away_once_that_is_applied
+          - project_canvas::changing::a_draft_goes_when_someone_else_takes_its_folder
+          - project_canvas::changing::a_draft_stays_with_its_container_when_others_come_before_it
           - project_canvas::changing::a_draft_goes_when_someone_else_takes_the_volume
           - canaveral_console::project_canvas::changes::tests::the_changes_of_one_service_go_and_fail_together
           - canaveral_console::project_canvas::changes::tests::a_failed_edit_leaves_what_was_drawn_since_alone
           - canaveral_console::project_canvas::changes::tests::a_change_goes_with_its_line
+          - canaveral_console::project_canvas::changes::tests::a_change_that_could_not_be_drawn_is_not_taken_back
           - canaveral_console::project_canvas::changes::tests::a_folder_is_one_that_the_api_takes
           - canaveral_console::api::permanent::tests::volumes_come_and_go_without_touching_the_rest_of_a_service
+          - canaveral_console::api::permanent::tests::a_container_that_names_no_volumes_can_get_one
           - project_canvas::an_admin_sees_the_canvas_first_and_the_list_one_click_away
           - project_canvas::only_an_admin_gets_the_canvas
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas

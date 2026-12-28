@@ -6,13 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{Id, ServiceResource};
 
-use crate::model::errors::Wording;
-
-/// Where a service finds a volume: the container by its place in the service,
-/// and a folder in it.
+/// Where a service finds a volume: the container by its name, because others
+/// may come before it meanwhile, and a folder in it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Folder {
-    pub container: usize,
+    pub container: String,
     pub path: String,
 }
 
@@ -30,21 +28,35 @@ enum Stage {
     Draft,
     Sending,
     /// It is a draft again, and this is why.
-    Failed(Wording),
+    Failed(String),
 }
 
 /// Every change that waits, by its line.
 #[derive(Default)]
-pub struct Changes(BTreeMap<Ends, (Change, Stage)>);
+pub struct Changes(BTreeMap<Ends, (Change, Stage)>, Hidden);
+
+/// The lines that the canvas could not draw for now, such as while nothing
+/// answers.
+type Hidden = BTreeSet<Ends>;
 
 impl Changes {
     pub fn add(&mut self, line: Ends, change: Change) {
         self.0.insert(line, (change, Stage::Draft));
+        self.1.remove(&line);
     }
 
-    /// Forgets the changes whose line is not among `drawn` any more.
+    /// Hears which lines the canvas has drawn, when it was asked for all.
+    pub fn shown(&mut self, drawn: &BTreeSet<Ends>) {
+        let lines = self.0.keys().copied();
+        self.1 = lines.filter(|line| !drawn.contains(line)).collect();
+    }
+
+    /// Forgets the changes whose line is not among `drawn` any more. One that
+    /// could not be drawn was not taken back.
     pub fn keep(&mut self, drawn: &BTreeSet<Ends>) {
-        self.0.retain(|line, _| drawn.contains(line));
+        let hidden = &self.1;
+        self.0
+            .retain(|line, _| drawn.contains(line) || hidden.contains(line));
     }
 
     pub fn remove(&mut self, line: Ends) {
@@ -99,13 +111,13 @@ impl Changes {
 
     /// The edit of this service did not happen, so its changes wait again.
     /// Answers which those are.
-    pub fn fail(&mut self, service: Id, why: &Wording) -> Vec<Ends> {
+    pub fn fail(&mut self, service: Id, why: &str) -> Vec<Ends> {
         let mut lines = self.sent(service);
         if lines.is_empty() {
             // It was refused before it was sent.
             lines = self.lines(service);
         }
-        self.set(&lines, &Stage::Failed(why.clone()));
+        self.set(&lines, &Stage::Failed(why.into()));
         lines
     }
 
@@ -135,33 +147,58 @@ impl Changes {
     }
 
     /// Why the last edit of this service failed.
-    pub fn failure(&self, service: Id) -> Option<&Wording> {
+    pub fn failure(&self, service: Id) -> Option<&str> {
         self.0.iter().find_map(|((of, _), (_, stage))| match stage {
-            Stage::Failed(why) if *of == service => Some(why),
+            Stage::Failed(why) if *of == service => Some(why.as_str()),
             _ => None,
         })
     }
 }
 
-/// The folders of a container that a volume cannot take: those that hold a
-/// volume, and those that another draft is for.
-pub fn taken(service: &ServiceResource, container: usize, changes: &Changes) -> BTreeSet<String> {
-    let changes = changes.of(service.id);
+/// The folders of a container that hold a volume, without those that a draft
+/// takes it from. `None` without that container.
+fn held(service: &ServiceResource, container: &str, changes: &Changes) -> Option<BTreeSet<String>> {
     let leaving = |volume: Id| {
+        let changes = changes.of(service.id);
         let mut changes = changes.iter();
         changes.any(|(of, change)| *of == volume && **change == Change::Detach)
     };
-    let containers = &service.spec.workload.config.containers;
-    let now = containers.get(container).into_iter();
-    let now = now
-        .flat_map(|container| &container.volumes)
-        .filter(|used| !leaving(used.id))
-        .filter_map(|used| used.destination.clone());
-    let coming = changes.iter().filter_map(|(_, change)| match change {
-        Change::Attach(folder) if folder.container == container => Some(folder.path.clone()),
-        _ => None,
-    });
-    now.chain(coming).collect()
+    let mut containers = service.spec.workload.config.containers.iter();
+    let container = containers.find(|known| known.name == container)?;
+    let staying = container.volumes.iter().filter(|used| !leaving(used.id));
+    Some(
+        staying
+            .filter_map(|used| used.destination.clone())
+            .collect(),
+    )
+}
+
+/// The folders of a container that a volume cannot take: those that hold a
+/// volume, and those that another draft is for.
+pub fn taken(service: &ServiceResource, container: &str, changes: &Changes) -> BTreeSet<String> {
+    let mut taken = held(service, container, changes).unwrap_or_default();
+    for (_, change) in changes.of(service.id) {
+        match change {
+            Change::Attach(folder) if folder.container == container => {
+                taken.insert(folder.path.clone());
+            }
+            _ => {}
+        }
+    }
+    taken
+}
+
+/// Whether the folder of a draft can still be had, as the service is now.
+pub fn fits(
+    service: &ServiceResource,
+    folder: &Folder,
+    changes: &Changes,
+) -> Result<(), BadFolder> {
+    match held(service, &folder.container, changes) {
+        None => Err(BadFolder::Container),
+        Some(held) if held.contains(&folder.path) => Err(BadFolder::Taken),
+        Some(_) => Ok(()),
+    }
 }
 
 /// A folder that is free, to start from.
@@ -182,6 +219,8 @@ pub enum BadFolder {
     /// The system of the container is in it.
     System,
     Taken,
+    /// The container that it is in is gone.
+    Container,
 }
 
 /// The folders that belong to the system of a container. The API refuses them
@@ -233,7 +272,6 @@ pub fn folder(typed: &str, taken: &BTreeSet<String>) -> Result<String, BadFolder
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::errors;
 
     fn id(number: u8) -> Id {
         format!("00000000-0000-4000-8000-0000000000{number:02x}")
@@ -243,7 +281,7 @@ mod tests {
 
     fn at(path: &str) -> Change {
         Change::Attach(Folder {
-            container: 0,
+            container: "api".into(),
             path: path.into(),
         })
     }
@@ -261,9 +299,9 @@ mod tests {
 
         changes.send(api);
         assert!(changes.is_sending());
-        changes.fail(api, &errors::NOT_SIGNED_IN);
+        changes.fail(api, "Refused.");
         assert!(!changes.is_sending());
-        assert_eq!(changes.failure(api), Some(&errors::NOT_SIGNED_IN));
+        assert_eq!(changes.failure(api), Some("Refused."));
         assert_eq!(changes.failure(web), None);
         assert_eq!(changes.len(), 3, "what failed still waits");
 
@@ -286,10 +324,10 @@ mod tests {
         changes.add((id(1), id(11)), at("/data"));
         changes.send(id(1));
         changes.add((id(1), id(12)), at("/files"));
-        let failed = changes.fail(id(1), &errors::NOT_SIGNED_IN);
+        let failed = changes.fail(id(1), "Refused.");
         assert_eq!(failed, [(id(1), id(11))]);
         // A canvas that refuses to send refuses all of it.
-        let refused = changes.fail(id(1), &errors::NOT_SIGNED_IN);
+        let refused = changes.fail(id(1), "Refused.");
         assert_eq!(refused, [(id(1), id(11)), (id(1), id(12))]);
     }
 
@@ -301,6 +339,23 @@ mod tests {
         changes.keep(&BTreeSet::from([(id(1), id(12))]));
         assert!(!changes.has((id(1), id(11))));
         assert!(changes.has((id(1), id(12))));
+    }
+
+    #[test]
+    fn a_change_that_could_not_be_drawn_is_not_taken_back() {
+        let (hidden, other) = ((id(1), id(11)), (id(2), id(12)));
+        let mut changes = Changes::default();
+        changes.add(hidden, at("/data"));
+        changes.add(other, at("/data"));
+        changes.shown(&BTreeSet::from([other]));
+        // Someone takes the other one back.
+        changes.keep(&BTreeSet::new());
+        assert!(changes.has(hidden));
+        assert!(!changes.has(other));
+        // Once it is drawn, it goes with its line too.
+        changes.shown(&BTreeSet::from([hidden]));
+        changes.keep(&BTreeSet::new());
+        assert!(changes.is_empty());
     }
 
     #[test]

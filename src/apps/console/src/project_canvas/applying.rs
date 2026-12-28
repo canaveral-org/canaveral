@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use canaveral_sdk::types::{Id, ServiceResource};
+use canaveral_sdk::{
+    types::{Id, ServiceResource},
+    Error,
+};
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
@@ -11,7 +14,7 @@ use gpui_kit::{
 
 use super::{
     attach,
-    changes::{Change, Changes, Ends},
+    changes::{self, Change, Changes, Ends, Folder},
     map::{Map, Thing},
     provider::{self, ProjectBlocks},
     screen::ProjectCanvas,
@@ -150,10 +153,12 @@ impl ProjectCanvas {
                     true => map.joins.get(&end)?.as_ref().err(),
                     false => map.fixed.get(&end),
                 });
-                if let Some(why) = answers.into_iter().flatten().next() {
+                let answers = answers.into_iter().flatten().map(Refusal::new);
+                let folder = self.bad_folder(line.0, change, &changes);
+                if let Some(why) = answers.chain(folder).next() {
                     changes.remove(*line);
                     over.push(*line);
-                    impossible.push((*line, Refusal::new(why)));
+                    impossible.push((*line, why));
                 }
             }
         }
@@ -176,6 +181,8 @@ impl ProjectCanvas {
             refused
         });
         self.waiting.changes = changes;
+        let drawn = self.on_blocks(cx, |blocks, canvas| blocks.changed(canvas));
+        self.waiting.changes.shown(&drawn.unwrap_or_default());
         if applied && self.waiting.changes.is_empty() {
             kit::announce(words::APPLIED, cx);
         }
@@ -186,6 +193,15 @@ impl ProjectCanvas {
                 .dropped
                 .push(words::dropped(&name, &why.reason));
         }
+    }
+
+    /// Why the folder of a change cannot be had any more.
+    fn bad_folder(&self, service: Id, change: &Change, changes: &Changes) -> Option<Refusal> {
+        let Change::Attach(folder) = change else {
+            return None;
+        };
+        let fits = changes::fits(self.service_of(service)?, folder, changes);
+        fits.err().map(|why| Refusal::new(words::bad_folder(why)))
     }
 
     fn service_name(&self, service: Id) -> String {
@@ -210,7 +226,10 @@ impl ProjectCanvas {
                     self.waiting.sent.insert(service, id);
                     self.waiting.changes.send(service);
                 }
-                Err(why) => self.failed(service, &why, cx),
+                Err(why) => {
+                    let why = words::not_applied(&self.service_name(service), &why);
+                    self.failed(service, &why, cx);
+                }
             }
         }
         cx.notify();
@@ -221,6 +240,13 @@ impl ProjectCanvas {
         let version = self.service_of(service).ok_or_else(gone)?.version;
         let things = self.known_things().ok_or_else(gone)?;
         let spec = things.specs.get(&service).ok_or_else(gone)?.clone();
+        // One that was taken back may have made room for another.
+        let waiting = &self.waiting.changes;
+        for (_, change) in waiting.of(service) {
+            if let Some(why) = self.bad_folder(service, change, waiting) {
+                return Err(words::refused(&why));
+            }
+        }
         let handed = self.on_blocks(cx, |blocks, canvas| blocks.submit(service, canvas));
         handed
             .unwrap_or(Ok(()))
@@ -228,7 +254,10 @@ impl ProjectCanvas {
         let changes = self.waiting.changes.of(service).into_iter();
         let changes: Vec<_> = changes
             .map(|(volume, change)| match change {
-                Change::Attach(folder) => (volume, Some((folder.container, folder.path.clone()))),
+                Change::Attach(folder) => {
+                    let Folder { container, path } = folder.clone();
+                    (volume, Some((container, path)))
+                }
                 Change::Detach => (volume, None),
             })
             .collect();
@@ -241,8 +270,9 @@ impl ProjectCanvas {
         api::change_volumes(place, version, &spec, &changes, reload, cx)
     }
 
-    /// The edit of a service did not happen, so its lines are drafts again.
-    fn failed(&mut self, service: Id, why: &Wording, cx: &mut Context<Self>) {
+    /// The edit of a service did not happen as far as anyone knows, so its
+    /// lines are drafts again.
+    fn failed(&mut self, service: Id, why: &str, cx: &mut Context<Self>) {
         let lines = self.waiting.changes.fail(service, why);
         self.on_blocks(cx, |blocks, canvas| {
             for line in lines {
@@ -258,7 +288,14 @@ impl ProjectCanvas {
         for (service, id) in self.waiting.sent.clone() {
             let outcome = match mutations.read(cx).state(id) {
                 Some(MutationState::Sending) => continue,
-                Some(MutationState::Failed(error)) => Err(errors::describe(error)),
+                // The project is read again, which takes away what was made.
+                Some(MutationState::Failed(Error::UncertainMutation(_))) => {
+                    Err(words::maybe_applied(&self.service_name(service)))
+                }
+                Some(MutationState::Failed(error)) => {
+                    let why = errors::describe_service_change(error);
+                    Err(words::not_applied(&self.service_name(service), &why))
+                }
                 // An answer without a version counts as soon as it is read.
                 Some(MutationState::Done(answer)) => Ok(answer["version"].as_u64().unwrap_or(0)),
                 None => Ok(0),
@@ -293,7 +330,7 @@ impl ProjectCanvas {
         }
         for service in waiting.changes.services() {
             if let Some(why) = waiting.changes.failure(service) {
-                texts.push(words::not_applied(&self.service_name(service), why));
+                texts.push(why.into());
             }
         }
         texts.extend(waiting.dropped.iter().cloned());
@@ -345,16 +382,13 @@ impl ProjectCanvas {
             .map(|id| {
                 let service = self.service_of(id);
                 let config = service.map(|service| &service.spec.workload.config);
-                let containers = config.map(|config| config.containers.as_slice());
-                let containers = containers.unwrap_or_default();
+                let several = config.is_some_and(|config| config.containers.len() > 1);
                 let mut texts: Vec<_> = changes
                     .of(id)
                     .into_iter()
                     .map(|(volume, change)| match change {
                         Change::Attach(folder) => {
-                            let inside = containers.get(folder.container);
-                            let inside = inside.filter(|_| containers.len() > 1);
-                            let inside = inside.map(|container| container.name.as_str());
+                            let inside = several.then_some(folder.container.as_str());
                             words::attaches(&label(volume), &folder.path, inside)
                         }
                         Change::Detach => words::detaches(&label(volume)),

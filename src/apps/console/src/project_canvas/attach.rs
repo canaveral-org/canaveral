@@ -39,8 +39,10 @@ pub fn open(
     let containers = &service.spec.workload.config.containers;
     let containers: Vec<_> = containers
         .iter()
-        .enumerate()
-        .map(|(index, one)| (one.name.clone(), changes::taken(service, index, changes)))
+        .map(|one| {
+            let taken = changes::taken(service, &one.name, changes);
+            (one.name.clone(), taken)
+        })
         .collect();
     let intro = words::where_in(&service.spec.name);
     let form = cx.new(|cx| {
@@ -77,13 +79,16 @@ impl FolderForm {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let free = BTreeSet::new();
-        let taken = self.containers.get(self.container);
-        let taken = taken.map_or(&free, |(_, taken)| taken);
-        match changes::folder(&self.path.value(cx), taken) {
-            Ok(path) => {
-                let container = self.container;
-                self.finish(Some(Folder { container, path }), cx);
+        let chosen = self.containers.get(self.container);
+        let chosen = chosen.ok_or(BadFolder::Container);
+        let folder = chosen.and_then(|(container, taken)| {
+            let path = changes::folder(&self.path.value(cx), taken)?;
+            let container = container.clone();
+            Ok(Folder { container, path })
+        });
+        match folder {
+            Ok(folder) => {
+                self.finish(Some(folder), cx);
                 kit::close_dialog(window, cx);
             }
             Err(problem) => {

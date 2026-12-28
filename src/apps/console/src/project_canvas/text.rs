@@ -129,6 +129,7 @@ pub fn bad_folder(problem: BadFolder) -> &'static str {
             "The container needs this folder itself. Choose another, such as /data."
         }
         BadFolder::Taken => "Another volume is in this folder already.",
+        BadFolder::Container => "The container for it is not there any more.",
     }
 }
 
@@ -157,6 +158,14 @@ pub fn detaches(volume: &str) -> String {
 /// Why the changes of a service did not happen.
 pub fn not_applied(service: &str, why: &Wording) -> String {
     format!("{service} did not change. {} {}", why.what, why.then)
+}
+
+/// The answer to the changes of a service was lost.
+pub fn maybe_applied(service: &str) -> String {
+    format!(
+        "{service} may have changed, because the answer was lost. Look at its lines before you \
+         apply this again."
+    )
 }
 
 /// A change that is not possible any more.

@@ -78,8 +78,30 @@ impl Drawing {
         requests
     }
 
+    /// Draws a line from a service to the nearest volume that is free, in the
+    /// folder that is offered.
+    fn draw_from(&self, cx: &mut TestAppContext, service: usize) {
+        let id = self.shop.services[service]["id"].as_str().unwrap();
+        self.shop.answer_panel(&self.fixture, service);
+        self.at(cx, Thing::Service(parsed(id)));
+        // The first point is for addresses, and the next one for volumes.
+        press(cx, self.window, &["c", "c", "right", "enter"]);
+        let tree = self.says(cx);
+        assert!(tree.contains("finds the volume in this folder"), "{tree}");
+        press(cx, self.window, &["enter"]);
+    }
+
     /// Presses a button that sends an edit, and does not wait for the answer.
     fn send(&self, cx: &mut TestAppContext, button: &'static str) -> FakeRequest {
+        self.send_all(cx, button, 1).remove(0)
+    }
+
+    fn send_all(
+        &self,
+        cx: &mut TestAppContext,
+        button: &'static str,
+        count: usize,
+    ) -> Vec<FakeRequest> {
         let before = self.edits().len();
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
@@ -90,9 +112,10 @@ impl Drawing {
         // The request goes out on a thread of the SDK.
         let sent = (0..5_000).find_map(|_| {
             thread::sleep(Duration::from_millis(1));
-            self.edits().into_iter().nth(before)
+            let sent = self.edits().split_off(before);
+            (sent.len() == count).then_some(sent)
         });
-        sent.expect("an edit is sent")
+        sent.expect("the edits are sent")
     }
 }
 
@@ -101,16 +124,92 @@ const WAITS: &str = "1 change is not applied yet.";
 #[gpui_kit::test]
 async fn a_line_can_start_at_the_service_too(cx: &mut TestAppContext) {
     let drawing = Drawing::new(cx, |_, _| {}).await;
-    let service = drawing.shop.services[0]["id"].as_str().unwrap();
-    drawing.shop.answer_panel(&drawing.fixture, 0);
-    drawing.at(cx, Thing::Service(parsed(service)));
-    // The first point is for addresses, and the next one for volumes.
-    press(cx, drawing.window, &["c", "c", "right", "enter"]);
+    drawing.draw_from(cx, 0);
+    assert!(drawing.says(cx).contains(WAITS));
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+}
+
+#[gpui_kit::test]
+async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |shop, volume| {
+        shop.service("web", 1);
+        shop.attach(0, json!([{ "id": volume, "destination": "/data" }]));
+        shop.free_volume();
+        shop.free_volume();
+    })
+    .await;
+    let window = drawing.window;
+    // One service gets two changes, in one edit.
+    drawing.at_volume(cx);
+    press(cx, window, &["l", "delete"]);
+    drawing.draw_from(cx, 0);
+    drawing.draw_from(cx, 1);
+    drawing.at_volume(cx);
     let tree = drawing.says(cx);
-    assert!(
-        tree.contains("api finds the volume in this folder"),
-        "{tree}"
-    );
+    assert!(tree.contains("3 changes are not applied yet."), "{tree}");
+
+    click(cx, window, "review");
+    let answers = [(); 2].map(|()| drawing.fixture.api.reply_later("editService"));
+    let asked = drawing.send_all(cx, "apply", 2);
+    let api = drawing.shop.services[0]["id"].as_str().unwrap().to_owned();
+    for (asked, answer) in asked.iter().zip(answers) {
+        drawing.shop.answer(&drawing.fixture);
+        if !asked.path.contains(&api) {
+            answer.send(FakeResponse::problem(403, "forbidden"));
+            continue;
+        }
+        let volumes = asked
+            .body
+            .pointer("/spec/workload/config/containers/0/volumes");
+        let volumes = volumes.unwrap().as_array().unwrap();
+        let [new] = &volumes[..] else {
+            panic!("one goes and one comes: {volumes:?}");
+        };
+        assert_ne!(new["id"], json!(drawing.volume));
+        assert_eq!(new["destination"], "/data", "the other makes room");
+        drawing.shop.attach(0, json!([new]));
+        answer.send(FakeResponse::new(200, drawing.shop.services[0].clone()));
+    }
+    settle(cx);
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    let tree = drawing.says(cx);
+    assert!(tree.contains("web did not change."), "{tree}");
+    assert!(!tree.contains("api did not change"), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
+    let lines = drawing.lines(cx);
+    let count = |state| lines.iter().filter(|line| **line == state).count();
+    assert_eq!(count(ConnectionState::Real), 1, "{lines:?}");
+    assert_eq!(count(ConnectionState::Draft), 1, "{lines:?}");
+}
+
+#[gpui_kit::test]
+async fn a_lost_answer_is_not_called_a_refusal(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let window = drawing.window;
+    drawing.draw(cx);
+    press(cx, window, &["enter"]);
+    click(cx, window, "review");
+    // The SDK tries once more by itself.
+    drawing.fixture.api.disconnect("editService");
+    drawing.fixture.api.disconnect("editService");
+    drawing.shop.answer(&drawing.fixture);
+    click(cx, window, "apply");
+    let tree = drawing.says(cx);
+    assert!(tree.contains("api may have changed"), "{tree}");
+    assert!(!tree.contains("did not change"), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+
+    // It was made after all, which the next reading shows.
+    let volumes = json!([{ "id": drawing.volume, "destination": "/data" }]);
+    drawing.shop.attach(0, volumes);
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    let tree = drawing.says(cx);
+    assert!(!tree.contains("may have changed"), "{tree}");
+    assert!(!tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
 }
 
 #[gpui_kit::test]
@@ -227,7 +326,7 @@ async fn a_refused_edit_leaves_the_line_as_a_draft(cx: &mut TestAppContext) {
     settle(cx);
     let tree = drawing.says(cx);
     assert!(
-        tree.contains("api did not change. Someone changed this"),
+        tree.contains("api did not change. The service changed just before"),
         "{tree}"
     );
     assert!(tree.contains(WAITS), "{tree}");
@@ -280,6 +379,70 @@ async fn a_line_is_taken_away_once_that_is_applied(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(drawing.lines(cx), []);
     assert!(!drawing.says(cx).contains("applied"));
+}
+
+#[gpui_kit::test]
+async fn a_draft_goes_when_someone_else_takes_its_folder(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |shop, _| {
+        shop.free_volume();
+    })
+    .await;
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    assert!(drawing.says(cx).contains(WAITS));
+    let other = drawing.shop.volumes[1]["id"].clone();
+    let volumes = json!([{ "id": other, "destination": "/data" }]);
+    drawing.shop.attach(0, volumes);
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    let tree = drawing.says(cx);
+    let why = "A change of api was taken back. Another volume is in this folder already.";
+    assert!(tree.contains(why), "{tree}");
+    assert!(!tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
+}
+
+#[gpui_kit::test]
+async fn a_draft_stays_with_its_container_when_others_come_before_it(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let window = drawing.window;
+    drawing.draw(cx);
+    press(cx, window, &["enter"]);
+    drawing.shop.attach(0, json!([]));
+    let config = &mut drawing.shop.services[0]["spec"]["workload"]["config"];
+    let containers = config["containers"].as_array_mut().unwrap();
+    let mut first = containers[0].clone();
+    first["name"] = json!("before");
+    containers.insert(0, first);
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    assert!(drawing.says(cx).contains(WAITS));
+
+    click(cx, window, "review");
+    let answer = drawing.fixture.api.reply_later("editService");
+    let asked = drawing.send(cx, "apply");
+    let volumes = |container: usize| {
+        let config = &asked.body["spec"]["workload"]["config"];
+        config["containers"][container]["volumes"].clone()
+    };
+    assert_eq!(volumes(0), json!([]));
+    let wanted = json!([{ "id": drawing.volume, "destination": "/data" }]);
+    assert_eq!(volumes(1), wanted);
+    answer.send(FakeResponse::problem(403, "forbidden"));
+    settle(cx);
+
+    // Without its container there is nowhere to put it.
+    let config = &mut drawing.shop.services[0]["spec"]["workload"]["config"];
+    config["containers"].as_array_mut().unwrap().truncate(1);
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    let tree = drawing.says(cx);
+    assert!(
+        tree.contains("The container for it is not there any more."),
+        "{tree}"
+    );
+    assert!(!tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.edits().len(), 1);
 }
 
 #[gpui_kit::test]
