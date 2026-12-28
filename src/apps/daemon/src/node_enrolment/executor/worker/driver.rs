@@ -60,6 +60,11 @@ impl ContainerDriver {
         }
     }
 
+    /// Stops taking exits as natural ones, before the task is asked to end.
+    pub(super) fn ending(&self) {
+        self.forced.store(true, Ordering::Release);
+    }
+
     pub(super) fn fence(&self) {
         self.forced.store(true, Ordering::Release);
         self.armed_until.store(0, Ordering::Release);

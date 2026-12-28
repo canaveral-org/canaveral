@@ -12,11 +12,16 @@
 //! only what is missing. This also finishes a restart that ended between its
 //! two edits.
 
+use super::output::control;
 use crate::api::*;
 use std::time::Duration;
 
 /// How often an edit is tried while the service changes underneath it.
 const ATTEMPTS: u8 = 16;
+/// The receipts a caller needs room for before a service is stopped: one for
+/// this stop and one for each attempt to start it. A caller has a limited number
+/// in a day, and without one for the start the service would stay stopped.
+const ROOM: u16 = 1 + ATTEMPTS as u16;
 /// How often an edit is tried again while this node cannot reach the store. By
 /// then the service may be stopped, also when the stop got no answer.
 const UNREACHABLE: u8 = 20;
@@ -73,28 +78,37 @@ impl<S: Store + 'static> Restart<'_, S> {
     async fn edit(&self, stopped: bool) -> ApiResult<Version> {
         for attempt in 0..ATTEMPTS {
             let mut command = self.command(stopped, attempt)?;
-            let applied = match self.state.replay(command.clone()).await? {
-                Some(applied) => applied,
-                None => {
-                    let service = self.service().await?;
-                    if service.state != PermanentState::Desired {
-                        return Err(ErrorCode::PermanentBusy.into());
-                    }
-                    if service.spec.stopped() == stopped {
-                        // Nothing runs that a restart could replace, or
-                        // someone else started the service in between.
-                        return if stopped {
-                            Err(ErrorCode::PermanentBusy.into())
-                        } else {
-                            Ok(service.version)
-                        };
-                    }
+            let made = if stopped {
+                self.state.replay_with_room(command.clone(), ROOM).await?
+            } else {
+                self.state.replay(command.clone()).await?
+            };
+            let applied = if let Some(applied) = made {
+                applied
+            } else {
+                let service = self.service().await?;
+                if service.state != PermanentState::Desired {
+                    return Err(ErrorCode::PermanentBusy.into());
+                }
+                if service.spec.stopped() != stopped {
                     command.if_match = Some(service.version);
                     // The settings stay as their manager wrote them, so this
                     // is no drift.
                     command.mutation =
                         self.mutation(stopped, service.drift.unwrap_or(service.managed_by));
                     self.state.propose(command).await?
+                } else if stopped {
+                    // This very stop may have been made since the lookup, by an
+                    // earlier try whose answer was late or by the same request
+                    // sent twice. Otherwise nothing runs that a restart could
+                    // replace.
+                    self.state
+                        .replay(command)
+                        .await?
+                        .ok_or(ErrorCode::PermanentBusy)?
+                } else {
+                    // Someone else started the service in between.
+                    return Ok(service.version);
                 }
             };
             match applied {
@@ -134,10 +148,18 @@ impl<S: Store + 'static> Restart<'_, S> {
         }
     }
 
-    async fn service(&self) -> ApiResult<Box<PermanentResource>> {
-        let kind = QueryKind::Get(Subject::Object(self.object));
-        match self.state.read(self.actor, kind).await?.value {
-            View::Resource(Resource::Permanent(service)) => Ok(service),
+    /// The service as control knows it. A key may write a service without
+    /// reading it, so this is not read as the caller. [`State::replay`] has
+    /// checked by now that the caller may change it, and the caller only
+    /// learns the version.
+    async fn service(&self) -> ApiResult<PermanentResource> {
+        let control = control(self.state).await.ok_or(ErrorCode::Unavailable)?;
+        let kind = QueryKind::PermanentExecution {
+            object: self.object,
+            replica: 0,
+        };
+        match self.state.read(control, kind).await?.value {
+            View::PermanentExecution(view) => Ok(view.resource),
             _ => Err(ErrorCode::Internal.into()),
         }
     }

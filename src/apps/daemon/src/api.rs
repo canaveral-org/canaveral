@@ -133,11 +133,26 @@ impl<S: Store> State<S> {
     /// The committed outcome of `command`'s operation, without proposing it.
     /// `None` means the operation has not committed and would be new work.
     pub(crate) async fn replay(&self, command: CommandV2) -> ApiResult<Option<Applied>> {
-        let View::Replay(outcome) = self
-            .read(command.actor, QueryKind::Replay(Box::new(command)))
-            .await?
-            .value
-        else {
+        let actor = command.actor;
+        self.outcome(actor, QueryKind::Replay(Box::new(command)))
+            .await
+    }
+
+    /// As [`Self::replay`], but new work is refused unless the caller has room
+    /// for this many receipts.
+    pub(crate) async fn replay_with_room(
+        &self,
+        command: CommandV2,
+        receipts: u16,
+    ) -> ApiResult<Option<Applied>> {
+        let actor = command.actor;
+        let command = Box::new(command);
+        self.outcome(actor, QueryKind::ReplayWithRoom { command, receipts })
+            .await
+    }
+
+    async fn outcome(&self, actor: Actor, kind: QueryKind) -> ApiResult<Option<Applied>> {
+        let View::Replay(outcome) = self.read(actor, kind).await?.value else {
             return Err(ErrorCode::Internal.into());
         };
         match outcome {
