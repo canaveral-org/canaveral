@@ -230,6 +230,13 @@ fn a_node_keeps_what_the_earlier_setup_could_not_continue() {
     host.file(&volume, b"rows", 0o600, 0, 0);
     refused(Removal::GiveBack);
     host.remove_file(&volume).unwrap();
+    // A snapshot outlives its volume.
+    let snapshots = format!("{volumes}/.snapshots");
+    host.directory(&snapshots, 0o700, 0, 0);
+    host.directory(&format!("{snapshots}/snapshot-2"), 0o700, 0, 0);
+    refused(Removal::GiveBack);
+    host.remove_directory(&format!("{snapshots}/snapshot-2"), true)
+        .unwrap();
     // The executor started one after the command line had looked.
     host.state.borrow_mut().containers_left = true;
     refused(Removal::GiveBack);

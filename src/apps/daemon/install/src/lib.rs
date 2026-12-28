@@ -68,7 +68,10 @@ pub enum Error {
     Unhealthy,
     JoinProbe(String),
     JoinActivation(Box<Error>),
-    RolledBack,
+    /// With what stopped the upgrade, unless an earlier run saw it.
+    RolledBack(Option<Box<Error>>),
+    /// A file system of its own in the directory for containers.
+    Mounted(String),
 }
 
 impl fmt::Display for Error {
@@ -94,7 +97,17 @@ impl fmt::Display for Error {
                 Ok(())
             }
             Self::JoinActivation(cause) => write!(out, "{cause}. The cluster still counts this member. Retry install, or retire the member before purge."),
-            Self::RolledBack => out.write_str("the upgrade failed and the previous service was restored"),
+            Self::RolledBack(cause) => {
+                out.write_str("the upgrade failed and the previous service was restored")?;
+                cause
+                    .as_ref()
+                    .map_or(Ok(()), |cause| write!(out, ": {cause}"))
+            }
+            Self::Mounted(name) => write!(
+                out,
+                "another file system is mounted at `{name}` for {}; unmount it and run this command again",
+                layout::CONTAINERS
+            ),
         }
     }
 }
@@ -789,6 +802,7 @@ impl<'a, H: Host> Installer<'a, H> {
             return Err(Error::Invalid("missing install journal operation"));
         };
         let current = manifest.release.clone().filter(|_| manifest.active);
+        let mut cause = None;
         let joining = current.is_none() && manifest.deployment.joins();
         if stage && (!joining || !matches!(phase, Phase::Prepare | Phase::AwaitJoin)) {
             return Err(Error::Invalid("service activation is already in progress"));
@@ -853,6 +867,7 @@ impl<'a, H: Host> Installer<'a, H> {
                 );
                 if activation_failed && current.as_ref().is_some_and(|current| current != &target) {
                     self.set_phase(manifest, &target, Phase::Restore, state_backup)?;
+                    cause = Some(Box::new(error));
                 } else {
                     if activation_failed && current.is_none() {
                         manifest.operation = Some(Operation::Remove {
@@ -912,7 +927,7 @@ impl<'a, H: Host> Installer<'a, H> {
         manifest.cleanup = true;
         self.save(manifest)?;
         self.finish_cleanup(manifest)?;
-        Err(Error::RolledBack)
+        Err(Error::RolledBack(cause))
     }
 
     fn set_phase(
@@ -1199,7 +1214,12 @@ impl<'a, H: Host> Installer<'a, H> {
             self.host.remove_directory(self.layout.state, true)?;
             self.remove_empty(parent(self.layout.config))?;
             if manifest.deployment.runtime.is_some() {
-                self.host.remove_directory(layout::CONTAINERS, true)?;
+                self.host
+                    .remove_directory(layout::CONTAINERS, true)
+                    .map_err(|error| match error {
+                        Error::Foreign(name) => Error::Mounted(name),
+                        error => error,
+                    })?;
             }
             account::remove(self.host, self.layout, &manifest.account)?;
             if let Some(account) = &manifest.supervisor_account {
