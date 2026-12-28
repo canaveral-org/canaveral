@@ -1505,9 +1505,10 @@ fn migrate(
             // Format 75 gates nested volume paths, temporary folders and
             // commands given by name.
             // Format 76 gates moving a volume to another node.
-            // Format 77 gates stored settings and the record of their changes.
+            // Format 77 gates the earlier settings of a service.
+            // Format 78 gates stored settings and the record of their changes.
             // None of them changes the SQLite tables.
-            56..=77 => {
+            56..=78 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

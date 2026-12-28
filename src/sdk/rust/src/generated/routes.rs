@@ -1388,6 +1388,26 @@ pub(crate) const CONNECT_SERVICE: Route = Route {
     body: false,
 };
 
+/// `rollBackService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback`
+pub(crate) const ROLL_BACK_SERVICE: Route = Route {
+    operation_id: "rollBackService",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `listServiceVersions`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions`
+pub(crate) const LIST_SERVICE_VERSIONS: Route = Route {
+    operation_id: "listServiceVersions",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listProjectSettingChanges`: `GET /organisations/{organisationId}/projects/{projectId}/setting-changes`
 pub(crate) const LIST_PROJECT_SETTING_CHANGES: Route = Route {
     operation_id: "listProjectSettingChanges",
@@ -1858,6 +1878,8 @@ pub(crate) const ROUTES: &[Route] = &[
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
+    ROLL_BACK_SERVICE,
+    LIST_SERVICE_VERSIONS,
     LIST_PROJECT_SETTING_CHANGES,
     LIST_PROJECT_SETTINGS,
     CHANGE_PROJECT_SETTING,

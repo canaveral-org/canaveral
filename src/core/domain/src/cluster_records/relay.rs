@@ -351,6 +351,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CreatePermanent { .. }
         | Mutation::CreateClusterVm { .. }
         | Mutation::EditPermanent { .. }
+        | Mutation::RollBackService { .. }
         | Mutation::DeletePermanent { .. }
         | Mutation::ManagePermanent { .. }
         | Mutation::CreateDatabase { .. }

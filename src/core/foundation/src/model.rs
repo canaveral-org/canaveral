@@ -313,6 +313,8 @@ errors! {
     PermanentReportAuthority => ("permanent_report_authority", 409, "Node has no current observation authority"),
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
+    ServiceVersionNotKept => ("service_version_not_kept", 409, "This version of the service is not kept"),
+    ServiceVersionVolumeMissing => ("service_version_volume_missing", 409, "A volume of this version no longer exists"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
     ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
     ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),

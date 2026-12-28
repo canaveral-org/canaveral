@@ -1442,6 +1442,14 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::RollBackService {
+                object: permanent_object,
+                generation: 1,
+                manager: PermanentManager::Stack { id },
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::DeletePermanent {
                 object: permanent_object,
             },

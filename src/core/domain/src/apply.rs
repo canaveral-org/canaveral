@@ -123,6 +123,7 @@ pub enum RecordKey {
     ProjectNetworkHost(Uuid),
     ProjectNetworkSequence,
     PinnedServiceImages(Object),
+    ServiceHistory(Object),
     RemoteProgress(Object, u16),
     CapacityLedger(Uuid),
     AssignmentNode(Uuid),
@@ -425,6 +426,7 @@ pub enum Record {
     ProjectNetwork(ProjectNetwork),
     ProjectNetworkHost(Vec<ProjectScope>),
     PinnedServiceImages(PinnedServiceImages),
+    ServiceHistory(ServiceHistory),
     RemoteProgress(RemoteProgress),
     CapacityLedger(CapacityLedger),
     AssignmentNode(Uuid),
@@ -916,6 +918,8 @@ pub enum CommandRules {
     /// Also accepts nested volume paths, temporary folders and commands given
     /// by name.
     ServiceFolders,
+    /// Also keeps the earlier settings of a service.
+    ServiceHistory,
     /// Also knows stored settings and the record of their changes.
     Settings,
 }
@@ -937,7 +941,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder => false,
-            Self::ServiceFolders | Self::Settings => true,
+            Self::ServiceFolders | Self::ServiceHistory | Self::Settings => true,
         }
     }
 
@@ -955,6 +959,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::LevelOrder
             | Self::ServiceFolders
+            | Self::ServiceHistory
             | Self::Settings => true,
         }
     }
@@ -971,6 +976,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::LevelOrder
             | Self::ServiceFolders
+            | Self::ServiceHistory
             | Self::Settings => true,
         }
     }
@@ -989,7 +995,8 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder
-            | Self::ServiceFolders => false,
+            | Self::ServiceFolders
+            | Self::ServiceHistory => false,
             Self::Settings => true,
         }
     }
@@ -1009,6 +1016,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::LevelOrder
             | Self::ServiceFolders
+            | Self::ServiceHistory
             | Self::Settings => true,
         }
     }
@@ -1028,6 +1036,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::LevelOrder
             | Self::ServiceFolders
+            | Self::ServiceHistory
             | Self::Settings => true,
         }
     }
@@ -1045,7 +1054,31 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings => false,
-            Self::HostDrain | Self::LevelOrder | Self::ServiceFolders | Self::Settings => true,
+            Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
+            | Self::ServiceHistory
+            | Self::Settings => true,
+        }
+    }
+
+    /// Whether an edit keeps the settings that it replaces.
+    fn service_history(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders => false,
+            Self::ServiceHistory | Self::Settings => true,
         }
     }
 
@@ -1064,6 +1097,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::LevelOrder
             | Self::ServiceFolders
+            | Self::ServiceHistory
             | Self::Settings => true,
         }
     }
@@ -1083,6 +1117,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::LevelOrder
             | Self::ServiceFolders
+            | Self::ServiceHistory
             | Self::Settings => true,
         }
     }
@@ -1102,6 +1137,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::LevelOrder
             | Self::ServiceFolders
+            | Self::ServiceHistory
             | Self::Settings => true,
         }
     }
@@ -1119,7 +1155,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain => false,
-            Self::LevelOrder | Self::ServiceFolders | Self::Settings => true,
+            Self::LevelOrder | Self::ServiceFolders | Self::ServiceHistory | Self::Settings => true,
         }
     }
 
@@ -1137,6 +1173,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::LevelOrder
             | Self::ServiceFolders
+            | Self::ServiceHistory
             | Self::Settings => ProjectRules::AdminsBuild,
         }
     }
@@ -1740,6 +1777,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
             container::placement::architectures(reader, identity, project)?,
         ),
+        QueryKind::ServiceVersions(object) => View::ServiceVersions(Box::new(
+            container::history::versions(reader, identity, object)?,
+        )),
         QueryKind::ServicePlacement {
             object,
             replica,

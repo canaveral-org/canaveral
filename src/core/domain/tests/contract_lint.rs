@@ -380,6 +380,7 @@ fn contract_lint() {
                             | "manageVolume"
                             | "manageService"
                             | "manageRoute"
+                            | "rollBackService"
                             | "verifyHostname"
                             | "setNodePlacement"
                             | "setPriorityLevels"

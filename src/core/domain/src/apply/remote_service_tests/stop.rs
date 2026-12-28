@@ -200,7 +200,7 @@ pub(super) fn report(
 }
 
 /// Three running replicas: 0 and 2 on HOST, 1 on SECOND.
-fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
+pub(super) fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
     let (mut tx, object, owner) = status_fixture(&[HOST, SECOND], 3);
     drive(&mut tx, object);
     let works = [0, 1, 2].map(|replica| work(&tx, object, replica));

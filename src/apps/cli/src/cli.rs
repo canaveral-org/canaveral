@@ -44,6 +44,8 @@ mod recovery_key;
 pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/rollback.rs"]
+mod rollback;
 #[path = "storage/secret.rs"]
 mod secret;
 #[path = "compute/service_image.rs"]

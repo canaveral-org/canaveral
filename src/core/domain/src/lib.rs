@@ -16,6 +16,7 @@ pub mod persistence;
 mod recovery_approval;
 mod recovery_key;
 mod remote_service;
+mod service_history;
 mod store;
 mod wire;
 
@@ -156,6 +157,10 @@ pub use remote_service::{
     MoveReason, PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal,
     RemoteResult, RemoteVolumeWork, ServiceMove, ServiceMoves, ServiceVolumeCopy, StandIn,
     WithdrawnSlot,
+};
+pub use service_history::{
+    KeptServiceVersion, ServiceChange, ServiceChangeActor, ServiceHistory, ServiceVersion,
+    ServiceVersions, MAX_SERVICE_VERSIONS,
 };
 pub use store::LocalVolumeCursor;
 pub use store::MAX_OPEN_PERMITS;

@@ -1,7 +1,11 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 77 gates stored settings and the record of their changes. An earlier
+//! Schema 78 gates stored settings and the record of their changes. An earlier
 //! reader knows neither the rows nor the commands.
+//!
+//! Schema 77 gates the earlier settings of a service. An earlier reader does
+//! not know the record or the command that goes back to one, and would keep
+//! none of the settings that an edit replaces.
 //!
 //! Schema 76 gates moving a volume to another node. A move holds a
 //! second copy of the volume, and an earlier reader neither knows that copy
@@ -73,17 +77,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 77;
+pub(crate) const SCHEMA_VERSION: u32 = 78;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP65";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP66";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/53";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/54";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/53-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/54-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_settings {
-    pub(crate) const SCHEMA_VERSION: u32 = 76;
+    pub(crate) const SCHEMA_VERSION: u32 = 77;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP65";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/53";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/53-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_history {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP64";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/52";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/52-vm-dispatch";
