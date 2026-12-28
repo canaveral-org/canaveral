@@ -166,6 +166,10 @@ impl Screens {
         {
             form.update(cx, |form, _| form.leave());
         }
+        if let (Some(nodes), false) = (&self.nodes, matches!(route, Route::Nodes | Route::Node(_)))
+        {
+            nodes.update(cx, |nodes, cx| nodes.leave(cx));
+        }
         match route {
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self
@@ -223,18 +227,9 @@ impl Screens {
                     .clone()
                     .into_any_element()
             }
-            Route::ProjectCanvas(organisation, project) => {
-                // Another project replaces the one kept, which stops reading.
-                let key = (organisation, project);
-                if self.canvas.as_ref().is_none_or(|(kept, _)| *kept != key) {
-                    let navigate = self.navigate.clone();
-                    let screen =
-                        cx.new(|cx| ProjectCanvas::new(organisation, project, navigate, cx));
-                    self.canvas = Some((key, screen));
-                }
-                let (_, screen) = self.canvas.as_ref().expect("just kept");
-                screen.clone().into_any_element()
-            }
+            Route::ProjectCanvas(organisation, project) => self
+                .open_canvas(organisation, project, cx)
+                .into_any_element(),
             Route::Project(organisation, project) => {
                 // Another project replaces the one kept, which stops reading.
                 let key = (organisation, project);
@@ -348,6 +343,24 @@ impl Screens {
     }
 
     /// The canvas of a project, if it is the one kept.
+    /// The canvas of a project. It is made when it is not the one kept.
+    pub fn open_canvas(
+        &mut self,
+        organisation: Id,
+        project: Id,
+        cx: &mut App,
+    ) -> Entity<ProjectCanvas> {
+        // Another project replaces the one kept, which stops reading.
+        let key = (organisation, project);
+        if let Some((_, screen)) = self.canvas.as_ref().filter(|(kept, _)| *kept == key) {
+            return screen.clone();
+        }
+        let navigate = self.navigate.clone();
+        let screen = cx.new(|cx| ProjectCanvas::new(organisation, project, navigate, cx));
+        self.canvas = Some((key, screen.clone()));
+        screen
+    }
+
     pub fn project_canvas(&self, organisation: Id, project: Id) -> Option<&Entity<ProjectCanvas>> {
         self.canvas
             .as_ref()
@@ -411,7 +424,7 @@ impl Screens {
         let nodes = self
             .nodes
             .get_or_insert_with(|| cx.new(|cx| NodesScreen::new(navigate, cx)));
-        nodes.update(cx, |nodes, _| nodes.show(open));
+        nodes.update(cx, |nodes, cx| nodes.show(open, cx));
         nodes.clone().into_any_element()
     }
 
@@ -429,6 +442,13 @@ impl Screens {
 
     pub fn placement(&self) -> Option<&Entity<PlacementScreen>> {
         self.placement.as_ref()
+    }
+
+    /// Lets a screen that `route` leaves behind stop what only its cards need.
+    pub fn left_for(&self, route: Route, cx: &mut App) {
+        if let Some(projects) = self.projects().filter(|_| route != Route::Projects) {
+            projects.update(cx, |screen, _| screen.rest());
+        }
     }
 
     pub fn projects(&self) -> Option<&Entity<ProjectsScreen>> {

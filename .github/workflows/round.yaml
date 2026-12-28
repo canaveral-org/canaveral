@@ -37,6 +37,9 @@ jobs:
         with:
           node-version: '24.22.3'
       - run: npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund
+      - run: tools/ci/retry.sh rustup toolchain install
+      # The plan reads the crate graph offline to choose the native suites.
+      - run: cargo fetch --locked
       - id: plan
         run: node tools/ci/round.mjs plan
   checks:
@@ -67,12 +70,20 @@ jobs:
       # Cargo would install it at first use, which fails when several start at once.
       - name: Install the pinned Rust toolchain
         working-directory: ${{ matrix.console && 'src/apps/console' || '.' }}
-        run: rustup toolchain install
+        run: '"$GITHUB_WORKSPACE/tools/ci/retry.sh" rustup toolchain install'
       - name: Install the libraries that GPUI links on Linux
         if: matrix.console
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+          tools/ci/retry.sh sudo apt-get update
+          tools/ci/retry.sh sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+      - name: Install what the native suite needs
+        if: matrix.packages != ''
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          tools/ci/retry.sh sudo apt-get update
+          tools/ci/retry.sh sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Install the repository's checkers
         if: matrix.tools
         env:
@@ -80,9 +91,9 @@ jobs:
           DENY_SHA256: 98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786
         run: |
           npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          tools/ci/retry.sh go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           go env GOPATH | sed 's|$|/bin|' >> "$GITHUB_PATH"
-          curl --fail --location --retry 3 -o "$RUNNER_TEMP/$DENY.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$DENY.tar.gz"
+          curl --fail --location --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$DENY.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$DENY.tar.gz"
           printf '%s  %s\n' "$DENY_SHA256" "$RUNNER_TEMP/$DENY.tar.gz" | shasum -a 256 --check
           tar -xzf "$RUNNER_TEMP/$DENY.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$DENY" >> "$GITHUB_PATH"
