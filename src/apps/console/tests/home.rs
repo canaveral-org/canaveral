@@ -107,8 +107,13 @@ async fn someone_without_machines_hears_that_their_app_is_healthy(cx: &mut TestA
     fixture.answer_me();
     let service = common::spread(0, "web", &[2]);
     let list = json!({ "items": [service], "nextCursor": null, "watchCursor": null });
+    let canvas = json!({ "places": [] });
     for _ in 0..8 {
-        for (operation, body) in [("listServices", &list), ("getService", &service)] {
+        for (operation, body) in [
+            ("listServices", &list),
+            ("getService", &service),
+            ("getProjectCanvas", &canvas),
+        ] {
             let answer = FakeResponse::new(200, body.clone());
             fixture.api.reply(operation, answer);
         }
