@@ -111,6 +111,8 @@ pub(super) enum FsEvent {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hook {
     BeforeDataOpen,
+    /// Before a transfer locks or probes the data file it was admitted to.
+    BeforeTransferLock,
     AfterRootFlock,
     BeforeUnlink,
     /// Before the staging marker write, which a queued fault fails.
@@ -244,6 +246,11 @@ fn write_attribute(
     Ok(())
 }
 
+/// The fencing record of an open data file, or none if it has lost it.
+pub(super) fn marker(file: &File) -> Result<Option<MarkerState>, Error> {
+    Ok(read_attribute::<VolumeMarker>(file, MARKER)?.map(|marker| marker.state))
+}
+
 /// The root transaction lock. Dropping it unlocks the open file description
 /// explicitly, so a descriptor that a concurrent fork inherited before its
 /// exec cannot keep the next transaction out.
@@ -341,6 +348,12 @@ impl Root {
             #[cfg(test)]
             faults: Default::default(),
         })
+    }
+
+    /// Run `hook` once when the engine next reaches `point`.
+    #[cfg(test)]
+    pub(super) fn on(&self, point: Hook, hook: impl FnOnce() + 'static) {
+        self.hooks.borrow_mut().push((point, Box::new(hook)));
     }
 
     #[cfg(test)]
@@ -1008,8 +1021,8 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 /// The platform's full-durability flush. Every caller goes through the
-/// recording wrappers on `Root`.
-fn full_sync(file: &File) -> Result<(), Error> {
+/// recording wrappers on `Root`, except a transfer, which has no root.
+pub(super) fn full_sync(file: &File) -> Result<(), Error> {
     #[cfg(target_os = "macos")]
     fs::fcntl_fullfsync(file)?;
     #[cfg(target_os = "linux")]

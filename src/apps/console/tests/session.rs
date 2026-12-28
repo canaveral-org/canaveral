@@ -125,6 +125,8 @@ async fn the_account_screen_shows_who_is_signed_in(cx: &mut TestAppContext) {
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    let notice = common::notice(cx, window);
+    assert_eq!(notice, None, "nothing needs attention");
 }
 
 #[gpui_kit::test]
@@ -209,6 +211,8 @@ async fn an_expired_session_can_be_tried_again(cx: &mut TestAppContext) {
     let (window, _) = open(cx, fixture.connection()).await;
     settle(cx);
     assert_eq!(state(cx), model::Session::Expired);
+    let notice = common::notice(cx, window);
+    assert_eq!(notice.as_deref(), Some("Session ended"));
 
     // The person signs in again with the command line tool.
     fixture.answer_me();
@@ -243,7 +247,7 @@ async fn a_list_refused_for_an_expired_session_ends_it(cx: &mut TestAppContext) 
 async fn an_unreachable_installation_loses_the_connection(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.api.disconnect("getMe");
-    open(cx, fixture.connection()).await;
+    let (window, _) = open(cx, fixture.connection()).await;
     settle(cx);
     let model::Session::ConnectionLost(wording) = state(cx) else {
         panic!("{:?}", state(cx));
@@ -252,6 +256,8 @@ async fn an_unreachable_installation_loses_the_connection(cx: &mut TestAppContex
         wording.what,
         "The Console could not reach the installation."
     );
+    let notice = common::notice(cx, window);
+    assert_eq!(notice.as_deref(), Some("Connection lost"));
 }
 
 fn address(cx: &mut TestAppContext) -> String {

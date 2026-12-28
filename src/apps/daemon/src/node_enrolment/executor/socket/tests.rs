@@ -1,0 +1,396 @@
+//! The daemon in these tests is hostile unless a test says otherwise.
+use super::super::tests::fixture;
+use super::*;
+use crate::node_enrolment::placement::Executor as _;
+
+struct Host {
+    // Removed last, after the door stops answering.
+    _directory: tempfile::TempDir,
+    socket: PathBuf,
+    queue: Queue,
+    served: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Host {
+    fn new(subject: SubjectId) -> Self {
+        // Unix socket paths are short, so stay out of a deep temporary path.
+        let directory = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        // The queue refuses the macOS alias of the temporary directory.
+        let root = directory.path().canonicalize().unwrap();
+        let queue = Queue::open_with_clock(root.join("queue"), subject, None).unwrap();
+        Self {
+            socket: root.join("executor.sock"),
+            queue,
+            served: None,
+            _directory: directory,
+        }
+    }
+
+    fn served_to(subject: SubjectId, account: u32) -> Self {
+        let mut host = Self::new(subject);
+        host.serve(account);
+        host
+    }
+
+    fn bind(&self) -> std::io::Result<UnixListener> {
+        Served {
+            socket: self.socket.clone(),
+            account: own(),
+            group: rustix::process::getegid().as_raw(),
+        }
+        .bind()
+    }
+
+    fn serve(&mut self, account: u32) {
+        let listener = self.bind().unwrap();
+        self.served = Some(tokio::spawn(serve(listener, account, self.queue.clone())));
+    }
+
+    fn stop(&mut self) {
+        if let Some(served) = self.served.take() {
+            served.abort();
+        }
+    }
+
+    fn client(&self) -> Client {
+        Client::new(self.socket.clone(), own())
+    }
+
+    fn rows(&self) -> usize {
+        std::fs::read_dir(&self.queue.root).unwrap().count()
+    }
+
+    /// Send bytes as they are and return whatever the executor answers.
+    async fn raw(&self, length: u32, body: &[u8]) -> Vec<u8> {
+        let mut connection = UnixStream::connect(&self.socket).await.unwrap();
+        connection.write_u32(length).await.unwrap();
+        // The executor may already have hung up on the length alone.
+        let _ = connection.write_all(body).await;
+        let _ = connection.shutdown().await;
+        let mut answer = Vec::new();
+        let _ = connection.read_to_end(&mut answer).await;
+        answer
+    }
+}
+
+fn own() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
+fn with_permit(dispatch: &RemoteDispatch, id: u64) -> RemoteDispatch {
+    let mut other = dispatch.clone();
+    other.work.permit.id = id;
+    other
+}
+
+#[tokio::test]
+async fn the_three_calls_reach_the_executors_own_queue() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own());
+    let client = host.client();
+    assert_eq!(client.start(&dispatch).await, RemoteResult::Unknown);
+    let intent = host.queue.intent(&dispatch).unwrap().unwrap();
+    assert_eq!(client.observe(&dispatch).await, RemoteResult::Unknown);
+    host.queue.refuse(&intent, "fixture").unwrap();
+    assert_eq!(client.observe(&dispatch).await, refused());
+    let progress = RemoteProgress {
+        work: dispatch.work,
+        sequence: 2,
+        result: refused(),
+    };
+    assert!(!host.queue.retirement_confirmed(&intent, &[]));
+    // The acknowledgement blocks, as it does in the placement loop.
+    let (acknowledged, client) =
+        tokio::task::spawn_blocking(move || (client.acknowledge_terminal(progress), client))
+            .await
+            .unwrap();
+    acknowledged.unwrap();
+    assert!(host.queue.retirement_confirmed(&intent, &[]));
+    assert!(client.unconfirmed().is_empty());
+}
+
+#[tokio::test]
+async fn another_account_is_refused_before_its_call_is_read() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own() + 1);
+    assert_eq!(host.client().start(&dispatch).await, RemoteResult::Unknown);
+    assert_eq!(host.rows(), 0);
+    let client = host.client();
+    let progress = RemoteProgress {
+        work: dispatch.work,
+        sequence: 2,
+        result: refused(),
+    };
+    assert!(
+        tokio::task::spawn_blocking(move || client.acknowledge_terminal(progress))
+            .await
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn the_daemon_refuses_a_socket_of_another_account() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own());
+    let client = Client::new(host.socket.clone(), own() + 1);
+    assert_eq!(client.start(&dispatch).await, RemoteResult::Unknown);
+    assert_eq!(host.rows(), 0);
+}
+
+#[tokio::test]
+async fn a_replayed_or_altered_launch_never_replaces_the_first() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own());
+    let client = host.client();
+    client.start(&dispatch).await;
+    let first = host.queue.intent(&dispatch).unwrap().unwrap();
+    assert_eq!(client.start(&dispatch).await, RemoteResult::Unknown);
+
+    let mut altered = dispatch.clone();
+    altered.spec.name.push_str("-altered");
+    let mut other_images = dispatch.clone();
+    other_images
+        .images
+        .values_mut()
+        .next()
+        .unwrap()
+        .manifest
+        .digest = format!("sha256:{}", "b".repeat(64));
+    let mut other_project = dispatch.clone();
+    let Collection::Permanent { project, .. } = &mut other_project.work.object.collection else {
+        unreachable!()
+    };
+    project.project_id = Uuid::from_u128(99);
+    other_project.assignment_id =
+        permanent_assignment(other_project.work.object, other_project.work.replica);
+    for altered in [altered, other_images, other_project] {
+        assert_eq!(client.start(&altered).await, RemoteResult::Unknown);
+        assert_eq!(client.observe(&altered).await, RemoteResult::Unknown);
+        assert_eq!(host.queue.intent(&dispatch).unwrap().as_ref(), Some(&first));
+    }
+    assert_eq!(host.rows(), 1);
+}
+
+#[tokio::test]
+async fn a_launch_for_another_node_is_refused() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own());
+    let mut foreign = dispatch.clone();
+    foreign.work.permit.node.node_id = Uuid::from_u128(77);
+    let mut earlier = dispatch.clone();
+    earlier.work.permit.node.incarnation -= 1;
+    let mut assignment = dispatch;
+    assignment.assignment_id = Uuid::from_u128(78);
+    for dispatch in [foreign, earlier, assignment] {
+        assert_eq!(host.client().start(&dispatch).await, refused());
+    }
+    assert_eq!(host.rows(), 0);
+}
+
+#[tokio::test]
+async fn a_call_cannot_name_a_path() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own());
+    let exact = serde_json::to_value(Call::StartV1 {
+        dispatch: Box::new(dispatch.clone()),
+    })
+    .unwrap();
+    let mut queue = exact.clone();
+    queue["queue"] = "/tmp/elsewhere".into();
+    let mut permit = exact.clone();
+    permit["dispatch"]["work"]["permit"]["id"] = "../../elsewhere".into();
+    let mut call = exact.clone();
+    call["call"] = "run_v1".into();
+    for hostile in [queue, permit, call] {
+        assert_ne!(hostile, exact);
+        let body = serde_json::to_vec(&hostile).unwrap();
+        assert!(host.raw(body.len() as u32, &body).await.is_empty());
+        assert_eq!(host.rows(), 0);
+    }
+    // The same bytes without the change are a valid call.
+    let body = serde_json::to_vec(&exact).unwrap();
+    assert!(!host.raw(body.len() as u32, &body).await.is_empty());
+    assert!(host.queue.intent(&dispatch).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn an_oversized_or_cut_call_is_dropped_and_the_next_one_answered() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own());
+    let over = FRAME_LIMIT as u32 + 1;
+    assert!(host
+        .raw(over, &vec![b' '; FRAME_LIMIT + 1])
+        .await
+        .is_empty());
+    assert!(host.raw(u32::MAX, b"{}").await.is_empty());
+    assert!(host.raw(0, b"").await.is_empty());
+    assert!(host.raw(100, b"{\"call\":").await.is_empty());
+    let deep = "[".repeat(FRAME_LIMIT);
+    assert!(host
+        .raw(deep.len() as u32, deep.as_bytes())
+        .await
+        .is_empty());
+    assert_eq!(host.rows(), 0);
+    host.client().start(&dispatch).await;
+    assert!(host.queue.intent(&dispatch).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_silent_caller_cannot_hold_the_socket() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own());
+    let silent = UnixStream::connect(&host.socket).await.unwrap();
+    let asked = std::time::Instant::now();
+    host.client().start(&dispatch).await;
+    assert!(host.queue.intent(&dispatch).unwrap().is_some());
+    assert!(asked.elapsed() < EXCHANGE_BOUND);
+    drop(silent);
+}
+
+#[tokio::test]
+async fn a_flood_of_launches_is_held_at_the_limit() {
+    let (subject, dispatch) = fixture();
+    let host = Host::served_to(subject, own());
+    for id in 1..=KEPT_LAUNCHES as u64 {
+        host.queue.enqueue(&with_permit(&dispatch, id)).unwrap();
+    }
+    let client = host.client();
+    let next = with_permit(&dispatch, KEPT_LAUNCHES as u64 + 1);
+    assert_eq!(client.start(&next).await, RemoteResult::Unknown);
+    assert!(host.queue.intent(&next).unwrap().is_none());
+    // A launch it already keeps is still confirmed.
+    let kept = with_permit(&dispatch, 1);
+    assert_eq!(client.start(&kept).await, RemoteResult::Unknown);
+    assert_eq!(client.unconfirmed().keys().collect::<Vec<_>>(), [&65]);
+    // Once there is room, observing hands the held launch over.
+    std::fs::remove_file(host.queue.path(kept.work, "intent")).unwrap();
+    client.observe(&next).await;
+    assert!(host.queue.intent(&next).unwrap().is_some());
+    assert!(client.unconfirmed().is_empty());
+}
+
+#[tokio::test]
+async fn a_launch_sent_while_the_executor_is_down_is_handed_over_later() {
+    let (subject, dispatch) = fixture();
+    let mut host = Host::new(subject);
+    let client = host.client();
+    assert_eq!(client.start(&dispatch).await, RemoteResult::Unknown);
+    assert_eq!(client.observe(&dispatch).await, RemoteResult::Unknown);
+    assert_eq!(host.rows(), 0);
+    host.serve(own());
+    assert_eq!(client.observe(&dispatch).await, RemoteResult::Unknown);
+    let intent = host.queue.intent(&dispatch).unwrap().unwrap();
+    // It is confirmed now, so an observation no longer starts anything.
+    std::fs::remove_file(host.queue.path(dispatch.work, "intent")).unwrap();
+    client.observe(&dispatch).await;
+    assert_eq!(host.rows(), 0);
+
+    // A restarted executor replaces its own stale socket.
+    save(&host.queue.path(dispatch.work, "intent"), &intent, false).unwrap();
+    host.stop();
+    host.serve(own());
+    host.queue.refuse(&intent, "fixture").unwrap();
+    assert_eq!(client.observe(&dispatch).await, refused());
+}
+
+#[tokio::test]
+async fn the_socket_opens_only_in_a_directory_the_executor_controls() {
+    let (subject, _) = fixture();
+    let host = Host::new(subject);
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o7777;
+    drop(host.bind().unwrap());
+    assert_eq!(mode(&host.socket), 0o660);
+
+    std::fs::remove_file(&host.socket).unwrap();
+    std::fs::write(&host.socket, b"not a socket").unwrap();
+    assert!(host.bind().is_err());
+    assert_eq!(std::fs::read(&host.socket).unwrap(), b"not a socket");
+    std::fs::remove_file(&host.socket).unwrap();
+
+    let directory = host.socket.parent().unwrap();
+    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o770)).unwrap();
+    assert!(host.bind().is_err());
+    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// The kernel's own account checks, with the executor as root and callers
+/// under other accounts. The fixture script runs it with root rights.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "needs root to act as several accounts"]
+async fn only_the_daemons_account_gets_through() {
+    use rustix::fs::{chown, Gid, Uid};
+    use rustix::thread::{set_thread_groups, set_thread_res_gid, set_thread_res_uid};
+    const DAEMON: u32 = 65_533;
+    const OTHER: u32 = 65_532;
+
+    /// Run `act` on a thread that has only this account and group.
+    fn as_account<T: Send + 'static>(
+        account: u32,
+        group: u32,
+        act: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        std::thread::spawn(move || {
+            let (uid, gid) = (Uid::from_raw(account), Gid::from_raw(group));
+            set_thread_groups(&[]).unwrap();
+            set_thread_res_gid(gid, gid, gid).unwrap();
+            set_thread_res_uid(uid, uid, uid).unwrap();
+            act()
+        })
+        .join()
+        .unwrap()
+    }
+
+    assert_eq!(own(), 0, "run this test as root");
+    let (subject, dispatch) = fixture();
+    let host = Host::new(subject);
+    let directory = host.socket.parent().unwrap().to_owned();
+    chown(&directory, None, Some(Gid::from_raw(DAEMON))).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let served = Served {
+        socket: host.socket.clone(),
+        account: DAEMON,
+        group: DAEMON,
+    };
+    let served = tokio::spawn(serve(served.bind().unwrap(), DAEMON, host.queue.clone()));
+    let start = |account, group| {
+        let client = host.client();
+        let call = Call::StartV1 {
+            dispatch: Box::new(dispatch.clone()),
+        };
+        tokio::task::spawn_blocking(move || {
+            as_account(account, group, move || client.exchange_blocking(&call))
+        })
+    };
+    // No group, the right group under another account, and root itself.
+    for (account, group) in [(OTHER, OTHER), (OTHER, DAEMON), (0, 0)] {
+        assert_eq!(start(account, group).await.unwrap(), None);
+        assert_eq!(host.rows(), 0);
+    }
+    assert_eq!(
+        start(DAEMON, DAEMON).await.unwrap(),
+        Some(Answer::Result {
+            result: RemoteResult::Unknown
+        })
+    );
+    assert!(host.queue.intent(&dispatch).unwrap().is_some());
+    // The daemon can ask for a launch but neither read nor replace one.
+    let (queue, socket) = (host.queue.root.clone(), host.socket.clone());
+    as_account(DAEMON, DAEMON, move || {
+        assert!(std::fs::read_dir(&queue).is_err());
+        assert!(std::fs::write(queue.join("9-intent.json"), b"{}").is_err());
+        assert!(std::fs::rename(&queue, queue.with_file_name("moved")).is_err());
+        assert!(std::fs::remove_file(&socket).is_err());
+    });
+    served.abort();
+}
