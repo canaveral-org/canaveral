@@ -19,6 +19,7 @@
 //!    every step either is idempotent or recognises its own partial result.
 
 mod account;
+mod adopt;
 mod deployment;
 #[cfg(any(unix, test))]
 mod directory_plist;
@@ -28,6 +29,7 @@ mod ledger;
 mod service;
 mod state_format;
 
+pub use adopt::{Takeover, KEPT_SETTINGS};
 pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network, Runtime};
 #[cfg(unix)]
 pub use host::NativeHost;
@@ -126,6 +128,8 @@ pub enum Removal {
     KeepState,
     ConfirmName,
     DeleteAllState,
+    /// Remove everything and return the data to the setup it came from.
+    GiveBack,
 }
 
 #[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -215,6 +219,8 @@ struct Manifest {
     account_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     supervisor_account: Option<Account>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adoption: Option<adopt::Adoption>,
     release: Option<Release>,
     active: bool,
     enable_parent_owned: bool,
@@ -281,6 +287,8 @@ pub struct InstallOptions {
     /// The running build contains the lab Raft fault hook. Only such a build
     /// may install or upgrade a deployment with lab settings.
     pub lab_hooks: bool,
+    /// Take over the data of a setup made by hand. A retry may omit this.
+    pub takeover: Option<Takeover>,
 }
 
 pub fn install_current_with_options(
@@ -354,6 +362,16 @@ impl<'a, H: Host> Installer<'a, H> {
                     .is_some_and(|deployment| deployment != &manifest.deployment)
                 {
                     return Err(Error::Invalid("installed service settings are fixed"));
+                }
+                if options.takeover.as_ref().is_some_and(|takeover| {
+                    !manifest
+                        .adoption
+                        .as_ref()
+                        .is_some_and(|adoption| adoption.is(self.layout.state, takeover))
+                }) {
+                    return Err(Error::Invalid(
+                        "an existing installation cannot take over another setup",
+                    ));
                 }
                 if options.stage && manifest.active {
                     return Err(Error::Invalid("an active service cannot be staged"));
@@ -524,6 +542,11 @@ impl<'a, H: Host> Installer<'a, H> {
         let mut manifest = match manifest {
             Some(manifest) => manifest,
             None => {
+                let adoption = options
+                    .takeover
+                    .as_ref()
+                    .map(|takeover| self.plan_takeover(takeover, deployment.runtime.is_some()))
+                    .transpose()?;
                 let account = account::plan(self.host, self.layout)?;
                 let manifest = Manifest {
                     schema: SCHEMA,
@@ -534,6 +557,7 @@ impl<'a, H: Host> Installer<'a, H> {
                     account_sha256: account_hash(&account)?,
                     account,
                     supervisor_account: None,
+                    adoption,
                     release: None,
                     active: false,
                     enable_parent_owned: self.layout.platform == Platform::Linux
@@ -685,6 +709,9 @@ impl<'a, H: Host> Installer<'a, H> {
             {
                 return Err(Error::ConfirmationRequired);
             }
+        }
+        if removal == Removal::GiveBack {
+            self.plan_return(&mut manifest)?;
         }
         let purge = removal != Removal::KeepState;
         manifest.operation = Some(Operation::Remove {
@@ -1005,6 +1032,7 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         self.ensure_dir(parent(self.layout.binary), 0o755, ROOT)?;
         self.ensure_dir(parent(self.layout.config), 0o755, ROOT)?;
+        self.take_over(manifest)?;
         self.ensure_dir(self.layout.state, 0o700, manifest.account.owner())?;
         if self.layout.platform == Platform::MacOs {
             self.ensure_dir(self.layout.runtime, 0o700, manifest.account.owner())?;
@@ -1101,6 +1129,7 @@ impl<'a, H: Host> Installer<'a, H> {
         // document identifies, so the documents outlive the accounts.
         self.prune_assets(manifest, None, true)?;
         if purge {
+            self.give_back(manifest)?;
             self.host.remove_file(self.layout.config)?;
             self.host.remove_directory(self.layout.runtime, true)?;
             self.host.remove_directory(self.layout.state, true)?;

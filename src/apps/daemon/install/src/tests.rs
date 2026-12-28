@@ -11,6 +11,9 @@ use std::{
     path::Path,
 };
 
+#[cfg(test)]
+mod takeover;
+
 const MARKER: &str = "1e1394fc-1558-478a-939c-457a9c5e0cb9";
 const SUPERVISOR_MARKER: &str = "2e1394fc-1558-478a-939c-457a9c5e0cb9";
 const OLD: &[u8] = b"working daemon image";
@@ -470,6 +473,46 @@ impl Host for Fake {
                     state.entries.insert(target, entry);
                 }
                 Kind::Other => continue,
+            }
+            self.failed()?;
+        }
+        Ok(())
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<()> {
+        assert!(self.entry(to)?.is_none());
+        fs::rename(self.path(from), self.path(to))?;
+        let mut state = self.state.borrow_mut();
+        let prefix = format!("{from}/");
+        let moved: Vec<String> = state
+            .entries
+            .keys()
+            .filter(|name| *name == from || name.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for name in moved {
+            let entry = state.entries.remove(&name).unwrap();
+            let target = format!("{to}{}", &name[from.len()..]);
+            state.entries.insert(target, entry);
+        }
+        drop(state);
+        self.failed()
+    }
+
+    // Each entry is a separate effect, as for a copy.
+    fn own_tree(&self, path: &str, owner: (u32, u32)) -> Result<()> {
+        let prefix = format!("{path}/");
+        let names: Vec<String> = self
+            .state
+            .borrow()
+            .entries
+            .keys()
+            .filter(|name| *name == path || name.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for name in names.iter().rev() {
+            if let Some(entry) = self.state.borrow_mut().entries.get_mut(name) {
+                (entry.uid, entry.gid) = owner;
             }
             self.failed()?;
         }

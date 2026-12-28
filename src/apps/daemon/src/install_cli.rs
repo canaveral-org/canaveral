@@ -39,6 +39,13 @@ pub(crate) struct Install {
     runtime: Option<Runtime>,
     #[arg(
         long,
+        requires = "mode",
+        value_name = "JSON",
+        help = "Take over the data of a Linux node that was set up by hand"
+    )]
+    adopt: Option<String>,
+    #[arg(
+        long,
         help = "Prepare a joining service without enabling or starting it"
     )]
     stage: bool,
@@ -58,6 +65,12 @@ pub(crate) struct Uninstall {
         help = "Delete all state without prompting"
     )]
     purge_all_state_without_confirmation: bool,
+    #[arg(
+        long,
+        conflicts_with_all = ["purge", "purge_all_state_without_confirmation"],
+        help = "Return the data to where --adopt took it from, and remove the rest"
+    )]
+    give_back: bool,
 }
 
 /// The state formats compiled into this build. The installer compares them
@@ -96,9 +109,37 @@ impl ServiceCommand {
         matches!(self, Self::Install(args) if args.runtime.is_some())
     }
 
-    pub(crate) fn run(&self) -> canaveral_install::Result<Option<serde_json::Value>> {
+    /// The earlier setup to take over, as given on the command line.
+    #[cfg_attr(
+        any(test, not(target_os = "linux")),
+        allow(dead_code, reason = "Only a Linux command line takes over a setup")
+    )]
+    pub(crate) fn adopts(&self) -> Option<&str> {
+        match self {
+            Self::Install(args) => args.adopt.as_deref(),
+            Self::Uninstall(_) => None,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(
+        test,
+        allow(dead_code, reason = "The installer test runs no command line")
+    )]
+    pub(crate) fn gives_back(&self) -> bool {
+        matches!(self, Self::Uninstall(args) if args.give_back)
+    }
+
+    pub(crate) fn run(
+        &self,
+        takeover: Option<canaveral_install::Takeover>,
+    ) -> canaveral_install::Result<Option<serde_json::Value>> {
         self.run_with(
             |version, options| {
+                let options = canaveral_install::InstallOptions {
+                    takeover,
+                    ..options
+                };
                 #[cfg(unix)]
                 return canaveral_install::install_current_with_options(
                     version,
@@ -160,6 +201,7 @@ impl ServiceCommand {
                         deployment,
                         stage: args.stage,
                         lab_hooks: cfg!(feature = "lab-raft-faults"),
+                        takeover: None,
                     },
                 )?;
                 let change = match report.change {
@@ -176,6 +218,7 @@ impl ServiceCommand {
             }
             Self::Uninstall(args) => {
                 let removal = match (args.purge, args.purge_all_state_without_confirmation) {
+                    _ if args.give_back => Removal::GiveBack,
                     (true, false) => Removal::ConfirmName,
                     (false, true) => Removal::DeleteAllState,
                     _ => Removal::KeepState,
@@ -259,6 +302,7 @@ mod tests {
                 Some("--purge-all-state-without-confirmation"),
                 Removal::DeleteAllState,
             ),
+            (Some("--give-back"), Removal::GiveBack),
         ] {
             let args = Grammar::try_parse_from(["canaverald", "uninstall"].into_iter().chain(flag))
                 .unwrap();

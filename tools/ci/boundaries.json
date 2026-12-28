@@ -129,6 +129,7 @@
     "canaverald-bin::remote_placement::images": "container converted",
     "canaverald-bin::remote_placement::routes": "network converted",
     "canaverald-bin::service_secrets": "access converted",
+    "canaverald-bin::takeover": "lifecycle",
     "canaverald::acme": "network",
     "canaverald::api": "unsplit composition foundation identity cluster environment compute container network storage access CVRL-105",
     "canaverald::auth": "identity",

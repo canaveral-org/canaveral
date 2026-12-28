@@ -180,16 +180,28 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         #[cfg(feature = "installer")]
         Operation::Installer(command) => {
+            // An earlier setup that still runs also keeps the network busy.
+            #[cfg(target_os = "linux")]
+            let takeover = command.adopts().map(crate::takeover::plan).transpose()?;
+            #[cfg(target_os = "linux")]
+            if command.gives_back() {
+                crate::takeover::without_containers(
+                    &std::path::Path::new(crate::host_runtime::STATE).join("queue"),
+                    crate::takeover::Turn::GiveBack,
+                )?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let takeover = None;
             // Say what this machine lacks before anything changes.
             if command.manages_mesh() {
                 crate::host_network::suitable()?;
             }
             #[cfg(target_os = "linux")]
             if command.runs_containers() {
-                crate::host_runtime::suitable()?;
+                crate::host_runtime::suitable(takeover.is_some())?;
             }
             command
-                .run()
+                .run(takeover)
                 .map_err(|error| Failure::Startup(error.to_string()))
         }
         Operation::Serve(serve) => {

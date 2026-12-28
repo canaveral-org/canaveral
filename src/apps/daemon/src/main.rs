@@ -26,6 +26,8 @@ mod remote_placement;
 #[cfg(unix)]
 #[allow(dead_code, reason = "Custody is not wired into the daemon yet")]
 mod service_secrets;
+#[cfg(all(feature = "installer", target_os = "linux"))]
+mod takeover;
 
 #[cfg(unix)]
 use clap::{CommandFactory, Parser};

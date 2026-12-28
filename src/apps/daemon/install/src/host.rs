@@ -60,6 +60,11 @@ pub trait Host {
     /// preserving owners and modes. Only the service account's regular files
     /// may have multiple links. The destination must not exist.
     fn copy_tree(&self, source: &str, destination: &str, service_uid: u32) -> Result<()>;
+    /// Moves a file or directory within one file system. Never replaces.
+    fn rename(&self, from: &str, to: &str) -> Result<()>;
+    /// Gives a file, or a directory with all it holds, to `owner`, with the
+    /// same walk as recursive removal.
+    fn own_tree(&self, path: &str, owner: (u32, u32)) -> Result<()>;
     fn children(&self, path: &str) -> Result<Vec<String>>;
     fn run(&self, program: &str, args: &[&str]) -> Result<Output>;
     fn run_with_timeout(&self, program: &str, args: &[&str], _timeout: Duration) -> Result<Output> {
