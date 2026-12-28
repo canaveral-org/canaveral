@@ -220,9 +220,9 @@ fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
         CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
         CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
         CopyState::Uncertain => (4, Tone::Warning, "Its machine does not answer"),
-        // This goes by itself, unlike the other reasons.
+        // It never ends for an image that is gone or private.
         CopyState::Blocked(PlacementBlockReason::ImagesUnresolved) => {
-            (2, Tone::Busy, "Looking up its image")
+            (5, Tone::Warning, "Looking up its image")
         }
         CopyState::Blocked(reason) => {
             let reason = permanent::block_reason(reason);
@@ -830,7 +830,7 @@ mod tests {
         assert_eq!(standing(&service).1, "Not reported yet");
         service.conditions =
             serde_json::from_value(json!([{ "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" }])).unwrap();
-        assert_eq!(standing(&service).0, Tone::Busy);
+        assert_eq!(standing(&service).0, Tone::Warning);
         assert_eq!(standing(&service).1, "Looking up its image");
     }
 

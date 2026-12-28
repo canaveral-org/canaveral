@@ -7,6 +7,7 @@ pub mod card;
 mod cards;
 mod charts;
 mod colors;
+pub mod gauge;
 pub mod hue;
 mod look;
 pub mod machine;

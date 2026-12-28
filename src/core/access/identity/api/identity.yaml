@@ -761,6 +761,71 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/canvas:
+    parameters:
+      - {$ref: '#/components/parameters/organisationId'}
+      - {$ref: '#/components/parameters/projectId'}
+    get:
+      operationId: getProjectCanvas
+      x-domain-binding: "QueryKind::ProjectCanvas"
+      summary: Read where the blocks of a project's canvas stand
+      x-authorization:
+        - action: read_permanent
+          actors: [project_admin, member, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      responses:
+        "200":
+          description: The placed blocks. A block without a place has not been moved yet. A place can name something that was removed since.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectCanvas'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    put:
+      operationId: placeCanvasBlocks
+      x-domain-binding: "Mutation::PlaceCanvasBlocks"
+      summary: Place blocks on a project's canvas
+      description: Sets the place of each block named. Every other block stays where it is, so two people can arrange a canvas at the same time. The last place given to a block wins. Repeating a request with the same operation ID more than five minutes later places the blocks again. An account or a key places blocks up to 1,024 times in five minutes, and that does not count towards its other changes.
+      x-authorization:
+        - action: write_permanent
+          actors: [project_admin, permanent_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectCanvas'}
+      responses:
+        "204":
+          description: The blocks were placed. A block that stands for nothing in the project is left out.
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/projects/{projectId}/members:
     parameters:
       - {$ref: '#/components/parameters/organisationId'}
@@ -1780,6 +1845,28 @@ components:
         name: {$ref: '#/components/schemas/Name'}
         project:
           $ref: '#/components/schemas/ProjectScope'
+    ProjectCanvas:
+      type: object
+      additionalProperties: false
+      required: [places]
+      properties:
+        places:
+          type: array
+          maxItems: 1000
+          items: {$ref: '#/components/schemas/CanvasPlace'}
+    CanvasPlace:
+      type: object
+      description: Where a block stands, by its top left corner.
+      additionalProperties: false
+      required: [kind, id, x, y]
+      properties:
+        kind: {$ref: '#/components/schemas/CanvasKind'}
+        id: {$ref: '#/components/schemas/Id'}
+        x: {type: integer, format: int32, minimum: -1000000, maximum: 1000000}
+        y: {type: integer, format: int32, minimum: -1000000, maximum: 1000000}
+    CanvasKind:
+      type: string
+      enum: [service, vm, route, volume, database]
     ProjectMember:
       type: object
       additionalProperties: false

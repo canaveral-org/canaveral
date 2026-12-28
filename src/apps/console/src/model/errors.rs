@@ -1153,9 +1153,17 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ImageRegistryUnavailable => w("The image's registry did not answer.", TRY_AGAIN),
         // Models.
+        ModelInUse => w(
+            "A node still uses this model.",
+            "Stop what uses it there, then try again.",
+        ),
+        ModelRemoving => w(
+            "This model is being removed.",
+            "Wait until it is gone, then add it again.",
+        ),
         ModelNotFound => w(
             "The publisher does not offer this model and revision.",
-            "Check the name and the full commit.",
+            "Check the name, including its capitals, and the full commit.",
         ),
         ModelPublisherUnavailable => w(
             "The model publisher did not give a usable answer.",

@@ -1044,6 +1044,11 @@ impl Render for ServicePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some((_, usage, _)) = &self.usage {
             usage.update(cx, |live, cx| live.seen(cx));
+            // Its observer does not run for a read that starts while this is
+            // drawn, and what was read before may be hours old.
+            if matches!(usage.read(cx).state(), LiveState::Loading) {
+                self.used = None;
+            }
         }
         let content = self.content(cx);
         if self.beside.is_some() {

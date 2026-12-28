@@ -22,7 +22,8 @@ use common::{
     running_service, settle, spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT, SERVICE,
 };
 use gpui_kit::{
-    px, size, test::TestWindowExt as _, AnyWindowHandle, Entity, TestAppContext, VisualTestContext,
+    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    VisualTestContext,
 };
 use serde_json::{json, Value};
 
