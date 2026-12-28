@@ -833,6 +833,11 @@ fn due_move(
             if let Some(slot) = unseen {
                 return Ok(Some(ServiceMove::Settle { slot }));
             }
+            // Until the images are known, nobody can say that a new copy would
+            // start at all.
+            if changing && !ready(reader, quota, object, value)? {
+                return Ok(None);
+            }
             match change::due(&copies, extra) {
                 change::Due::Finish => {
                     if let Some(extra) = extra.filter(|extra| extra.usable) {
@@ -854,7 +859,6 @@ fn due_move(
                     // Without room for an extra copy, the new copy takes the
                     // place of an old one.
                     if change::in_place(&copies, home)
-                        && ready(reader, quota, object, value)?
                         && takes_over(reader, holds, object, value, home, clock, gate)?
                     {
                         return Ok(Some(ServiceMove::Replace { replica: home }));
@@ -862,6 +866,19 @@ fn due_move(
                 }
                 change::Due::Replace { slot } => {
                     return Ok(Some(ServiceMove::Replace { replica: slot }));
+                }
+                // The room for the extra copy went to something else before
+                // it was placed. Give it up, so the change goes on without.
+                change::Due::AwaitHealthy { slot }
+                    if moves.standins.contains_key(&slot)
+                        && value_reservation(reader, permanent_assignment(object, slot))?
+                            .is_none()
+                        && permanent::report_permit(reader, object, slot)?.is_none()
+                        && !permanent::restart_blocked(reader, object, slot, value.generation)?
+                        && !fits(slot)?
+                        && !fits_under(slot, Gate::Committed)? =>
+                {
+                    return Ok(Some(ServiceMove::Retire { slot }));
                 }
                 change::Due::AwaitHealthy { .. } | change::Due::AwaitGone { .. } => {}
             }

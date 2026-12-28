@@ -26,7 +26,9 @@ pub use image::{
 };
 pub use readiness::{healthy, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
-pub use visit::{plan_visit, slot_withdrawing, ServiceSlot, VisitAction, VisitPlacement};
+pub use visit::{
+    plan_visit, slot_withdrawing, ServiceSlot, VisitAction, VisitPlacement, IMAGE_LOOKUP_SLOT,
+};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

@@ -95,7 +95,7 @@ impl Cluster {
         next
     }
 
-    fn step(&mut self, action: RemotePlacement) {
+    pub(super) fn step(&mut self, action: RemotePlacement) {
         let label = format!("{action:?}");
         let applied = remote(&mut self.tx, CONTROL, action);
         assert!(
@@ -335,11 +335,11 @@ impl Cluster {
     /// At least `least` copies of the first service serve after every step.
     pub(super) fn settle(&mut self, least: u16) {
         let mut quiet = 0;
-        for _ in 0..160 {
+        for _ in 0..320 {
             let before = self.tx.rows().clone();
             let settling = self.settling();
             if settling {
-                self.tick(2);
+                self.tick(4);
             }
             self.control();
             self.check(least, "after control");

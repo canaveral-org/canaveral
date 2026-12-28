@@ -8,6 +8,7 @@
 use super::{moves, ServiceView};
 use crate::apply::*;
 use crate::{MAX_SERVICE_VERSIONS, SETTLE_SECONDS};
+use canaveral_domain_container::IMAGE_LOOKUP_SLOT;
 use std::collections::BTreeSet;
 
 pub(in crate::apply) fn rollout(
@@ -75,14 +76,30 @@ pub(in crate::apply) fn images(
         .and_then(|version| version.images))
 }
 
-/// Whether the slot looks up images for the others. Slot 0 does, but while it
-/// stays on earlier settings nobody would do it for the new ones.
+/// Whether the slot looks up images for the others. Slot 0 does, but not while
+/// it stays on earlier settings. Then the lookup visit takes over.
 pub(in crate::apply) fn resolves_images(
     reader: &dyn Reader,
     object: Object,
     replica: u16,
 ) -> StorageResult<bool> {
-    Ok(replica == 0 || rollout(reader, object)?.kept.contains_key(&0))
+    if replica != 0 && replica != IMAGE_LOOKUP_SLOT {
+        return Ok(false);
+    }
+    let kept = rollout(reader, object)?.kept.contains_key(&0);
+    Ok(kept == (replica == IMAGE_LOOKUP_SLOT))
+}
+
+/// Whether a visit has to look up the images of the current settings, because
+/// no copy that would do it has them yet.
+pub(in crate::apply) fn needs_lookup(
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+) -> StorageResult<bool> {
+    Ok(value.state == PermanentState::Desired
+        && resolves_images(reader, object, IMAGE_LOOKUP_SLOT)?
+        && storage::pinned_images(reader, object, value.generation)?.is_none())
 }
 
 /// Whether the copy in `slot` runs settings that the service no longer wants.

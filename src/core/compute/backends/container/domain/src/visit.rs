@@ -12,6 +12,11 @@ use canaveral_domain_cluster::{
 };
 use canaveral_domain_foundation::{PermanentState, Version};
 
+/// The slot number of the visit that only looks up images. No copy ever has
+/// it. While every copy stays on earlier settings, nobody else would look up
+/// the images of the new ones.
+pub const IMAGE_LOOKUP_SLOT: u16 = crate::MAX_SERVICE_REPLICAS;
+
 /// Facts of one service slot at a committed revision.
 pub struct ServiceSlot<R> {
     pub state: PermanentState,
@@ -143,7 +148,19 @@ pub fn plan_visit(
     replica: u16,
 ) -> VisitAction {
     let Some(withdrawing) = slot_withdrawing(view, replica) else {
-        return VisitAction::Done;
+        return match placement {
+            _ if replica != IMAGE_LOOKUP_SLOT
+                || !view.resolves_images
+                || view.state != PermanentState::Desired =>
+            {
+                VisitAction::Done
+            }
+            None => VisitAction::ReadPlacement,
+            Some(placement) if placement.images_pinned => VisitAction::Done,
+            Some(placement) => VisitAction::ResolveImages {
+                registry_allowed: placement.registry_allowed,
+            },
+        };
     };
     if withdrawing {
         // Renewal is withdrawn. A possibly running permit waits for

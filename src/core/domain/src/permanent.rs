@@ -308,7 +308,8 @@ pub struct PermanentReconcileItem {
     pub object: Object,
     pub replicas: u16,
     pub retiring: Option<u16>,
-    /// The slots of a service's extra copies.
+    /// The slots of a service's extra copies, and the lookup visit when the
+    /// images of new settings are not known yet.
     pub standins: Vec<u16>,
     /// A copy may have to move: the service has extra copies, or one of its
     /// copies is on a draining host.

@@ -2882,7 +2882,10 @@ pub(super) fn prepare_under(
                     }
                     held = first.min(span);
                     let kept = held.max(next_count);
-                    value.observed.retain(|report| report.replica < kept);
+                    // An extra copy may go on serving during the change.
+                    value.observed.retain(|report| {
+                        report.replica < kept || (!stop && standins.contains(&report.replica))
+                    });
                     update_quota(
                         &mut plan,
                         reader,

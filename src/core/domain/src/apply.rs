@@ -1607,6 +1607,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 };
                 let value = permanent::row(reader, object)?;
                 let retiring = permanent::retiring_replica(reader, object, &value)?;
+                let mut standins = container::moves::standin_slots(reader, object)?;
+                if container::rollout::needs_lookup(reader, object, &value)? {
+                    standins.push(canaveral_domain_container::IMAGE_LOOKUP_SLOT);
+                }
                 items.push(PermanentReconcileItem {
                     object,
                     // Replicas of a stopped service retire together.
@@ -1615,7 +1619,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                         _ => value.visited_slots(),
                     },
                     retiring,
-                    standins: container::moves::standin_slots(reader, object)?,
+                    standins,
                     moving: container::moves::moving(reader, object, &value)?,
                 });
                 next_after = Some(index.id);

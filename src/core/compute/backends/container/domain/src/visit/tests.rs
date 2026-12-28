@@ -173,6 +173,23 @@ fn unpinned_images_are_resolved_by_the_chosen_slot_only() {
 }
 
 #[test]
+fn the_lookup_visit_resolves_images_and_never_places_a_copy() {
+    let mut view = view();
+    let slot = IMAGE_LOOKUP_SLOT;
+    assert_eq!(plan_visit(&view, None, slot), VisitAction::ReadPlacement);
+    assert_eq!(
+        plan_visit(&view, Some(&placement(false, place())), slot),
+        VisitAction::ResolveImages {
+            registry_allowed: true
+        }
+    );
+    let pinned = placement(true, place());
+    assert_eq!(plan_visit(&view, Some(&pinned), slot), VisitAction::Done);
+    view.state = PermanentState::Deleting;
+    assert_eq!(plan_visit(&view, None, slot), VisitAction::Done);
+}
+
+#[test]
 fn pinned_images_reserve_a_host_then_offer_it() {
     let mut view = view();
     assert_eq!(

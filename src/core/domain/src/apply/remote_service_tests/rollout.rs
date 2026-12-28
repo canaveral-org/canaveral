@@ -264,6 +264,8 @@ fn without_room_for_an_extra_copy_one_copy_at_a_time_is_missing() {
         cluster.resize(host, 32 * cluster.reserved(host) as u64);
     }
     let new = rename(&mut cluster, "renamed");
+    assert_eq!(cluster.next_move(service), None, "the images are not known");
+    cluster.control();
     assert_eq!(
         cluster.next_move(service),
         Some(ServiceMove::Replace { replica: 0 })
@@ -289,6 +291,7 @@ fn a_host_that_control_has_not_admitted_again_is_not_a_full_one() {
     let mut cluster = Cluster::new(&HOSTS, 2);
     let service = cluster.service();
     rename(&mut cluster, "renamed");
+    cluster.control();
     let next = |time| {
         let View::ServiceMove(next) = read_as(
             &cluster.tx,
@@ -343,4 +346,25 @@ fn a_service_with_every_slot_in_use_changes_one_copy_at_a_time() {
     cluster.settle(replicas - 1);
     let now = generations(&cluster, replicas);
     assert_eq!(now.iter().filter(|copy| **copy == new).count(), 1);
+}
+
+/// Something else takes the room between the decision and the placement.
+#[test]
+fn an_extra_copy_that_lost_its_room_does_not_hold_up_the_change() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let service = cluster.service();
+    let new = rename(&mut cluster, "renamed");
+    cluster.control();
+    let next = cluster.next_move(service).expect("a first step");
+    assert_eq!(next, ServiceMove::StartNew { home: 0 });
+    cluster.step(RemotePlacement::Move {
+        object: service,
+        next,
+    });
+    for host in HOSTS {
+        cluster.resize(host, 32 * cluster.reserved(host) as u64);
+    }
+    cluster.settle(2);
+    assert_eq!(generations(&cluster, 3), [new; 3]);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
 }
