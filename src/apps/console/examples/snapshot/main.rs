@@ -5,12 +5,13 @@ mod render;
 use std::{env, error::Error, process::ExitCode};
 
 use canaveral_console::model::{palette::Appearance, route::Route};
-use render::{render, FakeSession, Snapshot, Step};
+use render::{render, render_pieces, FakeSession, Snapshot, Step};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
-  --route <name>         The screen, such as nodes or virtual-machines, or
+  --route <name>         The screen, such as cluster or virtual-machines, or
+                         pieces for every shared piece on one sheet, or
                          placement, organisation, project, service, vm, request
                          or route for one of the fake API's, or node:ID,
                          project:ID/ID and so on for a real one
@@ -21,6 +22,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          sign-in that the application would use [signed-out]
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
+  --machines <number>    So many made-up machines on the Cluster screen
 
 Before the screen is drawn, in the order given:
   --keys <key,key>       Press keys, such as tab,down
@@ -40,12 +42,14 @@ fn main() -> ExitCode {
 
 fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let mut file = None;
+    let mut pieces = false;
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
         session: FakeSession::SignedOut,
         size: (1280, 800),
         scale: 1.,
+        machines: None,
         steps: Vec::new(),
     };
     while let Some(argument) = arguments.next() {
@@ -58,6 +62,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             .ok_or_else(|| format!("{argument} needs a value."))?;
         let unknown = || format!("{argument} does not accept {value}.");
         match argument.as_str() {
+            "--route" if value == "pieces" => pieces = true,
             "--route" => {
                 snapshot.route = Route::all()
                     .find(|route| route.title().to_lowercase().replace(' ', "-") == value)
@@ -90,6 +95,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 );
             }
             "--scale" => snapshot.scale = value.parse().map_err(|_| unknown())?,
+            "--machines" => snapshot.machines = Some(value.parse().map_err(|_| unknown())?),
             "--keys" => snapshot
                 .steps
                 .extend(value.split(',').map(|key| Step::Press(key.into()))),
@@ -99,6 +105,11 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
     }
     let file = file.ok_or("Name the file to write.")?;
-    render(&snapshot)?.save(file)?;
+    let image = if pieces {
+        render_pieces(&snapshot)?
+    } else {
+        render(&snapshot)?
+    };
+    image.save(file)?;
     Ok(())
 }

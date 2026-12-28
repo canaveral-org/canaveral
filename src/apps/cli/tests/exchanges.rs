@@ -214,7 +214,7 @@ async fn the_cli_replays_the_first_release_corpus() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn project_admin_and_member_commands_keep_the_existing_wire_roles() {
+async fn project_admin_and_member_commands_send_public_wire_roles() {
     use axum::{
         body::Bytes,
         http::{HeaderMap, Method, Uri},
@@ -225,23 +225,33 @@ async fn project_admin_and_member_commands_keep_the_existing_wire_roles() {
     let [organisation, project, member] = ids("createProjectMember").try_into().unwrap();
     let path = format!("/organisations/{organisation}/projects/{project}/members/{member}");
     let problem = json!({
-        "type": "urn:canaveral:problem:last_owner",
-        "title": "At least one owner is required",
+        "type": "urn:canaveral:problem:last_admin",
+        "title": "At least one project admin is required",
         "status": 409,
-        "code": "last_owner",
+        "code": "last_admin",
     });
     let api = Replay::start_with(|state| {
         let problem = problem.clone();
         let handler = move |method: Method, uri: Uri, headers: HeaderMap, bytes: Bytes| {
             state.take(&method, &uri, &headers, &bytes);
-            let response = if headers
+            let version = headers
                 .get("if-match")
-                .is_some_and(|version| version == "\"3\"")
-            {
+                .and_then(|value| value.to_str().ok());
+            let response = if matches!(version, Some("\"3\"" | "\"4\"")) {
+                let mut problem = problem.clone();
+                if version == Some("\"4\"") {
+                    problem["code"] = json!("last_owner");
+                }
                 json!({
                     "status": 409,
                     "headers": {"content-type": "application/problem+json"},
                     "body": problem,
+                })
+            } else if version == Some("\"5\"") {
+                json!({
+                    "status": 400,
+                    "headers": {"content-type": "application/problem+json"},
+                    "body": {"code": "invalid_request", "status": 400, "title": "Request is invalid"},
                 })
             } else {
                 let request: Value = serde_json::from_slice(&bytes).unwrap();
@@ -269,7 +279,7 @@ async fn project_admin_and_member_commands_keep_the_existing_wire_roles() {
     let organisation_member = body("createProjectMember")["organisationMemberId"]
         .as_str()
         .unwrap();
-    for (role, wire) in [("admin", "owner"), ("member", "member")] {
+    for (role, wire) in [("admin", "admin"), ("member", "member"), ("owner", "admin")] {
         let mut grant = scope.to_vec();
         grant.extend([
             "create",
@@ -311,7 +321,34 @@ async fn project_admin_and_member_commands_keep_the_existing_wire_roles() {
     let refused = session.run_with_output("text", &demote).await;
     assert_eq!(refused.status.code(), Some(5));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("Make someone else an admin first."));
+    let mut legacy = scope.to_vec();
+    legacy.extend(["delete", &member, "--version", "4"]);
+    let refused = session.run_with_output("text", &legacy).await;
+    assert_eq!(refused.status.code(), Some(5));
+    let problem_text = String::from_utf8_lossy(&refused.stderr);
+    assert!(problem_text.contains("last_owner"));
+    assert!(problem_text.contains("Make someone else an admin first."));
+    assert_eq!(api.requests().len(), 3);
+
+    // A daemon from before the upgrade does not know the admin role.
+    let mut early = scope.to_vec();
+    early.extend(["update", &member, "--version", "5", "admin"]);
+    let refused = session.run_with_output("text", &early).await;
+    assert_eq!(refused.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&refused.stderr);
+    assert!(text.contains("with the CLI of its own release"), "{text}");
+    *early.last_mut().unwrap() = "member";
+    let refused = session.run_with_output("text", &early).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&refused.stderr).contains("CLI of its own release"));
     assert_eq!(api.requests().len(), 2);
+
+    let mut viewer = scope.to_vec();
+    viewer.extend(["update", &member, "--version", "1", "viewer"]);
+    let refused = session.run(&viewer).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr)
+        .contains("The viewer role no longer exists. Use member"));
 
     let refused = session
         .run(&["member", "--organisation", &organisation, "create", "admin"])
@@ -377,4 +414,410 @@ async fn the_mcp_server_replays_the_first_release_corpus() {
         .await
         .unwrap();
     assert!(status.success());
+}
+
+fn preview_contract(roles: &[&str]) -> Value {
+    json!({"components":{"schemas":{"ProjectRole":{"enum":roles}}}})
+}
+
+fn preview_page(items: Vec<Value>, cursor: Option<&str>) -> Value {
+    json!({"items":items,"nextCursor":cursor,"watchCursor":null})
+}
+
+async fn read_server(
+    answer: impl Fn(&str, Option<&str>) -> (u16, Value) + Clone + Send + Sync + 'static,
+) -> Replay {
+    use axum::{
+        body::Bytes,
+        http::{HeaderMap, Method, Uri},
+        routing::any,
+        Router,
+    };
+    Replay::start_with(|state| {
+        let handler = move |method: Method, uri: Uri, headers: HeaderMap, bytes: Bytes| {
+            assert_eq!(method, Method::GET);
+            assert!(headers.contains_key("authorization"));
+            state.take(&method, &uri, &headers, &bytes);
+            let (status, body) = answer(uri.path().strip_prefix("/api/v1").unwrap(), uri.query());
+            let content_type = if status == 200 {
+                "application/json"
+            } else {
+                "application/problem+json"
+            };
+            async move {
+                replay::respond(&json!({"response":{"status":status,"body":body,
+                    "headers":{"content-type":content_type}}}))
+            }
+        };
+        Router::new().route("/api/v1/{*path}", any(handler))
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
+    let [org, project, member_id] = ids("createProjectMember").try_into().unwrap();
+    let other_project = "00000000-0000-0000-0000-000000000022";
+    let orgs = format!("/organisations/{org}/projects");
+    let grants = format!("{orgs}/{project}/members");
+    let publisher_id = "00000000-0000-0000-0000-000000000033";
+    let no_permission = format!("{grants}/{member_id}/ingress-permission");
+    let permission = format!("{grants}/{publisher_id}/ingress-permission");
+    let removed_id = "00000000-0000-0000-0000-000000000036";
+    let removed = format!("{grants}/{removed_id}/ingress-permission");
+    let denied = format!("{orgs}/{other_project}/members");
+    let api = read_server(move |path, query| {
+        let mut organisation = body("listOrganisations")["items"][0].clone();
+        let other_org = body("listOrganisations")["items"][1].clone();
+        let mut membership = body("createOrganisationMember").clone();
+        membership["organisationId"] = organisation["id"].clone();
+        let project = body("createProject").clone();
+        let mut other = project.clone();
+        other["name"] = json!("Second project");
+        other["id"] = json!(other_project);
+        other["project"]["projectId"] = json!(other_project);
+        let mut member = body("createProjectMember").clone();
+        let mut owner = member.clone();
+        owner["role"] = json!("owner");
+        owner["displayName"] = json!("Admin Example");
+        let mut viewer = member.clone();
+        viewer["role"] = json!("viewer");
+        viewer["displayName"] = json!("Viewer Example");
+        member["role"] = json!("member");
+        let mut publisher = member.clone();
+        publisher["id"] = json!(publisher_id);
+        let mut leaver = member.clone();
+        leaver["id"] = json!(removed_id);
+        owner["id"] = json!("00000000-0000-0000-0000-000000000034");
+        viewer["id"] = json!("00000000-0000-0000-0000-000000000035");
+        match (path, query) {
+            ("/openapi.json", _) => (200, preview_contract(&["owner", "member", "viewer"])),
+            ("/me", _) => {
+                let mut me = body("getMe").clone();
+                me["memberships"] = json!([membership]);
+                (200, me)
+            }
+            ("/organisations", None) => (200, preview_page(vec![other_org], Some("more-orgs"))),
+            ("/organisations", Some("cursor=more-orgs")) => {
+                organisation["projectCount"] = json!(2);
+                (200, preview_page(vec![organisation], None))
+            }
+            (path, None) if orgs.strip_suffix("/projects") == Some(path) => {
+                let mut organisation = body("createOrganisation").clone();
+                organisation["projectCount"] = json!(2);
+                (200, organisation)
+            }
+            (path, None) if path == orgs => {
+                (200, preview_page(vec![project], Some("more-projects")))
+            }
+            (path, Some("cursor=more-projects")) if path == orgs => {
+                (200, preview_page(vec![other], None))
+            }
+            (path, None) if path == grants => {
+                (200, preview_page(vec![owner, member], Some("more-members")))
+            }
+            (path, Some("cursor=more-members")) if path == grants => {
+                (200, preview_page(vec![publisher, leaver, viewer], None))
+            }
+            (path, None) if path == no_permission => (200, json!({"allowed":false})),
+            (path, None) if path == permission => (200, json!({"allowed":true})),
+            (path, None) if path == removed => (
+                404,
+                json!({"code":"not_found","status":404,"title":"Not found"}),
+            ),
+            (path, _) if path == denied => (
+                403,
+                json!({"code":"forbidden","status":403,"title":"Forbidden"}),
+            ),
+            _ => panic!("unexpected {path} {query:?}"),
+        }
+    })
+    .await;
+    let session = Session::new(&api);
+    let output = session.run(&["upgrade-preview"]).await;
+    assert_eq!(
+        output.status.code(),
+        Some(9),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(report["outcome"], "upgrade_preview_incomplete");
+    assert_eq!(report["baseline"], "v0.10.0-rc.1");
+    assert!(report["note"].as_str().unwrap().contains("v0.10.0-rc.1"));
+    // The operator is not a member of the first organisation.
+    let not_checked = report["notChecked"].as_array().unwrap();
+    assert_eq!(not_checked.len(), 2);
+    assert_eq!(
+        not_checked[0]["name"],
+        body("listOrganisations")["items"][1]["name"]
+    );
+    assert_eq!(not_checked[1]["name"], "Second project");
+    let rows = report["projects"][0]["members"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["before"], "owner");
+    assert_eq!(rows[0]["after"], "admin");
+    assert_eq!(rows[0]["loses"], json!([]));
+    assert_eq!(rows[0]["gains"], json!([]));
+    assert_eq!(
+        rows[1]["loses"],
+        json!([
+            "Change services, volumes, VMs and routes",
+            "Read container output"
+        ])
+    );
+    assert_eq!(
+        rows[2]["loses"],
+        json!([
+            "Change services, volumes, VMs and routes",
+            "Publish addresses",
+            "Read container output"
+        ])
+    );
+    assert_eq!(rows[3]["loses"], json!(["Read container output"]));
+    assert_eq!(rows[3]["gains"], json!(["Borrow environments"]));
+    assert_eq!(api.requests().len(), 12);
+    let text = session
+        .run_with_output("text", &["upgrade-preview", "--organisation", &org])
+        .await;
+    assert_eq!(text.status.code(), Some(9));
+    let text = String::from_utf8(text.stderr).unwrap();
+    assert!(text.contains("Second project"));
+    assert!(text.contains("not checked: ask an admin of the project to run this"));
+    assert_eq!(api.requests().len(), 10);
+}
+
+/// Neither an operator without a membership nor a member who sees only part
+/// of an organisation may be told that the preview is complete.
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_preview_reports_organisations_and_projects_it_cannot_see() {
+    for member in [false, true] {
+        let mut organisation = body("createOrganisation").clone();
+        organisation["name"] = json!("Example organisation");
+        organisation["projectCount"] = json!(3);
+        let mut listed = organisation.clone();
+        listed["version"] = json!(1);
+        let org = organisation["id"].as_str().unwrap().to_owned();
+        let org_path = format!("/organisations/{org}");
+        let projects = format!("{org_path}/projects");
+        let api = read_server(move |path, _| match path {
+            "/openapi.json" => (200, preview_contract(&["owner", "member", "viewer"])),
+            "/me" => {
+                let mut me = body("getMe").clone();
+                let mut membership = body("createOrganisationMember").clone();
+                membership["organisationId"] = organisation["id"].clone();
+                me["memberships"] = if member {
+                    json!([membership])
+                } else {
+                    json!([])
+                };
+                (200, me)
+            }
+            "/organisations" => (200, preview_page(vec![listed.clone()], None)),
+            path if path == org_path => (200, organisation.clone()),
+            path if path == projects && member => {
+                (200, preview_page(vec![body("createProject").clone()], None))
+            }
+            path if path == projects => (
+                404,
+                json!({"code":"not_found","status":404,"title":"Not found"}),
+            ),
+            path if path.ends_with("/members") => (200, preview_page(vec![], None)),
+            _ => panic!("unexpected {path}"),
+        })
+        .await;
+        let mut expected = json!({"organisationId": org, "name": "Example organisation"});
+        if member {
+            expected["hiddenProjects"] = json!(2);
+        }
+        let session = Session::new(&api);
+        for args in [
+            vec!["upgrade-preview"],
+            vec!["upgrade-preview", "--organisation", &org],
+        ] {
+            let output = session.run(&args).await;
+            assert_eq!(output.status.code(), Some(9), "{args:?}");
+            let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(report["outcome"], "upgrade_preview_incomplete");
+            assert_eq!(report["notChecked"], json!([expected]), "{args:?}");
+            assert_eq!(
+                report["projects"].as_array().unwrap().len(),
+                usize::from(member)
+            );
+            assert_eq!(report["messages"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_preview_names_organisations_whose_projects_cannot_be_listed() {
+    for (status, code) in [(403, "forbidden"), (404, "not_found")] {
+        let mut organisations = body("listOrganisations")["items"]
+            .as_array()
+            .unwrap()
+            .clone();
+        organisations[0]["name"] = json!("Suspended organisation");
+        for organisation in &mut organisations[1..] {
+            organisation["projectCount"] = json!(1);
+        }
+        let blocked = organisations[0]["id"].as_str().unwrap().to_owned();
+        let blocked_path = format!("/organisations/{blocked}");
+        let blocked_projects = format!("{blocked_path}/projects");
+        let api = read_server(move |path, _| match path {
+            "/openapi.json" => (200, preview_contract(&["owner", "member", "viewer"])),
+            "/me" => {
+                let mut me = body("getMe").clone();
+                me["memberships"] = json!(organisations
+                    .iter()
+                    .map(|org| {
+                        let mut member = body("createOrganisationMember").clone();
+                        member["organisationId"] = org["id"].clone();
+                        member
+                    })
+                    .collect::<Vec<_>>());
+                (200, me)
+            }
+            "/organisations" => (200, preview_page(organisations.clone(), None)),
+            path if path == blocked_path && status == 403 => {
+                let mut organisation = organisations[0].clone();
+                organisation.as_object_mut().unwrap().remove("version");
+                (200, organisation)
+            }
+            path if path == blocked_path => (
+                503,
+                json!({"code":"unavailable","status":503,"title":"Organisation name unavailable"}),
+            ),
+            path if path == blocked_projects => (
+                status,
+                json!({"code":code,"status":status,"title":"Project list refused"}),
+            ),
+            path if path.ends_with("/projects") => {
+                (200, preview_page(vec![body("createProject").clone()], None))
+            }
+            path if path.ends_with("/members") => (200, preview_page(vec![], None)),
+            _ => panic!("unexpected {path}"),
+        })
+        .await;
+        let session = Session::new(&api);
+        for (args, scoped) in [
+            (vec!["upgrade-preview"], false),
+            (vec!["upgrade-preview", "--organisation", &blocked], true),
+        ] {
+            let output = session.run(&args).await;
+            assert_eq!(output.status.code(), Some(9));
+            let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(
+                report["notChecked"],
+                json!([{
+                    "organisationId": blocked, "name": if scoped && status == 404 { &blocked } else { "Suspended organisation" }
+                }])
+            );
+            assert_eq!(
+                report["projects"].as_array().unwrap().len(),
+                usize::from(!scoped)
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_preview_recognises_an_upgraded_daemon_without_any_grants() {
+    let api = read_server(|path, _| {
+        assert_eq!(path, "/openapi.json");
+        (200, preview_contract(&["admin", "member"]))
+    })
+    .await;
+    let report = Session::new(&api).ok(&["upgrade-preview"]).await;
+    assert_eq!(report["outcome"], "already_upgraded");
+    assert!(report["message"]
+        .as_str()
+        .unwrap()
+        .contains("nothing to do"));
+    assert_eq!(api.requests().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_preview_reports_unknown_roles_and_propagates_other_errors() {
+    for refusal in [false, true] {
+        let api = read_server(move |path, _| {
+            if path == "/openapi.json" {
+                (200, preview_contract(&["owner", "member", "viewer"]))
+            } else if path.ends_with("/projects") {
+                (200, preview_page(vec![body("createProject").clone()], None))
+            } else if !path.ends_with("/members") {
+                let mut organisation = body("createOrganisation").clone();
+                organisation["projectCount"] = json!(1);
+                (200, organisation)
+            } else if refusal {
+                (
+                    410,
+                    json!({"code":"cursor_expired","status":410,"title":"Cursor expired"}),
+                )
+            } else {
+                let mut member = body("createProjectMember").clone();
+                member["role"] = json!("auditor");
+                (200, preview_page(vec![member], None))
+            }
+        })
+        .await;
+        let [org] = ids("createOrganisation").try_into().unwrap();
+        let output = Session::new(&api)
+            .run(&["upgrade-preview", "--organisation", &org])
+            .await;
+        let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+        if refusal {
+            assert_eq!(output.status.code(), Some(4));
+            assert_eq!(report["code"], "cursor_expired");
+        } else {
+            assert_eq!(output.status.code(), Some(9));
+            let grant = &report["projects"][0]["members"][0];
+            assert_eq!(grant["before"], "auditor");
+            assert!(grant["after"].is_null());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn member_history_reads_role_changes_and_passes_paging_options() {
+    let [organisation, project, member] = ids("createProjectMember").try_into().unwrap();
+    let scope = json!({"organisationId": organisation,"projectId": project});
+    let row = json!({
+        "id": member, "project": scope,
+        "organisationMemberId": member, "displayName": "Grace",
+        "changedBy": {"organisationMemberId": member, "displayName": "Ada"},
+        "from": "admin", "to": "member", "changedAt": 1_000_000_000,
+    });
+    let server_row = row.clone();
+    let expected_path = format!("/organisations/{organisation}/projects/{project}/role-changes");
+    let api = read_server(move |path, query| {
+        assert_eq!(path, expected_path);
+        if query.is_some_and(|query| query.contains("cursor=older")) {
+            (200, preview_page(vec![], None))
+        } else {
+            assert_eq!(query, Some("limit=1"));
+            (200, preview_page(vec![server_row.clone()], Some("older")))
+        }
+    })
+    .await;
+    let session = Session::new(&api);
+    let args = [
+        "member",
+        "--organisation",
+        &organisation,
+        "history",
+        "--project",
+        &project,
+        "--limit",
+        "1",
+    ];
+    let result = session.ok(&args).await;
+    assert_eq!(result["items"], json!([row]));
+    assert_eq!(result["nextCursor"], "older");
+    let mut next = args.to_vec();
+    next.extend(["--cursor", "older"]);
+    assert_eq!(session.ok(&next).await["items"], json!([]));
+    let refused = session.run(&args[..4]).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("history requires --project"));
+    assert_eq!(api.requests().len(), 2);
 }

@@ -2,30 +2,31 @@
 //! so this is a program and not a set of `#[test]` functions.
 
 // The test draws two of the fake sessions, and the example offers all of them.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/snapshot/render.rs"]
 mod render;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/canvas/render.rs"]
 mod canvas;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/canvas/samples/mod.rs"]
 mod samples;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     use std::collections::HashSet;
 
     use canaveral_console::model::{
+        look::{Kind, Tone},
         palette::{Appearance, Palette, Rgb},
         route::Route,
     };
-    use render::{render, FakeSession, Snapshot};
+    use render::{render, render_pieces, FakeSession, Snapshot};
 
     let mut images = Vec::new();
     for (appearance, scale, session) in [
@@ -38,6 +39,7 @@ fn main() {
             session,
             size: (800, 600),
             scale,
+            machines: None,
             steps: Vec::new(),
         })
         .unwrap();
@@ -55,12 +57,38 @@ fn main() {
         assert!(shades.len() > 50, "{appearance:?}: {} shades", shades.len());
         images.push(image);
     }
+    // The sheet of shared pieces has every kind and every state on it, each in
+    // the colour that the palette in use gives it.
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let image = render_pieces(&Snapshot {
+            route: Route::Projects,
+            appearance,
+            session: FakeSession::SignedOut,
+            size: (1300, 860),
+            scale: 1.,
+            machines: None,
+            steps: Vec::new(),
+        })
+        .unwrap();
+        let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
+        let palette = Palette::of(appearance);
+        let kinds = Kind::ALL.map(|kind| (kind.word(), kind.color(palette)));
+        let tones = Tone::ALL.map(|tone| ("a state", tone.mark(palette)));
+        for (name, Rgb(color)) in kinds.into_iter().chain(tones) {
+            let [_, red, green, blue] = color.to_be_bytes();
+            assert!(
+                shown.contains(&[red, green, blue, 255]),
+                "{appearance:?} does not show {name} in {color:06x}"
+            );
+        }
+        images.push(image);
+    }
     println!("snapshot: drew {} images", images.len());
     canvas_pictures();
 }
 
 /// Two kinds of block and their lines, drawn by the canvas itself.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn canvas_pictures() {
     use canaveral_console::model::palette::{Appearance, Palette, Rgb};
     use canvas::Moment;
@@ -104,7 +132,7 @@ fn canvas_pictures() {
     println!("snapshot: drew the canvas in both appearances");
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
-    println!("snapshot: not run, because the renderer is only tried on macOS");
+    println!("snapshot: not run, because the renderer is only tried on macOS and Linux");
 }
