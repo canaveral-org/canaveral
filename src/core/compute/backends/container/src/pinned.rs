@@ -273,6 +273,7 @@ fn download(pin: &Pin) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::os::unix::fs::MetadataExt;
 
     fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
