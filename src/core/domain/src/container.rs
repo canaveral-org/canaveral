@@ -17,7 +17,9 @@ pub use canaveral_domain_container::{
 use canaveral_domain_foundation::Fingerprint;
 
 mod visit;
-pub use visit::{plan_visit, slot_withdrawing, VisitAction, VisitPlacement};
+pub use visit::{
+    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, VisitAction, VisitPlacement,
+};
 
 pub fn container_launch_digest(spec: &PermanentSpec, images: &ServiceImages) -> Fingerprint {
     match &spec.workload {

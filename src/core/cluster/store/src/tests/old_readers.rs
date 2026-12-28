@@ -161,10 +161,10 @@ async fn client_port_edits_replay_the_rule_of_the_original_entry() {
     }
 }
 
-/// The same for the internet access that schema 68 added.
+/// The same for the internet access that schema 69 added.
 #[tokio::test]
 async fn service_internet_edits_replay_the_rule_of_the_original_entry() {
-    service_edits_replay("service_clients", before_gate::SCHEMA_VERSION, |service| {
+    service_edits_replay("service_secrets", before_gate::SCHEMA_VERSION, |service| {
         service.internet_access = true;
     })
     .await;
@@ -200,7 +200,7 @@ async fn service_edits_replay(
     assert_eq!(service, wanted);
 }
 
-/// The same for the redirect choice that schema 64 added.
+/// The same for the redirect choice that schema 66 added.
 #[tokio::test]
 async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
     use canaveral_domain::{

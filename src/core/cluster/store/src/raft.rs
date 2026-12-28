@@ -1583,9 +1583,14 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 68 recognizes the internet access of a service in raw patches.
+    // Schema 69 recognizes the internet access of a service in raw patches.
     ServiceInternet {
         service_internet: RuleCommand,
+    },
+    // Schema 68 checks the secrets a service names. An entry from before may
+    // have been answered without that check.
+    ServiceSecrets {
+        service_secrets: RuleCommand,
     },
     // Schema 67 recognizes ports open to clients in raw service patches.
     ServiceClients {
@@ -1658,11 +1663,6 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
-            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
-                command: Box::new(service_internet.command),
-                forwarded_by: service_internet.forwarded_by,
-                rules: CommandRules::ServiceInternet,
-            },
             EncodedCommand::ServiceClients { service_clients } => Self::Command {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
@@ -1672,6 +1672,16 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
+                command: Box::new(service_internet.command),
+                forwarded_by: service_internet.forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            },
+            EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
+                command: Box::new(service_secrets.command),
+                forwarded_by: service_secrets.forwarded_by,
+                rules: CommandRules::ServiceSecrets,
             },
             EncodedCommand::ServiceStop { service_stop } => Self::Command {
                 command: Box::new(service_stop.command),
@@ -1754,16 +1764,6 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
-                rules: CommandRules::ServiceInternet,
-            } => Self::ServiceInternet {
-                service_internet: RuleCommand {
-                    forwarded_by,
-                    command: *command,
-                },
-            },
-            Prepared::Command {
-                command,
-                forwarded_by,
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
@@ -1777,6 +1777,26 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            } => Self::ServiceInternet {
+                service_internet: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceSecrets,
+            } => Self::ServiceSecrets {
+                service_secrets: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
