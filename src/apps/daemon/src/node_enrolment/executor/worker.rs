@@ -248,6 +248,7 @@ struct Host {
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
     output: Arc<super::output::HostOutput>,
+    usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
     restart_contained_at: Option<(Uuid, Instant)>,
     network: Arc<Mutex<Networks>>,
@@ -697,8 +698,9 @@ impl Worker {
             None => network::Linux::new(network_config),
         }
         .map_err(|_| local("host_executor_network_engine_unavailable"))?;
-        let network = network::ProjectNetworks::open(
+        let network = network::ProjectNetworks::open_with_live(
             &settings.network_root,
+            queue.live_network().as_deref(),
             settings.range,
             &network_floors,
             engine,
@@ -728,6 +730,7 @@ impl Worker {
                 .as_ref()
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
+            usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
             runtime: Arc::new(Mutex::new(runtime)),
@@ -764,9 +767,10 @@ struct Reaper {
     namespace: NamespaceRetirement,
 }
 
-struct OutputPoll(tokio::task::JoinHandle<()>);
+/// A background task that ends with the loop that started it.
+struct Background(tokio::task::JoinHandle<()>);
 
-impl Drop for OutputPoll {
+impl Drop for Background {
     fn drop(&mut self) {
         self.0.abort();
     }
@@ -787,7 +791,13 @@ impl Host {
         let output = Arc::clone(&self.output);
         let identity = self.identity.clone();
         let subject = self.queue.subject;
-        let _poll = OutputPoll(self.io.spawn(async move {
+        let _metrics = Background(self.io.spawn(super::usage::run(
+            self.identity.clone(),
+            subject,
+            self.usage.clone(),
+            Arc::clone(&self.output),
+        )));
+        let _poll = Background(self.io.spawn(async move {
             let mut sweep = super::output::Sweep::default();
             loop {
                 let retained =

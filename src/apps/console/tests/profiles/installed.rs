@@ -159,10 +159,8 @@ async fn seed(work: &Path, address: SocketAddr, name: ProfileName, label: &str) 
     assert_eq!(organisations.len(), 1);
     Installation {
         profile: Profile {
-            name,
-            origin,
             account: Some(account.id),
-            ca_certificate: None,
+            ..Profile::new(name, origin)
         },
         session_token: session.token,
         organisations,

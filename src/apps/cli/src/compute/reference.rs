@@ -156,6 +156,20 @@ mod tests {
                     },
                 ),
                 ("manageService", Command::Release { id: id(), version }),
+                (
+                    "editService",
+                    Command::Stop {
+                        id: id(),
+                        version: Some(version),
+                    },
+                ),
+                (
+                    "editService",
+                    Command::Start {
+                        id: id(),
+                        version: Some(version),
+                    },
+                ),
             ]
         };
 
