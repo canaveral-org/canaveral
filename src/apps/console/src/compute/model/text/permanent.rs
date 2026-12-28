@@ -56,6 +56,8 @@ pub const CONDITIONS: &str = "Needs attention";
 pub const NO_CONDITIONS: &str = "Nothing";
 pub const REPLICAS: &str = "Copies";
 pub const NOT_REPORTED: &str = "Not reported yet";
+/// A copy or a virtual machine whose version before the last edit still runs.
+pub const REPLACING: &str = "Replacing the old version";
 
 /// The words of a resource's state.
 pub fn state(state: &PermanentState) -> String {

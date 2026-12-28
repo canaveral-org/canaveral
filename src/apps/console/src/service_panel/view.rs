@@ -26,7 +26,7 @@ use crate::{
         services::{self, Copy, CopyState, Rest},
         text::{
             new_service as form, permanent as shared, services as list_words,
-            volume_use as volume_words, TRY_AGAIN,
+            volume_use as volume_words, TECHNICAL, TRY_AGAIN,
         },
         usage::{self, Measure, Usage},
     },
@@ -1169,7 +1169,9 @@ impl Render for ServicePanel {
             Loaded::Not(_) => None,
         };
         let technical = technical.map(|details| {
-            kit::technical_in("technical", self.technical.clone(), details, cx).into_any_element()
+            let name = TECHNICAL.to_owned();
+            kit::technical_in("technical", name, self.technical.clone(), details, cx)
+                .into_any_element()
         });
         if self.beside.is_some() {
             self.beside(content, technical, kit::is_low(window, cx), cx)
