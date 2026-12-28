@@ -76,6 +76,7 @@ pub(crate) struct State<S> {
     pub sign_in_slots: Arc<Semaphore>,
     pub setup_slots: Arc<Semaphore>,
     pub watch_limits: watch::Admission,
+    pub client_connections: Arc<crate::client_stream::Connections>,
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
     image_lookups: container::ImageLookups,
@@ -188,6 +189,7 @@ enum Endpoint {
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceConnection,
     ServiceMetrics,
     ImageLookup,
     ControlSet,
@@ -542,6 +544,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         sign_in_slots: Arc::new(Semaphore::new(auth::SIGN_IN_SLOTS)),
         setup_slots: Arc::new(Semaphore::new(auth::SETUP_SLOTS)),
         watch_limits: watch::Admission::new(limits),
+        client_connections: Arc::default(),
         proposals: Arc::new(Semaphore::new(limits.connections)),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
@@ -589,6 +592,7 @@ struct Ids {
     session_id: Option<Uuid>,
     lease_id: Option<Uuid>,
     capability_operation: Option<String>,
+    port_name: Option<String>,
 }
 
 fn required(id: Option<Uuid>) -> ApiResult<Uuid> {
@@ -628,6 +632,10 @@ impl Endpoint {
             | Self::PermanentManagement(resource_kind) => Collection::Permanent {
                 project: ids.project()?,
                 resource_kind,
+            },
+            Self::ServiceConnection => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Service,
             },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
@@ -679,7 +687,8 @@ impl Endpoint {
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::PermanentItem(_)
-            | Self::PermanentManagement(_) => ids.resource_id,
+            | Self::PermanentManagement(_)
+            | Self::ServiceConnection => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -712,6 +721,9 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
+    if matches!(endpoint, Endpoint::ServiceConnection) {
+        return container::connect(state, parts).await;
+    }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;
     }
@@ -732,14 +744,10 @@ async fn dispatch<S: Store + 'static>(
     // Sign-in and setup carry their credential in the body and have limits of
     // their own. Everything else needs a caller before it reads anything.
     if !matches!(endpoint, Endpoint::Login | Endpoint::Setup) {
-        let known = if credentials.actor == Actor::Anonymous {
-            Err(ErrorCode::Unauthenticated.into())
-        } else {
-            state
-                .unknown_callers
-                .check(&state, source(&parts.extensions), credentials.actor)
-                .await
-        };
+        let known = state
+            .unknown_callers
+            .require(&state, source(&parts.extensions), credentials.actor)
+            .await;
         known.map_err(|error: crate::ApiError| {
             let hidden =
                 endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
@@ -1470,6 +1478,7 @@ mod tests {
             project_id: id(8),
             project_member_id: id(9),
             key_id: id(10),
+            port_name: Some("http".into()),
             session_id: id(11),
             lease_id: id(12),
             capability_operation: Some("files.read".into()),
@@ -1618,6 +1627,7 @@ mod tests {
             (
                 container::BINDINGS,
                 &[
+                    "connectService",
                     "createService",
                     "deleteService",
                     "editService",

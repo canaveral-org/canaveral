@@ -106,6 +106,20 @@ impl UnknownCallers {
         }
     }
 
+    /// `check` for an operation that needs a caller: a request without a
+    /// credential is refused before anything is read.
+    pub(crate) async fn require<S: Store>(
+        &self,
+        state: &State<S>,
+        source: IpAddr,
+        actor: Actor,
+    ) -> ApiResult<()> {
+        if actor == Actor::Anonymous {
+            return Err(ErrorCode::Unauthenticated.into());
+        }
+        self.check(state, source, actor).await
+    }
+
     /// Look up a session or a project key that was not accepted recently.
     pub(crate) async fn check<S: Store>(
         &self,

@@ -96,8 +96,9 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
     let watch = watch_path("project", &f);
     let lease = path("getCapabilities", &f);
     let claim = path("issueLeaseKey", &f);
+    let connect = path("connectService", &f);
     let hidden = path("getNodeDefaults", &f);
-    let mut limited = [0; 3];
+    let mut limited = [0; 4];
     for n in 0..200 {
         let key = Auth(Some(format!(
             "LeaseKey {}",
@@ -116,6 +117,7 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
                 401,
             ),
             (server.watch_request(&watch, &unknown(n), None).await, 101),
+            (server.connect_request(&connect, &unknown(n)).await, 401),
         ]) {
             assert!(
                 reply.status == 429 || reply.status == otherwise,

@@ -665,12 +665,9 @@ pub(super) async fn issue_lease_key<S: Store + 'static>(
     if credentials.cookie {
         auth::origin(headers, &state.config.origin, true)?;
     }
-    if credentials.actor == Actor::Anonymous {
-        return Err(ErrorCode::Unauthenticated.into());
-    }
     state
         .unknown_callers
-        .check(state, source(&parts.extensions), credentials.actor)
+        .require(state, source(&parts.extensions), credentials.actor)
         .await?;
     let id = auth::single_header(headers, "operation-id", ErrorCode::InvalidRequest)?
         .and_then(|value| Uuid::parse_str(value).ok())
