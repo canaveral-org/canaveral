@@ -39,6 +39,8 @@ mod output;
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
+#[path = "compute/reference.rs"]
+mod reference;
 pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
@@ -429,6 +431,17 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// No resource of the project has the name that the command gave.
+    UnknownName {
+        kind: &'static str,
+        name: String,
+    },
+    /// Several have it, so the command must give one of their IDs.
+    SharedName {
+        kind: &'static str,
+        name: String,
+        ids: Vec<Uuid>,
+    },
     /// The image can't run as asked. Says what to do about it.
     Image(String),
     Network,
@@ -439,7 +452,9 @@ pub enum Failure {
     Uncertain {
         operation_id: Option<Uuid>,
         status: Option<u16>,
-        refusal: Option<Refusal>,
+        refusal: Option<Box<Refusal>>,
+        /// What the change was for, when the command gave its name.
+        named: Option<Uuid>,
     },
     /// Mistakes in a stack file: each line, and the message with its place.
     StackFile {
@@ -464,11 +479,20 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// The same failure of a change to the resource that a name led to.
+    fn of(mut self, resource: Option<Uuid>) -> Self {
+        if let Self::Uncertain { named, .. } = &mut self {
+            *named = resource;
+        }
+        self
+    }
+
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::UpgradePreviewIncomplete(_) => 9,
+            Self::UnknownName { .. } => 4,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
-            Self::Local(_) | Self::Image(_) | Self::StackFile { .. } => 2,
+            Self::Local(_) | Self::Image(_) | Self::SharedName { .. } | Self::StackFile { .. } => 2,
             Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
             Self::StackMissing(_) => 4,
             Self::StackStopped {
@@ -503,6 +527,10 @@ impl Failure {
             Self::ControlLeader(address) => {
                 json!({"code": "control_leader_required", "leader": address})
             }
+            Self::UnknownName { .. } => json!({"code": "not_found", "title": self.to_string()}),
+            Self::SharedName { ids, .. } => {
+                json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
+            }
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
@@ -511,10 +539,17 @@ impl Failure {
                 operation_id,
                 status,
                 refusal,
-            } => json!({
-                "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
-                "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
-            }),
+                named,
+            } => {
+                let mut problem = json!({
+                    "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
+                    "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
+                });
+                if let Some(id) = named {
+                    problem["resourceId"] = json!(id);
+                }
+                problem
+            }
             Self::StackFile { problems } => json!({
                 "code": "invalid_stack_file",
                 "title": "The stack file has mistakes",
@@ -572,6 +607,18 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::UnknownName { kind, name } => write!(
+                out,
+                "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
+            ),
+            Self::SharedName { kind, name, ids } => {
+                write!(
+                    out,
+                    "{} {kind}s in this project are named {name:?}. Give the ID of the one you mean:",
+                    ids.len()
+                )?;
+                ids.iter().try_for_each(|id| write!(out, " {id}"))
+            }
             Self::Image(message) => out.write_str(message),
             Self::StackFile { problems } => {
                 for (index, (_, message)) in problems.iter().enumerate() {
@@ -625,6 +672,7 @@ impl fmt::Display for Failure {
                 operation_id,
                 status,
                 refusal,
+                named,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -632,12 +680,16 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match operation_id {
-                    Some(id) => write!(
+                match (operation_id, named) {
+                    (Some(operation), Some(id)) => write!(
+                        out,
+                        "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
+                    ),
+                    (Some(id), None) => write!(
                         out,
                         "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    None => out.write_str("Read the current state before you repeat it."),
+                    (None, _) => out.write_str("Read the current state before you repeat it."),
                 }
             }
         }
@@ -725,7 +777,8 @@ impl From<Error> for Failure {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
                     status: uncertain.cause.status(),
-                    refusal: refusal(&error),
+                    refusal: refusal(&error).map(Box::new),
+                    named: None,
                 };
             }
         }
