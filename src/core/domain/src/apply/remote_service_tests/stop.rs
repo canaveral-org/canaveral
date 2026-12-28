@@ -34,7 +34,7 @@ fn walked(tx: &MemoryTransaction, object: Object) -> Vec<u16> {
 }
 
 /// Runs control's own planner over the service until it has nothing to do.
-fn drive(tx: &mut MemoryTransaction, object: Object) {
+pub(super) fn drive(tx: &mut MemoryTransaction, object: Object) {
     for _ in 0..40 {
         let before = tx.change_bounds().unwrap().1;
         if permanent::row(tx, object).is_err() {
@@ -103,7 +103,7 @@ fn drive(tx: &mut MemoryTransaction, object: Object) {
     panic!("control never settled");
 }
 
-fn edit(
+pub(super) fn edit(
     tx: &mut MemoryTransaction,
     owner: Actor,
     object: Object,
@@ -138,7 +138,7 @@ fn start(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> 
     ))
 }
 
-fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
+pub(super) fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
     PermanentWork {
         object,
         replica,
@@ -149,7 +149,7 @@ fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
 }
 
 /// Whether the node that holds `work` may run it.
-fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
+pub(super) fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     let View::PermanentExecution(view) = read_as(
         tx,
         Actor::Node(work.node()),
@@ -164,7 +164,7 @@ fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     view.permit == Some(work.permit) && view.runnable
 }
 
-fn report(
+pub(super) fn report(
     tx: &mut MemoryTransaction,
     work: PermanentWork,
     sequence: Version,

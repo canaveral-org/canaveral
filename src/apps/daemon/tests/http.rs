@@ -1651,6 +1651,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
@@ -5835,6 +5836,21 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                                 && entry["since"].is_u64()
                         }),
                     verb == "stop"
+                );
+                version = changed["version"].as_u64().unwrap();
+            }
+            for access in ["on", "off"] {
+                let args = call(&["internet-access", object, access]);
+                let changed = cli(
+                    &server,
+                    &session,
+                    &args.iter().map(String::as_str).collect::<Vec<_>>(),
+                )
+                .await;
+                // A read omits the setting while it is off.
+                assert_eq!(
+                    changed["spec"]["workload"]["config"].get("internetAccess"),
+                    (access == "on").then_some(&json!(true))
                 );
                 version = changed["version"].as_u64().unwrap();
             }

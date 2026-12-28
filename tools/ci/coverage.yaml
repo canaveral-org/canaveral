@@ -36,6 +36,20 @@ coverage:
           - durable::version_is_a_standalone_probe
           - client_binary::version_uses_the_installed_command_name
   - capabilities:
+      - feature:cli-readable-output
+    checks:
+      - job: core/foundation
+        tests:
+          - client_binary::a_pipe_gets_json_unless_it_asks_for_a_table
+          - canaveral-bin::cli::render::tests::only_a_terminal_or_a_request_gets_tables
+          - canaveral-bin::cli::render::tests::tables_align_cut_long_texts_and_never_cut_an_id
+          - canaveral-bin::cli::render::tests::color_is_added_only_on_request_and_does_not_move_columns
+          - canaveral-bin::cli::render::tests::names_cannot_steer_the_terminal
+          - canaveral-bin::cli::render::tests::fields_show_every_value
+          - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
+          - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
+          - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
+  - capabilities:
       - feature:openapi-probe
     checks:
       - job: core/foundation
@@ -14344,8 +14358,8 @@ coverage:
       - job: core/foundation
         tests:
           - http::permanent_cli_and_project_watch_use_the_same_resource_versions
-          - canaveral-bin::cli::permanent::stop_tests::stop_and_start_change_only_that_setting
-          - canaveral-bin::cli::permanent::stop_tests::only_services_stop_and_a_newer_version_is_reported
+          - canaveral-bin::cli::permanent::setting_tests::stop_and_start_change_only_that_setting
+          - canaveral-bin::cli::permanent::setting_tests::only_services_stop_and_a_newer_version_is_reported
           - canaverald-bin::node_enrolment::control::tests::registry_lookup_does_not_delay_placement_or_cleanup
       - job: core/foundation-store
         tests:
@@ -14362,6 +14376,25 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::stopping_a_service_withdraws_its_names_and_route_backends_at_once
           - canaveral_store::tests::old_readers::service_stop_edits_replay_the_rule_of_the_original_entry
           - canaveral_store::tests::old_readers::an_earlier_binary_refuses_a_store_and_snapshot_of_a_new_epoch
+  - capabilities:
+      - cli:permanent internet-access
+      - feature:service-internet-access-is-off-until-asked-for
+      - feature:service-internet-access-waits-for-a-ready-connection
+      - feature:service-internet-access-survives-restart-and-upgrade
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::permanent::setting_tests::internet_access_changes_only_that_setting
+          - canaveral-bin::cli::service_image::tests::the_written_spec_pins_the_digest_and_keeps_every_option
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_container::tests::only_the_new_inputs_need_a_newer_host
+          - canaveral_domain::container::tests::internet_access_is_off_until_asked_for_and_changes_the_launch
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::internet::a_service_waits_for_a_ready_connection_and_then_starts_by_itself
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::internet::a_running_copy_stays_when_its_hosts_connection_goes
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::internet::a_service_that_did_not_ask_needs_no_connection
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::internet::a_host_that_can_never_take_the_service_does_not_blame_the_connection
+          - canaveral_store::tests::old_readers::service_internet_edits_replay_the_rule_of_the_original_entry
   - capabilities:
       - command:ReportServiceProbe
       - command:RefreshServiceReadiness

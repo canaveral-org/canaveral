@@ -1333,6 +1333,7 @@ mod tests {
                     replicas: 1,
                     containers: vec![],
                     stopped: false,
+                    internet_access: false,
                 }),
             },
             images: Default::default(),

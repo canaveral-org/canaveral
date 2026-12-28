@@ -2716,6 +2716,13 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for `internetAccess` before schema 67.
+            if kind == PermanentKind::Service
+                && !rules.service_internet()
+                && merged.pointer("/workload/config/internetAccess").is_some()
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             let spec = PermanentSpec::decode_write(merged)?;
             // Likewise for a volume destination before schema 59.
             if !rules.service_volume_destinations()

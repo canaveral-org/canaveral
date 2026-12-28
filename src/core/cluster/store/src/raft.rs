@@ -1576,6 +1576,10 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 67 recognizes the internet access of a service in raw patches.
+    ServiceInternet {
+        service_internet: RuleCommand,
+    },
     // Schema 66 recognizes a redirect choice in raw route patches.
     RouteRedirects {
         route_redirects: RuleCommand,
@@ -1643,6 +1647,11 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
+                command: Box::new(service_internet.command),
+                forwarded_by: service_internet.forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            },
             EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
@@ -1726,6 +1735,16 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            } => Self::ServiceInternet {
+                service_internet: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,
