@@ -75,7 +75,7 @@ pub use permanent::{
     Kind, Place,
 };
 pub use project_canvas::place_blocks;
-pub use volumes::{create_volume, grow_volume};
+pub use volumes::{create_volume, delete_volume, edit_volume};
 
 use crate::{
     bridge,

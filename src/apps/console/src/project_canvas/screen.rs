@@ -21,7 +21,7 @@ use super::{
     adding::Adding,
     details::{self, Joined},
     layout::covers,
-    map::{Answers, Map, Thing},
+    map::{uses_volume, Answers, Map, Thing},
     places::Places,
     provider::{ProjectBlocks, COPY},
     text as words,
@@ -50,6 +50,9 @@ use crate::{
 
 /// The entry in the menu of an empty spot that adds a service there.
 const ADD: &str = "add-service";
+
+/// Opens a dialog that changes a volume.
+type VolumeDialog = fn(screens::volume::Subject, &mut Window, &mut App);
 
 /// The canvas once it has been drawn, and what it knows of the project.
 struct Drawn {
@@ -904,40 +907,74 @@ impl ProjectCanvas {
         drawn.blocks.thing(block)
     }
 
-    /// How full a volume is, and what makes it larger.
+    /// How full a volume is, and what a person can do with it.
     fn volume(&self, thing: Thing, name: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Thing::Volume(id) = thing else {
             return None;
         };
         let (things, _) = self.known.as_ref()?;
         let volume = things.volumes.iter().find(|volume| volume.id == id)?;
+        let used = uses_volume(id, &things.services, &things.vms);
         let space = screens::volume::space(volume, cx);
-        let grow = volumes::grows(volume).then(|| {
-            let (organisation, project) = self.place;
-            let (volume, things, name) = (volume.clone(), self.things.clone(), name.to_owned());
-            let label = volume_words::grow_name(&name);
-            let canvas = cx.weak_entity();
-            let newest: screens::volume::Newest = Rc::new(move |cx| {
-                let canvas = canvas.upgrade()?;
-                let (things, _) = canvas.read(cx).known.as_ref()?;
-                things
-                    .volumes
-                    .iter()
-                    .find(|volume| volume.id == id)
-                    .cloned()
-            });
-            let grow = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                let things = things.clone();
-                let reload = Rc::new(move |cx: &mut App| {
+        let (organisation, project) = self.place;
+        let button = |key: &'static str, label, spoken, dialog: VolumeDialog, unused: bool| {
+            let things = self.things.clone();
+            let subject = screens::volume::Subject {
+                volume: volume.clone(),
+                name: name.into(),
+                newest: Self::newest(id, unused, cx),
+                reload: Rc::new(move |cx: &mut App| {
                     things.update(cx, |things, cx| things.reload(cx));
                     live::reload_volumes(organisation, project, cx);
-                });
-                screens::volume::grow(&volume, &name, newest.clone(), reload, window, cx);
+                }),
             };
-            kit::action("grow", volume_words::GROW, Some(label), !self.lost, grow)
-        });
+            let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                dialog(subject.clone(), window, cx);
+            };
+            kit::action(key, label, Some(spoken), !self.lost, open).into_any_element()
+        };
+        let mut buttons = Vec::new();
+        if volumes::grows(volume) {
+            let spoken = volume_words::grow_name(name);
+            let grow = screens::volume::grow;
+            buttons.push(button("grow", volume_words::GROW, spoken, grow, false));
+        }
+        if volumes::changes(volume) {
+            let spoken = volume_words::named(volume_words::RENAME, name);
+            let rename = screens::volume::rename;
+            buttons.push(button(
+                "rename",
+                volume_words::RENAME,
+                spoken,
+                rename,
+                false,
+            ));
+        }
+        let removes = volumes::removes(volume, used);
+        if removes {
+            let spoken = volume_words::named(volume_words::REMOVE, name);
+            let remove = screens::volume::remove;
+            buttons.push(button("remove", volume_words::REMOVE, spoken, remove, true));
+        }
+        let in_use = !removes && volumes::changes(volume) && volume.drift.is_none();
+        let in_use =
+            in_use.then(|| kit::paragraphs("in-use", vec![volume_words::IN_USE.into()], cx));
+        let buttons = (!buttons.is_empty()).then(|| kit::row("volume-actions", buttons));
         let part = div().flex().flex_col().gap_3().children(space);
-        Some(part.children(grow).into_any_element())
+        Some(part.children(buttons).children(in_use).into_any_element())
+    }
+
+    /// Reads a volume as it is by then. With `unused`, there is none once a
+    /// service or a virtual machine names it.
+    fn newest(id: Id, unused: bool, cx: &Context<Self>) -> screens::volume::Newest {
+        let canvas = cx.weak_entity();
+        Rc::new(move |cx| {
+            let canvas = canvas.upgrade()?;
+            let (things, _) = canvas.read(cx).known.as_ref()?;
+            let used = unused && uses_volume(id, &things.services, &things.vms);
+            let volume = things.volumes.iter().find(|volume| volume.id == id);
+            volume.filter(|_| !used).cloned()
+        })
     }
 
     /// The panel of a service. It stays as long as the service is selected,

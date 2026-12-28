@@ -9,11 +9,14 @@ use std::time::Duration;
 use canaveral_console::{
     api::Session,
     canvas::{BlockId, BlockPosition, BlockView, Zoom},
-    model::route::Route,
+    model::{errors, route::Route, text::volumes as volume_words},
     project_canvas::{map::Thing, screen::ProjectCanvas},
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id};
+use canaveral_sdk::{
+    testing::{FakeRequest, FakeResponse},
+    types::Id,
+};
 use common::{
     click, open, press, project, project_members, settle,
     shop::{id, Shop},
@@ -377,6 +380,113 @@ async fn a_selected_volume_says_how_full_it_is_and_grows(cx: &mut TestAppContext
     reload(cx, &screen);
     let tree = spoken(cx, window);
     assert!(!tree.contains("Make search-data larger"), "{tree}");
+}
+
+/// The changes of a volume that were sent.
+fn volume_changes(fixture: &Fixture, operation: &str) -> Vec<FakeRequest> {
+    let mut requests = fixture.api.requests();
+    requests.retain(|request| request.operation == operation);
+    requests
+}
+
+#[gpui_kit::test]
+async fn a_selected_volume_gets_another_name(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(12);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let index = Thing::Volume(parsed(&id(0x3c, 3)));
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(index, cx)));
+    let write = |cx: &mut TestAppContext, text: &str| {
+        press(cx, window, &["secondary-a"]);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(text, cx);
+        })
+        .unwrap();
+        click(cx, window, "submit");
+    };
+    click(cx, window, "rename");
+    write(cx, "Search index");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&*errors::VOLUME_NAME_INVALID.what), "{tree}");
+    let taken = FakeResponse::problem(409, "volume_name_taken");
+    fixture.api.reply("editVolume", taken);
+    write(cx, "uploads");
+    let tree = spoken(cx, window);
+    let refused = "Another volume in this project has this name.";
+    assert!(tree.contains(refused), "{tree}");
+
+    shop.volumes[1]["spec"]["name"] = json!("index");
+    let renamed = FakeResponse::new(200, shop.volumes[1].clone());
+    fixture.api.reply("editVolume", renamed);
+    shop.answer(&fixture);
+    write(cx, "index");
+    let edits = volume_changes(&fixture, "editVolume");
+    // Only the name: a size here would undo a change of someone else.
+    assert_eq!(edits[1].body, json!({ "name": "index" }));
+    assert_eq!(edits[1].expected_version, Some(1));
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Rename index"), "{tree}");
+    assert!(!tree.contains("search-data"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_volume_is_removed_only_while_nothing_uses_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(12);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let index = Thing::Volume(parsed(&id(0x3c, 3)));
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(index, cx)));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(volume_words::IN_USE), "{tree}");
+    assert!(!tree.contains("Remove search-data"), "{tree}");
+
+    let in_use = shop.clone();
+    shop.services[2]["spec"]["workload"]["config"]["containers"][0]["volumes"] = json!([]);
+    shop.volumes[1]["observed"]["attached"] = json!(false);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(volume_words::IN_USE), "{tree}");
+    click(cx, window, "remove");
+    let tree = spoken(cx, window);
+    for text in [
+        "search-data, 40 GB.",
+        "It had 38 GB in it when it was last used.",
+        volume_words::REMOVE_INTRO,
+    ] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+    // A second Enter closes it.
+    assert_eq!(common::focused(cx, window), "Cancel");
+
+    // Someone gives it to a service before this person decides.
+    in_use.answer(&fixture);
+    reload(cx, &screen);
+    click(cx, window, "submit");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&*errors::REOPEN_CHANGED.what), "{tree}");
+    assert!(volume_changes(&fixture, "deleteVolume").is_empty());
+
+    shop.volumes[1]["version"] = json!(9);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    let busy = FakeResponse::problem(409, "volume_referenced");
+    fixture.api.reply("deleteVolume", busy);
+    click(cx, window, "submit");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("still has this volume"), "{tree}");
+    let removed = shop.volumes.remove(1);
+    fixture
+        .api
+        .reply("deleteVolume", FakeResponse::new(202, removed));
+    shop.answer(&fixture);
+    click(cx, window, "submit");
+    let removals = volume_changes(&fixture, "deleteVolume");
+    assert_eq!(removals.len(), 2);
+    assert_eq!(removals[1].expected_version, Some(9));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("search-data"), "{tree}");
 }
 
 #[gpui_kit::test]

@@ -142,10 +142,16 @@ async fn a_new_volume_goes_where_the_service_runs_and_is_given_once_it_is_ready(
         &said(cx, window),
         &["It goes on Node One, where the service is."],
     );
+    typed(cx, window, "My photos");
+    click(cx, window, "submit");
+    expect(&said(cx, window), &[&errors::VOLUME_NAME_INVALID.what]);
+    typed(cx, window, "photos");
+    press(cx, window, &["tab"]);
     typed(cx, window, "0");
     click(cx, window, "submit");
     assert!(sent(&fixture, "createVolume").is_empty());
     expect(&said(cx, window), &[&errors::VOLUME_SIZE_INVALID.what]);
+    press(cx, window, &["tab"]);
     typed(cx, window, "20");
     let made = FakeResponse::new(201, volume(FREE, NODE_ONE, false));
     fixture.api.reply("createVolume", made);
@@ -156,13 +162,16 @@ async fn a_new_volume_goes_where_the_service_runs_and_is_given_once_it_is_ready(
     let place = json!({ "kind": "local", "nodeId": NODE_ONE });
     assert_eq!(
         create.body,
-        json!({ "sizeBytes": 20 * GB, "placement": place })
+        json!({ "name": "photos", "sizeBytes": 20 * GB, "placement": place })
     );
     let id = create.path.rsplit('/').next().unwrap().to_owned();
 
     // Then it is given to the service, which asks where the app finds it.
     let tree = said(cx, window);
-    expect(&tree, &["20 GB, on Node One", volume_words::GIVE_INTRO]);
+    expect(
+        &tree,
+        &["photos, 20 GB, on Node One", volume_words::GIVE_INTRO],
+    );
     assert!(!tree.contains(volume_words::FOLLOWS), "{tree}");
     // A second Enter closes it instead of replacing the copy unread.
     assert_eq!(common::focused(cx, window), "Cancel");
@@ -341,6 +350,8 @@ async fn the_machine_is_chosen_only_when_it_is_not_known(cx: &mut TestAppContext
     click(cx, window, "submit");
     let create = sent(&fixture, "createVolume").pop().unwrap();
     assert_eq!(create.body["placement"]["nodeId"], NODE_TWO);
+    // The API makes up a name for a volume that nobody named.
+    assert_eq!(create.body.get("name"), None);
     expect(&said(cx, window), &[volume_words::FOLLOWS]);
 }
 

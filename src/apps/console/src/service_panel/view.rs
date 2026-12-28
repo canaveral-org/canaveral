@@ -747,7 +747,13 @@ impl ServicePanel {
             let reload = Rc::new(move |cx: &mut App| {
                 live::reload_volumes(organisation, project, cx);
             });
-            screens::volume::grow(&volume, &name, newest.clone(), reload, window, cx);
+            let subject = screens::volume::Subject {
+                volume: volume.clone(),
+                name: name.clone(),
+                newest: newest.clone(),
+                reload,
+            };
+            screens::volume::grow(subject, window, cx);
         };
         let enabled = self.service.read(cx).signed_in(cx);
         let id = ElementId::Name(format!("grow-{id}").into());

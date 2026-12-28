@@ -9034,6 +9034,9 @@ coverage:
           - canaveral_console::model::volumes::tests::a_volume_goes_by_its_name_and_says_who_uses_it
           - canaveral_console::model::volumes::tests::the_space_of_a_volume_is_what_can_still_be_used
           - canaveral_console::model::volumes::tests::a_volume_only_grows_and_in_whole_gb
+          - canaveral_console::model::volumes::tests::a_name_is_one_that_the_api_takes
+          - canaveral_console::model::volumes::tests::only_a_volume_that_nothing_uses_can_be_removed
+          - canaveral_console::model::volumes::tests::what_goes_with_a_volume_is_said_before_it_is_removed
           - canaveral_console::model::volumes::tests::a_volume_that_goes_or_has_trouble_says_so
           - canaveral_console::model::volumes::tests::a_volume_that_something_else_holds_is_not_called_unused
           - canaveral_console::model::volumes::tests::a_volume_does_not_claim_to_be_unused_before_the_services_are_read
@@ -19158,6 +19161,8 @@ coverage:
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
           - project_canvas::a_selected_volume_says_how_full_it_is_and_grows
+          - project_canvas::a_selected_volume_gets_another_name
+          - project_canvas::a_volume_is_removed_only_while_nothing_uses_it
           - project_canvas::the_menu_of_a_block_has_only_what_works
           - project_canvas::a_block_chosen_without_a_click_stays_clear_of_its_details
           - project_canvas::what_was_seen_stays_when_the_api_stops_answering

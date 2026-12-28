@@ -96,7 +96,7 @@ pub fn id(kind: u8, number: usize) -> String {
 }
 
 /// The things of a shop, as each of them is read alone.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Shop {
     pub services: Vec<Value>,
     pub vms: Vec<Value>,
