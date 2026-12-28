@@ -3,14 +3,19 @@
 mod common;
 
 use canaveral_console::{
-    model::{errors, route::Route, text::cluster},
+    api::Session,
+    model::{
+        errors,
+        route::Route,
+        text::{cluster, compatibility},
+    },
     screens::placement::PlacementScreen,
     shell::Shell,
 };
 use canaveral_sdk::{testing::FakeResponse, ErrorCode};
 use common::{
-    click, click_far, open, operations, press, retype, settle, spoken, visit, Fixture, NODE_ONE,
-    NODE_TWO,
+    click, click_far, contract, known, open, operations, press, retype, settle, spoken, visit,
+    Fixture, NODE_ONE, NODE_TWO,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -235,4 +240,28 @@ async fn the_form_is_checked_before_anything_is_sent(cx: &mut TestAppContext) {
         assert!(spoken(cx, window).contains(wording.what.as_ref()));
     }
     assert!(!operations(&fixture).contains(&"explainPlacement".to_owned()));
+}
+
+#[gpui_kit::test]
+async fn an_older_installation_that_explains_no_placement_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_placement(cx, &fixture).await;
+    fixture
+        .api
+        .reply("explainPlacement", FakeResponse::problem(404, "not_found"));
+    let contract = contract(known("explainPlacement"));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
+    let values = ["x86_64", "vm", "permanent", "1", "0", "0", "0"];
+    fill(cx, window, &shell, &values);
+    click_far(cx, window, "explain");
+    settle(cx);
+    let said = spoken(cx, window);
+    let texts = cx.update(|cx| {
+        let session = Session::global(cx).read(cx);
+        compatibility::missing_screen(Route::Placement, session.compatibility().unwrap())
+    });
+    assert!(texts[0].contains("is older than the Console"));
+    assert!(texts.iter().all(|text| said.contains(text)), "{said}");
 }

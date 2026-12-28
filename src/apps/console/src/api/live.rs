@@ -191,7 +191,7 @@ impl<T: Send + 'static> Live<T> {
         self
     }
 
-    fn always_there(mut self) -> Self {
+    pub(super) fn always_there(mut self) -> Self {
         self.always_there = true;
         self
     }
@@ -568,6 +568,7 @@ pub fn placement(query: PlacementQuery, cx: &mut App) -> Entity<Live<PlacementEx
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
