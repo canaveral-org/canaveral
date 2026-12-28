@@ -299,6 +299,9 @@ async fn a_newer_read_replaces_an_older_one(cx: &mut TestAppContext) {
     cx.run_until_parked();
     visit_without_waiting(cx, window, &shell);
     assert_eq!(organisations_state(cx), LiveState::Loading);
+    // The reload aborts it, and one that never got there would leave the
+    // missing answer to the second read.
+    wait_for_request(cx, &fixture, "listOrganisations");
 
     fixture.api.reply(
         "listOrganisations",
@@ -310,6 +313,18 @@ async fn a_newer_read_replaces_an_older_one(cx: &mut TestAppContext) {
     settle(cx);
     assert!(matches!(organisations_state(cx), LiveState::Loaded(_)));
     assert_eq!(cx.update(|cx| bridge::pending(cx)), 0);
+}
+
+/// Waits until the fake API has this request, whether or not it answers.
+fn wait_for_request(cx: &mut TestAppContext, fixture: &Fixture, operation: &str) {
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if operations(fixture).iter().any(|name| name == operation) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("{operation} was not requested");
 }
 
 /// Goes to the Account screen without waiting for the SDK.

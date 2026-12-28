@@ -27,7 +27,7 @@ use prost::Message;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{self, Seek};
+use std::io::{self, Seek, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -200,7 +200,10 @@ impl Runtime {
                 reader
             }
             Err(error) => {
-                eprintln!("host_executor_output_capture_unavailable: {error}");
+                let _ = writeln!(
+                    io::stderr(),
+                    "host_executor_output_capture_unavailable: {error}"
+                );
                 OutputReader::default()
             }
         };
