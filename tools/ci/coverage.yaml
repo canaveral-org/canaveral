@@ -6954,6 +6954,16 @@ coverage:
         tests:
           - canaveral_mesh::linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again
   - capabilities:
+      - feature:installer-container-keeper
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::a_container_host_starts_its_runtime_and_takes_everything_back
+          - canaveral_install::tests::a_rollback_to_a_release_without_the_keeper_removes_its_service
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::host_keeper::native::the_installed_service_ends_every_replica_when_its_keeper_stops
+  - capabilities:
       - installer-cli:install --adopt
       - installer-cli:uninstall --give-back
       - trait:Host.rename
@@ -8342,6 +8352,10 @@ coverage:
       - job: core/console
         tests:
           - window::changing_the_appearance_keeps_the_place
+          - window::asking_for_more_contrast_keeps_the_place
+          - canaveral_console::kit::system::tests::what_steps_back_stays_easy_to_read_with_more_contrast
+          - canaveral_console::model::palette::tests::edges_are_clear_with_more_contrast
+          - canaveral_console::model::palette::tests::another_colour_gets_firmer_only_with_more_contrast
           - canaveral_console::kit::theme::tests::each_appearance_shows_its_own_palette
           - canaveral_console::kit::theme::tests::every_system_appearance_has_a_palette
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
@@ -8369,7 +8383,7 @@ coverage:
           - nodes::revocation::a_real_session_revocation_clears_the_nodes_screen
           - session::an_unreachable_installation_loses_the_connection
           - canaveral_console::model::text::tests::every_session_says_where_it_stands
-          - canaveral_console::model::text::tests::a_signed_out_person_learns_how_to_sign_in
+          - canaveral_console::model::text::tests::a_signed_out_person_learns_about_the_command
   - capabilities:
       - feature:console-shares-cli-profiles
     checks:
@@ -8382,8 +8396,6 @@ coverage:
           - session::a_sign_in_by_another_program_is_noticed
           - session::a_sign_out_by_another_program_is_noticed
           - session::a_lone_session_file_is_not_polled
-          - canaveral_console::model::text::tests::a_profile_other_than_default_is_named
-          - canaveral_console::model::text::tests::a_profile_says_how_to_sign_in_to_it_again
   - capabilities:
       - feature:console-account-screen
     checks:
@@ -8615,6 +8627,7 @@ coverage:
           - canaveral_console::model::map::tests::apps_have_colours_of_their_own_while_there_are_enough
           - canaveral_console::model::map::tests::the_cards_fit_every_window
           - canaveral_console::kit::hue::tests::every_hue_stands_out_from_the_surfaces_it_is_on
+          - canaveral_console::kit::hue::tests::what_is_in_use_stands_out_with_more_contrast
           - canaveral_console::model::text::nodes::tests::capacity_is_written_with_units
           - canaveral_console::model::text::nodes::tests::the_largest_amount_means_no_limit
           - canaveral_console::model::format::tests::processors_are_counted_in_cpus
@@ -16062,8 +16075,11 @@ coverage:
   - capabilities:
       - daemon:host-keeper
       - container-operation:StopWatchdog.group
+      - container-operation:StopWatchdog.unfenced
       - feature:host-keeper-ends-containers-without-an-executor
+      - feature:host-keeper-silence-ends-no-container
       - feature:host-keeper-loss-ends-every-container
+      - feature:host-keeper-end-is-no-exit
     checks:
       - job: core/foundation
         tests:
@@ -16073,6 +16089,7 @@ coverage:
           - canaverald-bin::host_keeper::native::the_keeper_ends_a_replica_that_nobody_renews
           - canaverald-bin::host_keeper::native::a_lost_keeper_ends_every_replica_and_its_successor_knows_none
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit
   - capabilities:
       - container-keeper-call:Open
       - container-keeper-call:Register
