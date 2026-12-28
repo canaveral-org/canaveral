@@ -432,6 +432,8 @@ impl Shell {
                     .map(|area| match route {
                         // A canvas reaches the edges and moves by itself.
                         Route::ProjectCanvas(..) => area,
+                        // The map and the panel beside it each scroll by themselves.
+                        Route::Nodes | Route::Node(_) => area.flex(),
                         _ => area.overflow_y_scroll().p_6(),
                     })
                     .child(content),

@@ -107,6 +107,35 @@ pub fn budgets(budgets: &NodeBudgets) -> Vec<(&'static str, String)> {
     ]
 }
 
+fn system(node: &Node) -> String {
+    let inventory = &node.inventory;
+    match (&inventory.os_name, &inventory.os_version) {
+        (Some(name), Some(version)) => format!("{name} {version}"),
+        (Some(name), None) => name.clone(),
+        _ => platform(&inventory.platform).into(),
+    }
+}
+
+/// What most people want to know of a node. [`fields`] has the rest.
+pub fn facts(node: &Node) -> Vec<(&'static str, String)> {
+    let inventory = &node.inventory;
+    let cpus = format::cpu(inventory.logical_cpus.saturating_mul(1000));
+    vec![
+        ("System", system(node)),
+        ("Processor", format!("{cpus}, {}", inventory.architecture)),
+        ("Memory", format::bytes(inventory.memory_bytes)),
+        ("Used by", used_by(&node.cluster.tenancy)),
+        ("Joined", format::date(node.cluster.joined_at)),
+    ]
+}
+
+fn used_by(tenancy: &NodeTenancy) -> String {
+    match tenancy {
+        NodeTenancy::Shared(_) => "Every organisation".into(),
+        NodeTenancy::Dedicated(_) => "One organisation only".into(),
+    }
+}
+
 /// Every field of a node, with a plain label, in the order shown.
 pub fn fields(node: &Node) -> Vec<(&'static str, String)> {
     let cluster = &node.cluster;

@@ -27,6 +27,10 @@ pub const REMOVING: &str = "Being removed";
 pub const NO_ROOM_SET: &str = "No room set aside for new apps";
 pub const NOT_REPORTED: &str = "Not reported";
 pub const NOTHING_HERE: &str = "Nothing runs here";
+pub const HEALTHY: &str = "Healthy";
+pub const RUNS_HERE: &str = "Runs here";
+/// Without tiles, where that does not say that nothing runs.
+pub const NOT_KNOWN_HERE: &str = "What runs here is not known in full.";
 pub const WAITING: &str = "Waiting for a machine";
 pub const ELSEWHERE: &str = "Machine not known";
 pub const ELSEWHERE_WHY: &str = "The cluster does not say yet on which machine these are.";
@@ -49,6 +53,13 @@ pub fn memory(bytes: u64) -> String {
     } else {
         format!("{whole} GB")
     }
+}
+
+/// A part of the processors, such as "1.5 of 8 CPUs".
+pub fn processor(share: Share) -> String {
+    let part = format::cpu(share.part);
+    let part = part.split(' ').next().unwrap_or_default();
+    format!("{part} of {}", format::cpu(share.whole))
 }
 
 /// A part of a disk, such as "93 of 200 GB".
@@ -157,7 +168,7 @@ pub fn tile_name(item: &Tile) -> String {
 /// All that a card shows, for a screen reader.
 pub fn machine_name(machine: &Machine) -> String {
     let mut parts = vec![machine.name.clone(), about(machine)];
-    parts.push(condition(machine.condition).unwrap_or_else(|| "Healthy".into()));
+    parts.push(condition(machine.condition).unwrap_or_else(|| HEALTHY.into()));
     if machine.only_control {
         parts.push(NO_APPS.into());
     } else {

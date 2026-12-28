@@ -37,6 +37,7 @@ async fn on_node_one(
     fixture: &Fixture,
 ) -> (AnyWindowHandle, Entity<Shell>) {
     fixture.answer_operator();
+    fixture.answer_nodes();
     fixture.answer_node();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
@@ -104,6 +105,25 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| shell.read(cx).route()), node_one());
     let tree = spoken(cx, window);
     for expected in [
+        // How full it is, a few facts and what one can do.
+        "Healthy. Runs the cluster · 8 CPUs · 16 GB",
+        "Processor: 1.5 of 8 CPUs",
+        "Memory: 2 of 16 GB",
+        "Disk: 100 of 200 GB",
+        "Debian 12",
+        "Every organisation",
+        words::EDIT,
+        words::REMOVE,
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    for technical in ["mesh-key-one", "192.0.2.10:7000", words::ROTATE] {
+        assert!(!tree.contains(technical), "has {technical}: {tree}");
+    }
+
+    click(cx, window, "toggle");
+    let tree = spoken(cx, window);
+    for expected in [
         NODE_ONE,
         "Debian 12",
         "16.0 GiB",
@@ -117,7 +137,6 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
         "2.0 GiB reserved of 8.0 GiB, 6.0 GiB free",
         "0 bytes reserved of 4.0 GiB, 4.0 GiB free",
         words::CAPACITY_INTRO,
-        words::EDIT,
         words::ROTATE,
         words::FORCE_REMOVE,
     ] {
@@ -220,6 +239,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     };
     retype(cx, window, &name, "Rack One");
     fixture.answer_operator();
+    fixture.answer_nodes();
     let mut changed = common::node(NODE_ONE, "Rack Nine", true);
     changed["version"] = json!(6);
     changed["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(5000);
@@ -311,6 +331,7 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
     }
 
     // Removal with reservations says so, and then reads the node again.
+    click(cx, window, "toggle");
     click(cx, window, "force-remove");
     let tree = spoken(cx, window);
     assert!(tree.contains(words::FORCE_REMOVE_INTRO), "{tree}");

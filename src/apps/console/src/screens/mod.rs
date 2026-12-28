@@ -185,20 +185,14 @@ impl Screens {
                 let (_, screen) = self.organisation.as_ref().expect("just kept");
                 screen.clone().into_any_element()
             }
-            Route::Nodes => {
-                let navigate = self.navigate.clone();
-                self.nodes
-                    .get_or_insert_with(|| cx.new(|cx| NodesScreen::new(navigate, cx)))
-                    .clone()
-                    .into_any_element()
-            }
+            Route::Nodes => self.map(None, cx),
             Route::Node(id) => {
                 // Another node replaces the one kept, which stops reading.
                 if self.node.as_ref().is_none_or(|(kept, _)| *kept != id) {
                     self.node = Some((id, cx.new(|cx| NodeScreen::new(id, cx))));
                 }
-                let (_, screen) = self.node.as_ref().expect("just kept");
-                screen.clone().into_any_element()
+                let (_, screen) = self.node.clone().expect("just kept");
+                self.map(Some((id, screen)), cx)
             }
             Route::Placement => self
                 .placement
@@ -379,6 +373,16 @@ impl Screens {
         self.organisations.as_ref()
     }
 
+    /// The map of the cluster, with a node open beside it or none.
+    fn map(&mut self, open: Option<(Id, Entity<NodeScreen>)>, cx: &mut App) -> AnyElement {
+        let navigate = self.navigate.clone();
+        let nodes = self
+            .nodes
+            .get_or_insert_with(|| cx.new(|cx| NodesScreen::new(navigate, cx)));
+        nodes.update(cx, |nodes, _| nodes.show(open));
+        nodes.clone().into_any_element()
+    }
+
     pub fn nodes(&self) -> Option<&Entity<NodesScreen>> {
         self.nodes.as_ref()
     }
@@ -423,6 +427,8 @@ impl Screens {
     /// The name of what a screen shows, once it is read, for its title.
     pub fn name(&self, route: Route, cx: &App) -> Option<String> {
         match route {
+            // It is the same map, and the panel has the name of the node.
+            Route::Node(_) => Some(Route::Nodes.title().into()),
             Route::Service(organisation, project, id) => {
                 let service = self.service(organisation, project, id)?.read(cx).service();
                 let read = service.read(cx).state().loaded()?;

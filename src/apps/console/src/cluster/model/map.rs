@@ -642,7 +642,8 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
         width
     }
     .max(1.);
-    let dense = machines > ROOMY;
+    // Beside an open panel there may be no room for a large card either.
+    let dense = machines > ROOMY || room < 296.;
     let (least, most) = if dense { (184., 260.) } else { (296., 420.) };
     let columns = (((room + GAP) / (least + GAP)).floor() as usize).max(1);
     let card = ((room - GAP * (columns - 1) as f32) / columns as f32).min(most);
@@ -1078,7 +1079,7 @@ mod tests {
 
     #[test]
     fn the_cards_fit_every_window() {
-        for width in 396..2_300 {
+        for width in 184..2_300 {
             let width = width as f32;
             for machines in [1, 5, 12, 13, 40, 100] {
                 for waiting in [false, true] {

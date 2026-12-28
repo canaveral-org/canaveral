@@ -1,18 +1,22 @@
-//! One node, reached from the Nodes screen: every field of it, its capacity,
-//! and the changes an operator can make to it.
+//! One node, in the panel beside the map of the cluster: how full it is, what
+//! runs there, a few facts, and the changes an operator can make to it. What
+//! is technical stays closed until it is asked for.
 
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
-    div, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px, AnyElement, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
-    kit,
+    kit::{self, hue, mark::mark, meter::meter, ring::ring},
     model::{
         forms::{self, BudgetForm},
-        text::nodes as words,
+        map::{Machine, Share},
+        text::{map, nodes as words},
+        tone::Tone,
     },
 };
 
@@ -29,6 +33,8 @@ pub struct NodeScreen {
     session: Entity<Session>,
     id: Id,
     reads: Option<Reads>,
+    /// What the map has of it. The Nodes screen sets it before this is drawn.
+    pub(super) machine: Option<Machine>,
     dialog: Option<WeakEntity<ChangeDialog>>,
     _session: Subscription,
 }
@@ -53,6 +59,7 @@ impl NodeScreen {
             session,
             id,
             reads: None,
+            machine: None,
             dialog: None,
             _session: observing,
         };
@@ -218,71 +225,185 @@ impl NodeScreen {
     }
 }
 
-impl Render for NodeScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(me) = self.session.read(cx).state().me() else {
-            return super::signed_out(&self.session, cx);
+impl NodeScreen {
+    /// How the machine is and how full, and what runs there, as the map has it.
+    fn overview(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
+        let colors = kit::colors(cx);
+        let tone = machine.condition.tone();
+        let gone = machine.condition.is_gone();
+        let lamp = match tone {
+            Tone::Idle => colors.strong,
+            tone => kit::mark::color(tone, cx),
         };
-        let operator = me.account.operator;
-        let Some(reads) = self.reads.as_ref().filter(|_| operator) else {
-            return kit::paragraphs("operator-only", words::operator_only(), cx).into_any_element();
+        let condition = map::condition(machine.condition).unwrap_or_else(|| map::HEALTHY.into());
+        let about = map::about(machine);
+        let head = div()
+            .id("machine-state")
+            .role(Role::Group)
+            .aria_label(SharedString::from(format!("{condition}. {about}")))
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_none()
+                    .when(gone, |this| this.opacity(0.5))
+                    .child(kit::machine::machine(machine.shape, 64., lamp)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_sm()
+                            .child(mark(tone, 9.))
+                            .child(condition),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(colors.quiet)
+                            .child(about),
+                    ),
+            );
+        let gauge = |id, name: &'static str, share: Option<Share>, text: Option<String>, color| {
+            let text = text.unwrap_or_else(|| map::NOT_REPORTED.into());
+            div()
+                .id(id)
+                .role(Role::Group)
+                .aria_label(SharedString::from(format!("{name}: {text}")))
+                .flex()
+                .items_center()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .child(ring(share.map(Share::fraction), 56., color, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .child(name)
+                        .child(div().text_color(colors.quiet).child(text)),
+                )
         };
-        let node = reads.node.clone();
-        let details = kit::live(
-            "node-data",
-            reads.node.read(cx).state(),
-            kit::LiveText {
-                loading: words::LOADING_NODE,
-                empty: Vec::new(),
-            },
-            move |_, _, cx| node.update(cx, |live, cx| live.reload(cx)),
-            |node| {
+        let gauges = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(gone, |this| this.opacity(0.65))
+            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(kit::row(
-                        "node-actions",
-                        vec![
-                            kit::action(
-                                "edit",
-                                words::EDIT,
-                                None,
-                                true,
-                                cx.listener(|this, _, window, cx| this.edit(window, cx)),
-                            )
-                            .into_any_element(),
-                            kit::action(
-                                "rotate",
-                                words::ROTATE,
-                                None,
-                                true,
-                                cx.listener(|this, _, window, cx| this.rotate(window, cx)),
-                            )
-                            .into_any_element(),
-                            kit::action(
-                                "remove",
-                                words::REMOVE,
-                                None,
-                                true,
-                                cx.listener(|this, _, window, cx| this.remove(false, window, cx)),
-                            )
-                            .into_any_element(),
-                            kit::action(
-                                "force-remove",
-                                words::FORCE_REMOVE,
-                                None,
-                                true,
-                                cx.listener(|this, _, window, cx| this.remove(true, window, cx)),
-                            )
-                            .into_any_element(),
-                        ],
+                    .gap_3()
+                    .child(gauge(
+                        "machine-processor",
+                        map::PROCESSOR,
+                        machine.processor,
+                        machine.processor.map(map::processor),
+                        hue::processor(cx),
                     ))
-                    .child(kit::fields("node-fields", words::fields(node), cx))
-                    .into_any_element()
-            },
-            cx,
+                    .child(gauge(
+                        "machine-memory",
+                        map::MEMORY,
+                        machine.memory,
+                        machine.memory.map(map::disk),
+                        hue::memory(cx),
+                    )),
+            )
+            .children(machine.disk.map(|share| {
+                let text = map::disk(share);
+                div()
+                    .id("machine-disk")
+                    .role(Role::Group)
+                    .aria_label(SharedString::from(format!("{}: {text}", map::DISK)))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .child(map::DISK)
+                            .child(div().text_color(colors.quiet).child(text)),
+                    )
+                    .child(meter(share.fraction(), colors.strong, cx))
+            }));
+        let quiet = |text: &'static str| {
+            div()
+                .id("runs-note")
+                .role(Role::Status)
+                .aria_label(text)
+                .text_size(px(12.))
+                .text_color(colors.quiet)
+                .child(text)
+        };
+        let tiles = div()
+            .id("runs-here")
+            .role(Role::List)
+            .aria_label(map::RUNS_HERE)
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .when(gone, |this| this.opacity(0.75))
+            .children(machine.tiles.iter().enumerate().map(|(index, item)| {
+                div()
+                    .id(index)
+                    .role(Role::ListItem)
+                    .aria_label(SharedString::from(map::tile_name(item)))
+                    .max_w_full()
+                    .child(super::map::tile_of(item, cx))
+            }));
+        let runs = match (machine.tiles.is_empty(), machine.empty) {
+            (false, _) => tiles.into_any_element(),
+            (true, true) => quiet(map::NOTHING_HERE).into_any_element(),
+            (true, false) => quiet(map::NOT_KNOWN_HERE).into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(head)
+            .map(|this| {
+                if machine.only_control {
+                    return this.child(quiet(map::NO_APPS));
+                }
+                this.child(gauges)
+                    .child(kit::section("runs", map::RUNS_HERE, runs, cx))
+            })
+            .into_any_element()
+    }
+
+    /// Every other field, and the changes that need to know them.
+    fn technical(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
+        let button =
+            |id, label, enabled, on_click: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                kit::action(
+                    id,
+                    label,
+                    None,
+                    enabled,
+                    cx.listener(move |this, _, window, cx| on_click(this, window, cx)),
+                )
+                .into_any_element()
+            };
+        let node = reads.node.read(cx).state().loaded();
+        let actions = kit::row(
+            "technical-actions",
+            vec![
+                button("rotate", words::ROTATE, node.is_some(), Self::rotate),
+                button(
+                    "force-remove",
+                    words::FORCE_REMOVE,
+                    node.is_some(),
+                    |this, window, cx| this.remove(true, window, cx),
+                ),
+            ],
         );
+        let fields = node.map(|node| kit::fields("node-fields", words::fields(node), cx));
         let usage = reads.usage.clone();
         let capacity = kit::live(
             "usage-data",
@@ -298,8 +419,9 @@ impl Render for NodeScreen {
         div()
             .flex()
             .flex_col()
-            .gap_8()
-            .child(kit::section("details", words::DETAILS_SECTION, details, cx))
+            .gap_6()
+            .child(actions)
+            .children(fields)
             .child(kit::section(
                 "capacity",
                 words::CAPACITY_SECTION,
@@ -315,6 +437,70 @@ impl Render for NodeScreen {
                     .child(capacity),
                 cx,
             ))
+            .into_any_element()
+    }
+}
+
+impl Render for NodeScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The map beside it says why there is nothing for anyone else.
+        let Some(reads) = self.reads.as_ref() else {
+            return div().into_any_element();
+        };
+        let overview = self
+            .machine
+            .as_ref()
+            .map(|machine| self.overview(machine, cx));
+        let node = reads.node.clone();
+        let facts = kit::live(
+            "node-data",
+            reads.node.read(cx).state(),
+            kit::LiveText {
+                loading: words::LOADING_NODE,
+                empty: Vec::new(),
+            },
+            move |_, _, cx| node.update(cx, |live, cx| live.reload(cx)),
+            |node| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(kit::fields("node-facts", words::facts(node), cx))
+                    .child(kit::row(
+                        "node-actions",
+                        vec![
+                            kit::action(
+                                "edit",
+                                words::EDIT,
+                                None,
+                                true,
+                                cx.listener(|this, _, window, cx| this.edit(window, cx)),
+                            )
+                            .into_any_element(),
+                            kit::action(
+                                "remove",
+                                words::REMOVE,
+                                None,
+                                true,
+                                cx.listener(|this, _, window, cx| this.remove(false, window, cx)),
+                            )
+                            .into_any_element(),
+                        ],
+                    ))
+                    .into_any_element()
+            },
+            cx,
+        )
+        .into_any_element();
+        let technical = self.technical(reads, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .text_sm()
+            .children(overview)
+            .child(facts)
+            .child(kit::technical("technical", technical, window, cx))
             .into_any_element()
     }
 }

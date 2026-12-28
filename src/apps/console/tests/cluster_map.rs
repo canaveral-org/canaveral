@@ -10,8 +10,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, dialog_open, machine_id, node_usage, nodes, open, operations, settle, spoken, visit,
-    Fixture,
+    click, dialog_open, machine_id, node_usage, nodes, open, operations, press, settle, spoken,
+    visit, Fixture,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;
@@ -57,6 +57,35 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
     click(cx, window, format!("open-{}", machine_id(0)));
     let id = machine_id(0).parse().unwrap();
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Node(id));
+}
+
+#[gpui_kit::test]
+async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let route = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).route());
+    let node = Route::Node(machine_id(1).parse().unwrap());
+    let panel = r#""role": "Complementary""#;
+    assert!(!spoken(cx, window).contains(panel));
+
+    fixture.answer_node();
+    click(cx, window, format!("open-{}", machine_id(1)));
+    spoken(cx, window);
+    settle(cx);
+    assert_eq!(route(cx), node);
+    let tree = spoken(cx, window);
+    // The other machines are still there.
+    assert_spoken(&tree, &[panel, words::RUNS_HERE, "Birch. Runs the cluster"]);
+
+    // The keyboard is in the panel, and goes back to the card.
+    press(cx, window, &["escape"]);
+    assert_eq!(route(cx), Route::Nodes);
+    assert!(!spoken(cx, window).contains(panel));
+    press(cx, window, &["enter"]);
+    assert_eq!(route(cx), node);
+    click(cx, window, "close-panel");
+    assert_eq!(route(cx), Route::Nodes);
 }
 
 #[gpui_kit::test]

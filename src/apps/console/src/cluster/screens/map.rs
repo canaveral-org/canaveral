@@ -10,9 +10,9 @@ use std::{
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
     canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window,
 };
 
 use crate::{
@@ -62,6 +62,10 @@ pub struct MapView {
     nodes: Entity<Live<Vec<Node>>>,
     usage: Option<Usage>,
     work: Entity<Live<Work>>,
+    /// The machine whose panel is open.
+    pub(super) selected: Option<Id>,
+    /// Of the card of each machine that was drawn.
+    cards: HashMap<Id, FocusHandle>,
     /// The width that the map was drawn in last.
     width: Option<Pixels>,
     _observing: [Subscription; 2],
@@ -88,6 +92,8 @@ impl MapView {
             nodes,
             usage: None,
             work,
+            selected: None,
+            cards: HashMap::new(),
             width: None,
         };
         this.follow(cx);
@@ -111,6 +117,16 @@ impl MapView {
             _observing: cx.observe(&live, |_, _, cx| cx.notify()),
             live,
         });
+    }
+
+    /// What the map knows of one machine.
+    pub(super) fn machine(&self, id: Id, cx: &App) -> Option<Machine> {
+        let machines = self.map(cx)?.machines;
+        machines.into_iter().find(|machine| machine.id == id)
+    }
+
+    pub(super) fn card_focus(&self, id: Id) -> Option<FocusHandle> {
+        self.cards.get(&id).cloned()
     }
 
     /// The map as it is known now, once the machines are.
@@ -181,18 +197,30 @@ impl MapView {
             )
     }
 
-    fn card(&self, machine: &Machine, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
+    fn card(
+        &mut self,
+        machine: &Machine,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let gone = machine.condition.is_gone();
         let navigate = self.navigate.clone();
         let route = Route::Node(machine.id);
+        let selected = self.selected == Some(machine.id);
+        let focus = self
+            .cards
+            .entry(machine.id)
+            .or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true))
+            .clone();
         let surface = if gone { outline(cx) } else { card(cx) };
         surface
             .id(ElementId::Name(format!("open-{}", machine.id).into()))
             .test_support()
             .role(Role::Button)
             .aria_label(SharedString::from(words::machine_name(machine)))
-            .focusable()
-            .tab_index(0)
+            .aria_expanded(selected)
+            .track_focus(&focus)
+            .when(selected, |this| this.border_color(kit::colors(cx).focus))
             .w(px(layout.card))
             .flex()
             .flex_col()
@@ -380,7 +408,7 @@ impl MapView {
             .min_h(px(24.))
             .items_center()
             .when(gone, |this| this.opacity(0.75))
-            .children(tiles.iter().take(shown).map(|tile| self.tile(tile, cx)))
+            .children(tiles.iter().take(shown).map(|tile| tile_of(tile, cx)))
             .when(more > 0, |this| {
                 this.child(
                     div()
@@ -397,16 +425,6 @@ impl MapView {
                         .child(words::NOTHING_HERE),
                 )
             })
-    }
-
-    fn tile(&self, item: &Tile, cx: &Context<Self>) -> AnyElement {
-        let glyph = match item.kind {
-            Kind::App => None,
-            Kind::Vm => Some(Icon::Cpu),
-            Kind::Volume => Some(Icon::HardDrive),
-        };
-        let color = hue::hue(item.colour, cx);
-        tile(words::tile(item), color, glyph, item.copies, item.tone, cx).into_any_element()
     }
 
     /// A card among many: two small rings and a square for each thing.
@@ -550,7 +568,7 @@ impl MapView {
                 .flex_col()
                 .items_start()
                 .gap(px(4.))
-                .child(self.tile(&item.tile, cx))
+                .child(tile_of(&item.tile, cx))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -570,7 +588,7 @@ impl MapView {
                 .role(Role::ListItem)
                 .aria_label(SharedString::from(words::tile_name(item)))
                 .max_w_full()
-                .child(self.tile(item, cx))
+                .child(tile_of(item, cx))
         });
         self.aside("elsewhere", words::ELSEWHERE, cx)
             .child(
@@ -632,6 +650,17 @@ impl MapView {
         };
         usage.into_iter().chain(work).collect()
     }
+}
+
+/// The tile of what runs somewhere, as the map and the panel draw it.
+pub(super) fn tile_of(item: &Tile, cx: &App) -> AnyElement {
+    let glyph = match item.kind {
+        Kind::App => None,
+        Kind::Vm => Some(Icon::Cpu),
+        Kind::Volume => Some(Icon::HardDrive),
+    };
+    let color = hue::hue(item.colour, cx);
+    tile(words::tile(item), color, glyph, item.copies, item.tone, cx).into_any_element()
 }
 
 fn note(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
@@ -700,7 +729,7 @@ impl Render for MapView {
         // Before the first frame the window is all there is to go by.
         let width = self
             .width
-            .unwrap_or_else(|| window.viewport_size().width - px(304.));
+            .unwrap_or_else(|| window.viewport_size().width - px(260.));
         let layout = map::layout(width.into(), map.machines.len(), on_none);
         let removed = |machine: &&Machine| machine.condition == Condition::Removed;
         let (gone, there): (Vec<_>, Vec<_>) = map.machines.iter().partition(removed);
