@@ -105,6 +105,7 @@ getProject                        401   401   401   404   404   404   404   ok  
 getProjectEphemeralPolicy         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
 getProjectKey                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404
 getProjectMember                  401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404
+getProjectWorkQueue               401   401   401   404   404   404   404   ok    ok    403   404   404   ok    404   404
 getRecoveryKey                    401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403
 getRoute                          401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404
 getService/read_permanent         401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404
@@ -115,6 +116,7 @@ getSharedWebListeners             401   401   401   404   404   404   404   404 
 getVm                             401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404
 getVolume                         401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404
 getVolumeRecovery                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
+getWorkQueue                      401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 growVolume                        401   401   401   404   404   404   404   403   ok    404   404   404   404   404   ok
 inviteOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 invokeCapability                  404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
