@@ -17,12 +17,12 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
-    click, open, press, project, project_members, settle,
+    click, click_within, open, press, project, project_members, settle,
     shop::{id, Shop},
     spoken, visit, Fixture, LAB, PROJECT,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, Focusable as _,
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _,
     TestAppContext,
 };
 use serde_json::{json, Value};

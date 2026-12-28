@@ -959,11 +959,8 @@ impl ProjectCanvas {
         let readers = secrets::readers_of(id, &things.services);
         let (organisation, project) = self.place;
         let (place, version) = ((organisation, project, id), secret.version);
-        let shown = self.things.downgrade();
-        let reload: screens::secrets::Reload = Rc::new(move |cx| {
-            live::reload_secrets(organisation, project, cx);
-            let _ = shown.update(cx, |things, cx| things.reload(cx));
-        });
+        let reload: screens::secrets::Reload =
+            Rc::new(move |cx| live::reload_secrets(organisation, project, cx));
         let label = |words| Some(secret_words::named(words, &secret.name));
         let replace = {
             let note = secret_words::replacing_for_all(&secret.name, &readers);

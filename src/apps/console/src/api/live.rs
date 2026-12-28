@@ -1051,9 +1051,10 @@ pub fn secrets(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<S
     )
 }
 
-/// Reads the secrets of a project again.
+/// Reads the secrets of a project again, also on its canvas.
 pub fn reload_secrets(organisation: Id, project: Id, cx: &mut App) {
     reload_project_list::<SecretResource>(organisation, project, cx);
+    project_canvas::reload_things(organisation, project, cx);
 }
 
 /// One route: `getRoute`.
@@ -1269,4 +1270,5 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
 pub fn reload_services(organisation: Id, project: Id, cx: &mut App) {
     reload_project_list::<ServiceResource>(organisation, project, cx);
     reload_project_list::<ServiceName>(organisation, project, cx);
+    project_canvas::reload_things(organisation, project, cx);
 }

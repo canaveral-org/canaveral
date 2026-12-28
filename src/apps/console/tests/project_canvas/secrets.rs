@@ -1,6 +1,12 @@
 //! The passwords and keys of a project on its canvas.
 
-use canaveral_console::model::{errors, text::secrets as words};
+use std::rc::Rc;
+
+use canaveral_console::{
+    kit,
+    model::{errors, text::secrets as words},
+    screens,
+};
 use canaveral_sdk::testing::FakeRequest;
 
 use super::*;
@@ -71,6 +77,38 @@ async fn a_secret_says_who_uses_it_and_gets_a_new_value(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(5).with_secrets();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    let mut give = |cx: &mut TestAppContext, version: u64| {
+        spoken(cx, window);
+        cx.update_window(window, |_, window, cx| window.input("made up value", cx))
+            .unwrap();
+        shop.secrets[0]["version"] = json!(version);
+        let replaced = FakeResponse::new(200, shop.secrets[0].clone());
+        fixture.api.reply("replaceSecret", replaced);
+        // The panel has a list of its own, and the canvas reads another.
+        let page = json!({ "items": shop.secrets, "nextCursor": null, "watchCursor": "c1" });
+        let page = FakeResponse::new(200, page);
+        fixture.api.reply("listSecrets", page);
+        shop.answer(&fixture);
+        click(cx, window, "submit");
+        settle(cx);
+    };
+    click_within(cx, window, ElementId::named_usize("secret", 0), "replace");
+    give(cx, 4);
+    choose(cx, window, &screen, password());
+    click(cx, window, "replace");
+    give(cx, 5);
+    let versions = sent(&fixture, "replaceSecret").into_iter();
+    let versions: Vec<_> = versions.map(|request| request.expected_version).collect();
+    assert_eq!(versions, [Some(3), Some(4)]);
+}
+
+#[gpui_kit::test]
 async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(5).with_secrets();
@@ -78,6 +116,16 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
     let tree = choose(cx, window, &screen, mail_key());
     expect(&tree, &["Not used by a service", "Delete: mail-key"]);
     assert!(!tree.contains(words::DELETE_LATER), "{tree}");
+
+    // It takes something away for good, and its button says so.
+    cx.update_window(window, |_, window, cx| {
+        let place = (parsed(LAB), parsed(PROJECT), parsed(common::MAIL_KEY));
+        let name = "mail-key".to_owned();
+        let dialog = screens::secrets::delete(place, 1, name, Rc::new(|_| ()), window, cx);
+        assert!(dialog.read(cx).is_destructive());
+        kit::close_dialog(window, cx);
+    })
+    .unwrap();
 
     // Someone gave it to a service meanwhile.
     click(cx, window, "delete");

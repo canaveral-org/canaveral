@@ -18587,6 +18587,7 @@ coverage:
           - project_canvas::secrets::a_secret_says_who_uses_it_and_gets_a_new_value
           - project_canvas::secrets::only_a_secret_that_no_service_uses_is_deleted
           - project_canvas::secrets::a_moved_secret_is_not_saved_and_says_so
+          - project_canvas::secrets::a_new_value_from_a_service_is_known_on_the_canvas_at_once
           - project_canvas::secrets::the_canvas_works_where_secrets_are_not_shown
           - canaveral_console::project_canvas::places::tests::the_first_move_saves_every_block_and_a_later_one_only_itself
           - canaveral_console::project_canvas::places::tests::nothing_is_saved_before_the_arrangement_of_others_is_known

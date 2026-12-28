@@ -4,10 +4,10 @@
 use std::{cell::RefCell, rc::Rc};
 
 use canaveral_sdk::types::Id;
-use gpui_kit::{App, Window};
+use gpui_kit::{App, Entity, Window};
 
 use super::{
-    change_dialog::{self, Change, FieldSpec, Form},
+    change_dialog::{self, Change, ChangeDialog, FieldSpec, Form},
     permanent::field,
 };
 use crate::{
@@ -102,7 +102,7 @@ pub fn delete(
     reload: Reload,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Entity<ChangeDialog> {
     let mut change = Change::new(
         words::DELETE_TITLE,
         words::DELETE_INTRO,
@@ -118,5 +118,7 @@ pub fn delete(
         note: vec![name],
         ..Form::default()
     };
-    change_dialog::open_versioned(change, form, window, cx);
+    let dialog = change_dialog::open_versioned(change, form, window, cx);
+    change_dialog::destructive(&Some(dialog.downgrade()), cx);
+    dialog
 }

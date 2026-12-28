@@ -4,6 +4,7 @@
 use canaveral_sdk::types::{
     CanvasPlace, PermanentRouteConfigListener, ProjectCanvas, VolumeResource,
 };
+use gpui_kit::WeakEntity;
 use tokio::task::JoinSet;
 
 use super::*;
@@ -63,7 +64,24 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
             })
         })
     });
-    cx.new(|cx| Live::new(read, |_| false, cx).described(errors::describe_services))
+    let things = cx.new(|cx| Live::new(read, |_| false, cx).described(errors::describe_services));
+    cx.set_global(Shown(organisation, project, things.downgrade()));
+    things
+}
+
+/// The canvas opened last. It has a list of its own beside the shared ones, so
+/// a change that reads those again reads this too.
+struct Shown(Id, Id, WeakEntity<Live<ProjectThings>>);
+
+impl Global for Shown {}
+
+/// Reads the canvas of a project again, if it is open.
+pub(super) fn reload_things(organisation: Id, project: Id, cx: &mut App) {
+    if let Some(Shown(shown, shown_project, things)) = cx.try_global::<Shown>() {
+        if (*shown, *shown_project) == (organisation, project) {
+            let _ = things.clone().update(cx, |things, cx| things.reload(cx));
+        }
+    }
 }
 
 async fn items<R: 'static>(
