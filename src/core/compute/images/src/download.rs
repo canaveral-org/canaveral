@@ -12,8 +12,9 @@ use rustix::fs::{self, FlockOperation, Mode, OFlags};
 use sha2::{Digest as _, Sha256, Sha512};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 
@@ -138,7 +139,8 @@ pub struct Progress {
 #[derive(Debug)]
 pub struct Downloaded {
     pub path: PathBuf,
-    /// Open for reading at the start. It holds the lock on the file.
+    /// Open for reading at the start. It holds the lock on the file. Move the
+    /// file before closing this, or another download may take the path.
     pub file: File,
     pub size: u64,
 }
@@ -245,6 +247,8 @@ pub struct Downloader {
     /// restart, a download continues from the last one.
     flush_every: u64,
     first_wait: Duration,
+    /// A connection that brings less than `PROGRESS` in this time is dropped.
+    patience: Duration,
 }
 
 struct Partial {
@@ -300,6 +304,7 @@ impl Downloader {
             client,
             flush_every: 32 << 20,
             first_wait: Duration::from_secs(1),
+            patience: Duration::from_secs(300),
         })
     }
 
@@ -353,7 +358,10 @@ impl Downloader {
             received: len,
             total: request.size,
         });
-        if !complete {
+        if complete {
+            // The process that wrote it may have died before its last flush.
+            partial.file.sync_all().await?;
+        } else {
             self.transfer(url, request, folder, &mut partial, progress)
                 .await?;
         }
@@ -379,8 +387,11 @@ impl Downloader {
         progress: &watch::Sender<Progress>,
     ) -> Result<(), DownloadError> {
         let mut failures = 0;
+        let mut started_over = false;
+        // Only bytes past this point count as progress, so a server that makes
+        // the download start over cannot keep it going for ever.
+        let mut reached = partial.len;
         loop {
-            let before = partial.len;
             match self
                 .connection(url.clone(), request, folder, partial, progress)
                 .await
@@ -392,15 +403,19 @@ impl Downloader {
                 Ok(()) => {
                     // Bytes from different moments can disagree when the
                     // server changed the file or a crash damaged the disk copy.
-                    let again = partial.resumed;
+                    // That earns one fresh start.
+                    let again = partial.resumed && !started_over;
                     partial.restart().await?;
                     if !again {
                         return Err(DownloadError::Changed);
                     }
+                    started_over = true;
+                    failures = 0;
                 }
                 Err(Interrupted::Stop(error)) => return Err(error),
                 Err(Interrupted::Retry(error)) => {
-                    if partial.len >= before.saturating_add(PROGRESS) {
+                    if partial.len >= reached.saturating_add(PROGRESS) {
+                        reached = partial.len;
                         failures = 0;
                     }
                     failures += 1;
@@ -455,6 +470,7 @@ impl Downloader {
         });
         let limit = total.unwrap_or(request.max_bytes);
         let mut flushed = partial.len;
+        let mut pace = (Instant::now(), partial.len);
         room(folder, total.unwrap_or(0), partial.len, request.keep_free)?;
         loop {
             let chunk = match response.chunk().await {
@@ -485,6 +501,12 @@ impl Downloader {
                 partial.file.sync_data().await?;
                 room(folder, total.unwrap_or(0), len, request.keep_free)?;
                 flushed = len;
+            }
+            if len - pace.1 >= PROGRESS {
+                pace = (Instant::now(), len);
+            } else if pace.0.elapsed() > self.patience {
+                partial.file.flush().await?;
+                return Err(Interrupted::Retry(DownloadError::Unreachable));
             }
         }
         partial.file.flush().await?;
@@ -557,15 +579,11 @@ impl Downloader {
 /// Refused as busy while the download runs or its result is still open.
 pub fn discard(folder: &Path, checksum: Checksum) -> Result<(), DownloadError> {
     let path = folder.join(checksum.file_name());
-    let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let file = match fs::open(&path, flags, Mode::empty()) {
-        Ok(file) => File::from(file),
-        Err(rustix::io::Errno::NOENT) => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    lock(&file)?;
-    std::fs::remove_file(path)?;
-    Ok(())
+    match open_locked(&path, OFlags::empty()) {
+        Ok(_file) => Ok(std::fs::remove_file(path)?),
+        Err(DownloadError::Io(std::io::ErrorKind::NotFound)) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn address(request: &Request) -> Result<Url, DownloadError> {
@@ -626,11 +644,29 @@ fn room(folder: &Path, total: u64, received: u64, keep_free: u64) -> Result<(), 
     Ok(())
 }
 
-fn lock(file: &File) -> Result<(), DownloadError> {
+/// Opens a file of the download folder and locks it.
+fn open_locked(path: &Path, extra: OFlags) -> Result<File, DownloadError> {
+    let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | extra;
     // A cancelled download can hold its file until its last write returns.
     for _ in 0..10 {
-        match fs::flock(file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => return Ok(()),
+        let file = File::from(fs::open(path, flags, Mode::from_bits_truncate(0o600))?);
+        let opened = file.metadata()?;
+        if !opened.is_file() {
+            return Err(DownloadError::Invalid(
+                "the download folder contains something that is not a file",
+            ));
+        }
+        match fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            // The last holder may have moved or removed the file since it was
+            // opened here. Only the file that is still at the path counts.
+            Ok(()) => match std::fs::symlink_metadata(path) {
+                Ok(found) if (found.dev(), found.ino()) == (opened.dev(), opened.ino()) => {
+                    return Ok(file);
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            },
             Err(rustix::io::Errno::WOULDBLOCK) => {
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -650,14 +686,7 @@ fn open_partial(
     flush_every: u64,
     stop: &Cancellation,
 ) -> Result<(File, Hasher, u64, bool), DownloadError> {
-    let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut file = File::from(fs::open(path, flags, Mode::from_bits_truncate(0o600))?);
-    if !file.metadata()?.is_file() {
-        return Err(DownloadError::Invalid(
-            "the download folder contains something that is not a file",
-        ));
-    }
-    lock(&file)?;
+    let mut file = open_locked(path, OFlags::CREATE)?;
     let len = file.metadata()?.len();
     let durable = len - len % flush_every;
     let mut hash = checksum.hasher();

@@ -33,8 +33,13 @@ pub trait ImageFiles: Send + Sync {
         user: Uuid,
     ) -> Result<ImageFile, ImageProblem>;
 
-    /// Ends the hold of `user`, after its last process stopped using the file.
-    /// Releasing twice, or without a hold, is harmless.
+    /// Ends the hold of `user`. Call it only when no process of the user has the
+    /// file open and every disk that is based on it is destroyed. A stopped VM
+    /// keeps such a disk, so it keeps its hold until it is deleted.
+    ///
+    /// Releasing twice, or without a hold, is harmless. But a user has one hold,
+    /// however often it opened the image, so a late or repeated release must
+    /// not follow a newer `open` for the same user: it would end that hold.
     fn release(&self, project: Uuid, image: Uuid, user: Uuid) -> Result<(), ImageProblem>;
 }
 
