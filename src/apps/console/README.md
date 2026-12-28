@@ -41,6 +41,8 @@ node ../../../tools/release/console-deb.mjs build --output "$out"
 sudo apt install "$out"/canaveral-console_*.deb
 ```
 
+On Linux the menus are at the top of the window, and F10 leads to them.
+
 Tests run GPUI without a display, use a fake API and touch neither the network
 nor your session. They do not show how the window looks.
 
