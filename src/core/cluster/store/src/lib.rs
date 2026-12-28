@@ -902,6 +902,15 @@ impl Store for SqliteStore {
         {
             return Ok(Err(ErrorCode::ServiceClockUnavailable));
         }
+        // The lookup before a proposal names the same remedy as the proposal.
+        if let (Some(lane), QueryKind::Replay(command)) = (&self.replication, &query.kind) {
+            use replication::ProposalRoute;
+            let command = Command::V2(command.as_ref().clone());
+            let route = replication::timeout(lane, lane.proposal_route(&command)).await?;
+            if matches!(route, ProposalRoute::VoterRequired) {
+                return Ok(Err(ErrorCode::VoterRequired));
+            }
+        }
         self.barrier().await?;
         self.database
             .snapshot(move |rows| read_view(rows, query))

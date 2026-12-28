@@ -14,7 +14,7 @@ use canaveral_sdk::{
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
         ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceResource, SetupAudit,
-        VmResource,
+        VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
@@ -508,7 +508,8 @@ decode!(
     EphemeralPolicy,
     EphemeralQueue,
     IngressStatus,
-    DatabaseResource
+    DatabaseResource,
+    VolumeResource
 );
 
 /// A service of a project, by its ID and name only. A service whose spec this
@@ -865,6 +866,16 @@ pub fn routes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<Ro
         organisation,
         project,
         move |client, page| client.list_routes(organisation, project, page),
+        cx,
+    )
+}
+
+/// The volumes of a project: `listVolumes`, every page, shared.
+pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VolumeResource>>> {
+    project_list(
+        organisation,
+        project,
+        move |client, page| client.list_volumes(organisation, project, page),
         cx,
     )
 }

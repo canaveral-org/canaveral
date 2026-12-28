@@ -74,6 +74,12 @@ pub const ADDRESS: &str = "Address";
 pub const CA_CERTIFICATE_FILE: &str = "Certificate authority file (https only)";
 pub const ADD_PROFILE: &str = "Add a profile";
 pub const SAVE_PROFILE: &str = "Save profile";
+pub const CLOSE: &str = "Close";
+pub const TECHNICAL: &str = "Technical details";
+pub const TECHNICAL_OPEN: &str = "Hide technical details";
+pub const TECHNICAL_CLOSED: &str = "Show technical details";
+/// Said for a number that is not known, which is not the same as nothing.
+pub const NO_READING: &str = "No reading";
 pub const CANCEL: &str = "Cancel";
 pub const REMOVE: &str = "Remove";
 pub const USE: &str = "Use";
