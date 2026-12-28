@@ -243,9 +243,11 @@ impl RoutesScreen {
     /// Asks for what the routes publish, one request for each, while they are on
     /// screen.
     fn look_into(&mut self, organisation: Id, project: Id, cx: &mut Context<Self>) {
-        let routes = self.routes().and_then(|it| it.read(cx).state().loaded());
-        let Some(routes) = routes.filter(|routes| !routes.is_empty()) else {
-            return self.rest();
+        let routes = match self.routes().map(|routes| routes.read(cx).state()) {
+            Some(LiveState::Loaded(routes)) if !routes.is_empty() => routes,
+            // The same routes are likely back in a moment.
+            Some(LiveState::Loading) => return,
+            _ => return self.rest(),
         };
         let routes = routes.iter().map(|it| (it.id, words::is_https(it)));
         let routes: Vec<_> = routes.collect();

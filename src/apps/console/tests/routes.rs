@@ -219,8 +219,11 @@ async fn a_route_to_a_port_that_its_service_lacks_says_so(cx: &mut TestAppContex
     assert!(tree.contains(expected), "lacks {expected}: {tree}");
 }
 
-/// The lists on the screen are read again.
+/// What is read again on every screen, beside the lists on it.
 fn answer_again(fixture: &Fixture) {
+    fixture
+        .api
+        .reply("getMe", FakeResponse::new(200, common::me()));
     fixture.api.reply(
         "listOrganisations",
         FakeResponse::new(200, common::organisations()),

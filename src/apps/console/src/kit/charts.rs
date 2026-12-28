@@ -284,7 +284,7 @@ pub fn joined(
         .gap_2()
         .min_w_0()
         .min_h_8()
-        .py_1p5()
+        .py_1()
         .px_3()
         .rounded(px(8.))
         .text_sm();
