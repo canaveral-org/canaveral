@@ -13,9 +13,12 @@
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/sendfile.h>
+#include <sys/shm.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -155,6 +158,47 @@ static int file_lock(void) {
     return locked && unlink("/tmp/lock") == 0;
 }
 
+// Two processes share it, and it is gone once both have let go.
+static int shared_memory(void) {
+    int segment = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
+    int *value = segment < 0 ? (void *)-1 : shmat(segment, NULL, 0);
+    if (value == (void *)-1 || shmctl(segment, IPC_RMID, NULL) != 0) return 0;
+    pid_t child = fork();
+    if (child == 0) {
+        *value = 7;
+        _exit(shmdt(value) == 0 ? 0 : 1);
+    }
+    int status = 1;
+    int shared = child > 0 && waitpid(child, &status, 0) == child && status == 0 && *value == 7;
+    return shared && shmdt(value) == 0 && shmat(segment, NULL, 0) == (void *)-1;
+}
+
+static int timers_and_signals(void) {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGALRM);
+    if (sigprocmask(SIG_BLOCK, &set, NULL) != 0) return 0;
+    int file = signalfd(-1, &set, SFD_CLOEXEC);
+    struct itimerval soon = {.it_value = {.tv_usec = 1000}};
+    struct signalfd_siginfo info;
+    int told = file >= 0 && setitimer(ITIMER_REAL, &soon, NULL) == 0
+        && read(file, &info, sizeof(info)) == sizeof(info) && info.ssi_signo == SIGALRM;
+    close(file);
+    return told && sigprocmask(SIG_UNBLOCK, &set, NULL) == 0;
+}
+
+static int scheduler_is_read_only(void) {
+    struct sched_param param;
+    int root = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int moved = root >= 0 && fchdir(root) == 0;
+    close(root);
+    // A libc may answer these itself, so ask the kernel.
+    return moved && syscall(SYS_sched_getscheduler, 0) == SCHED_OTHER
+        && syscall(SYS_sched_getparam, 0, &param) == 0
+        && denied(syscall(SYS_sched_setscheduler, 0, SCHED_OTHER, &param))
+        && denied(syscall(SYS_sched_setparam, 0, &param));
+}
+
 static int only_harmless_process_options(void) {
     return prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && prctl(PR_SET_PDEATHSIG, 0) == 0
         && denied(prctl(PR_SET_DUMPABLE, 0)) && denied(prctl(PR_SET_KEEPCAPS, 1))
@@ -239,6 +283,9 @@ int main(int argc, char **argv) {
     if (!set_user_id_gives_nothing("/run/own")) return 40;
     if (!file_lock()) return 41;
     if (!only_harmless_process_options()) return 42;
+    if (!shared_memory()) return 43;
+    if (!timers_and_signals()) return 44;
+    if (!scheduler_is_read_only()) return 45;
     if (!denied(socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_ROUTE))) return 18;
     int uptime = open("/proc/uptime", O_RDONLY | O_CLOEXEC);
     if (uptime < 0) return 19;

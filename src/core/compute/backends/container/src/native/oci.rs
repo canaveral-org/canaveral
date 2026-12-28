@@ -426,10 +426,14 @@ fn render(
         // Databases set the mode of their own files and lock them. A set-user-ID
         // bit gives nothing: a process owns only files of its own user, it can
         // gain no privilege, and no writable mount runs programs.
-        rules.push(
-            json!({"names":["chmod","fchmod","fchmodat","fchmodat2","flock"],
-            "action":"SCMP_ACT_ALLOW"}),
-        );
+        rules.push(json!({"names":[
+            "chmod", "fchmod", "fchmodat", "fchmodat2", "flock",
+            // What else the official PostgreSQL and other programs need to
+            // start. Shared memory stays in the container's own IPC namespace
+            // and counts towards its memory limit.
+            "fchdir", "sched_getparam", "sched_getscheduler", "setitimer",
+            "signalfd4", "shmat", "shmctl", "shmdt", "shmget",
+        ],"action":"SCMP_ACT_ALLOW"}));
         // PR_SET_PDEATHSIG: a child asks to be told when its parent ends.
         rules.push(json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
             "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}));
@@ -1018,6 +1022,8 @@ mod tests {
                 "setuid",
                 "setresuid",
                 "seccomp",
+                "sched_setparam",
+                "sched_setscheduler",
             ] {
                 assert!(!allow.iter().any(|rule| rule["names"]
                     .as_array()

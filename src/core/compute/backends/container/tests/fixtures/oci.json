@@ -536,7 +536,16 @@
             "fchmod",
             "fchmodat",
             "fchmodat2",
-            "flock"
+            "flock",
+            "fchdir",
+            "sched_getparam",
+            "sched_getscheduler",
+            "setitimer",
+            "signalfd4",
+            "shmat",
+            "shmctl",
+            "shmdt",
+            "shmget"
           ]
         },
         {

@@ -12652,6 +12652,7 @@ coverage:
   - capabilities:
       - feature:container-file-modes-and-locks
       - feature:container-parent-death-signal
+      - feature:container-shared-memory-timers-and-signal-files
       - feature:container-set-user-id-file-gives-nothing
     checks:
       - job: core/container
