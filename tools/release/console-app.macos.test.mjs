@@ -52,6 +52,12 @@ test('a bundle that would not run on a supported Mac is refused', { skip: mac },
   assert.throws(() => checkApp(build(temporary(t), { prints: `${versionLine(BUILD)}/Users/builder/src` }), { privatePaths: ['/Users/builder'] }), /path of the build machine/);
 });
 
+test('a bundle can be checked without running anything of it', { skip: mac }, t => {
+  const app = build(temporary(t), { prints: 'something else' });
+  assert.throws(() => checkApp(app), /The app reports "something else"/);
+  assert.deepEqual(checkApp(app, { run: false }), BUILD);
+});
+
 test('a changed bundle is refused', { skip: mac }, t => {
   const directory = temporary(t), original = build(directory);
   const changed = change => {

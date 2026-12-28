@@ -579,10 +579,20 @@ test('the console release stays off, builds without keys and publishes without t
   assert.deepEqual(Object.keys(jobs).filter(name => !guarded(name)), []);
   const writes = Object.entries(jobs).filter(([, job]) => Object.values(job.permissions).includes('write')).map(([name]) => name);
   assert.deepEqual(writes, ['publish']);
-  for (const name of ['guard', 'build', 'publish']) {
+  for (const name of ['guard', 'build', 'check', 'publish']) {
     assert.equal(jobs[name].environment, undefined, name);
     assert.doesNotMatch(JSON.stringify(jobs[name]), /secrets/, name);
   }
+  // What an app starts can outlive its step and read the key of a later one, so
+  // the app runs only where there is none, and nothing is published before that.
+  for (const [name, job] of Object.entries(jobs)) {
+    const commands = job.steps.flatMap(step => (step.run ?? '').split('\n'));
+    const runs = commands.filter(line => /console-app\.mjs (?:build|check)|Contents\/MacOS|\bopen\b/.test(line) && !line.includes('--without-running'));
+    assert.deepEqual(job.environment ? runs : [], [], `${name} has a key and runs the app`);
+    if (name === 'check') assert.equal(runs.length, 1);
+  }
+  assert.ok(needs('publish').includes('check'));
+  assert.equal(jobs.publish.if, "${{ !cancelled() && needs.check.result == 'success' }}");
   // A stable build waits for the reviewer of release-signing.
   assert.equal(jobs.promote.environment, "${{ inputs.track == 'stable' && 'release-signing' || 'console-signing' }}");
   assert.equal(jobs.sign.environment, 'console-signing');

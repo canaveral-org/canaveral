@@ -114,8 +114,8 @@ function write(output, zip, files) {
   for (const [name, bytes] of Object.entries(files)) writeFileSync(join(output, name), bytes, { flag: 'wx' });
 }
 
-/** Describes and signs a freshly notarised app as a dev build. */
-export function describe({ app, zip, output, env = process.env, check = path => checkApp(path, { signature: 'developer-id' }) }) {
+/** Describes and signs a freshly notarised app as a dev build. The key is at hand here, so nothing of the app runs. */
+export function describe({ app, zip, output, env = process.env, check = path => checkApp(path, { signature: 'developer-id', run: false }) }) {
   const build = check(app), executable = readFileSync(join(app, 'Contents/MacOS', EXECUTABLE));
   // A Console without the keys could never update again.
   for (const key of new Set([...publicKeys('dev', env), ...publicKeys('stable', env)])) {
@@ -165,7 +165,12 @@ export async function next({ destination, track, build, before = Infinity }) {
   return { build: found.build, tag: found.tag };
 }
 
-/** Publishes a verified build as a release of its own, and then removes the track's oldest ones. */
+/**
+ * Publishes a verified build as a release of its own, and then removes the
+ * track's oldest ones. The tag is made at the head of the default branch: GitHub
+ * lets a workflow's token make no release at a commit whose workflows differ
+ * from it. The signed description and the notes name the commit of the build.
+ */
 export async function publish({ assets, destination, env = process.env, keep = KEEP }) {
   const manifest = readBuild(assets, env), { track, version, build, commit } = manifest;
   const tag = tagOf(track, build), names = [manifest.archive.name, SIGNATURE, MANIFEST];
@@ -173,13 +178,16 @@ export async function publish({ assets, destination, env = process.env, keep = K
   let release = await destination.find(tag);
   if (release.state === 'published') checkAssets(release.assets, expected);
   else {
+    // A run that is started again can hold a build that others have passed.
+    const newest = (await published(destination, track))[0];
+    if (newest?.build > build) throw new Error(`The ${track} track already has build ${newest.build}, which is newer than ${build}.`);
     if (release.state === 'absent') {
       release = await destination.createDraft(tag, {
         name: `Canaveral Console ${version} (${track} build ${build})`,
         body: `Canaveral Console for Macs with Apple silicon and macOS ${manifest.minimum_system} or later.\n\nDownload \`${manifest.archive.name}\`, open it and move Canaveral Console to Applications. The Console finds later builds of its track itself.\n\nBuilt from ${commit}.\n`,
-        prerelease: track !== 'stable', commit,
+        prerelease: track !== 'stable',
       });
-    } else if (release.commit !== undefined && release.commit !== commit) throw new Error(`The draft for ${tag} targets ${release.commit}, not ${commit}.`);
+    }
     for (const name of names) await destination.upload(release, { name, bytes: readFileSync(join(assets, name)) });
     await destination.publish(release, expected);
   }
@@ -208,18 +216,21 @@ export async function checkEnvironment({ name, approval = false, get }) {
  * GitHub, which never shows them again. Nothing private is written or printed.
  */
 export function newKeys({ repository, run }) {
+  const places = ['console-signing', 'release-signing'], names = [...new Set(Object.values(TRACKS))];
+  // GitHub makes a missing environment, without protection, when a value is set.
+  for (const name of places) run('gh', ['api', `repos/${repository}/environments/${name}`]);
+  const existing = JSON.parse(run('gh', ['variable', 'list', '--repo', repository, '--env', 'console-signing', '--json', 'name'])).map(item => item.name);
+  // The variables of console-signing go last, so both are there only after a run that finished.
+  if (names.every(name => existing.includes(name))) throw new Error('console-signing has both update keys already. Replacing them would strand every installed Console. If no build was published with them, delete the two variables there and run this again.');
   const set = (kind, name, environment, value) => run('gh', [kind, 'set', name, '--repo', repository, '--env', environment], value);
-  const existing = run('gh', ['variable', 'list', '--repo', repository, '--env', 'console-signing', '--json', 'name']);
-  if (JSON.parse(existing).some(item => Object.values(TRACKS).includes(item.name))) throw new Error('console-signing has update keys already. Replacing them would strand every installed Console.');
-  const lines = [];
-  for (const [kind, environment] of [['PREVIEW', 'console-signing'], ['STABLE', 'release-signing']]) {
-    const { privateKey: key } = generateKeyPairSync('ed25519'), text = publicText(key);
+  const keys = [['PREVIEW', 'console-signing'], ['STABLE', 'release-signing']].map(([kind, environment]) => {
+    const { privateKey: key } = generateKeyPairSync('ed25519');
     set('secret', `CONSOLE_${kind}_UPDATE_KEY`, environment, key.export({ type: 'pkcs8', format: 'pem' }));
-    // The build reads both public keys from console-signing; promotion to stable reads them from release-signing.
-    for (const place of ['console-signing', 'release-signing']) set('variable', `CONSOLE_${kind}_UPDATE_PUBLIC_KEY`, place, text);
-    lines.push(`CONSOLE_${kind}_UPDATE_PUBLIC_KEY=${text}`);
-  }
-  return lines.join('\n');
+    return [`CONSOLE_${kind}_UPDATE_PUBLIC_KEY`, publicText(key)];
+  });
+  // The build reads both public keys from console-signing; promotion to stable reads them from release-signing.
+  for (const place of places.toReversed()) for (const [name, text] of keys) set('variable', name, place, text);
+  return keys.map(([name, text]) => `${name}=${text}`).join('\n');
 }
 
 function options(args, required, optional = []) {

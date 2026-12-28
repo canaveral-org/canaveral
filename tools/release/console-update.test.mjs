@@ -104,10 +104,15 @@ test('the key of a track can be replaced while old builds still update', t => {
 test('a build becomes a release of its own and old previews go', async t => {
   const root = temporary(t), destination = memory();
   for (const number of [1, 2, 3]) await publish({ assets: dev(root, number), destination, env: ENV, keep: { dev: 2 } });
-  assert.deepEqual(destination.releases.map(({ tag, state, prerelease, commit }) => ({ tag, state, prerelease, commit })), [
-    { tag: 'console-dev-3', state: 'published', prerelease: true, commit: '3'.repeat(40) },
-    { tag: 'console-dev-2', state: 'published', prerelease: true, commit: '2'.repeat(40) },
+  assert.deepEqual(destination.releases.map(({ tag, state, prerelease }) => ({ tag, state, prerelease })), [
+    { tag: 'console-dev-3', state: 'published', prerelease: true },
+    { tag: 'console-dev-2', state: 'published', prerelease: true },
   ]);
+  // GitHub would refuse a release at a commit with other workflows, so the notes name it.
+  assert.equal(destination.releases[0].commit, undefined);
+  assert.match(destination.releases[0].body, /Built from 3{40}\./);
+  // A run that is started again does not put an older build after a newer one.
+  await assert.rejects(publish({ assets: join(root, 'dev-1'), destination, env: ENV }), /already has build 3, which is newer than 1/);
   // The manifest goes last, so a release that has it is complete.
   assert.equal(destination.releases[0].assets.at(-1).name, MANIFEST);
   // A repeat changes nothing, and other bytes under the same tag are refused.
@@ -177,7 +182,14 @@ test('new keys go to GitHub only, each private half to its own environment', () 
     // Not on a command line, where another program could read it, and not on the screen.
     assert.ok(!printed.includes(input) && calls.every(({ args }) => !args.includes(input)));
   }
-  assert.throws(() => newKeys({ repository: 'o/r', run: run([{ name: 'CONSOLE_PREVIEW_UPDATE_PUBLIC_KEY' }]) }), /strand every installed Console/);
+  const both = ['CONSOLE_PREVIEW_UPDATE_PUBLIC_KEY', 'CONSOLE_STABLE_UPDATE_PUBLIC_KEY'];
+  assert.deepEqual(calls.filter(({ args }) => args[0] === 'variable' && args[1] === 'set').slice(-2).map(({ args }) => [args[2], args.at(-1)]), both.map(name => [name, 'console-signing']));
+  assert.throws(() => newKeys({ repository: 'o/r', run: run(both.map(name => ({ name }))) }), /strand every installed Console/);
+  // A run that stopped part way can be repeated, and a missing environment stops it before anything is set.
+  assert.doesNotThrow(() => newKeys({ repository: 'o/r', run: run([{ name: both[0] }]) }));
+  calls.length = 0;
+  assert.throws(() => newKeys({ repository: 'o/r', run: (command, args) => { calls.push({ args }); throw new Error('404'); } }), /404/);
+  assert.deepEqual(calls.map(({ args }) => args[0]), ['api']);
 });
 
 // The Console's own tests read this fixture too, so a change to the format or
