@@ -384,7 +384,21 @@ fn answer_projects(fixture: &Fixture, count: usize) {
         if index == 6 {
             reply("listRoutes", FakeResponse::problem(403, "forbidden"));
         } else {
-            shop::Shop::new(BLOCKS[index % BLOCKS.len()]).answer(fixture);
+            let shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
+            shop.answer(fixture);
+            // Somebody put the services of every other project under each other.
+            let below = |(row, service): (usize, &serde_json::Value)| {
+                serde_json::json!({
+                    "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
+                })
+            };
+            let services = shop.services.iter().enumerate();
+            let places: Vec<_> = match index % 2 {
+                0 => services.map(below).collect(),
+                _ => Vec::new(),
+            };
+            let places = serde_json::json!({ "places": places });
+            reply("getProjectCanvas", FakeResponse::new(200, places));
         }
     }
 }

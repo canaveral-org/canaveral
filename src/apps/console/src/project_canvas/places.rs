@@ -63,6 +63,15 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
     }
 }
 
+/// Where the project keeps its blocks, for a picture of its canvas.
+pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
+    let places = places.iter().filter_map(|place| {
+        let (x, y) = (place.x as f32, place.y as f32);
+        Some((thing(place)?, BlockPosition { x, y }))
+    });
+    places.collect()
+}
+
 fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
     let (kind, id) = match thing {
         Thing::Route(id) => (CanvasKind::Route, id),

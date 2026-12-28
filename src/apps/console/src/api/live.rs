@@ -43,6 +43,7 @@ use crate::{
 #[path = "../project_canvas/api/read.rs"]
 mod project_canvas;
 
+pub(super) use project_canvas::read_places;
 pub use project_canvas::{project_places, project_things, ProjectThings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;

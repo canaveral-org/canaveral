@@ -8465,9 +8465,11 @@ coverage:
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
           - projects::a_card_says_what_is_in_its_project
           - projects::a_card_says_that_its_project_could_not_be_read
+          - projects::a_card_without_the_places_of_its_blocks_says_so
           - projects::a_card_says_when_what_it_shows_is_old
           - projects::only_the_first_projects_are_looked_into
           - canaveral_console::project_canvas::tests::a_card_says_how_a_project_does
+          - canaveral_console::project_canvas::tests::a_miniature_has_the_blocks_where_people_put_them
           - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small
           - projects::without_organisations_there_is_nothing_to_choose
           - projects::an_owner_creates_a_project
