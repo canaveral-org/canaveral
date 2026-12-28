@@ -249,13 +249,14 @@ fn the_menu_of_an_empty_spot_has_the_commands_of_the_application(cx: &mut TestAp
                 "Find a block…",
                 "Show all",
                 "Select all",
+                "Arrange all",
             ]
         );
         keys(&["down", "enter"], window, cx);
         place = BlockPosition { x: 460., y: 220. };
 
         // Without a selection the keys open it as well.
-        keys(&["m", "up", "enter"], window, cx);
+        keys(&["m", "up", "up", "enter"], window, cx);
         assert_eq!(stage.selection(cx).len(), 3);
         stage.view.update(cx, |view, cx| view.select(None, cx));
         stage.view.update(cx, |view, cx| view.zoom_to(0.5, cx));
