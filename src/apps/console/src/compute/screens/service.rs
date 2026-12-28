@@ -18,7 +18,7 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, Done, Form},
+    change_dialog::{self, Change, ChangeDialog, Done, Form, Values},
     permanent::{self, field, Reload, Version},
     Navigate,
 };
@@ -123,6 +123,35 @@ impl ServiceScreen {
         self.dialog = Some(dialog.downgrade());
     }
 
+    /// Opens the dialog that stops the service, or starts it when it is
+    /// stopped.
+    pub fn stop_or_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let stop = services::rest(&read.resource).is_none();
+        let (title, intro, submit) = match stop {
+            true => (words::STOP_TITLE, words::STOP_INTRO, words::STOP),
+            false => (words::START_TITLE, words::START_INTRO, words::START),
+        };
+        let mut note = match stop {
+            true => words::stopping(),
+            false => words::starting(&read.resource),
+        };
+        note.extend(words::managed(&read.resource));
+        let (place, version, reload) = (self.place, self.version(&read), self.reload());
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let (version, reload) = (version(cx)?, reload.clone());
+            api::set_stopped(place, version, &read.spec, stop, move |cx| reload(cx), cx)
+        });
+        let change = Change::new(title, intro, Vec::new(), submit, send);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
     /// Opens the dialog that changes how many copies there are.
     pub fn change_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self.loaded(cx) else {
@@ -135,9 +164,13 @@ impl ServiceScreen {
             ..Form::default()
         };
         let copies = resource.spec.workload.config.replicas.to_string();
+        let intro = match services::rest(&resource) {
+            None => words::COPIES_INTRO,
+            Some(_) => words::COPIES_LATER_INTRO,
+        };
         let change = Change::new(
             words::CHANGE_COPIES,
-            words::COPIES_INTRO,
+            intro,
             vec![field("service-copies", words::COPIES_FIELD, copies)],
             shared::SAVE,
             Box::new(move |values, cx| {
@@ -167,9 +200,13 @@ impl ServiceScreen {
         };
         note.extend(words::managed(&resource));
         let (place, reload) = (self.place, self.reload());
+        let intro = match services::rest(&resource) {
+            None => words::CONTAINER_INTRO,
+            Some(_) => words::CONTAINER_LATER_INTRO,
+        };
         let change = Change::new(
             words::CHANGE_CONTAINER,
-            words::CONTAINER_INTRO,
+            intro,
             vec![
                 field("service-resources", words::RESOURCES_FIELD, fill.resources),
                 field("service-ports", words::PORTS_FIELD, fill.ports),

@@ -302,6 +302,8 @@ struct TestGate {
     refuse_appends: AtomicBool,
     /// Refuses appends whose leader commit reaches this index; 0 is off.
     withhold_commit: std::sync::atomic::AtomicU64,
+    /// Stores the next final voter list, then withholds its commit.
+    withhold_stored_uniform: AtomicBool,
     saw_command: AtomicBool,
     empty_appends: std::sync::atomic::AtomicUsize,
     refuse_membership_appends: AtomicBool,
@@ -596,6 +598,7 @@ impl ConsensusGate for TestGate {
             Record::Session {
                 session,
                 revoked: false,
+                generation: 0,
             },
         )?;
         rows.put(
@@ -725,6 +728,14 @@ impl ConsensusGate for TestGate {
             }
             if entries.is_empty() {
                 self.empty_appends.fetch_add(1, Ordering::Relaxed);
+            }
+            if self.withhold_stored_uniform.load(Ordering::Acquire) {
+                let mut uniform = entries
+                    .iter()
+                    .filter(|entry| entry.voter_sets.is_some_and(|sets| sets.len() == 1));
+                if let Some(index) = uniform.next_back().and_then(|entry| entry.index) {
+                    self.withhold_commit.store(index, Ordering::Release);
+                }
             }
             if entries.iter().any(|entry| entry.command.is_some()) {
                 self.saw_command.store(true, Ordering::Release);

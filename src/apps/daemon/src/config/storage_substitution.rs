@@ -330,6 +330,20 @@ impl<S: Store> Fixture<S> {
         }
     }
 
+    async fn host(&self) -> Node {
+        let query = Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind: QueryKind::LocalNode {
+                node_id: self.node.node_id,
+            },
+        };
+        match self.store.read(query).await.unwrap().unwrap().value {
+            View::Resource(Resource::Node(node)) => node,
+            _ => panic!("missing local node"),
+        }
+    }
+
     async fn volume(&self) -> (Volume, Option<(u64, Option<u64>, bool)>) {
         let View::VolumeCopy { volume, copy } = self
             .store
@@ -495,6 +509,20 @@ async fn drive_to_size<S: Store + 'static>(
     state: &std::path::Path,
     size: u64,
 ) -> Fixture<S> {
+    drive_until(f, state, |view| {
+        let Ok(View::VolumeCopy { copy, .. }) = view else {
+            panic!("missing volume view")
+        };
+        copy.is_some_and(|c| c.observed_bytes == Some(size))
+    })
+    .await
+}
+
+async fn drive_until<S: Store + 'static>(
+    f: Fixture<S>,
+    state: &std::path::Path,
+    done: impl Fn(Result<View, ErrorCode>) -> bool,
+) -> Fixture<S> {
     let store = Arc::new(f.store);
     let signal = crate::watch::ChangeSignal::default();
     let mut changes = signal.subscribe();
@@ -508,7 +536,7 @@ async fn drive_to_size<S: Store + 'static>(
     let observe = async {
         loop {
             changes.changed().await.unwrap();
-            let View::VolumeCopy { copy, .. } = store
+            let view = store
                 .read(Query {
                     actor: Actor::Node(f.node),
                     at: 1,
@@ -516,12 +544,8 @@ async fn drive_to_size<S: Store + 'static>(
                 })
                 .await
                 .unwrap()
-                .unwrap()
-                .value
-            else {
-                panic!("missing volume view")
-            };
-            if copy.is_some_and(|c| c.observed_bytes == Some(size)) {
+                .map(|reply| reply.value);
+            if done(view) {
                 stop.send(()).unwrap();
                 break;
             }
@@ -596,25 +620,41 @@ async fn control_host_provisions_its_pin_and_recovers_the_same_copy_to_grow() {
 }
 
 #[tokio::test]
+async fn control_host_without_a_budget_and_draining_still_deletes_its_volume() {
+    let state = Local::new();
+    let (f, scheduled) = pinned_fixture(MemoryStore::default()).await;
+    let f = drive_to_size(f, &state.path, BLOCK).await;
+    let configure = Mutation::ConfigureNode {
+        node: f.node,
+        name: None,
+        roles: None,
+        budgets: Some(NodeBudgets::default()),
+        tenancy: None,
+    };
+    let version = f.host().await.version;
+    commit(&f.store, f.owner, configure, Some(version)).await;
+    let drain = Mutation::SetPlacementHold {
+        node: f.node,
+        expected_revision: f.host().await.cluster.ledger_revision,
+        hold: PlacementHold {
+            fenced: false,
+            draining: true,
+        },
+    };
+    commit(&f.store, Actor::Node(f.node), drain, None).await;
+    f.delete().await;
+    let gone = |view: Result<View, _>| view.err() == Some(ErrorCode::NotFound);
+    let mut f = drive_until(f, &state.path, gone).await;
+    assert!(f.floor().await.unwrap().deleted);
+    f.object = scheduled;
+    assert!(f.volume().await.1.is_none());
+}
+
+#[tokio::test]
 async fn control_host_requires_its_current_role_and_a_private_root_before_allocating() {
     use super::worker;
     let (f, _) = pinned_fixture(MemoryStore::default()).await;
-    let View::Resource(Resource::Node(mut node)) = f
-        .store
-        .read(Query {
-            actor: Actor::Internal,
-            at: 0,
-            kind: QueryKind::LocalNode {
-                node_id: f.node.node_id,
-            },
-        })
-        .await
-        .unwrap()
-        .unwrap()
-        .value
-    else {
-        panic!("missing local node")
-    };
+    let mut node = f.host().await;
     assert!(worker::eligible(&node, f.node));
     let stale = NodeActor {
         incarnation: f.node.incarnation + 1,
@@ -622,8 +662,10 @@ async fn control_host_requires_its_current_role_and_a_private_root_before_alloca
     };
     assert!(!worker::eligible(&node, stale));
     let initial = node.cluster.clone();
+    // Without a budget or while draining it still finishes what it holds.
     node.cluster.budgets.volume_bytes = 0;
-    assert!(!worker::eligible(&node, f.node));
+    node.cluster.placement.draining = true;
+    assert!(worker::eligible(&node, f.node));
     node.cluster = initial.clone();
     node.cluster.roles.host.clear();
     assert!(!worker::eligible(&node, f.node));

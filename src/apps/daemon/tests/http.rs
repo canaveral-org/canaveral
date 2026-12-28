@@ -76,6 +76,8 @@ mod exchanges;
 mod hostname_cases;
 #[path = "http/ingress.rs"]
 mod ingress_cases;
+#[path = "http/operators.rs"]
+mod operators;
 #[path = "http/project_permissions.rs"]
 mod project_permissions;
 #[path = "http/recovery_key.rs"]
@@ -1723,6 +1725,14 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),
         ),
+        (
+            "operatorId",
+            if operation == "getOperator" {
+                f.operator_account
+            } else {
+                id(if actor == "operator_member" { 912 } else { 913 })
+            },
+        ),
     ]);
     let setup = || {
         json!({
@@ -1888,6 +1898,12 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "setOrganisationEphemeralPolicy"
         | "setProjectEphemeralPolicy"
         | "setOrganisationEphemeralCeiling" => Some(json!(EphemeralPolicy::default())),
+        "inviteOperator" => {
+            Some(json!({"token": credential(CredentialKind::Setup), "ttlSeconds": 1800}))
+        }
+        "changePassword" => {
+            Some(json!({"currentPassword": PASSWORD, "newPassword": "another long password"}))
+        }
         "editMe" => Some(json!({"displayName": "New name"})),
         "redeemSetup" => {
             let unknown;
@@ -2531,6 +2547,23 @@ async fn tenant_matrix() {
                 }
             }
         }
+        if name == "removeOperator" {
+            for number in [912, 913] {
+                let token = credential(CredentialKind::Setup);
+                proposal(
+                    &f.s,
+                    f.operator,
+                    Mutation::InviteOperator {
+                        operator_id: id(number),
+                        setup: grant(number, &token, time() + 1800),
+                        note: None,
+                    },
+                    None,
+                    time(),
+                )
+                .await;
+            }
+        }
         seed_ephemeral_matrix(&f, name).await;
         let server = f.serve().await;
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
@@ -2554,6 +2587,10 @@ async fn tenant_matrix() {
             let mut actors = f.auth.keys().copied().collect::<Vec<_>>();
             // Failures must see the state before any allowed edit or deletion.
             actors.retain(|actor| *actor != "viewer");
+            if name == "changePassword" {
+                // The operator's change ends this session of the same account.
+                actors.retain(|actor| *actor != "operator_member");
+            }
             actors.sort_by_key(|actor| (is_allowed(*actor), *actor));
             for (index, actor) in actors.into_iter().enumerate() {
                 let mut case = route_case(template, name, actor, &f);
@@ -2620,9 +2657,8 @@ async fn tenant_matrix() {
                     // actor to avoid baking state changes into the matrix.
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
-                        | "rotateNodeIdentity" | "setNodePlacement" | "setNodeDefaults" => {
-                            f.auth("operator")
-                        }
+                        | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
+                        | "setNodeDefaults" => f.auth("operator"),
                         "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
                             f.auth("project_admin")
                         }
@@ -2808,9 +2844,20 @@ async fn tenant_matrix() {
                         reply.identical_missing(&missing);
                     }
                 }
-                if name == "issueFirstOwnerSetup" {
+                if matches!(
+                    name,
+                    "issueFirstOwnerSetup"
+                        | "listOperators"
+                        | "getOperator"
+                        | "inviteOperator"
+                        | "removeOperator"
+                ) {
                     if is_allowed(actor) {
-                        reply.assert_status(204);
+                        reply.assert_status(match name {
+                            "listOperators" | "getOperator" => 200,
+                            "inviteOperator" => 201,
+                            _ => 204,
+                        });
                     } else if matches!(
                         actor,
                         "unauthenticated"
@@ -2985,7 +3032,11 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
     let mut input = json!({
         "memberId": id(8), "token": credential(CredentialKind::Setup), "ttlSeconds": 1800,
     });
-    for bad_note in [" ", CredentialKind::Session.prefix()] {
+    for bad_note in [
+        " ",
+        CredentialKind::Session.prefix(),
+        CredentialKind::LeaseKey.prefix(),
+    ] {
         input["note"] = json!(bad_note);
         server
             .send(
@@ -5150,6 +5201,39 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         .await;
     queue.assert_status(200);
     assert_eq!(queue.json(), json!({"waiting": 0}));
+
+    // A key that may read apps but not environments is not told that
+    // environments run.
+    let path = format!("{}/work-queue", f.project_path());
+    let read = |path: String, auth: Auth| {
+        let server = &server;
+        async move {
+            let reply = server.send(Method::GET, &path, &auth, None, None).await;
+            reply.assert_status(200);
+            let value = reply.json();
+            check_schema(
+                "getWorkQueue/200".to_owned(),
+                &contract()["components"]["schemas"]["WorkQueue"],
+                &value,
+            );
+            value["running"].as_array().unwrap().clone()
+        }
+    };
+    let own = read(path.clone(), f.auth("project_key").clone()).await;
+    assert_eq!(own.len(), 4);
+    assert!(own
+        .iter()
+        .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
+    assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
+    let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
+    assert_eq!(seen.len(), 4);
+    for item in seen {
+        assert_eq!(item["nodeId"], f.node.to_string());
+        assert_eq!(item["work"]["organisationId"], f.org.to_string());
+        for hidden in ["id", "projectId", "name"] {
+            assert!(item["work"].get(hidden).is_none(), "{hidden}");
+        }
+    }
     server.stop().await;
 }
 
@@ -6975,6 +7059,14 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
         .any(|item| item["id"] == request));
     assert!(run(&owner, env(&["explain", &request])).await.is_object());
     assert!(run(&operator, words(&["queue"])).await["waiting"].is_u64());
+    let mut own = words(&["work", "--organisation", &org, "--project", &project]);
+    let work = run(&owner, own.clone()).await;
+    assert_eq!(work["waiting"][0]["work"]["id"], request);
+    assert_eq!(work["waiting"][0]["position"], 1);
+    assert_eq!(work["waiting"][0]["reason"], "turn");
+    let everything = run(&operator, words(&["work"])).await;
+    assert_eq!(everything["waiting"].as_array().unwrap().len(), 1);
+    assert_eq!(everything["waiting"][0]["work"].get("id"), None);
     let cancelled = run(
         &owner,
         env(&["cancel", &request, "--generation", &generation]),
@@ -7054,6 +7146,9 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     let refused = |session: &std::path::Path, args: Vec<String>| {
         assert_eq!(offline(session, &args), Some(2), "{args:?}");
     };
+    // A project is named with its organisation, never alone.
+    own.truncate(3);
+    refused(&offline_session, own);
     // A valid spec does reach the transport and fails there.
     let sent = offline(
         &offline_session,
