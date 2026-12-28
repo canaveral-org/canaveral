@@ -12,6 +12,7 @@
 //! read a shared one.
 
 use super::{
+    check_session,
     files::{read_private, write_private, Checked, Lock},
     SessionStore, StoreError, StoredSession,
 };
@@ -303,23 +304,42 @@ impl ProfileStore {
         self.bump()
     }
 
-    /// Record where a sign-in went and what it trusted. The profile keeps the
-    /// name and ID of its cluster while the address stays the same.
+    /// Save the session of a sign-in, with where it went and what it trusted.
+    /// The profile keeps the name and ID of its cluster while the address
+    /// stays the same.
     pub fn signed_in(
         &self,
         name: &ProfileName,
         origin: &ApiOrigin,
         account: Uuid,
         ca_certificate: Option<Vec<u8>>,
+        token: &str,
     ) -> Result<(), StoreError> {
+        check_session(token)?;
+        // One lock for both: a session never lands beside a certificate that
+        // another program saved in between.
         let _lock = self.lock(true)?;
+        self.forget_session(name)?;
         let saved = self.read(name)?.filter(|saved| saved.origin == *origin);
         self.write(&Profile {
             account: Some(account),
             ca_certificate,
             ..saved.unwrap_or_else(|| Profile::new(name.clone(), origin.clone()))
         })?;
+        self.session(name).write(origin, token)?;
         self.bump()
+    }
+
+    /// The session goes before the address or certificate changes: it must not
+    /// survive beside the new ones if that ends halfway. The caller holds the
+    /// exclusive lock.
+    fn forget_session(&self, name: &ProfileName) -> Result<(), StoreError> {
+        match fs::remove_file(self.directory(name).join(SESSION)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(StoreError::UnremovableSession)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The profiles of the link's cluster: those with its ID, and those of
@@ -381,7 +401,11 @@ impl ProfileStore {
             self.bump()?;
             return Ok(Connected::Added(name));
         };
-        let changed = |profile: &Profile| !profile.agrees_with(link);
+        // The first one is the one to use from here, and its address was asked
+        // first. When another one answered, the saved one no longer works.
+        let changed = |profile: &Profile| {
+            !profile.agrees_with(link) || (profile.name == first.name && profile.origin != *origin)
+        };
         let moved = known.iter().any(changed);
         if moved && !replace {
             return Err(StoreError::ClusterChanged);
@@ -394,14 +418,7 @@ impl ProfileStore {
                 .or(next.cluster_name)
                 .or_else(|| (!taken(&own_name)).then(|| own_name.clone()));
             if changed(profile) {
-                // The session goes first: it must not survive beside the new
-                // address if this ends halfway.
-                match fs::remove_file(self.directory(&profile.name).join(SESSION)) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                        return Err(StoreError::UnremovableSession)
-                    }
-                    _ => {}
-                }
+                self.forget_session(&profile.name)?;
                 next.origin = origin.clone();
                 next.ca_certificate = link.ca_certificate();
             }
@@ -689,6 +706,32 @@ mod tests {
     }
 
     #[test]
+    fn a_link_moves_a_cluster_off_an_address_that_no_longer_answers() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(directory.path().join("profiles"));
+        let gone = "https://192.0.2.1:8443";
+        let link = link(1, &format!("{gone}&at=https://192.0.2.2:8443"), 0);
+        let [first, second] = link.addresses() else {
+            panic!("two addresses");
+        };
+        let name = ProfileName::new("home-lab").unwrap();
+        store.connect(&link, first, None, false).unwrap();
+        store.session(&name).save(first, &token()).unwrap();
+
+        // Only the second one answers, though the link still lists the first.
+        assert_eq!(
+            store.connect(&link, second, None, false),
+            Err(StoreError::ClusterChanged)
+        );
+        assert_eq!(
+            store.connect(&link, second, None, true),
+            Ok(Connected::Updated(name.clone()))
+        );
+        assert_eq!(store.get(&name).unwrap().unwrap().origin, *second);
+        assert!(!store.session(&name).path().exists());
+    }
+
+    #[test]
     fn a_second_cluster_with_a_known_name_needs_another_one() {
         let directory = tempfile::tempdir().unwrap();
         let store = ProfileStore::new(directory.path().join("profiles"));
@@ -726,9 +769,9 @@ mod tests {
         let sign_in = |account| {
             let account = Uuid::from_u128(account);
             store
-                .signed_in(&name, &here, account, link.ca_certificate())
+                .signed_in(&name, &here, account, link.ca_certificate(), &token())
                 .unwrap();
-            store.session(&name).save(&here, &token()).unwrap();
+            assert!(store.session(&name).load(&here).is_ok());
         };
         sign_in(7);
         assert_eq!(
@@ -746,7 +789,7 @@ mod tests {
         // At another address it is another cluster.
         let elsewhere = origin("https://192.0.2.9");
         store
-            .signed_in(&name, &elsewhere, Uuid::nil(), None)
+            .signed_in(&name, &elsewhere, Uuid::nil(), None, &token())
             .unwrap();
         assert_eq!(store.get(&name).unwrap().unwrap().installation, None);
     }
