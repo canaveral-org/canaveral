@@ -106,17 +106,18 @@ pub fn ago(unix_seconds: u64) -> String {
     format!("{} ago", words.join(" "))
 }
 
-/// Processor capacity in millicores, as CPUs, such as "1.5 CPUs".
+/// Processor capacity in millicores, as CPUs, such as "0.5 CPU" or "1.5 CPUs".
 pub fn cpu(millicores: u64) -> String {
     let (whole, part) = (millicores / 1000, millicores % 1000);
+    let unit = match millicores {
+        1..=1000 => "CPU",
+        _ => "CPUs",
+    };
     if part == 0 {
-        return match whole {
-            1 => "1 CPU".into(),
-            whole => format!("{whole} CPUs"),
-        };
+        return format!("{whole} {unit}");
     }
     let part = format!("{part:03}");
-    format!("{whole}.{} CPUs", part.trim_end_matches('0'))
+    format!("{whole}.{} {unit}", part.trim_end_matches('0'))
 }
 
 /// The units that a size may be written in, from the largest.
@@ -233,8 +234,8 @@ mod tests {
         assert_eq!(cpu(1000), "1 CPU");
         assert_eq!(cpu(4000), "4 CPUs");
         assert_eq!(cpu(1500), "1.5 CPUs");
-        assert_eq!(cpu(250), "0.25 CPUs");
-        assert_eq!(cpu(1), "0.001 CPUs");
+        assert_eq!(cpu(250), "0.25 CPU");
+        assert_eq!(cpu(1), "0.001 CPU");
     }
 
     #[test]

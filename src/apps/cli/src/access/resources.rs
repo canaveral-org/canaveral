@@ -496,6 +496,8 @@ pub(super) enum Key {
         project_read: bool,
         #[arg(long)]
         permanent_write: bool,
+        #[arg(long, help = "Reach service ports that are open to clients")]
+        client_connect: bool,
         /// Let the key create and change services that name secrets. Whoever
         /// can change a service's image can read its secrets.
         #[arg(long)]
@@ -528,6 +530,7 @@ impl Key {
                 id,
                 project_read,
                 permanent_write,
+                client_connect,
                 secret_use,
                 secret_write,
             } => {
@@ -536,6 +539,7 @@ impl Key {
                 let actions = [
                     project_read.then_some(KeyAction::ProjectRead),
                     permanent_write.then_some(KeyAction::PermanentWrite),
+                    client_connect.then_some(KeyAction::ClientConnect),
                     secret_use.then_some(KeyAction::SecretUse),
                     secret_write.then_some(KeyAction::SecretWrite),
                 ]

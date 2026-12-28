@@ -10,8 +10,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, dialog_open, machine_id, node_usage, nodes, open, operations, press, settle, spoken,
-    spread, visit, Fixture, NODE_ONE,
+    click, dialog_open, machine_id, no_use, node_usage, nodes, open, operations, press, settle,
+    spoken, spread, visit, Fixture, NODE_ONE,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -59,7 +59,7 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
         ],
     );
     // A machine opens with the keyboard as well as with a click.
-    fixture.answer_node();
+    fixture.answer_machine(5, &machine_id(0));
     click(cx, window, format!("open-{}", machine_id(0)));
     let id = machine_id(0).parse().unwrap();
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Node(id));
@@ -128,6 +128,77 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     spoken(cx, window);
     press(cx, window, &["escape"]);
     assert_eq!(route(cx), Route::Nodes);
+}
+
+#[gpui_kit::test]
+async fn a_machine_says_how_much_of_it_each_app_takes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Processor 37% in use, 6% reserved. Memory ",
+            "Processor 12% in use, 13% reserved. Memory ",
+            &format!("{}. Processor 25% in use, ", words::REST),
+        ],
+    );
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+/// The panel of a machine with one app, where the API gives `answer` about what
+/// that uses.
+async fn on_machine_where(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    answer: FakeResponse,
+) -> AnyWindowHandle {
+    fixture.api.reply("getServiceMetrics", answer);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    window
+}
+
+#[gpui_kit::test]
+async fn without_access_to_its_use_an_app_has_only_what_it_reserves(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = on_machine_where(cx, &fixture, FakeResponse::problem(403, "forbidden")).await;
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Processor 13% reserved. Memory ",
+            &format!("{}. Processor ", words::REST),
+        ],
+    );
+    let rest = format!("{}. Processor 30% in use", words::REST);
+    assert!(!tree.contains(&rest), "{tree}");
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_what_apps_use_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = on_machine_where(cx, &fixture, FakeResponse::problem(500, "internal")).await;
+    assert_spoken(
+        &spoken(cx, window),
+        &["Processor 13% reserved. Memory ", words::USES_FAILED],
+    );
+    click(cx, window, "retry-uses");
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Processor 44% in use, 13% reserved. Memory ",
+            &format!("{}. Processor 30% in use", words::REST),
+        ],
+    );
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -279,6 +350,10 @@ async fn the_keyboard_stays_on_an_app_in_the_panel_while_others_go(cx: &mut Test
 
     fixture.answer_machine(5, &machine_id(0));
     answer_only_web(&fixture, 5);
+    // What web uses is read once more, now that it is the only one.
+    fixture
+        .api
+        .reply("getServiceMetrics", FakeResponse::new(200, no_use()));
     let tree = next_look(cx, window);
     assert!(!tree.contains("Open blog"), "{tree}");
     assert_eq!(focused(&tree), "Open web of Example Website");

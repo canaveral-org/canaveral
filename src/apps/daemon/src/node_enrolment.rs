@@ -35,6 +35,7 @@ mod client_stream;
 mod member;
 pub(crate) mod mesh;
 pub(crate) mod metrics;
+pub(crate) mod models;
 mod output;
 pub(crate) mod placement;
 mod promise;
@@ -287,6 +288,9 @@ enum Request {
         /// The machine's own clock, in Unix seconds.
         now: u64,
     },
+    ModelsV1 {
+        request: models::Request,
+    },
 }
 
 impl Request {
@@ -303,7 +307,8 @@ impl Request {
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
             | Self::ClientPollV1
-            | Self::MetricsV1 { .. } => Err(crypto_error()),
+            | Self::MetricsV1 { .. }
+            | Self::ModelsV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -382,6 +387,9 @@ enum Reply {
         after: u64,
         /// And call again after this long.
         seconds: u64,
+    },
+    ModelsV1 {
+        reply: models::Reply,
     },
 }
 
