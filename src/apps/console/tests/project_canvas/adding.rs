@@ -1,11 +1,11 @@
 //! A new service from the canvas: where the form opens, and where the block
 //! of the service goes.
 
-use std::thread;
+use std::{cell::Cell, rc::Rc, thread};
 
 use canaveral_console::screens::new_service::NewServiceScreen;
 use gpui_kit::{
-    point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    point, px, App, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     ScrollDelta, ScrollEvent,
 };
 use serde_json::json;
@@ -418,7 +418,7 @@ async fn a_service_that_was_refused_after_the_form_closed_leaves_no_block(cx: &m
 /// not drawn since. Its block has to stay where it was.
 async fn leaves_just_after(
     cx: &mut TestAppContext,
-    leaves: impl FnOnce(&mut TestAppContext, AnyWindowHandle, &Entity<ProjectCanvas>),
+    leaves: impl Fn(&mut App, AnyWindowHandle, &Entity<ProjectCanvas>) + 'static,
 ) {
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(3);
@@ -429,19 +429,31 @@ async fn leaves_just_after(
     let shown = positions(cx, &screen);
     let answer = fixture.api.reply_later("createService");
     tap(cx, window, "create");
+    // A window of a test is drawn right after an answer. Whoever listens to the
+    // form hears of it before that.
+    let left = Rc::new(Cell::new(false));
+    let _listening = cx.update(|cx| {
+        let (left, screen) = (left.clone(), screen.clone());
+        cx.observe(&form, move |_, cx| {
+            if !left.replace(true) {
+                leaves(cx, window, &screen);
+            }
+        })
+    });
     shop.create(&fixture, answer);
     settle(cx);
-    leaves(cx, window, &screen);
-    settle(cx);
+    assert!(left.get(), "nobody left");
     let tree = spoken(cx, window);
+    settle(cx);
     assert!(!tree.contains("Look up"), "the form is open: {tree}");
+    assert!(!tree.contains("Not created yet"), "{tree}");
     assert_eq!(positions(cx, &screen), shown);
 }
 
 #[gpui_kit::test]
 async fn a_service_made_in_the_moment_someone_leaves_gets_its_spot(cx: &mut TestAppContext) {
     leaves_just_after(cx, |cx, _, screen| {
-        cx.update(|cx| screen.update(cx, |screen, cx| screen.leave(cx)));
+        screen.update(cx, |screen, cx| screen.leave(cx));
     })
     .await;
 }
