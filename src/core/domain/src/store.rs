@@ -187,6 +187,9 @@ pub enum QueryKind {
         after: Option<Uuid>,
         limit: u16,
     },
+    /// The key every secret of this installation is sealed with, if one was
+    /// ever used. Internal callers only.
+    SecretsKey,
     Get(Subject),
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
@@ -343,6 +346,11 @@ pub enum QueryKind {
     SettledPermits {
         node: crate::NodeActor,
     },
+    /// The permit of a service replica whose node can never report it again.
+    LostPermit {
+        object: Object,
+        replica: u16,
+    },
 }
 
 /// How many permits one [`View::SettledPermits`] may leave open.
@@ -394,6 +402,7 @@ pub enum View {
         /// Seconds from the service clock to the time of day, once known.
         ahead: Option<i64>,
     },
+    SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,
@@ -508,6 +517,7 @@ pub enum View {
         through: Version,
         open: Vec<crate::PermanentWork>,
     },
+    LostPermit(Option<crate::LostPermit>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
