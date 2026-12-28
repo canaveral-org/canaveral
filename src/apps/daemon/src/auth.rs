@@ -406,12 +406,20 @@ pub(crate) async fn change_password<S: Store + 'static>(
         },
     };
     // The current password no longer fits once the change committed, so a
-    // retry is answered from its receipt first.
+    // retry is answered from its receipt first. The receipt cannot tell which
+    // password was set, so a retry has to name the one that is.
     if state
         .replay(change(0, state.dummy.clone()))
         .await?
-        .is_none()
+        .is_some()
     {
+        verify(state, account_id, input.new_password, source)
+            .await
+            .map_err(|error| match error.0 {
+                ErrorCode::InvalidCredentials => ErrorCode::OperationConflict.into(),
+                _ => error,
+            })?;
+    } else {
         let version = verify(state, account_id, input.current_password, source).await?;
         let permit = Arc::clone(&state.setup_slots)
             .try_acquire_owned()

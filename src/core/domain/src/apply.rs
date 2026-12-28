@@ -987,8 +987,12 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
     }
     let receipt_key = match (access.method, identity, operation) {
         (Some(method), Identity::Person { account, .. }, Some(operation)) => Some(ReceiptKey {
-            principal: if let (Mutation::SignOut, Actor::Session(verifier)) =
-                (&command.mutation, command.actor)
+            // What other sessions of the account did today never keeps this one
+            // from ending itself or them.
+            principal: if let (
+                Mutation::SignOut | Mutation::ChangePassword { .. },
+                Actor::Session(verifier),
+            ) = (&command.mutation, command.actor)
             {
                 ReceiptPrincipal::Session(verifier)
             } else {

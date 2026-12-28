@@ -225,6 +225,12 @@ async fn a_session_without_the_password_cannot_change_it() {
             .await
             .assert_status(204);
     }
+    // A retry never confirms a password that was not set.
+    let other = password_body(PASSWORD, "canaveral other changed password sentinel");
+    server
+        .send_id(Method::PUT, path, own, other, None, operation)
+        .await
+        .code(ErrorCode::OperationConflict);
     revoked(&mut watch).await;
     let me = get(&server, "/me", own).await.json();
     assert!(me["passwordChange"]["changedAt"].as_u64().unwrap() > 0);
@@ -238,6 +244,34 @@ async fn a_session_without_the_password_cannot_change_it() {
     sign_in(&server, account, NEW_PASSWORD)
         .await
         .assert_status(201);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_busy_session_cannot_block_the_password_change() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    // Two sessions of one account: the second one stands for a stolen one.
+    let (own, stolen) = (f.auth("operator"), f.auth("operator_member"));
+    let first = get(&server, "/me", own).await.json()["version"]
+        .as_u64()
+        .unwrap();
+    let edit = |auth, version| {
+        let body = Some(json!({"displayName": "Busy name"}));
+        server.send(Method::PATCH, "/me", auth, body, Some(version))
+    };
+    let last = first + u64::from(RECEIPT_QUOTA);
+    for version in first..last {
+        edit(stolen, version).await.assert_status(200);
+    }
+    edit(own, last).await.code(ErrorCode::ReceiptQuotaExceeded);
+    let body = password_body(PASSWORD, NEW_PASSWORD);
+    put(&server, "/me/password", own, body)
+        .await
+        .assert_status(204);
+    get(&server, "/me", stolen)
+        .await
+        .code(ErrorCode::Unauthenticated);
     server.stop().await;
 }
 

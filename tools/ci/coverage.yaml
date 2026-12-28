@@ -2058,6 +2058,7 @@ coverage:
           - http::operators::an_operator_invites_another_and_only_operators_can
           - http::operators::a_removed_operator_loses_access_and_the_last_one_stays
           - http::operators::a_session_without_the_password_cannot_change_it
+          - http::operators::a_busy_session_cannot_block_the_password_change
           - http::operators::password_change_guesses_are_limited_like_sign_ins
       - job: core/foundation-store
         tests:

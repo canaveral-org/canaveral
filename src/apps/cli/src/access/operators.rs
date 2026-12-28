@@ -29,6 +29,9 @@ pub(super) enum Operator {
         ttl_seconds: Option<u32>,
     },
     /// Take the operator role away, or cancel an invitation.
+    ///
+    /// Join tokens and setup credentials for organisations that this operator
+    /// made keep working until they expire, 24 hours at most.
     Remove {
         id: Uuid,
         #[arg(long)]
