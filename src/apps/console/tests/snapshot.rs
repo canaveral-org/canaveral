@@ -2,22 +2,22 @@
 //! so this is a program and not a set of `#[test]` functions.
 
 // The test draws two of the fake sessions, and the example offers all of them.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/snapshot/render.rs"]
 mod render;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/canvas/render.rs"]
 mod canvas;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/canvas/samples/mod.rs"]
 mod samples;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     use std::collections::HashSet;
 
@@ -38,7 +38,8 @@ fn main() {
             session,
             size: (800, 600),
             scale,
-            keys: Vec::new(),
+            machines: None,
+            steps: Vec::new(),
         })
         .unwrap();
         let pixels = scale as u32;
@@ -60,7 +61,7 @@ fn main() {
 }
 
 /// Two kinds of block and their lines, drawn by the canvas itself.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn canvas_pictures() {
     use canaveral_console::model::palette::{Appearance, Palette, Rgb};
     use canvas::Moment;
@@ -73,6 +74,10 @@ fn canvas_pictures() {
     let file = folder.path().join("canvas.png");
     for (appearance, scale) in [(Appearance::Light, 1.), (Appearance::Dark, 2.)] {
         let palette = Palette::of(appearance);
+        let (card, readout) = match appearance {
+            Appearance::Light => (Rgb(0xf0eeea), Rgb(0x99500f)),
+            Appearance::Dark => (Rgb(0x252321), Rgb(0xeda06a)),
+        };
         for moment in [Moment::Rest, Moment::Fits] {
             canvas::render(samples::sample(), moment, appearance, (1000, 720), scale)
                 .unwrap()
@@ -87,9 +92,11 @@ fn canvas_pictures() {
             // The first counter and the first readout, right of its name.
             for (x, y) in [(380, 90), (810, 150)] {
                 let faded = moment == Moment::Fits && x == 380;
-                let card = at(x, y) == colour(palette.raised);
+                let card = at(x, y) == colour(card);
                 assert_eq!(card, !faded, "{context} at {x}, {y}");
             }
+            // The meter of the first readout has the colour of its kind.
+            assert_eq!(at(700, 239), colour(readout), "{context}");
             // The line that is being drawn leaves the third counter.
             let drawn = at(450, 490) == colour(palette.accent);
             assert_eq!(drawn, moment == Moment::Fits, "{context}");
@@ -98,7 +105,7 @@ fn canvas_pictures() {
     println!("snapshot: drew the canvas in both appearances");
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
-    println!("snapshot: not run, because the renderer is only tried on macOS");
+    println!("snapshot: not run, because the renderer is only tried on macOS and Linux");
 }
