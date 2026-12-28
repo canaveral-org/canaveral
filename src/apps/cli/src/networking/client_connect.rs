@@ -3,7 +3,7 @@
 
 use super::{
     completion,
-    context::{Place, Scope},
+    context::{describe, Place, Scope},
     read_credential, Api, Failure, Output,
 };
 use canaveral_sdk::{
@@ -78,11 +78,22 @@ impl Connect {
                 json!({ "address": address, "url": format!("http://{address}") })
             ),
             // For a person, whatever other formats lists have.
-            _ => println!(
-                "{address} now reaches port {} of {name}. Press Ctrl+C to stop.\n\
-                 For a website, open http://{address}",
-                target.address.port_name
-            ),
+            _ => {
+                // The same name can be in another project, and nothing on the
+                // command line says for certain which one this is.
+                let place = match api.led().project {
+                    Some(_) => format!(
+                        " in {}",
+                        describe(api, scope.organisation, scope.project).await
+                    ),
+                    None => String::new(),
+                };
+                println!(
+                    "{address} now reaches port {} of {name}{place}. Press Ctrl+C to stop.\n\
+                     For a website, open http://{address}",
+                    target.address.port_name
+                );
+            }
         }
         while let Some(event) = local.event().await {
             match (event, output) {

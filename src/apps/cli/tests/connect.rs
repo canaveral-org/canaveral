@@ -122,11 +122,22 @@ impl Fixture {
                 axum::Json(json!({"items": items, "nextCursor": null})).into_response()
             })
         };
+        let one = |id: &'static str, name: &'static str| {
+            get(move || async move { axum::Json(json!({"id": id, "name": name})) })
+        };
         let routes = Router::new()
             .route("/api/v1/organisations", named(ORGANISATION, "acme"))
             .route(
                 &format!("/api/v1/organisations/{ORGANISATION}/projects"),
                 named(PROJECT, "shop"),
+            )
+            .route(
+                &format!("/api/v1/organisations/{ORGANISATION}"),
+                one(ORGANISATION, "acme"),
+            )
+            .route(
+                &format!("/api/v1/organisations/{ORGANISATION}/projects/{PROJECT}"),
+                one(PROJECT, "shop"),
             )
             .route(
                 base,
@@ -176,10 +187,15 @@ impl Fixture {
         self.run_in([ORGANISATION, PROJECT], args)
     }
 
-    fn run_in(&self, [organisation, project]: [&str; 2], args: &[&str]) -> Child {
+    fn run_in(&self, place: [&str; 2], args: &[&str]) -> Child {
+        self.run_as("json", place, args)
+    }
+
+    fn run_as(&self, output: &str, place: [&str; 2], args: &[&str]) -> Child {
+        let [organisation, project] = place;
         Command::new(env!("CARGO_BIN_EXE_canaveral"))
             .env_clear()
-            .args(["--output", "json", "--api", &self.origin, "--session-file"])
+            .args(["--output", output, "--api", &self.origin, "--session-file"])
             .arg(self.directory.path().join("session.json"))
             .args([
                 "connect",
@@ -356,6 +372,22 @@ async fn connect_takes_the_names_of_the_organisation_and_the_project() {
     let fixture = Fixture::start(vec![service("web", open)]).await;
     let mut child = fixture.run_in(["acme", "shop"], &["web"]);
     echoes(&address(&mut child).await).await;
+
+    // A person reads which project it is, unless they gave its ID.
+    for (place, said) in [
+        (
+            ["acme", "shop"],
+            "of web in project shop of organisation acme. ",
+        ),
+        ([ORGANISATION, PROJECT], "of web. "),
+    ] {
+        let mut child = fixture.run_as("text", place, &["web"]);
+        let mut line = String::new();
+        let mut stdout = BufReader::new(child.stdout.as_mut().unwrap());
+        let read = timeout(LIMIT, stdout.read_line(&mut line)).await;
+        read.expect("the command says it").unwrap();
+        assert!(line.contains(said), "{line}");
+    }
 
     // A key may not look a name up, but the person who has it may.
     let (file, authorization) = fixture.key_file();
