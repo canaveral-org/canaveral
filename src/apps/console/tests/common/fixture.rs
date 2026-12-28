@@ -753,6 +753,15 @@ pub fn leased_request() -> Value {
     )
 }
 
+/// A request of Example Website that holds a simulator.
+pub fn borrowed_simulator() -> Value {
+    let mut request = leased_request();
+    request["spec"]["kind"] = json!("mobile_device");
+    request["spec"]["workloadKind"] = json!("ios_simulator");
+    request["spec"]["image"] = json!("iPhone-17e@iOS-27-3");
+    request
+}
+
 /// The ephemeral requests of Example Website, as `listEphemeral` answers.
 pub fn ephemeral_requests() -> Value {
     json!({ "items": [waiting_request(), leased_request()], "nextCursor": null,
