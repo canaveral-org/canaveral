@@ -7420,6 +7420,7 @@ coverage:
           - stack_plan::the_order_of_the_input_does_not_change_the_plan
           - stack_plan::a_resource_that_a_file_cannot_hold_is_replaced_and_says_so
           - stack_plan::an_exported_app_is_adopted_without_changes
+          - stack_plan::a_volume_with_another_name_does_not_start_its_service_empty_unasked
           - stack_plan::an_export_says_what_applying_it_does_to_what_it_leaves_out
           - stack_plan::an_export_takes_its_own_of_two_with_the_same_name
   - capabilities:

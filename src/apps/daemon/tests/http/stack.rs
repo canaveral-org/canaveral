@@ -288,6 +288,30 @@ async fn saved_data_grows_with_the_file_and_stays_until_it_is_named() {
     let (code, plan) = stack.run("apply", &with("4KiB"), &[]).await;
     assert_eq!((code, &plan["state"]), (5, &json!("blocked")));
 
+    // Somebody gives it another name. The file would make a new one.
+    let rename = |name: &'static str| {
+        let (server, f) = (&server, &f);
+        let stack = &stack;
+        async move {
+            let row = stack.list("volumes").await.remove(0);
+            let id = row["id"].as_str().unwrap();
+            let path = format!("{}/volumes/{id}", f.project_path());
+            let (owner, body) = (f.auth("project_admin"), Some(json!({"name": name})));
+            let version = row["version"].as_u64();
+            let answer = server.send(Method::PATCH, &path, owner, body, version);
+            answer.await.assert_status(200);
+        }
+    };
+    rename("archive").await;
+    let (code, plan) = stack.run("apply", &with("8KiB"), &["--yes"]).await;
+    assert_eq!((code, &plan["state"]), (5, &json!("blocked")));
+    assert_eq!(plan["blockers"][0]["reason"], "renamed");
+    assert_eq!(stack.list("volumes").await.len(), 1);
+    rename("uploads").await;
+    let (code, report) = stack.run("apply", &with("8KiB"), &[]).await;
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(stack.list("volumes").await.len(), 1);
+
     let (code, report) = stack.run("apply", &web(""), &[]).await;
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["plan"]["keptVolumes"], json!(["uploads"]));

@@ -457,6 +457,8 @@ pub enum Failure {
         reason: String,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
+        /// What has to be deleted by hand, because the next run cannot find it.
+        delete: Option<Uuid>,
         /// The service may be stopped now.
         down: bool,
         cause: Option<Box<Failure>>,
@@ -531,6 +533,7 @@ impl Failure {
             Self::StackStopped {
                 item,
                 remove,
+                delete,
                 down,
                 cause,
                 ..
@@ -539,6 +542,7 @@ impl Failure {
                 "title": self.to_string(),
                 "resource": item,
                 "nextRunNeeds": remove,
+                "deleteById": delete,
                 "mayBeStopped": down,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
@@ -585,19 +589,28 @@ impl fmt::Display for Failure {
             Self::StackBlocked => out.write_str("Nothing was changed."),
             Self::StackMissing(item) => write!(out, "this project has no {item}"),
             Self::StackNeedsYes => out.write_str(
-                "Nothing was changed. This removes something, or stops it for a while. Look at the \
-                 plan, and add --yes to do it.",
+                "Nothing was changed. This removes something, stops it for a while, or starts it \
+                 without its data. Look at the plan, and add --yes to do it.",
             ),
             Self::StackStopped {
                 item,
                 reason,
                 remove,
+                delete,
                 down,
                 ..
             } => {
                 write!(out, "Stopped at {item}: {reason}. ")?;
                 if *down {
                     write!(out, "The {item} may not be running now. ")?;
+                }
+                if let Some(id) = delete {
+                    return write!(
+                        out,
+                        "What was done before it stays. Nothing manages the {item} now, and the \
+                         next run cannot remove it. Look at {id} and delete it by that ID. Then \
+                         run the same command again to continue."
+                    );
                 }
                 out.write_str("What was done before it stays. Run the same command again")?;
                 if let Some(flag) = remove {

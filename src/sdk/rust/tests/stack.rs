@@ -3,7 +3,8 @@
 
 use canaveral_sdk::{
     stack::{
-        read, resource_id, stack_id, Action, ApplyFailure, Choices, Done, File, Kind, StackProject,
+        read, resource_id, stack_id, Action, ApplyFailure, Choices, Done, File, Finish, Kind,
+        StackProject,
     },
     testing::{FakeApi, FakeRequest, FakeResponse},
     Uuid,
@@ -293,7 +294,7 @@ async fn a_removal_that_was_begun_is_finished_when_it_is_named() {
         .reply("deleteService", FakeResponse::problem(503, "unavailable"));
     let plan = on.plan(&shop(), &Choices::default());
     let error = on.apply(&shop(), &plan, |_| ()).await.unwrap_err();
-    assert!(error.released, "{error:?}");
+    assert_eq!(error.released, Some(Finish::ByName));
 
     let (service, route) = created().await;
     let mut old = service.clone();
@@ -437,7 +438,7 @@ fn notes(size: Option<&str>) -> File {
     .unwrap()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_volume_is_created_grown_and_adopted_and_its_data_deleted_only_by_name() {
     async fn project(fixture: &Fixture, volumes: Vec<Value>, services: Vec<Value>) -> StackProject {
         let contract = json!({"components": {"schemas": {
@@ -537,6 +538,20 @@ async fn a_volume_is_created_grown_and_adopted_and_its_data_deleted_only_by_name
     let sent = fixture.sent();
     assert_eq!(sent.len(), 3);
     assert_eq!(sent[1].body, json!({"manager": {"kind": "direct"}}));
+
+    // The next run cannot know one that was adopted, so the error has its ID.
+    let fixture = Fixture::new();
+    let mut adopted = volume(owner());
+    adopted["id"] = json!(Uuid::from_u128(5));
+    let on = project(&fixture, vec![adopted], vec![]).await;
+    let plan = on.plan(&notes(None), &choices);
+    fixture.api.reply("createService", answer(201, 1));
+    fixture.api.reply("manageVolume", answer(200, 4));
+    fixture.api.disconnect("deleteVolume");
+    let failed = FakeResponse::problem(503, "unavailable");
+    fixture.api.reply("deleteVolume", failed);
+    let error = on.apply(&notes(None), &plan, |_| ()).await.unwrap_err();
+    assert_eq!(error.released, Some(Finish::ById(Uuid::from_u128(5))));
 }
 
 #[tokio::test]

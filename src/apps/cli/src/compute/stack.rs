@@ -4,7 +4,7 @@ use super::{
 };
 use canaveral_sdk::stack::{
     export, read, stack_id, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done,
-    Exported, File, Item, Kind, Listener, Live, Plan, State, Step,
+    Exported, File, Finish, Item, Kind, Listener, Live, Plan, State, Step,
 };
 use canaveral_sdk::Error;
 use clap::{Args, Subcommand};
@@ -181,7 +181,10 @@ fn question(plan: &Plan) -> String {
     };
     let removes = some("removes", &|step| step.action == Action::Remove);
     let stops = some("stops for a while", &|step| step.stops);
-    let effects: Vec<_> = removes.into_iter().chain(stops).collect();
+    let empty = some("gives a new and empty volume to", &|step| {
+        !step.empty_volumes.is_empty()
+    });
+    let effects: Vec<_> = removes.into_iter().chain(stops).chain(empty).collect();
     format!("This {}.", effects.join(" and "))
 }
 
@@ -304,13 +307,17 @@ impl From<ApplyError> for Failure {
         Self::StackStopped {
             item: title(&error.item),
             reason,
-            remove: error.released.then(|| {
+            remove: (error.released == Some(Finish::ByName)).then(|| {
                 let Item { kind, name } = &error.item;
                 match kind {
                     Kind::Volume => format!("--delete-volume {}", safe(name)),
                     _ => format!("--remove {kind}/{}", safe(name)),
                 }
             }),
+            delete: match error.released {
+                Some(Finish::ById(id)) => Some(id),
+                _ => None,
+            },
             down: error.stopped,
             cause,
         }
@@ -358,6 +365,14 @@ impl fmt::Display for Text<'_> {
                 writeln!(
                     out,
                     "    stops while it changes, because its size or architecture is different"
+                )?;
+            }
+            for name in &step.empty_volumes {
+                writeln!(
+                    out,
+                    "    starts with volume {}, which is new and empty. The data that it has now \
+                     stays in its old volume",
+                    safe(name)
                 )?;
             }
             if let Some(why) = &step.replaces {
@@ -444,7 +459,7 @@ fn advice(blocker: &Blocker) -> String {
 mod tests {
     use super::*;
     use canaveral_sdk::{
-        stack::{plan, resource_id, stack_id, Live, Manager, Support},
+        stack::{plan, resource_id, stack_id, Audience, Live, Manager, Support},
         testing::{FakeApi, FakeResponse},
     };
     use clap::Parser;
@@ -705,6 +720,39 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             text.contains("    stops while it changes, because"),
             "{text}"
         );
+
+        let volumes = |name: &str| {
+            json!({
+                "id": Uuid::from_u128(8), "version": 1, "state": "desired",
+                "managedBy": {"kind": "stack", "id": stack_id(PROJECT, "shop")}, "drift": null,
+                "spec": {"name": name, "sizeBytes": 4096, "placement": {"kind": "scheduled"}},
+            })
+        };
+        let mut live = Live::from_api(&[volumes("before")], &[], &[]).unwrap();
+        let mut web = file.stack.services["web"].clone();
+        let mounts = &mut web.containers.get_mut("web").unwrap().volumes;
+        *mounts = [("before".to_owned(), "/data".to_owned())].into();
+        let owner = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
+        live.services = Live::from_api(&[], &[service("web", owner, 1)], &[])
+            .unwrap()
+            .services;
+        live.services[0].spec = Ok(web);
+        let text = shown(&live, &Choices::default());
+        assert!(
+            text.contains("    starts with volume uploads, which is new and empty."),
+            "{text}"
+        );
+        let all = Support {
+            volumes: true,
+            images: true,
+            environment: true,
+            ..support
+        };
+        let plan = canaveral_sdk::stack::plan(&file, PROJECT, &live, all, &Choices::default());
+        assert_eq!(
+            question(&plan),
+            "This gives a new and empty volume to service web."
+        );
     }
 
     #[test]
@@ -720,7 +768,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         let failure = Failure::from(ApplyError {
             item: "service/old".parse().unwrap(),
             cause: ApplyFailure::StillInUse,
-            released: true,
+            released: Some(Finish::ByName),
             stopped: false,
         });
         let text = failure.to_string();
@@ -729,10 +777,26 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             "{text}"
         );
 
+        // The next run does not know what the stack had adopted.
+        let failure = Failure::from(ApplyError {
+            item: "volume/old".parse().unwrap(),
+            cause: ApplyFailure::StillInUse,
+            released: Some(Finish::ById(id)),
+            stopped: false,
+        });
+        assert_eq!(failure.json()["deleteById"], json!(id));
+        assert_eq!(failure.json()["nextRunNeeds"], Value::Null);
+        let text = failure.to_string();
+        assert!(
+            text.contains(&format!("Look at {id} and delete it by that ID")),
+            "{text}"
+        );
+        assert!(!text.contains("--delete-volume"), "{text}");
+
         let failure = Failure::from(ApplyError {
             item: "service/web".parse().unwrap(),
             cause: ApplyFailure::Changed,
-            released: false,
+            released: None,
             stopped: true,
         });
         assert_eq!(failure.json()["mayBeStopped"], true);
@@ -811,6 +875,8 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         };
         let plan = plan(&file, PROJECT, &Live::default(), all, &Choices::default());
         assert!(plan.ready(), "{:#?}", plan.blockers);
+        // The guide says how to publish the route, and no other kind can be.
+        assert_eq!(file.stack.routes["site"].audience, Audience::Public);
         let kinds: Vec<_> = plan.steps.iter().map(|step| step.kind).collect();
         let service = Kind::Service;
         assert_eq!(kinds, [Kind::Volume, service, service, Kind::Route]);
