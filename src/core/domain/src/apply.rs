@@ -379,10 +379,10 @@ pub enum Record {
         sealed: SealedSecret,
     },
     SecretName(Uuid),
-    /// The newest revision that each host received, by node. It outlives the
-    /// permit and the service: what a host once had must be replaced when the
+    /// The newest revision that each host received. It outlives the permit and
+    /// the service: what a host once had must be replaced when the
     /// host is lost.
-    SecretDeliveries(std::collections::BTreeMap<Uuid, Version>),
+    SecretDeliveries(SecretDeliveries),
     SecretCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),

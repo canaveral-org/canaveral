@@ -955,7 +955,7 @@ pub(in crate::apply) fn service_secrets(
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
     let (project, service) = starting(reader, work, enrolment_key)?;
-    secrets::recorded_delivery(reader, project, &service, container, work.node().node_id)
+    secrets::recorded_delivery(reader, project, &service, container, work.node())
 }
 
 fn scaling_down(view: &PermanentExecution, replica: u16) -> bool {
@@ -1589,7 +1589,7 @@ pub(in crate::apply) fn prepare(
             ref enrolment_key,
         } => {
             let (project, service) = starting(reader, work, enrolment_key)?;
-            secrets::record_delivery(&mut plan, reader, project, &service, work.node().node_id)?;
+            secrets::record_delivery(&mut plan, reader, project, &service, work.node())?;
         }
         Report { .. } => unreachable!(),
     }

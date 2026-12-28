@@ -20,11 +20,10 @@ use crate::apply::obj;
 use crate::apply::scope::{OwnedKey, Owner};
 use crate::{
     Collection, EphemeralScope, Object, PinnedServiceImages, ProjectScope, Record, RecordKey,
-    Resource, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
+    Resource, SecretDeliveries, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
     VolumeEngineFloor, VolumeRecoveryAction, VolumeRecoveryAudit,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// Declares a sealed transparent newtype over a [`RecordKey`] payload.
@@ -214,7 +213,7 @@ owned!(
 pub(in crate::apply) struct DeliveriesKey(pub(in crate::apply::storage) Object);
 
 owned!(
-    DeliveriesKey, Option<BTreeMap<Uuid, Version>>,
+    DeliveriesKey, Option<SecretDeliveries>,
     key |key| RecordKey::SecretDeliveries(key.0),
     decode Record::SecretDeliveries(nodes) => Some(nodes);
     encode |nodes| nodes.map_or(Record::Pruned, Record::SecretDeliveries),
