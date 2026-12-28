@@ -91,6 +91,18 @@ impl FakeService {
             Self::Stopped => [fixture::stopped_service(), fixture::stopped_service()],
         }
     }
+
+    /// What `getServiceMetrics` answers.
+    fn used(self) -> serde_json::Value {
+        match self {
+            Self::Mixed => fixture::full_use(),
+            Self::Healthy => fixture::healthy_use(),
+            Self::Starting => fixture::first_use(),
+            Self::Broken => fixture::ended_use(),
+            // One that is stopped has no copies, so the API names none.
+            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
+        }
+    }
 }
 
 /// What to draw.
@@ -220,6 +232,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+            fixture.api.reply(
+                "getServiceMetrics",
+                FakeResponse::new(200, snapshot.service.used()),
+            );
             if matches!(snapshot.route, Route::NewService(..)) {
                 // One machine of each kind that the image is for.
                 let mut nodes = fixture::nodes();
