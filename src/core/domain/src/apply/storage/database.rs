@@ -35,9 +35,6 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
             }
             create(reader, *object, spec, None)
         }
-        Mutation::BindDatabase { object, service_id } => {
-            bind(reader, *object, command.if_match, *service_id)
-        }
         _ => Err(StoreError::Corrupt.into()),
     }
 }
@@ -68,6 +65,7 @@ pub(in crate::apply) fn create(
             spec: spec.clone(),
             service_id: None,
             runtime,
+            login: None,
             status: None,
         })),
     );
@@ -75,11 +73,14 @@ pub(in crate::apply) fn create(
     Ok(plan)
 }
 
-fn bind(
+/// Stages who uses a database. The caller stages the login that goes with it
+/// and records it through `amend`.
+pub(in crate::apply) fn bind(
     reader: &impl Reader,
     object: Object,
     expected: Option<Version>,
     service_id: Option<Uuid>,
+    amend: impl FnOnce(&mut Database),
 ) -> Decision<Plan> {
     let project = scope(object)?;
     let Resource::Database(mut database) = required(reader, object)? else {
@@ -143,6 +144,7 @@ fn bind(
     };
     let previous_binding = database.service_id;
     database.service_id = service_id;
+    amend(&mut database);
     database.version = database.version.checked_add(1).ok_or(StoreError::Corrupt)?;
     let mut plan = Plan::returning(Subject::Object(object), Resource::Database(database));
     if let Some(previous_id) = previous_binding {
@@ -241,6 +243,65 @@ pub(in crate::apply) fn remove(
         Record::Pruned,
     );
     plan.delete(object, database.version)
+}
+
+/// The logins of the databases that `service` is connected to.
+pub(in crate::apply) fn logins_of(
+    reader: &impl Reader,
+    service: Object,
+) -> Decision<Vec<DatabaseLogin>> {
+    let project = service.collection.project();
+    let (Some(project), true) = (project, bindings(reader, service)? > 0) else {
+        return Ok(Vec::new());
+    };
+    logins(reader, project, |database| {
+        database.service_id == Some(service.id)
+    })
+}
+
+/// Refuses a direct change of a password that a database keeps.
+pub(in crate::apply) fn require_not_login(
+    reader: &impl Reader,
+    project: ProjectScope,
+    secret: Uuid,
+) -> Decision<()> {
+    if logins(reader, project, |_| true)?
+        .iter()
+        .any(|login| login.secrets().contains(&secret))
+    {
+        return Err(ErrorCode::PermanentManagementConflict.into());
+    }
+    Ok(())
+}
+
+fn logins(
+    reader: &impl Reader,
+    project: ProjectScope,
+    wanted: impl Fn(&Database) -> bool,
+) -> Decision<Vec<DatabaseLogin>> {
+    let mut found = Vec::new();
+    let mut after = None;
+    loop {
+        let rows = reader.objects(
+            Collection::Databases { project },
+            after,
+            MAX_PAGE_SIZE.into(),
+        )?;
+        let done = rows.len() < usize::from(MAX_PAGE_SIZE);
+        for (object, row) in rows {
+            after = Some(object.id);
+            match row {
+                Record::Resource(Resource::Database(database)) => {
+                    found.extend(database.login.clone().filter(|_| wanted(&database)));
+                }
+                Record::Tombstone => {}
+                _ => return Err(StoreError::Corrupt.into()),
+            }
+        }
+        if done {
+            return Ok(found);
+        }
+    }
 }
 
 pub(in crate::apply) fn require_unbound(reader: &impl Reader, service: Object) -> Decision<()> {

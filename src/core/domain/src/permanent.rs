@@ -441,6 +441,23 @@ impl PermanentSpec {
         EphemeralCapacity { count, resources }
     }
 
+    /// Takes the secrets in `remove` away from every container of a service and
+    /// gives each the ones in `add` that it does not name yet.
+    pub(crate) fn change_secrets(&mut self, remove: &[Uuid], add: &[Uuid]) {
+        let PermanentConfig::Service(service) = &mut self.workload else {
+            return;
+        };
+        for container in &mut service.containers {
+            let secrets = &mut container.secrets;
+            secrets.retain(|secret| !remove.contains(&secret.id));
+            for id in add {
+                if secrets.iter().all(|secret| secret.id != *id) {
+                    secrets.push(crate::SecretRef { id: *id });
+                }
+            }
+        }
+    }
+
     pub(crate) fn placement_shape(&self) -> Option<(&str, HostRole, WorkloadKind, Resources)> {
         let (architecture, role, kind) = match &self.workload {
             PermanentConfig::Vm(vm) => (

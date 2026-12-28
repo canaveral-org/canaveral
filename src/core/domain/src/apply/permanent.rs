@@ -2951,6 +2951,14 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Its databases keep their login in the service, also when the caller
+            // does not repeat it.
+            let mut spec = spec;
+            if kind == PermanentKind::Service {
+                for login in database::logins_of(reader, object)? {
+                    spec.change_secrets(&[], &login.secrets());
+                }
+            }
             validate_spec(kind, &spec, *manager)?;
             for volume in spec.volume_ids() {
                 database::require_not_data(reader, project, volume)?;

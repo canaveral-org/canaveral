@@ -47,8 +47,20 @@ impl Default for DatabaseServer {
 pub const MIN_DATABASE_BYTES: u64 = 512 << 20;
 pub const MIN_DATABASE_MEMORY_BYTES: u64 = 256 << 20;
 pub const MIN_DATABASE_CPU_MILLICORES: u64 = 100;
-/// The managed service is called `<database>-db`, which must stay a label.
-pub const MAX_SERVED_DATABASE_NAME: usize = 60;
+/// The managed service is called `<database>-db` and the login of its
+/// application `<database>-db-password`, which must stay labels.
+pub const MAX_SERVED_DATABASE_NAME: usize = 51;
+
+/// The service that runs the server of a database. An application often shares
+/// its database's name, and two services with one name leave both without it.
+pub fn database_service_name(database: &str) -> String {
+    format!("{database}-db")
+}
+
+/// The name that services of the same project find the server by.
+pub fn database_address(database: &str) -> String {
+    format!("{}.cvl", database_service_name(database))
+}
 
 impl DatabaseServer {
     pub fn valid(&self) -> bool {
@@ -67,6 +79,25 @@ pub enum DatabaseState {
     Running,
     Stopped,
     Deleting,
+}
+
+/// How the connected application logs in. Its password is a secret of the
+/// project, so nothing here tells it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseLogin {
+    pub user: String,
+    /// The name of the database on the server.
+    pub database: String,
+    pub password_secret_id: Uuid,
+    /// The whole connection as one URL, for applications that take that.
+    pub url_secret_id: Uuid,
+}
+
+impl DatabaseLogin {
+    pub fn secrets(&self) -> [Uuid; 2] {
+        [self.password_secret_id, self.url_secret_id]
+    }
 }
 
 /// The server of a database: a volume with the database's own ID, and one
@@ -116,6 +147,9 @@ pub struct Database {
     pub service_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<DatabaseRuntime>,
+    /// Present while an application is connected to a database with a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<DatabaseLogin>,
     /// Derived when a database is read. Never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<DatabaseStatus>,

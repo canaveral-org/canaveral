@@ -3210,6 +3210,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         Mutation::BindDatabase {
             object,
             service_id: Some(service.id),
+            credentials: None,
         },
     );
     let desired = |version, service_id| {

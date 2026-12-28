@@ -7,7 +7,7 @@
 //! not part of the contract and are not served here.
 
 use super::{body, bounded_body, input::Decoded, Binding, Endpoint, Ids, Read, State};
-use crate::{diagnostics, ApiResult, SecretIntent};
+use crate::{diagnostics, ApiResult, SecretCustody, SecretIntent};
 use axum::{extract::Request, http::Method, response::IntoResponse, Json};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_api::OperationId;
@@ -15,6 +15,8 @@ use canaveral_domain::*;
 use canaveral_image_cache::models::hub::{Listing, LookupError, ModelName};
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+mod login;
 
 pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::LookUpModel, Endpoint::ModelLookup),
@@ -263,6 +265,7 @@ async fn decode(
         (Database, &Method::PATCH) => Mutation::BindDatabase {
             object: endpoint.object(ids)?,
             service_id: body::<DatabaseBinding>(request).await?.service_id,
+            credentials: None,
         },
         (Volume, &Method::PUT) => Mutation::CreateVolume {
             object: endpoint.object(ids)?,
@@ -312,6 +315,68 @@ fn secret_value(encoded: &str) -> ApiResult<Zeroizing<Vec<u8>>> {
     Ok(value)
 }
 
+/// Apply decides again. Asking first keeps a caller without the permission
+/// from reaching the key, which the first accepted value creates.
+async fn may_seal<S: Store>(
+    state: &State<S>,
+    actor: Actor,
+    project: ProjectScope,
+) -> ApiResult<()> {
+    let kind = QueryKind::List {
+        collection: Collection::Secrets { project },
+        after: None,
+        limit: 1,
+    };
+    state.read(actor, kind).await.map(|_| ())
+}
+
+fn custody<S: Store>(state: &State<S>) -> ApiResult<&dyn SecretCustody> {
+    Ok(state
+        .diagnostics
+        .as_ref()
+        .and_then(|context| context.secrets.as_deref())
+        .ok_or(ErrorCode::SecretsKeyUnavailable)?)
+}
+
+/// The command that connects a database, and the fingerprint of what was
+/// asked. An application that gets a database with a server also gets a new
+/// password, which no answer, log or record holds in readable form.
+pub(super) async fn connect<S: Store>(
+    state: &State<S>,
+    actor: Actor,
+    ids: &Ids,
+    if_match: Option<Version>,
+    operation_id: Uuid,
+    request: Request,
+) -> ApiResult<(Mutation, Fingerprint)> {
+    let method = request.method().clone();
+    let mut mutation = decode(Endpoint::Database, &method, ids, request).await?;
+    let fingerprint = super::input::fingerprint(&mutation, actor, if_match)?;
+    let Mutation::BindDatabase {
+        object,
+        service_id: Some(service),
+        credentials,
+    } = &mut mutation
+    else {
+        return Ok((mutation, fingerprint));
+    };
+    let read = state
+        .read(actor, QueryKind::Get(Subject::Object(*object)))
+        .await?;
+    let View::Resource(Resource::Database(database)) = read.value else {
+        return Err(ErrorCode::Internal.into());
+    };
+    // A retry, or a request that changes nothing: no new password.
+    if database.runtime.is_none() || database.service_id == Some(*service) {
+        return Ok((mutation, fingerprint));
+    }
+    may_seal(state, actor, database.project).await?;
+    *credentials = Some(Box::new(
+        login::credentials(custody(state)?, &database, operation_id).await?,
+    ));
+    Ok((mutation, fingerprint))
+}
+
 /// The command that stores a secret's value, with the value already sealed,
 /// and the fingerprint of what was asked. The value goes no further than this.
 pub(super) async fn seal<S: Store>(
@@ -324,19 +389,7 @@ pub(super) async fn seal<S: Store>(
 ) -> ApiResult<(Mutation, Fingerprint)> {
     let object = Endpoint::SealSecret.object(ids)?;
     let creates = request.method() == Method::PUT;
-    // Apply decides again. Asking first keeps a caller without the permission
-    // from reaching the key, which the first accepted value creates.
-    let allowed = state
-        .read(
-            actor,
-            QueryKind::List {
-                collection: object.collection,
-                after: None,
-                limit: 1,
-            },
-        )
-        .await;
-    match allowed {
+    match may_seal(state, actor, ids.project()?).await {
         Ok(_) => {}
         Err(error) if !creates && error.0 == ErrorCode::Forbidden => {
             return Err(ErrorCode::NotFound.into())
@@ -353,12 +406,7 @@ pub(super) async fn seal<S: Store>(
         (None, Zeroizing::new(input.value_base64), next)
     };
     let value = secret_value(&encoded)?;
-    let custody = state
-        .diagnostics
-        .as_ref()
-        .and_then(|context| context.secrets.as_ref())
-        .ok_or(ErrorCode::SecretsKeyUnavailable)?;
-    let (sealed, fingerprint) = custody
+    let (sealed, fingerprint) = custody(state)?
         .seal(SecretIntent {
             project: ids.project()?,
             secret_id: object.id,

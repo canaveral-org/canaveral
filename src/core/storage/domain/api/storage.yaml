@@ -332,7 +332,10 @@ paths:
       operationId: bindDatabase
       x-domain-binding: "Mutation::BindDatabase"
       summary: Set a database service binding
-      description: Records one desired connection to a service in the same project. Send serviceId as null to disconnect the service.
+      description: |-
+        Connects one service of the same project, or none when serviceId is null.
+
+        For a PostgreSQL database with a server, the service gets a login of its own: two new secrets with the password and the whole connection URL, which it reads as files when it starts. The service and the server both start again. A new connection makes a new password, and disconnecting ends the old one. Needs a cluster with one control node for now.
       x-authorization:
         - action: write_database
           actors: [project_admin]
@@ -603,7 +606,7 @@ paths:
       operationId: replaceSecret
       x-domain-binding: "Mutation::ReplaceSecret"
       summary: Replace the value of a secret
-      description: The name and ID stay. Running copies of a service keep the old value until they start again. Stop the service and start it to give all of them the new value.
+      description: The name and ID stay. Returns permanent_management_conflict for the login of a database. Running copies of a service keep the old value until they start again. Stop the service and start it to give all of them the new value.
       x-authorization:
         - action: write_secret
           actors: [project_admin, secret_key]
@@ -1194,6 +1197,20 @@ components:
       required: [running]
       properties:
         running: {type: boolean}
+    DatabaseLogin:
+      type: object
+      description: How the connected service logs in. Present while a service is connected to a PostgreSQL database with a server. The password and the whole connection URL are secrets that only that service reads, as the files `/run/secrets/<database>-db-password` and `/run/secrets/<database>-db-url`.
+      additionalProperties: false
+      required: [user, database, passwordSecretId, urlSecretId]
+      properties:
+        user: {type: string, minLength: 1, maxLength: 63}
+        database:
+          description: The name of the database on the server.
+          type: string
+          minLength: 1
+          maxLength: 63
+        passwordSecretId: {$ref: '#/components/schemas/Id'}
+        urlSecretId: {$ref: '#/components/schemas/Id'}
     DatabaseRuntime:
       type: object
       description: The server behind the database. Absent when the database was only declared.
@@ -1241,6 +1258,7 @@ components:
             - {$ref: '#/components/schemas/Id'}
             - type: "null"
         runtime: {$ref: '#/components/schemas/DatabaseRuntime'}
+        login: {$ref: '#/components/schemas/DatabaseLogin'}
         status: {$ref: '#/components/schemas/DatabaseStatus'}
     DatabasePage:
       type: object

@@ -598,6 +598,221 @@ fn a_start_during_a_stop_waits_for_the_old_server_and_takes_the_newer_recipe() {
     assert!(images.unwrap().contains_key(&key));
 }
 
+const VERIFIER: &str = "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy";
+
+fn credentials(password: u128, url: u128) -> DatabaseCredentials {
+    let new = |fill: u128| NewSecret {
+        id: id(fill),
+        sealed: secrets::sealed(1),
+    };
+    DatabaseCredentials {
+        user: "app".into(),
+        database: "app".into(),
+        password: new(password),
+        url: new(url),
+        verifier: VERIFIER.into(),
+        launch: postgresql_launch(),
+    }
+}
+
+impl Served {
+    /// A running database, two applications and the key that seals secrets.
+    fn with_applications() -> (Self, [Object; 2]) {
+        let mut f = Self::running();
+        let key_id = secrets::KEY;
+        let mut register = command(f.owner, 0, None, Mutation::RegisterSecretsKey { key_id });
+        (register.actor, register.operation) = (Actor::Internal, None);
+        assert_eq!(run(&mut f.tx, register), Applied::Empty);
+        let apps = [1_800, 1_801].map(|app| object(f.project, PermanentKind::Service, app));
+        for app in apps {
+            let mut spec = spec(PermanentKind::Service, 1);
+            spec.name = format!("app-{}", app.id.as_u128());
+            resource_reply(f.send(None, create(app, spec, PermanentManager::Direct)));
+        }
+        (f, apps)
+    }
+
+    fn connect(&mut self, app: Option<Object>, new: Option<DatabaseCredentials>) -> Applied {
+        let version = self.read().version;
+        let bind = Mutation::BindDatabase {
+            object: self.database,
+            service_id: app.map(|app| app.id),
+            credentials: new.map(Box::new),
+        };
+        self.send(Some(version), bind)
+    }
+
+    fn containers(&self, service: Object) -> Vec<ServiceContainer> {
+        let service = permanent::row(&self.tx, service).ok().unwrap();
+        let PermanentConfig::Service(service) = service.spec.workload else {
+            panic!("not a service");
+        };
+        service.containers
+    }
+
+    /// Whether every container of `service` reads exactly these secrets.
+    fn reads(&self, service: Object, secrets: &[u128]) -> bool {
+        self.containers(service).iter().all(|container| {
+            let named = container.secrets.iter().map(|secret| secret.id);
+            named.eq(secrets.iter().map(|secret| id(*secret)))
+        })
+    }
+
+    fn secret_name(&self, secret: u128) -> Result<String, ErrorCode> {
+        let object = secret_object(self.project, id(secret));
+        match read_resource(&self.tx, self.owner, object)? {
+            View::Resource(Resource::Secret(secret)) => Ok(secret.name),
+            other => panic!("not a secret: {other:?}"),
+        }
+    }
+
+    fn server_process(&self) -> Vec<String> {
+        self.containers(self.service())[0].command.clone().unwrap()
+    }
+}
+
+#[test]
+fn a_connected_application_gets_a_login_that_nobody_else_has() {
+    let (mut f, [app, other]) = Served::with_applications();
+    let bare = f.server_process();
+    let generation = |f: &Served, object| permanent::row(&f.tx, object).ok().unwrap().generation;
+    let before = (generation(&f, app), generation(&f, f.service()));
+    let bound = database_reply(f.connect(Some(app), Some(credentials(1, 2))));
+    let login = bound.login.unwrap();
+    assert_eq!(login.secrets(), [id(1), id(2)]);
+    assert_eq!(
+        (login.user.as_str(), login.database.as_str()),
+        ("app", "app")
+    );
+    assert_eq!(f.secret_name(1).unwrap(), "orders-db-password");
+    assert_eq!(f.secret_name(2).unwrap(), "orders-db-url");
+    assert!(f.reads(app, &[1, 2]) && f.reads(other, &[]));
+    // Both start again: one to read its login, the other to accept it.
+    let after = (generation(&f, app), generation(&f, f.service()));
+    assert_eq!(after, (before.0 + 1, before.1 + 1));
+    // The server gets only what it checks the password against.
+    assert!(f.reads(f.service(), &[]));
+    assert_eq!(f.server_process(), [&bare[..], &[VERIFIER.into()]].concat());
+
+    // The same connection again makes nothing new.
+    let again = database_reply(f.connect(Some(app), Some(credentials(3, 4))));
+    assert_eq!(again.login.unwrap().secrets(), [id(1), id(2)]);
+    assert_eq!(f.secret_name(3), Err(ErrorCode::NotFound));
+
+    // A server that stops and starts keeps the login.
+    for running in [false, true] {
+        database_reply(f.set_running(running));
+        assert_eq!(f.server_process().last().unwrap(), VERIFIER);
+    }
+
+    // The next application gets another password under the same names.
+    let bound = database_reply(f.connect(Some(other), Some(credentials(3, 4))));
+    assert_eq!(bound.login.unwrap().secrets(), [id(3), id(4)]);
+    assert!(f.reads(app, &[]) && f.reads(other, &[3, 4]));
+    assert_eq!(f.secret_name(1), Err(ErrorCode::NotFound));
+    assert_eq!(f.secret_name(3).unwrap(), "orders-db-password");
+
+    let free = database_reply(f.connect(None, None));
+    assert_eq!((free.login, free.service_id), (None, None));
+    assert!(f.reads(other, &[]));
+    assert_eq!(f.server_process(), bare);
+    for gone in [3, 4] {
+        assert_eq!(f.secret_name(gone), Err(ErrorCode::NotFound));
+    }
+    let count = f.tx.get(&RecordKey::SecretCount(f.project)).unwrap();
+    assert_eq!(count, None, "the project keeps no secret of the database");
+}
+
+#[test]
+fn an_application_keeps_its_login_until_it_is_disconnected() {
+    let (mut f, [app, other]) = Served::with_applications();
+    database_reply(f.connect(Some(app), Some(credentials(1, 2))));
+    let edit = |f: &mut Served, app, secrets: &[u128]| {
+        let row = permanent::row(&f.tx, app).ok().unwrap();
+        let mut desired = row.spec;
+        let PermanentConfig::Service(service) = &mut desired.workload else {
+            panic!("not a service");
+        };
+        for container in &mut service.containers {
+            container.secrets = secrets
+                .iter()
+                .map(|secret| SecretRef { id: id(*secret) })
+                .collect();
+        }
+        let edit = Mutation::EditPermanent {
+            object: app,
+            manager: PermanentManager::Direct,
+            patch: serde_json::to_value(&desired).unwrap(),
+        };
+        f.send(Some(row.version), edit)
+    };
+    // A caller that does not repeat it, such as a stack file, changes nothing.
+    let generation = permanent::row(&f.tx, app).ok().unwrap().generation;
+    let edited = resource_reply(edit(&mut f, app, &[]));
+    assert_eq!(edited.generation, generation);
+    assert!(f.reads(app, &[1, 2]));
+
+    // Its password can only change together with the server's.
+    let secret = secret_object(f.project, id(1));
+    let changes = [
+        Mutation::ReplaceSecret {
+            object: secret,
+            revision: 2,
+            sealed: secrets::sealed(2),
+        },
+        Mutation::DeleteSecret { object: secret },
+    ];
+    for change in changes {
+        assert_eq!(
+            f.send(Some(1), change),
+            Applied::Rejected(ErrorCode::PermanentManagementConflict)
+        );
+    }
+
+    // Somebody gave it to a second service: that has to let go first.
+    resource_reply(edit(&mut f, other, &[2]));
+    assert_eq!(
+        f.connect(None, None),
+        Applied::Rejected(ErrorCode::SecretInUse)
+    );
+    resource_reply(edit(&mut f, other, &[]));
+    database_reply(f.connect(None, None));
+}
+
+#[test]
+fn a_connection_takes_only_a_complete_login() {
+    let (mut f, [app, _]) = Served::with_applications();
+    let good = || credentials(1, 2);
+    let mut quoted = good();
+    quoted.verifier = "SCRAM-SHA-256$4096:a$b:c' superuser".into();
+    let mut other = good();
+    other.verifier = "md5c3RvcmVk".into();
+    let refused = [
+        (Some(app), quoted),
+        (Some(app), other),
+        (Some(app), credentials(1, 1)),
+        (None, good()),
+    ];
+    for (app, login) in refused {
+        assert_eq!(
+            f.connect(app, Some(login)),
+            Applied::Rejected(ErrorCode::InvalidRequest)
+        );
+    }
+    let taken = Mutation::CreateSecret {
+        object: secret_object(f.project, id(9)),
+        name: "orders-db-url".into(),
+        sealed: secrets::sealed(1),
+    };
+    assert!(matches!(f.send(None, taken), Applied::Resource(_)));
+    assert_eq!(
+        f.connect(Some(app), Some(good())),
+        Applied::Rejected(ErrorCode::AlreadyExists)
+    );
+    assert_eq!(f.read().service_id, None);
+    assert!(f.reads(app, &[]));
+}
+
 #[test]
 fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
     let mut f = Served::running();
@@ -611,7 +826,11 @@ fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
         PermanentManager::Direct,
     );
     resource_reply(f.send(None, direct));
-    let bind = |service_id| Mutation::BindDatabase { object, service_id };
+    let bind = |service_id| Mutation::BindDatabase {
+        object,
+        service_id,
+        credentials: None,
+    };
     database_reply(f.send(Some(1), bind(Some(app.id))));
     assert_eq!(f.delete(), Applied::Rejected(ErrorCode::ParentNotEmpty));
     database_reply(f.send(Some(2), bind(None)));
@@ -770,6 +989,7 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
     let bind = Mutation::BindDatabase {
         object: f.database,
         service_id: Some(service.id),
+        credentials: None,
     };
     for (version, mutation) in [
         (current.version, edit),

@@ -1607,6 +1607,7 @@ fn samples() -> Golden {
             Mutation::BindDatabase {
                 object: database,
                 service_id: Some(id),
+                credentials: None,
             },
         ),
         (

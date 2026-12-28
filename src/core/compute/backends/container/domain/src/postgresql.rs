@@ -13,13 +13,21 @@ const INDEX: &str = "sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee
 const AMD64: &str = "sha256:07315615d76e42127d2030b527f049d8a0af49e64f2b6fe6fcde26f9ce4bf786";
 const ARM64: &str = "sha256:3f8da32bcff266c1338a4b719adafc9d7935e589a8ceb689c68ff3fa550ddc7e";
 
-/// Runs with the memory and volume size in bytes as `$1` and `$2`.
+/// The login of the connected application, and its database on the server.
+pub const DATABASE_USER: &str = "app";
+
+/// Runs with the memory and volume size in bytes as `$1` and `$2`, and with
+/// the verifier of the application's password as `$3` while one is connected.
 ///
 /// The data directory appears under its final name only when `initdb`
 /// finished, so an interrupted first start begins again instead of leaving
 /// half a database. The process numbers together stay under the 64 processes a
-/// host gives a container. Until the database has a password, the network rules let
-/// nobody in: only a health check, which needs no login, gets an answer.
+/// host gives a container. Only the application's own user has a password, so
+/// nobody else gets in over the network. A health check needs no login.
+///
+/// A changed login is set before the server listens, with a server process
+/// that serves nobody else. `login` on the volume names the one that is in the
+/// data, so other starts skip this.
 const SCRIPT: &str = r#"set -eu
 umask 077
 export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin
@@ -34,6 +42,27 @@ if [ ! -s "$data/PG_VERSION" ]; then
 fi
 printf '%s\n' 'local all all trust' 'host all canaveral all reject' \
   'host all all all scram-sha-256' > /tmp/pg_hba.conf
+if [ "$(cat /data/login 2>/dev/null || echo none)" != "${3:-none}" ]; then
+  role="do 'begin if not exists (select from pg_roles where rolname = ''app'') then"
+  role="$role create role app; end if; end'"
+  {
+    echo "$role"
+    if [ -n "${3:-}" ]; then
+      echo "alter role app login password '$3'"
+      echo 'create database app owner app'
+    else
+      echo 'alter role app nologin password null'
+    fi
+  } | postgres --single -D "$data" -c dynamic_shared_memory_type=mmap \
+    -c log_destination=stderr -c log_min_error_statement=panic postgres > /tmp/login.log 2>&1
+  if grep -E '(ERROR|FATAL|PANIC):' /tmp/login.log | grep -v 'database "app" already exists' >&2; then
+    echo 'could not set the login of the application' >&2
+    exit 1
+  fi
+  rm /tmp/login.log
+  printf '%s' "${3:-none}" > /data/login.new
+  mv /data/login.new /data/login
+fi
 wal=$(($2 / 8388608))
 if [ "$wal" -gt 1024 ]; then wal=1024; fi
 if [ "$wal" -lt 64 ]; then wal=64; fi

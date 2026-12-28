@@ -85,16 +85,17 @@ pub use canaveral_domain_network::{
     MAX_HOSTNAME_PRIVATE_KEY_BYTES, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, database_service_id, secret_object, volume_consumer_id,
-    volume_detach_proof_id, volume_engine_id, volume_object, Database, DatabaseEngine,
-    DatabasePhase, DatabaseRuntime, DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus,
-    Model, ModelCopy, ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec, SealedSecret,
-    SealedServiceSecret, Secret, SecretsKeyId, ServiceSecrets, Volume, VolumeAccess,
-    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
-    VolumeExposure, VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction,
-    VolumeRefusal, VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES,
-    MAX_MODEL_NODES, MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES, MAX_SERVED_DATABASE_NAME,
-    MIN_DATABASE_BYTES, SECRET_PADDING_BYTES,
+    database_address, database_object, database_service_id, database_service_name, secret_object,
+    volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object, Database,
+    DatabaseEngine, DatabaseLogin, DatabasePhase, DatabaseRuntime, DatabaseServer, DatabaseSpec,
+    DatabaseState, DatabaseStatus, Model, ModelCopy, ModelFile, ModelProgress, ModelRefusal,
+    ModelReport, ModelSpec, SealedSecret, SealedServiceSecret, Secret, SecretsKeyId,
+    ServiceSecrets, Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch,
+    VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure, VolumeObservation,
+    VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport,
+    VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
+    MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES, MAX_SERVED_DATABASE_NAME, MIN_DATABASE_BYTES,
+    SECRET_PADDING_BYTES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -110,16 +111,17 @@ pub use container::{
     RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
     ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine,
     ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
-    VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    VisitAction, VisitPlacement, DATABASE_USER, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
     MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
     SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
     SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
-    issuer_deadline, Applied, Collection, Command, CommandV2, DatabaseStart, ErrorCode,
-    Fingerprint, Mutation, Object, Operation, Outcome, Problem, ProjectRoleChange,
-    ProjectRoleChangeActor, ProjectScope, Resource, Timestamp, Version, CLOCK_TICK_CAP,
+    issuer_deadline, Applied, Collection, Command, CommandV2, DatabaseCredentials, DatabaseStart,
+    ErrorCode, Fingerprint, Mutation, NewSecret, Object, Operation, Outcome, Problem,
+    ProjectRoleChange, ProjectRoleChangeActor, ProjectScope, Resource, Timestamp, Version,
+    CLOCK_TICK_CAP,
 };
 pub use permanent::{
     ClusterVmOffer, ImageRef, PermanentCondition, PermanentConditionType, PermanentConfig,

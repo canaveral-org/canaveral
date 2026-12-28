@@ -815,6 +815,12 @@ async fn dispatch<S: Store + 'static>(
             storage::seal(&state, actor, &ids, if_match, id, request).await?;
         sealed_request = Some(fingerprint);
         (actor, mutation)
+    } else if matches!(endpoint, Endpoint::Database) && expected == Method::PATCH {
+        let actor = credentials.actor;
+        let (mutation, fingerprint) =
+            storage::connect(&state, actor, &ids, if_match, id, request).await?;
+        sealed_request = Some(fingerprint);
+        (actor, mutation)
     } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
         (

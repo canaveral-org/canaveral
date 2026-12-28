@@ -715,13 +715,22 @@ pub(super) fn prepare_under(
             compose::database::set_running(reader, *object, version, start.as_deref())
         }
         Mutation::DeleteDatabase { object } => compose::database::delete(reader, *object, version),
+        Mutation::BindDatabase {
+            object,
+            service_id,
+            credentials,
+        } => compose::database::bind(
+            reader,
+            *object,
+            version,
+            *service_id,
+            credentials.as_deref(),
+        ),
         Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
         | Mutation::ReportModel { .. } => storage::models::prepare(reader, command),
-        Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
-            database::prepare(reader, command)
-        }
+        Mutation::CreateDatabase { .. } => database::prepare(reader, command),
         Mutation::ConfirmPermanentRemoval { object } => compose::database::confirm_removal(
             reader,
             *object,
