@@ -539,11 +539,16 @@ mod linux {
 
     /// What this runtime and its containers mounted, the last one first because
     /// it can sit on an earlier one. The root itself may be a disk of the
-    /// machine, and so may the volumes. Those stay.
+    /// machine, and so may the volumes. Those stay. The executor keeps each
+    /// container's network below its queue.
     fn own_mounts(mountinfo: &str, root: &Path, runtime: &Path) -> Vec<PathBuf> {
         let own = ["data/images", "data/mounts"].map(|name| root.join(name));
+        let queue = root.join("queue");
         let mut points: Vec<_> = mount_points(mountinfo, root)
-            .filter(|point| own.iter().any(|own| point.starts_with(own)))
+            .filter(|point| {
+                own.iter().any(|own| point.starts_with(own))
+                    || point.starts_with(&queue) && *point != queue
+            })
             .chain(mount_points(mountinfo, runtime).filter(|point| point != runtime))
             .collect();
         points.reverse();
@@ -695,7 +700,9 @@ mod linux {
                 6 5 8:3 / /var/lib/canaveral-containers/data/volumes rw - ext4 /dev/sdc rw\n\
                 7 5 7:1 / /var/lib/canaveral-containers/data/mounts/v rw - ext4 /dev/loop1 rw\n\
                 8 1 0:7 / /run/canaveral-containerd rw - tmpfs tmpfs rw\n\
-                9 8 0:6 / /run/canaveral-containerd/state/x/rootfs rw - overlay overlay rw\n";
+                9 8 0:6 / /run/canaveral-containerd/state/x/rootfs rw - overlay overlay rw\n\
+                10 5 8:4 / /var/lib/canaveral-containers/queue rw - ext4 /dev/sdd rw\n\
+                11 10 0:4 net:[4026532335] /var/lib/canaveral-containers/queue/c/netns rw - nsfs nsfs rw\n";
             let points = own_mounts(
                 mounts,
                 Path::new(STATE),
@@ -704,6 +711,7 @@ mod linux {
             // The disk of the machine below all of it stays, and so do its volumes.
             let expected = [
                 "/run/canaveral-containerd/state/x/rootfs",
+                "/var/lib/canaveral-containers/queue/c/netns",
                 "/var/lib/canaveral-containers/data/mounts/v",
                 "/var/lib/canaveral-containers/data/images/x",
                 "/var/lib/canaveral-containers/data/images",
