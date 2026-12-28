@@ -33,6 +33,8 @@ mod mcp;
 mod model;
 #[path = "access/operators.rs"]
 mod operators;
+#[path = "cluster/os/mod.rs"]
+mod os;
 mod output;
 #[path = "compute/permanent.rs"]
 mod permanent;
@@ -109,6 +111,11 @@ enum Operation {
     JoinToken {
         #[command(subcommand)]
         command: cluster::Token,
+    },
+    /// Install Canaveral OS on a machine.
+    Os {
+        #[command(subcommand)]
+        command: os::Os,
     },
     Setup {
         #[arg(long)]
@@ -381,6 +388,8 @@ pub enum Failure {
     Local(&'static str),
     /// The image can't run as asked. Says what to do about it.
     Image(String),
+    /// Why no install medium was made. Says what to do about it.
+    Os(String),
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
@@ -396,7 +405,7 @@ pub enum Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) | Self::Image(_) => 2,
+            Self::Local(_) | Self::Image(_) | Self::Os(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
@@ -470,7 +479,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
-            Self::Image(message) => out.write_str(message),
+            Self::Image(message) | Self::Os(message) => out.write_str(message),
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {
@@ -747,6 +756,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         mcp::run(api, options).await?;
         return Ok(None);
     }
+    if let Operation::Os { command } = args.command {
+        return command.run_offline().map(Some);
+    }
     if let Operation::RecoveryKey { command } = &args.command {
         if let Some(result) = command.run_offline() {
             return result.map(Some);
@@ -783,7 +795,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     )?;
     let client = &api.client;
     let result = match args.command {
-        Operation::Mcp(_) => unreachable!(),
+        Operation::Mcp(_) | Operation::Os { .. } => unreachable!(),
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
