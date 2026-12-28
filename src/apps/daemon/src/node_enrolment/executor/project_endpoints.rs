@@ -120,8 +120,9 @@ pub(super) struct Evidence {
     clock_seen: Option<Instant>,
     until: Option<Instant>,
     page: Option<Page>,
-    /// Every read since `page` failed in transit, so control has not
-    /// answered since it committed that page.
+    /// Control has said nothing usable since it committed `page`: every read
+    /// since failed in transit, or control is back and has not yet proved that
+    /// its clock runs.
     cut_off: bool,
     /// Why no current evidence answers, once the last page has lapsed.
     lapse: Lapse,
@@ -194,7 +195,7 @@ impl Evidence {
             return;
         }
         // Control answered: whatever it says now governs at once.
-        self.cut_off = false;
+        let returning = std::mem::take(&mut self.cut_off);
         self.sent = Some(sent);
         let version = (page.revision, page.clock);
         if self
@@ -222,7 +223,11 @@ impl Evidence {
                 .saturating_mul(1_000_000_000);
             if elapsed > clock_bound {
                 self.until = None;
-                self.page = None;
+                // The clock stands still while control is away, so its first
+                // page after that cannot say how old its rows are. That ends
+                // every remote answer. This host sees its own replicas itself.
+                self.page = returning.then_some(answered);
+                self.cut_off = returning;
                 self.lapse = Lapse::ClockStalled;
                 return;
             }
@@ -250,9 +255,11 @@ impl Evidence {
         if self.sent.is_some_and(|previous| sent <= previous) {
             return;
         }
-        // A refusal, rate limit or other reply is control answering. Only a
-        // failure in transit keeps the cut-off page.
-        self.cut_off = in_transit(error);
+        // A refusal, rate limit or other reply is control answering. A failure
+        // in transit keeps the cut-off page, and so does a control that has
+        // just started: without a clock it says nothing about any replica.
+        let starting = matches!(error, Failure::Api(ErrorCode::ServiceClockUnavailable));
+        self.cut_off = in_transit(error) || starting;
         self.lapse = Lapse::ReadFailed;
         if !consumer_refused(error)
             && !matches!(
@@ -267,7 +274,9 @@ impl Evidence {
         {
             self.sent = Some(sent);
             self.until = None;
-            self.page = None;
+            if !self.cut_off {
+                self.page = None;
+            }
         }
     }
 
@@ -905,7 +914,6 @@ mod tests {
         for reply in [
             Failure::Api(ErrorCode::RateLimited),
             Failure::Api(ErrorCode::NotFound),
-            Failure::Api(ErrorCode::ServiceClockUnavailable),
         ] {
             let mut answered = cut_off_at_one_second();
             answered.failed(time(60_200), &reply);
@@ -916,6 +924,52 @@ mod tests {
                 Err(Lapse::ReadFailed)
             );
         }
+    }
+
+    /// Control was away for ten seconds and starts again. Its first replies
+    /// carry no clock, and its first page a clock that stood still meanwhile.
+    #[test]
+    fn a_host_keeps_its_own_replica_while_control_starts_again() {
+        let running = |at: u64| Some(time(at + SUPERVISION_MS));
+        let ask = |evidence: &Evidence, at: u64| {
+            let own = local_name(Some(evidence), time(at), work(), running(at));
+            (answer(evidence, time(at), running(at)), own)
+        };
+        let own_only = (Some((vec![3], vec![])), Ok(()));
+        let returned = || {
+            let mut evidence = Evidence::default();
+            evidence.set(shared(10, 1, true), time(0), time(1));
+            evidence.set(shared(11, 2, true), time(700), time(701));
+            for sent in (1_400..10_000).step_by(700) {
+                evidence.failed(time(sent), &Failure::Network);
+            }
+            let starting = Failure::Api(ErrorCode::ServiceClockUnavailable);
+            evidence.failed(time(10_100), &starting);
+            evidence
+        };
+        let mut evidence = returned();
+        assert_eq!(ask(&evidence, 10_200), own_only);
+        evidence.set(shared(12, 3, true), time(10_800), time(10_801));
+        assert_eq!(ask(&evidence, 10_900), own_only);
+        // The clock is seen to run: the other replica is back as well.
+        evidence.set(shared(13, 4, true), time(11_500), time(11_501));
+        let remote = Ipv4Addr::new(10, 128, 0, 66);
+        assert_eq!(
+            ask(&evidence, 11_600),
+            (Some((vec![3], vec![remote])), Ok(()))
+        );
+
+        // What the first page says still governs at once.
+        let mut withdrawn = returned();
+        withdrawn.set(shared(12, 3, false), time(10_800), time(10_801));
+        assert_eq!(ask(&withdrawn, 10_900).0, Some((vec![], vec![])));
+
+        // A clock that falls behind while control answers withdraws the name.
+        let mut slow = Evidence::default();
+        slow.set(shared(10, 1, true), time(0), time(1));
+        slow.set(shared(11, 2, true), time(700), time(701));
+        slow.set(shared(12, 3, true), time(10_800), time(10_801));
+        assert_eq!(ask(&slow, 10_900), (None, Err(Lapse::ClockStalled)));
     }
 
     /// Exactly the technical names control issues are recognised: both
