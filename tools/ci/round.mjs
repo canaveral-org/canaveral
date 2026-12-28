@@ -247,11 +247,11 @@ export function summarize(plan, files, seconds) {
   const status = rows.length && rows.every(row => row.status !== 'failed')
     ? rows.some(row => row.status === 'repeated') ? 'passed with repeats' : 'passed' : 'failed';
   const failures = row => [...row.failed.map(({ name, passed, runs }) => `\`${name}\`` + (runs ? ` (repeat: ${passed} of ${runs} passed)` : '')), row.note]
-    .filter(Boolean).join('<br>');
+    .filter(Boolean).map(cell).join('<br>');
   const tests = rows.reduce((total, row) => total + (row.tests ?? 0), 0);
   const order = ['failed', 'repeated', 'passed'];
   const table = [...rows].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.seconds - a.seconds)
-    .map(row => `| ${row.group} | \`${cell(row.step)}\` | ${minutes(row.seconds)} | ${words[row.status]} | ${row.tests ?? ''} | ${cell(failures(row)).replaceAll('&lt;br>', '<br>')} |`);
+    .map(row => `| ${row.group} | \`${cell(row.step)}\` | ${minutes(row.seconds)} | ${words[row.status]} | ${row.tests ?? ''} | ${failures(row)} |`);
   const text = [
     `## Test round: ${status}`, '',
     `Commit \`${plan.head}\`, planned from \`${plan.base}\`. ${rows.length} steps, ${tests} tests, ${minutes(seconds)} from start to end, on GitHub's ubuntu-24.04 (x86-64).`, '',
