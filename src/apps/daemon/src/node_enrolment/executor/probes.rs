@@ -416,7 +416,8 @@ mod tests {
             name: "server".into(),
             image: ImageRef {
                 id: Uuid::from_u128(124),
-            },
+            }
+            .into(),
             resources: Resources::default(),
             ports: vec![ServicePort {
                 name: "http".into(),
@@ -435,6 +436,7 @@ mod tests {
             secrets: Vec::new(),
             command: None,
             args: None,
+            environment: None,
         });
         let path = crate::node_enrolment::private_scratch();
         let queue = Queue::open_with_clock(path.path().join("queue"), subject, None).unwrap();
@@ -531,7 +533,8 @@ mod tests {
             name: "server".into(),
             image: ImageRef {
                 id: Uuid::from_u128(124),
-            },
+            }
+            .into(),
             resources: Resources::default(),
             ports: vec![ServicePort {
                 name: "http".into(),
@@ -550,6 +553,7 @@ mod tests {
             secrets: Vec::new(),
             command: None,
             args: None,
+            environment: None,
         });
         let path = crate::node_enrolment::private_scratch();
         let queue = Queue::open_with_clock(path.path().join("queue"), subject, None).unwrap();
@@ -621,7 +625,8 @@ mod tests {
                 name: format!("server-{index}"),
                 image: ImageRef {
                     id: Uuid::from_u128(124),
-                },
+                }
+                .into(),
                 resources: Resources::default(),
                 ports: vec![ServicePort {
                     name: "http".into(),
@@ -640,6 +645,7 @@ mod tests {
                 secrets: Vec::new(),
                 command: None,
                 args: None,
+                environment: None,
             });
         }
         let path = crate::node_enrolment::private_scratch();

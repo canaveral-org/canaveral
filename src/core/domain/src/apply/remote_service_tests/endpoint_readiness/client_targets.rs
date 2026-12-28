@@ -57,7 +57,7 @@ impl Published {
             &mut self.tx,
             project,
             &[
-                (owner, OrganisationRole::Owner, ProjectRole::Owner),
+                (owner, OrganisationRole::Owner, ProjectRole::Admin),
                 (account, OrganisationRole::Member, role),
             ],
         );
@@ -146,8 +146,9 @@ fn only_people_and_keys_that_may_use_the_project_reach_the_port() {
     assert_eq!(allowed.principal, ClientPrincipal::Account(member_account));
     assert_eq!(allowed.copies, base.works.to_vec());
 
+    // The role that members had before may do what a member may.
     let (viewer, _) = base.person(42, ProjectRole::Viewer);
-    assert_eq!(base.target(viewer, "http"), Err(ErrorCode::Forbidden));
+    assert_eq!(base.target(viewer, "http").unwrap().copies, base.works);
 
     let (outsider, _) = put_person(&mut base.tx, 43, false);
     assert_eq!(base.target(outsider, "http"), Err(ErrorCode::NotFound));
@@ -180,17 +181,10 @@ fn access_ends_with_the_membership_the_key_or_the_service() {
     assert!(base.target(key, "http").is_ok());
 
     let owner = base.owner;
-    let narrowed = base.send(
-        owner,
-        Some(1),
-        Mutation::EditProjectMember {
-            project,
-            member_id: account,
-            role: ProjectRole::Viewer,
-        },
-    );
-    assert!(matches!(narrowed, Applied::Resource(_)), "{narrowed:?}");
-    assert_eq!(base.target(member, "http"), Err(ErrorCode::Forbidden));
+    let grant = obj(Collection::ProjectMembers { project }, account);
+    let removed = base.send(owner, Some(1), Mutation::Delete { object: grant });
+    assert!(!matches!(removed, Applied::Rejected(_)), "{removed:?}");
+    assert_eq!(base.target(member, "http"), Err(ErrorCode::NotFound));
 
     base.send(owner, Some(1), Mutation::Delete { object });
     assert_eq!(base.target(key, "http"), Err(ErrorCode::Unauthenticated));

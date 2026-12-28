@@ -52,6 +52,7 @@ async fn client_connection() {
         os_version: None,
         virtualisation: None,
         health: None,
+        features: Default::default(),
     };
     let (key, host) = tests::enrol_host(
         &store,

@@ -51,7 +51,7 @@ impl Entrance {
 
 /// Serves client connections until it is dropped.
 pub(super) async fn serve(
-    state_dir: PathBuf,
+    identity: member::host_trust::Identity,
     subject: SubjectId,
     publications: Publications,
     queue: Queue,
@@ -62,7 +62,7 @@ pub(super) async fn serve(
     loop {
         while connections.try_join_next().is_some() {}
         let polled = async {
-            let state = member::MemberState::read(&state_dir)?.ok_or_else(crypto_error)?;
+            let state = identity.member()?;
             let (current, key) = state.local_identity()?;
             if current != subject {
                 return Err(crypto_error());

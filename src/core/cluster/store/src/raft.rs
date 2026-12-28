@@ -1,3 +1,7 @@
+// Leader confirmations carry node, clock, hostname or placement work.
+// Their decisions do not depend on a person's project role.
+const LEADER_COMMAND_RULES: CommandRules = CommandRules::OwnersBuild;
+
 use crate::{
     database::{decode, encode, raft_state, save_raft_state, sql_error, Database},
     records::Rows,
@@ -453,7 +457,7 @@ impl SizeMonitor {
                                 #[cfg(test)]
                                 db.size_probe_failures()
                                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                eprintln!("Raft snapshot size probe failed; retrying");
+                                tracing::warn!("Raft snapshot size probe failed; retrying");
                                 false
                             }
                         }
@@ -464,7 +468,7 @@ impl SizeMonitor {
                     false
                 };
                 if (ready || sized) && raft.trigger().snapshot().await.is_err() {
-                    eprintln!("Raft snapshot trigger failed; retrying");
+                    tracing::warn!("Raft snapshot trigger failed; retrying");
                 }
             }
         }))
@@ -1228,7 +1232,7 @@ impl RaftStateMachine<Types> for Backend {
                                         let evidence = crate::replication::loss_history::apply_evidence(
                                             &tx, &database, entry.log_id, intent, &request, subject,
                                         )?;
-                                        apply_domain_command(&database, &tx, rows, request.command.clone(), CommandRules::OwnersBuild, Some((gate.as_ref(), &evidence)))?
+                                        apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, Some((gate.as_ref(), &evidence)))?
                                     }
                                 } else if let Some(code) = crate::replication::renewal::retention_refusal(&tx, renewal_key)? {
                                     Applied::Rejected(code).into()
@@ -1238,7 +1242,7 @@ impl RaftStateMachine<Types> for Backend {
                                         tx.execute_batch("SAVEPOINT keyed_renewal").map_err(sql_error)?;
                                     }
                                     let mut quota_refused = false;
-                                    let mut outcome = apply_domain_command(&database, &tx, rows, request.command.clone(), CommandRules::OwnersBuild, None)?;
+                                    let mut outcome = apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, None)?;
                                     if renewal && !matches!(outcome, Outcome::V1(Applied::Rejected(_))) {
                                         retained = crate::replication::renewal::applied(
                                             &tx, &database, &request,
@@ -1547,7 +1551,7 @@ impl Prepared {
         forwarded_by: Option<crate::replication::PeerIdentity>,
     ) -> Self {
         Self::Command {
-            rules: CommandRules::current(&command),
+            rules: CommandRules::CURRENT,
             command: Box::new(command),
             forwarded_by,
         }
@@ -1559,7 +1563,7 @@ impl Prepared {
 /// whenever it replays it. An unknown key fails to decode.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct OwnersBuildCommand {
+struct RuleCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     forwarded_by: Option<crate::replication::PeerIdentity>,
     command: Command,
@@ -1572,17 +1576,25 @@ struct OwnersBuildCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 60 recognizes ports open to clients in raw service patches, and
-    // schema 59 destinations. Keep their encodings distinct from previously
-    // rejected edits in an older log.
+    // Schema 62 recognizes ports open to clients in raw service patches.
     ServiceClients {
-        service_clients: OwnersBuildCommand,
+        service_clients: RuleCommand,
     },
+    // Schema 61 recognizes registry images and environment variables in raw
+    // service patches.
+    ServiceInputs {
+        service_inputs: RuleCommand,
+    },
+    AdminsBuild {
+        admins_build: RuleCommand,
+    },
+    // Schema 59 recognizes destinations in raw service patches. Keep their
+    // encoding distinct from previously rejected edits in an older log.
     ServiceEdit {
-        service_edit: OwnersBuildCommand,
+        service_edit: RuleCommand,
     },
     OwnersBuild {
-        owners_build: OwnersBuildCommand,
+        owners_build: RuleCommand,
     },
     Forwarded {
         forwarded_by: crate::replication::PeerIdentity,
@@ -1632,6 +1644,16 @@ impl From<EncodedCommand> for Prepared {
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
             },
+            EncodedCommand::ServiceInputs { service_inputs } => Self::Command {
+                command: Box::new(service_inputs.command),
+                forwarded_by: service_inputs.forwarded_by,
+                rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::AdminsBuild { admins_build } => Self::Command {
+                command: Box::new(admins_build.command),
+                forwarded_by: admins_build.forwarded_by,
+                rules: CommandRules::AdminsBuild,
+            },
             EncodedCommand::ServiceEdit { service_edit } => Self::Command {
                 command: Box::new(service_edit.command),
                 forwarded_by: service_edit.forwarded_by,
@@ -1639,7 +1661,7 @@ impl From<EncodedCommand> for Prepared {
             },
             EncodedCommand::OwnersBuild {
                 owners_build:
-                    OwnersBuildCommand {
+                    RuleCommand {
                         forwarded_by,
                         command,
                     },
@@ -1700,7 +1722,27 @@ impl From<Prepared> for EncodedCommand {
                 forwarded_by,
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
-                service_clients: OwnersBuildCommand {
+                service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInputs,
+            } => Self::ServiceInputs {
+                service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::AdminsBuild,
+            } => Self::AdminsBuild {
+                admins_build: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
@@ -1710,7 +1752,7 @@ impl From<Prepared> for EncodedCommand {
                 forwarded_by,
                 rules: CommandRules::ServiceEdit,
             } => Self::ServiceEdit {
-                service_edit: OwnersBuildCommand {
+                service_edit: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
@@ -1720,7 +1762,7 @@ impl From<Prepared> for EncodedCommand {
                 forwarded_by,
                 rules: CommandRules::OwnersBuild,
             } => Self::OwnersBuild {
-                owners_build: OwnersBuildCommand {
+                owners_build: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

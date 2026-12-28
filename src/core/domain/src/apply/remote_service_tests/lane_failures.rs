@@ -164,6 +164,7 @@ fn remote_restart_backoff_caps_at_64_seconds_across_permits() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -502,6 +503,7 @@ fn remote_scale_down_retires_from_the_highest_ordinal_after_replayed_commands() 
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),
@@ -667,6 +669,7 @@ fn remote_replica_status_after_lapsed_evidence() {
         &mut tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images()),

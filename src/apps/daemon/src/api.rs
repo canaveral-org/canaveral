@@ -98,6 +98,15 @@ impl<S: Store> State<S> {
     where
         S: 'static,
     {
+        // Every proposal is written to the log of each control node, also one
+        // that apply then refuses. Settle the caller, the access and a retry
+        // here first, by the same rules, so a refused caller costs a read.
+        // Apply settles again, for what changes in between.
+        if command.actor != Actor::Internal {
+            if let Some(applied) = self.replay(command.clone()).await? {
+                return Ok(applied);
+            }
+        }
         let queued = Arc::clone(&self.proposals)
             .try_acquire_owned()
             .map_err(|_| ErrorCode::Unavailable)?;
@@ -210,6 +219,7 @@ enum Endpoint {
     Projects,
     Project,
     ProjectMembers,
+    ProjectRoleChanges,
     ProjectMember,
     GrantCandidates,
     Keys,
@@ -630,6 +640,9 @@ impl Endpoint {
                 organisation_id: ids.organisation()?,
             },
             Self::ProjectMember | Self::ProjectMembers => Collection::ProjectMembers {
+                project: ids.project()?,
+            },
+            Self::ProjectRoleChanges => Collection::ProjectRoleChanges {
                 project: ids.project()?,
             },
             Self::Key | Self::Keys => Collection::ProjectKeys {

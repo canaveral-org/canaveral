@@ -2,6 +2,7 @@ use crate::{output::Ring, Error, Execution, MemberOutput};
 use std::{
     collections::BTreeMap,
     fs::{self, DirBuilder},
+    io::Write,
     os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -281,7 +282,7 @@ async fn drain(
                 match value {
                     Ok((index, n)) if capture => append(index, if index == 0 { &out[..n] } else { &err[..n] }),
                     Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => {
-                        eprintln!("condition=host_executor_output_drain_discarding");
+                        let _ = writeln!(std::io::stderr(), "condition=host_executor_output_drain_discarding");
                         if let Ok(mut rings) = rings.lock() {
                             for ring in rings.iter_mut() {
                                 ring.mark_truncated();

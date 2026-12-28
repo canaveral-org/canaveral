@@ -1,10 +1,9 @@
-//! The old-reader gate for service ports open to clients, and the replay of
-//! service edits from before each gate.
+//! The old-reader gate, and edits logged by the versions before it.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
+    before_client_ports as before_gate, before_service_inputs, before_volume_destinations, ALPN, RAFT_FORMAT,
     SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
@@ -91,31 +90,62 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
+/// The same for the image and variables that schema 61 added.
+#[tokio::test]
+async fn service_image_and_environment_edits_replay_the_rule_of_the_original_entry() {
+    use canaveral_domain::{EnvironmentVariable, RegistryImageRef, ServiceImage};
+
+    edits_replay_the_rule_of_the_original_entry(
+        "admins_build",
+        before_service_inputs::SCHEMA_VERSION,
+        |container| {
+            container.image = ServiceImage::Registry(RegistryImageRef {
+                registry: "docker.io".into(),
+                repository: "library/nginx".into(),
+                digest: format!("sha256:{}", "a".repeat(64)),
+                tag: Some("1.29".into()),
+            });
+        },
+    )
+    .await;
+    edits_replay_the_rule_of_the_original_entry(
+        "admins_build",
+        before_service_inputs::SCHEMA_VERSION,
+        |container| {
+            container.environment = Some(vec![EnvironmentVariable {
+                name: "LOG_LEVEL".into(),
+                value: "info".into(),
+            }]);
+        },
+    )
+    .await;
+}
+
+/// The same for the ports that schema 62 opens to clients, and closes.
 #[tokio::test]
 async fn client_port_edits_replay_the_rule_of_the_original_entry() {
-    // Opening a port was unknown to schema 59, and so was closing it.
     for clients in [true, false] {
         edits_replay_the_rule_of_the_original_entry(
-            "service_edit",
+            "service_inputs",
             before_gate::SCHEMA_VERSION,
             |container| {
                 container.ports.push(canaveral_domain::ServicePort {
                     name: "http".into(),
                     port: 8080,
                     clients: Some(clients),
-                })
+                });
             },
         )
         .await;
     }
 }
 
-/// A pre-upgrade edit was rejected because the field was unknown. Losing
-/// the applied rows must not turn it into a successful request on restart.
+/// `envelope` is the log encoding of a raw patch at `schema`, the last
+/// format that refused what `change` writes.
 async fn edits_replay_the_rule_of_the_original_entry(
     envelope: &str,
-    earlier_schema: u32,
-    change: impl Fn(&mut canaveral_domain::ServiceContainer),
+    schema: u32,
+    change: impl FnOnce(&mut canaveral_domain::ServiceContainer),
 ) {
     use super::project_roles::{
         copy_closed, create_service, keep_only_the_log, seed_project, set_schema,
@@ -169,7 +199,7 @@ async fn edits_replay_the_rule_of_the_original_entry(
     copy_closed(&source, &replay);
 
     let store = SqliteStore::open(&source, marker).await.unwrap();
-    let old = serde_json::json!({envelope: {"command": edit(8101)}});
+    let old = serde_json::json!({envelope:{"command":edit(8101)}});
     let entry: crate::raft::Prepared = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(serde_json::to_value(&entry).unwrap(), old);
     let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
@@ -178,7 +208,7 @@ async fn edits_replay_the_rule_of_the_original_entry(
     store.shutdown().await.unwrap();
 
     keep_only_the_log(&lost, &source);
-    set_schema(&lost, earlier_schema);
+    set_schema(&lost, schema);
     let store = SqliteStore::open(&lost, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, rejected);

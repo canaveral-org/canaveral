@@ -281,6 +281,12 @@ async fn every_request_matches_the_api_description() {
         Credentials::anonymous(),
     );
     let _connection = session.connect().await.unwrap();
+    let port = fake.accept_service_connection();
+    port.open();
+    let _port = client
+        .connect_service(organisation, project, id("resourceId"), "http")
+        .await
+        .unwrap();
     for scope in [
         WatchScope::Installation,
         WatchScope::Organisation {
@@ -312,6 +318,7 @@ async fn every_request_matches_the_api_description() {
         let (template, parameters) = request_shape(&api, operation);
         let expected = fill(&template, |name| match name {
             "capabilityOperation" => "files.write".into(),
+            "portName" => "http".into(),
             name => id(name).to_string(),
         });
         assert_eq!(request.path, expected, "{operation}");

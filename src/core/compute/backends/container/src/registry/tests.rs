@@ -751,7 +751,7 @@ fn rejects_bad_media_documents_platforms_external_data_and_digests() {
         let registry = serve(good.routes());
         let mut reference = reference(&registry);
         reference.selector = digest(b"does not exist");
-        error(client.resolve(&reference).await, PullError::Status);
+        error(client.resolve(&reference).await, PullError::NotFound);
         let mut digest_alias = good.routes();
         digest_alias.insert(manifest_path(&reference.selector), (MANIFEST, bytes));
         let fake = serve(digest_alias);
@@ -1441,4 +1441,28 @@ fn resolved_images_convert_to_and_from_committed_pins_field_by_field() {
         );
         assert_eq!(ResolvedImage::from(&pin), image);
     }
+}
+
+/// What a person can do differs: fix the name, make the image public, wait, or
+/// try again later.
+#[test]
+fn a_registry_refusal_keeps_its_reason() {
+    run(async {
+        for (status, expected) in [
+            (404, PullError::NotFound),
+            (403, PullError::Authentication),
+            (429, PullError::RateLimited),
+            (500, PullError::Status),
+        ] {
+            let registry = fixture::Registry::spawn(move |mut stream| {
+                if fixture::request(&mut stream).is_some() {
+                    let _ = fixture::reply(&mut stream, status, &[], &[]);
+                }
+            });
+            let dir = stage();
+            let client = client(1, &dir, PullLimits::default());
+            let reference = reference(&registry);
+            error(client.resolve(&reference).await, expected);
+        }
+    });
 }

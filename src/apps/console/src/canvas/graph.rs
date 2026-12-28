@@ -6,8 +6,8 @@ use std::{
 };
 
 use super::{
-    Action, BlockId, BlockKind, BlockVisual, ConnectionRequest, Port, Provider, Refusal, Registry,
-    Zoom,
+    Action, BlockId, BlockKind, BlockVisual, Command, ConnectionRequest, Port, Provider, Refusal,
+    Registry, Zoom,
 };
 
 #[derive(Debug, PartialEq)]
@@ -77,6 +77,13 @@ pub struct ConnectionId(u64);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubmissionId(ConnectionId);
 
+impl SubmissionId {
+    /// The connection this is about, for the code that supplied it.
+    pub fn connection(self) -> ConnectionId {
+        self.0
+    }
+}
+
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(0);
 
 fn next_connection_id() -> Result<ConnectionId, Refusal> {
@@ -93,11 +100,36 @@ pub struct RemovalDraftId(ConnectionId);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RemovalSubmissionId(RemovalDraftId);
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RemovalState {
     Draft,
     Busy,
     Failed(Refusal),
+}
+
+const CONNECTING: &str = "This line is still being connected.";
+const REMOVING: &str = "This line is still being removed.";
+
+/// One thing the person did, for [`Canvas::undo`].
+enum Step {
+    /// Where these blocks were before it.
+    Moved(Vec<(BlockId, BlockPosition)>),
+    Drawn(ConnectionId),
+    Removing(RemovalDraftId),
+    /// The line between these ports was removed on this person's request.
+    Removed(Endpoint, Endpoint),
+}
+
+/// What [`Canvas::undo`] did. A change that was applied is not taken back
+/// but proposed the other way around, as a draft to submit.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Undone {
+    Nothing,
+    Moved(Vec<BlockId>),
+    /// A draft of a line, or of its removal, is gone.
+    Withdrawn,
+    Removing(RemovalDraftId),
+    Drafted(ConnectionId),
 }
 
 struct ConnectionRemoval {
@@ -118,6 +150,13 @@ pub struct Connection {
     pub start: Endpoint,
     pub end: Endpoint,
     pub state: ConnectionState,
+}
+
+impl Connection {
+    /// Whether it is between these ports, in either direction.
+    fn joins(&self, one: &Endpoint, other: &Endpoint) -> bool {
+        (&self.start == one && &self.end == other) || (&self.start == other && &self.end == one)
+    }
 }
 
 struct ResolvedPort<'a> {
@@ -168,8 +207,7 @@ pub struct Canvas {
     registry: Registry,
     blocks: BTreeMap<BlockId, Block>,
     connections: BTreeMap<ConnectionId, Connection>,
-    /// Where the blocks of each step were before it.
-    moves: Vec<Vec<(BlockId, BlockPosition)>>,
+    history: Vec<Step>,
     removals: BTreeMap<RemovalDraftId, ConnectionRemoval>,
 }
 
@@ -181,7 +219,7 @@ impl Canvas {
             registry,
             blocks: BTreeMap::new(),
             connections: BTreeMap::new(),
-            moves: Vec::new(),
+            history: Vec::new(),
             removals: BTreeMap::new(),
         }
     }
@@ -210,6 +248,47 @@ impl Canvas {
         Ok(())
     }
 
+    /// Record that the app no longer has this block. Its lines, group
+    /// membership and moves go with it.
+    pub fn forget_block(&mut self, id: BlockId) -> Result<(), Refusal> {
+        self.block(id)?;
+        self.blocks.remove(&id);
+        self.memberships.remove(&id);
+        self.connections
+            .retain(|_, connection| connection.start.block != id && connection.end.block != id);
+        self.removals
+            .retain(|_, removal| self.connections.contains_key(&removal.connection));
+        self.forget_moves(id);
+        self.history.retain(|step| match step {
+            Step::Removing(removal) => self.removals.contains_key(removal),
+            Step::Removed(start, end) => start.block != id && end.block != id,
+            _ => true,
+        });
+        Ok(())
+    }
+
+    /// Record a place supplied by the app, without asking whether the block
+    /// may move. Its earlier moves can no longer be undone, because that
+    /// would put it back over what someone else did.
+    pub fn place_block(&mut self, id: BlockId, position: BlockPosition) -> Result<(), Refusal> {
+        position.validate()?;
+        if self.block(id)?.position != position {
+            self.blocks.get_mut(&id).expect("existing block").position = position;
+            self.forget_moves(id);
+        }
+        Ok(())
+    }
+
+    fn forget_moves(&mut self, id: BlockId) {
+        self.history.retain_mut(|step| match step {
+            Step::Moved(places) => {
+                places.retain(|(moved, _)| *moved != id);
+                !places.is_empty()
+            }
+            _ => true,
+        });
+    }
+
     /// Canvas-local layout. Use the block's view to decide whether to draw it.
     pub fn block_position(&self, id: BlockId) -> Option<BlockPosition> {
         self.blocks.get(&id).map(|block| block.position)
@@ -235,29 +314,80 @@ impl Canvas {
             }
         }
         if !step.is_empty() {
-            self.moves.push(step);
+            self.history.push(Step::Moved(step));
         }
         Ok(())
     }
 
-    /// Restore the most recent step and name its blocks. A denied undo moves
-    /// nothing and keeps the step in history.
-    pub fn undo_move(&mut self) -> Result<Vec<BlockId>, Refusal> {
-        let Some(step) = self.moves.pop() else {
-            return Ok(Vec::new());
-        };
-        for &(id, _) in &step {
-            if let Err(refusal) = self.movable_block(id) {
-                self.moves.push(step);
-                return Err(refusal);
+    /// Undo the most recent move, line or removal. A move that may not be
+    /// undone changes nothing and stays the next one, and so does a line that
+    /// waits for its provider.
+    pub fn undo(&mut self) -> Result<Undone, Refusal> {
+        while let Some(step) = self.history.pop() {
+            match self.undo_step(&step) {
+                Ok(Some(undone)) => return Ok(undone),
+                Ok(None) => {}
+                Err(refusal) => {
+                    let stays = match &step {
+                        Step::Moved(_) => true,
+                        Step::Drawn(id) => {
+                            self.connection_state(*id) == Some(&ConnectionState::Busy)
+                        }
+                        Step::Removing(id) => self.removal_state(*id) == Some(&RemovalState::Busy),
+                        Step::Removed(..) => false,
+                    };
+                    if stays {
+                        self.history.push(step);
+                    }
+                    return Err(refusal);
+                }
             }
         }
-        let mut restored = Vec::new();
-        for (id, previous) in step.into_iter().rev() {
-            self.movable_block(id)?.position = previous;
-            restored.push(id);
-        }
-        Ok(restored)
+        Ok(Undone::Nothing)
+    }
+
+    /// None if nothing is left of this step to undo.
+    fn undo_step(&mut self, step: &Step) -> Result<Option<Undone>, Refusal> {
+        let undone = match step {
+            Step::Moved(places) => {
+                for &(id, _) in places {
+                    self.movable_block(id)?;
+                }
+                let mut restored = Vec::new();
+                for &(id, previous) in places.iter().rev() {
+                    self.movable_block(id)?.position = previous;
+                    restored.push(id);
+                }
+                Undone::Moved(restored)
+            }
+            &Step::Drawn(id) => match self.connection_state(id) {
+                Some(ConnectionState::Draft) => {
+                    self.discard_connection(id)?;
+                    Undone::Withdrawn
+                }
+                Some(ConnectionState::Busy) => return Err(Refusal::new(CONNECTING)),
+                Some(ConnectionState::Real) => Undone::Removing(self.propose_removal(id)?),
+                Some(ConnectionState::Failed(_)) | None => return Ok(None),
+            },
+            &Step::Removing(id) => match self.removal_state(id) {
+                Some(RemovalState::Draft) => {
+                    self.discard_removal(id)?;
+                    Undone::Withdrawn
+                }
+                Some(RemovalState::Busy) => return Err(Refusal::new(REMOVING)),
+                Some(RemovalState::Failed(_)) | None => return Ok(None),
+            },
+            // Someone made the line again.
+            Step::Removed(start, end) if self.vacant(start, end, None).is_err() => {
+                return Ok(None);
+            }
+            Step::Removed(start, end) => {
+                self.check_connection(start, end)?;
+                let (start, end) = (start.clone(), end.clone());
+                Undone::Drafted(self.connect(start, end, ConnectionState::Draft)?)
+            }
+        };
+        Ok(Some(undone))
     }
 
     fn movable_block(&mut self, id: BlockId) -> Result<&mut Block, Refusal> {
@@ -277,6 +407,23 @@ impl Canvas {
         let provider = self.provider(block)?;
         let answer = block.call(|| provider.action(id, action))?;
         answer.unwrap_or_else(|| Err(Refusal::new("The provider gave no permission answer.")))
+    }
+
+    /// The answer for a menu, where an action without one is left out.
+    pub(super) fn offered(&self, id: BlockId, action: Action) -> Option<Result<(), Refusal>> {
+        let block = self.block(id).ok()?;
+        let provider = self.provider(block).ok()?;
+        block.call(|| provider.action(id, action)).ok()?
+    }
+
+    /// What its provider adds to the menu of a block.
+    pub(super) fn commands(&self, id: BlockId) -> Vec<Command> {
+        let commands = || {
+            let block = self.block(id)?;
+            let provider = self.provider(block)?;
+            block.call(|| provider.commands(id))
+        };
+        commands().unwrap_or_default()
     }
 
     pub fn view(&self, id: BlockId, zoom: Zoom) -> Option<BlockView> {
@@ -334,15 +481,68 @@ impl Canvas {
         end: Endpoint,
     ) -> Result<ConnectionId, Refusal> {
         self.check_connection(&start, &end)?;
+        let id = self.connect(start, end, ConnectionState::Draft)?;
+        self.history.push(Step::Drawn(id));
+        Ok(id)
+    }
+
+    /// Record a connection that already exists in the app. No provider is
+    /// asked and no port is too full, but the ports must exist and match. It
+    /// takes the place of a draft between the same ports.
+    pub fn observe_connection(
+        &mut self,
+        start: Endpoint,
+        end: Endpoint,
+    ) -> Result<ConnectionId, Refusal> {
+        matching(self.port(&start)?.port, self.port(&end)?.port)?;
+        self.connections.retain(|_, connection| {
+            connection.state != ConnectionState::Draft || !connection.joins(&start, &end)
+        });
+        self.vacant(&start, &end, None)?;
+        self.connect(start, end, ConnectionState::Real)
+    }
+
+    /// Record that the app no longer has this connection, whatever its state.
+    pub fn forget_connection(&mut self, id: ConnectionId) -> Result<(), Refusal> {
+        if !self.connections.contains_key(&id) {
+            return Err(Refusal::new("This connection does not exist."));
+        }
+        self.take_out(id);
+        Ok(())
+    }
+
+    /// Takes out a line that is gone. A removal that was on its way is what
+    /// did it; without one it was someone else, which is not undone here.
+    fn take_out(&mut self, id: ConnectionId) {
+        let Some(line) = self.connections.remove(&id) else {
+            return;
+        };
+        let removals = &self.removals;
+        self.history.retain_mut(|step| {
+            let Step::Removing(removal) = step else {
+                return true;
+            };
+            match removals.get(removal) {
+                Some(removal) if removal.connection != id => true,
+                Some(removal) if removal.state == RemovalState::Busy => {
+                    *step = Step::Removed(line.start.clone(), line.end.clone());
+                    true
+                }
+                _ => false,
+            }
+        });
+        self.removals.retain(|_, removal| removal.connection != id);
+    }
+
+    fn connect(
+        &mut self,
+        start: Endpoint,
+        end: Endpoint,
+        state: ConnectionState,
+    ) -> Result<ConnectionId, Refusal> {
         let id = next_connection_id()?;
-        self.connections.insert(
-            id,
-            Connection {
-                start,
-                end,
-                state: ConnectionState::Draft,
-            },
-        );
+        self.connections
+            .insert(id, Connection { start, end, state });
         Ok(id)
     }
 
@@ -389,6 +589,8 @@ impl Canvas {
             ));
         }
         entry.remove();
+        self.history
+            .retain(|step| !matches!(step, Step::Drawn(line) if *line == id));
         Ok(())
     }
 
@@ -398,12 +600,16 @@ impl Canvas {
             .map(|connection| &connection.state)
     }
 
-    /// Undo of an applied connection proposes removal for explicit approval.
+    /// Propose to remove an applied connection, for explicit approval.
     pub fn draft_removal(&mut self, connection: ConnectionId) -> Result<RemovalDraftId, Refusal> {
+        let id = self.propose_removal(connection)?;
+        self.history.push(Step::Removing(id));
+        Ok(id)
+    }
+
+    fn propose_removal(&mut self, connection: ConnectionId) -> Result<RemovalDraftId, Refusal> {
         self.removable_connection(connection)?;
-        if self.removals.values().any(|removal| {
-            removal.connection == connection && !matches!(removal.state, RemovalState::Failed(_))
-        }) {
+        if self.removal_of(connection).is_some() {
             return Err(Refusal::new(
                 "This connection already has a pending removal.",
             ));
@@ -427,7 +633,28 @@ impl Canvas {
             return Err(Refusal::new("This removal has already been submitted."));
         }
         entry.remove();
+        self.history
+            .retain(|step| !matches!(step, Step::Removing(removal) if *removal == id));
         Ok(())
+    }
+
+    /// Every removal that was proposed and is not over.
+    pub fn removals(
+        &self,
+    ) -> impl Iterator<Item = (RemovalDraftId, ConnectionId, &RemovalState)> + '_ {
+        self.removals
+            .iter()
+            .map(|(&id, removal)| (id, removal.connection, &removal.state))
+    }
+
+    /// The removal of this connection that is a draft or on its way.
+    pub(super) fn removal_of(
+        &self,
+        connection: ConnectionId,
+    ) -> Option<(RemovalDraftId, &RemovalState)> {
+        self.removals()
+            .find(|(_, of, state)| *of == connection && !matches!(state, RemovalState::Failed(_)))
+            .map(|(id, _, state)| (id, state))
     }
 
     pub fn removal_state(&self, id: RemovalDraftId) -> Option<&RemovalState> {
@@ -467,8 +694,7 @@ impl Canvas {
         let connection = self.removal_in_state(id.0, &RemovalState::Busy)?;
         match result {
             Ok(()) => {
-                self.connections.remove(&connection);
-                self.removals.remove(&id.0);
+                self.take_out(connection);
             }
             Err(refusal) => {
                 self.removals
@@ -492,11 +718,35 @@ impl Canvas {
             .ok_or_else(|| Refusal::new("The removal is no longer in the expected state."))
     }
 
+    /// Whether this line can be taken back or proposed for removal.
+    pub(super) fn may_remove(&self, id: ConnectionId) -> Result<(), Refusal> {
+        match self.connection_state(id) {
+            Some(ConnectionState::Draft) => Ok(()),
+            Some(ConnectionState::Busy) => Err(Refusal::new(CONNECTING)),
+            _ => self.removable_connection(id).map(|_| ()),
+        }
+    }
+
+    /// Whether the proposed removal of this line can be taken back.
+    pub(super) fn may_keep(&self, id: ConnectionId) -> Result<(), Refusal> {
+        match self.removal_of(id) {
+            Some((_, RemovalState::Busy)) => Err(Refusal::new(REMOVING)),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn may_undo(&self) -> Result<(), Refusal> {
+        if self.history.is_empty() {
+            return Err(Refusal::new("Nothing was changed."));
+        }
+        Ok(())
+    }
+
     fn removable_connection(&self, id: ConnectionId) -> Result<&Connection, Refusal> {
         let line = self.in_state(id, &ConnectionState::Real)?;
         for endpoint in [&line.start, &line.end] {
             self.action(endpoint.block, Action::Look)?;
-            self.action(endpoint.block, Action::Remove)?;
+            self.action(endpoint.block, Action::Disconnect)?;
         }
         Ok(line)
     }
@@ -660,24 +910,29 @@ impl Canvas {
         self.action(end.block, Action::Look)?;
         let from = self.port(start)?;
         let to = self.port(end)?;
-        if from.port.direction == to.port.direction || from.port.kind != to.port.kind {
-            return Err(Refusal::new(
-                "These ports have incompatible directions or types.",
-            ));
-        }
+        matching(from.port, to.port)?;
         self.action(start.block, Action::ConnectFrom)?;
         self.connection_rule(start, &from, to.port, except)?;
         self.action(end.block, Action::ConnectTo)?;
         self.connection_rule(end, &to, from.port, except)?;
+        self.vacant(start, end, except)?;
+        Ok((from, to))
+    }
+
+    fn vacant(
+        &self,
+        start: &Endpoint,
+        end: &Endpoint,
+        except: Option<ConnectionId>,
+    ) -> Result<(), Refusal> {
         if self.connections.iter().any(|(id, connection)| {
             Some(*id) != except
                 && !matches!(connection.state, ConnectionState::Failed(_))
-                && ((&connection.start == start && &connection.end == end)
-                    || (&connection.start == end && &connection.end == start))
+                && connection.joins(start, end)
         }) {
             return Err(Refusal::new("These ports are already connected."));
         }
-        Ok((from, to))
+        Ok(())
     }
 
     fn connection_rule(
@@ -722,4 +977,13 @@ impl Canvas {
             })
         })?
     }
+}
+
+fn matching(from: &Port, to: &Port) -> Result<(), Refusal> {
+    if from.direction == to.direction || from.kind != to.kind {
+        return Err(Refusal::new(
+            "These ports have incompatible directions or types.",
+        ));
+    }
+    Ok(())
 }

@@ -15,7 +15,10 @@ pub enum OrganisationRole {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectRole {
-    Owner,
+    // Preserve stored roles so voters replay the same decision even if
+    // different prefixes of the log had reached disk before the upgrade.
+    #[serde(rename = "owner")]
+    Admin,
     Member,
     Viewer,
 }
