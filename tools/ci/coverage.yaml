@@ -8941,6 +8941,8 @@ coverage:
           - queue::a_waiting_request_says_why_and_is_cancelled
           - queue::a_lease_is_renewed_and_released
           - canaveral_console::model::text::queue::tests::the_queue_and_its_states_read_well
+          - canaveral_console::model::text::queue::tests::a_card_says_how_a_request_does_and_until_when
+          - canaveral_console::model::text::queue::tests::a_limit_is_drawn_only_where_its_use_is_known
   - capabilities:
       - feature:console-routes
     checks:

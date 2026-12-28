@@ -254,6 +254,20 @@ pub fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .child(name.into())
 }
 
+/// A few amounts beside each other, each under what it is of. They go on below
+/// where there is no room.
+pub fn facts(facts: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
+    let facts = facts.into_iter().map(|(name, value)| {
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(quiet(name, cx))
+            .child(div().text_sm().child(value))
+    });
+    div().flex().flex_wrap().gap_x_6().gap_y_2().children(facts)
+}
+
 /// Words that a screen reader reads on their own. Inside a card that opens as a
 /// whole they are part of its name instead.
 pub fn spoken(

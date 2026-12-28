@@ -130,16 +130,16 @@ async fn an_operator_sees_the_installation_queue_and_the_ceiling(cx: &mut TestAp
         .contains(LAB));
     let tree = spoken(cx, window);
     for expected in [
-        words::INSTALLATION_SECTION,
         &words::waiting(3),
         words::CEILING,
         words::ORGANISATION_POLICY,
         words::PROJECT_POLICY,
         words::POLICY_READ_ONLY,
         // The ceiling's own numbers, beside the policies'.
-        "9 at most",
-        "6 at most",
-        "4 at most",
+        "Wait at once 9, Run at once 2",
+        "Wait at once 6, Run at once 2",
+        // Of the project it is known how many of them wait.
+        "1 of 4",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -156,12 +156,11 @@ async fn a_project_lists_its_requests_and_its_policies(cx: &mut TestAppContext) 
     let list = request(&fixture, "listEphemeral");
     assert!(list.path.contains(LAB) && list.path.contains(PROJECT));
     let tree = spoken(cx, window);
-    assert!(!tree.contains(words::INSTALLATION_SECTION), "{tree}");
+    assert!(!tree.contains("in the whole cluster"), "{tree}");
     for expected in [
-        "Linux sandbox example/ci, Waiting",
-        "Linux sandbox example/db, Ready",
-        "lease until 15 December 2025, 01:03 UTC",
-        "Open request Linux sandbox example/ci",
+        "Open request Linux sandbox example/ci, Waiting, Processor 1 CPU, Memory 2 GB, Waits until",
+        "Open request Linux sandbox example/db, Ready",
+        "Until 15 December 2025, 01:03 UTC",
         words::PROJECT_POLICY,
         // Ada Example owns Example Lab, so she reads its policy too.
         words::ORGANISATION_POLICY,
