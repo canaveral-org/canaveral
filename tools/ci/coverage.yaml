@@ -8329,6 +8329,11 @@ coverage:
           - nodes::a_removal_says_why_it_was_refused
           - cluster_map::the_map_says_how_full_each_machine_is_and_what_runs_there
           - cluster_map::a_machine_opens_beside_the_map_and_closes_again
+          - cluster_map::a_machine_says_how_much_of_it_each_app_takes
+          - cluster_map::without_access_to_its_use_an_app_has_only_what_it_reserves
+          - cluster_map::a_failed_read_of_what_apps_use_can_be_repeated
+          - canaveral_console::model::fills::tests::each_app_is_a_part_of_the_machine_and_the_biggest_is_first
+          - canaveral_console::model::fills::tests::what_is_not_measured_is_not_made_up
           - cluster_map::a_machine_that_the_map_lacks_has_no_state
           - canaveral_console::model::text::map::tests::a_part_agrees_with_its_ring
           - cluster_map::a_machine_without_measurements_says_why

@@ -920,7 +920,7 @@ fn note(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
 }
 
 /// That something could not be read, why, and the button `retry`.
-fn failed<T: Send + 'static>(
+pub(super) fn failed<T: Send + 'static>(
     retry: &'static str,
     what: &str,
     why: &Wording,
