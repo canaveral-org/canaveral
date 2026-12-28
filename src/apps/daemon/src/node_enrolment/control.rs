@@ -1003,7 +1003,7 @@ async fn managed_control_identity(
     Ok(Some(local))
 }
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 const HANDSHAKES_PER_PREFIX: usize = 4;
 
 #[derive(Default)]

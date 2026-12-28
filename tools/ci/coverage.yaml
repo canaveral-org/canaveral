@@ -48,6 +48,27 @@ coverage:
           - profiles::a_remembered_project_never_changes_what_member_and_work_are_about
           - canaveral-bin::cli::outcome_tests::shared_options_never_replace_the_help_of_a_command
   - capabilities:
+      - feature:cli-wait
+      - cli:service create
+      - cli:service list
+      - cli:service edit
+      - cli:service delete
+      - cli:service adopt
+      - cli:service release
+      - cli:service stop
+      - cli:service start
+      - cli:service watch
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::reference::tests::a_service_without_an_id_gets_one_and_never_a_twin
+          - canaveral-bin::cli::reference::tests::a_looked_up_version_is_named_for_the_repeat
+          - canaveral-bin::cli::wait::tests::waiting_ends_when_the_asked_version_is_ready_or_says_what_is_missing
+          - canaveral-bin::cli::wait::tests::a_deletion_is_over_when_the_service_is_gone
+          - canaveral-bin::cli::wait::tests::a_change_beside_the_stack_does_not_hold_up_the_wait
+          - canaveral-bin::cli::wait::tests::a_timeout_is_a_week_at_most
+          - client_binary::a_change_says_whether_it_may_have_been_made
+  - capabilities:
       - feature:cli-status-overview
     checks:
       - job: core/foundation
@@ -8361,11 +8382,14 @@ coverage:
           - accessibility::a_screen_reader_can_start_with_a_block_selected
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - app_menu::the_menus_lead_to_every_place_with_only_a_keyboard
+          - app_menu::escape_leads_back_from_the_menus
           - app_menu::back_and_forward_are_offered_only_where_they_lead_somewhere
           - app_menu::a_screen_below_the_menus_works_with_only_a_keyboard
           - announcements::a_failed_read_is_said_with_what_to_do
           - announcements::a_change_is_said_each_time_it_is_made
           - announcements::a_lost_connection_is_said
+          - projects::a_card_says_that_its_project_could_not_be_read
+          - service_panel::what_could_not_be_read_is_said_and_read_again
           - boundaries::only_the_kit_module_words_a_problem_on_a_screen
           - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
@@ -8627,6 +8651,7 @@ coverage:
           - cluster_map::a_failed_read_of_the_use_leaves_what_is_reserved
           - canaveral_console::model::map::tests::a_ring_fills_with_what_is_in_use_now
           - canaveral_console::model::map::tests::a_machine_that_sends_only_what_it_uses_is_not_called_healthy
+          - canaveral_console::model::map::tests::a_machine_for_apps_that_never_said_how_it_is_is_not_called_healthy
           - cluster_map::a_machine_that_only_runs_the_cluster_says_so
           - cluster_map::projects_without_access_are_said_and_not_guessed_at
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
@@ -12349,7 +12374,7 @@ coverage:
       - job: core/foundation
         tests:
           - http::permanent_partial_writes_require_versions_and_redact_write_only_receipts
-          - canaveral-bin::cli::permanent::tests::cli_requires_resource_id_and_validates_known_response_types
+          - canaveral-bin::cli::permanent::tests::a_new_resource_takes_an_id_or_none_and_known_response_types_are_validated
       - job: core/foundation-store
         tests:
           - contract_lint::permanent_additive_responses_and_architecture_principle
@@ -12441,12 +12466,23 @@ coverage:
       - api:updateNodeSystem
       - api:setNodeUpdateSettings
       - api:goBackNodeSystem
+      - api:shutDownNode
+      - api:listNodeServices
+      - api:restartNodeService
+      - api:readNodeLog
+      - api:getNodeHardware
       - feature:node-system-boundary
       - cli:node system
       - cli:node restart
       - cli:node update-system
       - cli:node update-settings
       - cli:node go-back
+      - cli:node shut-down
+      - cli:node services
+      - cli:node restart-service
+      - cli:node log
+      - cli:node hardware
+      - cli:node report
     checks:
       - job: core/foundation
         tests:
@@ -12469,6 +12505,14 @@ coverage:
           - canaverald::node_system::boundary::tests::a_system_without_an_updater_refuses_an_update
           - canaverald::node_system::boundary::tests::new_settings_replace_the_old_ones_and_nothing_else
           - canaverald::node_system::boundary::tests::going_back_names_the_version_that_was_seen
+          - canaverald::node_system::boundary::tests::a_service_from_the_list_restarts_once_for_the_start_that_was_seen
+          - canaverald::node_system::boundary::tests::the_list_has_a_stopped_service_that_can_be_started
+          - canaverald::node_system::boundary::tests::a_log_and_the_hardware_come_from_fixed_programs
+          - canaverald::node_system::boundary::tests::a_machine_that_shuts_down_takes_no_restart
+          - canaverald::node_system::details::tests::only_one_service_can_be_named
+          - canaverald::node_system::look::tests::services_are_read_from_systemctl
+          - canaverald::node_system::look::tests::a_log_keeps_the_newest_lines_as_plain_text
+          - canaverald::node_system::look::tests::hardware_is_read_from_the_kernel_and_the_network_service
           - canaverald-bin::node_enrolment::system::tests::a_request_reaches_the_machine_and_its_answer_the_caller
           - canaverald-bin::node_enrolment::system::tests::control_refuses_a_report_that_does_not_fit_the_contract
           - canaverald-bin::node_enrolment::system::tests::a_control_node_serves_its_own_machine
@@ -12479,6 +12523,9 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_machine_without_a_current_report_is_not_restarted_by_guess
           - canaveral-bin::cli::cluster::tests::a_repeated_restart_names_the_start_of_the_first_one
           - canaveral-bin::cli::cluster::tests::update_settings_and_the_way_back_send_only_what_was_chosen
+          - canaveral-bin::cli::cluster::tests::a_service_restart_names_the_start_that_was_seen
+          - canaveral-bin::cli::cluster::tests::an_unsure_service_restart_says_how_to_repeat_it
+          - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage
@@ -18081,6 +18128,7 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::ingress::tests::ingress_wire_binds_version_nonce_controller_and_exact_recipient
           - canaverald-bin::node_enrolment::ingress::tests::ingress_wire_reports_the_failed_reply_stage
+          - canaverald-bin::node_enrolment::ingress::tests::ingress_raises_a_low_descriptor_limit_as_far_as_it_may
           - canaverald-bin::node_enrolment::control::renewal_tests::ingress_snapshot_uses_authenticated_ingress_node_over_mtls
       - job: core/foundation-store
         tests:
@@ -18274,6 +18322,27 @@ coverage:
           - canaverald::ingress::https::worker::tests::https_holds_a_request_while_a_refresh_is_late
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_controller_from_before_https_is_asked_the_earlier_way_and_tried_again
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_slow_fetch_continues_across_refreshes_and_a_failing_one_waits_longer
+      - job: core/linux-https-wire
+        tests:
+          - https_linux_wire::a_verified_hostname_serves_https_from_claim_to_withdrawal
+  # From the claim to the withdrawal through real daemons, containers, DNS and
+  # an ACME authority on the same machine.
+  - capabilities:
+      - feature:ingress-https-end-to-end
+      - feature:lab-acme-authority
+    checks:
+      - job: core/linux-https-wire
+        tests:
+          - https_linux_wire::a_verified_hostname_serves_https_from_claim_to_withdrawal
+  - capabilities:
+      - feature:ingress-hostname-status-in-words
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::ingress_client::hostname::tests::hostname_status_says_what_it_waits_for_and_what_to_do
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_name_without_its_dns_record_has_no_failed_certificate
   - capabilities:
       - feature:ingress-hostname-backend-access
       - feature:ingress-hostname-node-reasons

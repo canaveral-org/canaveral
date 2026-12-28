@@ -282,14 +282,15 @@ pub fn tile_name(item: &Tile) -> String {
     parts.join(", ")
 }
 
-/// Where the app that is lit up runs, such as "web is on 3 machines".
-pub fn spread(item: &Tile, machines: usize) -> String {
-    let name = tile(item);
-    match machines {
-        0 => format!("{name} is on no known machine"),
-        1 => format!("{name} is on 1 machine"),
-        machines => format!("{name} is on {machines} machines"),
-    }
+/// The app that is lit up and where it runs, such as "web" and "is on 3
+/// machines".
+pub fn spread(item: &Tile, machines: usize) -> [String; 2] {
+    let place = match machines {
+        0 => "is on no known machine".into(),
+        1 => "is on 1 machine".into(),
+        machines => format!("is on {machines} machines"),
+    };
+    [tile(item).to_string(), place]
 }
 
 /// The button that lights up an app wherever it is, or stops that.
