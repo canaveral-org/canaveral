@@ -43,7 +43,8 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_title, cards, empty, person, quiet, side_panel, spoken, technical,
+    card, card_head, card_title, cards, empty, person, quiet, quiet_name, side_panel, spoken,
+    technical,
 };
 pub use charts::{chip, copies, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;

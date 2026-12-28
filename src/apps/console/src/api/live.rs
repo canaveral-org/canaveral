@@ -534,7 +534,12 @@ impl Decode for ServiceName {
                 })
             })
             .collect();
-        Some(Self { id, name, volumes })
+        Some(Self {
+            id,
+            name,
+            leaving: false,
+            volumes,
+        })
     }
 }
 
@@ -1059,8 +1064,8 @@ pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
     reload_project_list::<DatabaseResource>(organisation, project, cx);
 }
 
-/// The services of a project, by name, that a database can be connected to:
-/// `listServices`, every page, shared.
+/// The services of a project, by name, with those that are being removed, which
+/// still hold their volumes: `listServices`, every page, shared.
 pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<ServiceName>>> {
     shared_project_list(
         organisation,
@@ -1086,7 +1091,9 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
                             match item.get("state").and_then(Value::as_str) {
                                 Some("desired") => services
                                     .push(ServiceName::decode(item).ok_or_else(|| invalid(200))?),
-                                Some("deleting") => continue,
+                                // One that cannot be read must not hide the rest.
+                                Some("deleting") => services
+                                    .extend(ServiceName::decode(item).map(ServiceName::leave)),
                                 _ => return Err(invalid(200)),
                             }
                         }

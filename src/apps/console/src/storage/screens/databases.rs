@@ -231,6 +231,7 @@ impl DatabasesScreen {
         let Some((database, Some(services))) = self.read(id, cx) else {
             return;
         };
+        let services = ServiceName::offered(&services);
         if services.is_empty() {
             return;
         }
@@ -328,7 +329,7 @@ impl DatabasesScreen {
         let has_databases = !matches!(databases, LiveState::Empty);
         let has_volumes = !matches!(volumes, LiveState::Empty);
         let databases = has_databases.then(|| self.databases_section(chosen, cx));
-        let volumes = has_volumes.then(|| self.volumes_section(chosen, cx));
+        let volumes = has_volumes.then(|| self.volumes_section(chosen, !has_databases, cx));
         Some(
             div()
                 .flex()
@@ -340,24 +341,37 @@ impl DatabasesScreen {
         )
     }
 
-    fn databases_section(&self, chosen: &Chosen, cx: &Context<Self>) -> AnyElement {
+    /// Why there are no services to name or to choose, with Try again when they
+    /// could not be read.
+    fn services_state(&self, chosen: &Chosen, cx: &Context<Self>) -> AnyElement {
         let services = chosen.services.clone();
-        let names = loaded_services(services.read(cx).state());
-        // Connecting needs a service to choose.
-        let can_connect = names.as_ref().is_some_and(|names| !names.is_empty());
-        let this = cx.weak_entity();
-        let reload_services = services.clone();
-        let services_state = kit::live(
+        // Services that are all being removed leave nothing to choose.
+        let state = match services.read(cx).state() {
+            LiveState::Loaded(_) => &LiveState::Empty,
+            state => state,
+        };
+        let reload = services.clone();
+        kit::live(
             "services-data",
-            services.read(cx).state(),
+            state,
             kit::LiveText {
                 loading: words::SERVICES_LOADING,
                 empty: vec![words::NO_SERVICE.into()],
             },
-            move |_, _, cx| reload_services.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |_| div().into_any_element(),
             cx,
-        );
+        )
+        .into_any_element()
+    }
+
+    fn databases_section(&self, chosen: &Chosen, cx: &Context<Self>) -> AnyElement {
+        let names = loaded_services(chosen.services.read(cx).state());
+        // Connecting needs a service to choose.
+        let can_connect = names
+            .as_ref()
+            .is_some_and(|names| !ServiceName::offered(names).is_empty());
+        let this = cx.weak_entity();
         let reload = chosen.databases.clone();
         let list = kit::live(
             "databases-data",
@@ -376,15 +390,19 @@ impl DatabasesScreen {
             },
             cx,
         );
-        let content = div().flex().flex_col().gap_4().child(list).children(
-            names
-                .is_none_or(|names| names.is_empty())
-                .then_some(services_state),
-        );
+        let services_state = (!can_connect).then(|| self.services_state(chosen, cx));
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(list)
+            .children(services_state);
         kit::wide_section("databases-section", words::LIST, content, cx).into_any_element()
     }
 
-    fn volumes_section(&self, chosen: &Chosen, cx: &Context<Self>) -> AnyElement {
+    /// The volumes. They stand `alone` without the databases, which otherwise say
+    /// why the services are not known.
+    fn volumes_section(&self, chosen: &Chosen, alone: bool, cx: &Context<Self>) -> AnyElement {
         let services = loaded_services(chosen.services.read(cx).state());
         let nodes = chosen.nodes.as_ref();
         let nodes = nodes.and_then(|nodes| nodes.read(cx).state().loaded());
@@ -407,7 +425,14 @@ impl DatabasesScreen {
             },
             cx,
         );
-        kit::wide_section("volumes-section", volume_words::LIST, list, cx).into_any_element()
+        let services_state = (alone && services.is_none()).then(|| self.services_state(chosen, cx));
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(list)
+            .children(services_state);
+        kit::wide_section("volumes-section", volume_words::LIST, content, cx).into_any_element()
     }
 }
 
@@ -415,11 +440,6 @@ impl DatabasesScreen {
 /// and where it is.
 fn volume_card(row: &VolumeRow, cx: &App) -> AnyElement {
     let id = |part: &str| ElementId::Name(format!("{part}-{}", row.id).into());
-    let nothing = if row.services.is_some() {
-        volume_words::UNUSED
-    } else {
-        volume_words::SERVICES_UNKNOWN
-    };
     let node = row.node.as_deref();
     kit::card(
         id("volume"),
@@ -433,7 +453,13 @@ fn volume_card(row: &VolumeRow, cx: &App) -> AnyElement {
                 cx,
             )
             .into_any_element(),
-            kit::joined(Kind::Service, volume_words::users(row), nothing, cx).into_any_element(),
+            kit::joined(
+                Kind::Service,
+                volume_words::users(row),
+                volume_words::nobody(row),
+                cx,
+            )
+            .into_any_element(),
             div()
                 .flex()
                 .items_center()
@@ -499,7 +525,8 @@ fn card(
             .into_any_element(),
         );
     }
-    let connection = words::service(database, services);
+    let service = words::service(database, services);
+    let nothing = service.as_ref().err().copied().unwrap_or_default();
     kit::card(
         ElementId::Name(format!("database-{id}").into()),
         words::row_name(database, services),
@@ -512,7 +539,7 @@ fn card(
                 cx,
             )
             .into_any_element(),
-            kit::joined(Kind::Service, connection, words::NOT_CONNECTED, cx).into_any_element(),
+            kit::joined(Kind::Service, service.ok(), nothing, cx).into_any_element(),
             div()
                 .flex()
                 .flex_wrap()

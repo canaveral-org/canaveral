@@ -80,12 +80,21 @@ pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>)
 }
 
 pub const NOT_CONNECTED: &str = "Not connected";
+pub const NOT_LISTED: &str = "Its service is not listed";
 
-/// The service that the database is connected to, for its card.
-pub fn service(database: &DatabaseResource, services: Option<&[ServiceName]>) -> Option<String> {
-    let id = database.service_id?;
-    let known = service_name(id, services).map(str::to_owned);
-    Some(known.unwrap_or_else(|| format!("Service {id}")))
+/// The service that the database is connected to, for its card, or what to say
+/// where that service would stand.
+pub fn service(
+    database: &DatabaseResource,
+    services: Option<&[ServiceName]>,
+) -> Result<String, &'static str> {
+    let id = database.service_id.ok_or(NOT_CONNECTED)?;
+    match (service_name(id, services), services) {
+        (Some(name), _) => Ok(name.into()),
+        (None, Some(_)) => Err(NOT_LISTED),
+        // The services are not read, so only its ID is known.
+        (None, None) => Ok(format!("Service {id}")),
+    }
 }
 
 /// What the row of a database shows below its name.
@@ -137,6 +146,7 @@ mod tests {
         let services = [ServiceName {
             id: SERVICE_ID.parse().unwrap(),
             name: "Example API".into(),
+            leaving: false,
             volumes: Vec::new(),
         }];
         assert_eq!(
@@ -157,6 +167,17 @@ mod tests {
             connection(&database(Some(SERVICE_ID)), Some(&[])),
             format!("Connected to service {SERVICE_ID}, which this project does not list")
         );
+        let shown = |id, services| service(&database(id), services);
+        assert_eq!(
+            shown(Some(SERVICE_ID), Some(&services)),
+            Ok("Example API".into())
+        );
+        assert_eq!(shown(Some(SERVICE_ID), Some(&[])), Err(NOT_LISTED));
+        assert_eq!(
+            shown(Some(SERVICE_ID), None),
+            Ok(format!("Service {SERVICE_ID}"))
+        );
+        assert_eq!(shown(None, None), Err(NOT_CONNECTED));
         assert_eq!(engine(&DatabaseEngine::Sqlite), "SQLite");
         assert_eq!(
             engine(&DatabaseEngine::Unknown("valkey".into())),

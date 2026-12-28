@@ -348,7 +348,7 @@ pub fn joined(
                 .border_dashed()
                 .border_color(color)
                 .text_color(hsla(palette(cx).quiet))
-                .child(nothing),
+                .child(div().min_w_0().truncate().child(nothing)),
         })
 }
 
