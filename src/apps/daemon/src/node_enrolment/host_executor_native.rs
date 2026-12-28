@@ -740,8 +740,9 @@ async fn run(case: Case) {
                 budgets: Some(NodeBudgets {
                     volume_bytes: match case {
                         Case::Renewal => 0,
-                        // The volume, its snapshot and the one made from it.
-                        Case::VolumeAfterRestart => final_bytes * 3,
+                        // The volume, the one made from its snapshot, and one more
+                        // snapshot, which counts in full until it is ready.
+                        Case::VolumeAfterRestart => final_bytes * 4,
                         _ => final_bytes,
                     },
                     permanent: Resources {
