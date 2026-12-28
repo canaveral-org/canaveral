@@ -1,7 +1,6 @@
 use crate::{
-    apply, read_view, scan_changes, Actor, Applied, Collection, Command, Object, Organisation,
-    Outcome, PasswordHash, ProjectScope, Reader, Record, RecordKey, Resource, Session, Timestamp,
-    Version,
+    read_view, scan_changes, Actor, Applied, Collection, Command, Object, Organisation, Outcome,
+    PasswordHash, ProjectScope, Reader, Record, RecordKey, Resource, Session, Timestamp, Version,
 };
 pub use canaveral_domain_foundation::{Cursor, ReadResult, StorageResult, StoreError};
 use serde::{Deserialize, Serialize};
@@ -637,6 +636,15 @@ impl crate::Transaction for MemoryTransaction {
 
 #[cfg(any(test, feature = "testing"))]
 impl MemoryStore {
+    /// Apply a fixture entry under the rule it was logged with.
+    pub fn propose_fixture_entry(
+        &self,
+        command: Command,
+        rules: crate::CommandRules,
+    ) -> StorageResult<Outcome> {
+        self.apply_command(command, rules)
+    }
+
     /// Change the grants of a fixture key without changing its identity.
     pub fn set_fixture_project_key_actions(
         &self,
@@ -694,15 +702,15 @@ impl MemoryStore {
     }
 }
 
-impl Store for MemoryStore {
-    async fn ephemeral_clock_available(&self) -> StorageResult<bool> {
-        Ok(true)
-    }
-
-    async fn propose(&self, command: Command) -> StorageResult<Outcome> {
+impl MemoryStore {
+    fn apply_command(
+        &self,
+        command: Command,
+        rules: crate::CommandRules,
+    ) -> StorageResult<Outcome> {
         let mut tx = self.state.lock().map_err(|_| StoreError::Unavailable)?;
         let mut candidate = tx.clone();
-        let outcome = apply(&mut candidate, command)?;
+        let outcome = crate::apply_under(&mut candidate, command, rules)?;
         // Every test and fixture proposal is checked against the whole
         // ephemeral and permanent state, as the domain tests check each
         // applied command.
@@ -710,6 +718,16 @@ impl Store for MemoryStore {
         crate::apply::assert_invariants(&candidate, &outcome);
         *tx = candidate;
         Ok(outcome)
+    }
+}
+
+impl Store for MemoryStore {
+    async fn ephemeral_clock_available(&self) -> StorageResult<bool> {
+        Ok(true)
+    }
+
+    async fn propose(&self, command: Command) -> StorageResult<Outcome> {
+        self.apply_command(command, crate::CommandRules::CURRENT)
     }
 
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
@@ -784,7 +802,7 @@ mod tests {
         });
         let mut unprotected = initial.clone();
         assert_eq!(
-            apply(&mut unprotected, command.clone()),
+            crate::apply(&mut unprotected, command.clone()),
             Err(StoreError::Corrupt)
         );
         assert_ne!(unprotected.rows, initial.rows);

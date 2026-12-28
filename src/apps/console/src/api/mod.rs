@@ -10,6 +10,8 @@ mod ephemeral;
 #[path = "../networking/api/ingress.rs"]
 mod ingress;
 pub mod live;
+#[path = "../cluster/api/map.rs"]
+mod map;
 mod mutations;
 #[path = "../cluster/api/nodes.rs"]
 mod nodes;
@@ -41,14 +43,15 @@ pub use ingress::{
     claim_hostname, publish, verify_hostname, withdraw_hostname, withdraw_publication,
 };
 pub use live::{Live, WithSpec};
+pub use map::{cluster_work, node_usages};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
     set_node_defaults, Membership,
 };
 pub use permanent::{
-    create_from_json, create_route, create_vm, delete, edit_from_json, edit_route, edit_vm, manage,
-    spec_text, Kind, Place,
+    create_from_json, create_route, create_vm, delete, edit_container, edit_copies, edit_from_json,
+    edit_route, edit_vm, manage, spec_text, Kind, Place,
 };
 
 use crate::{

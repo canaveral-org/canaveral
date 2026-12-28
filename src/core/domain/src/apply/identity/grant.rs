@@ -95,7 +95,7 @@ impl Identity {
     pub(in crate::apply) fn rules(self) -> ProjectRules {
         match self {
             Identity::Person { rules, .. } => rules,
-            _ => ProjectRules::OwnersBuild,
+            _ => ProjectRules::CURRENT,
         }
     }
 
@@ -215,8 +215,9 @@ pub(in crate::apply) fn authorize<'r>(
                                 }
                                 Collection::ProjectMembers { .. }
                                 | Collection::SettingChanges { .. }
+                                | Collection::ProjectRoleChanges { .. }
                                 | Collection::ProjectKeys { .. } => {
-                                    project_role == Some(ProjectRole::Owner)
+                                    project_role == Some(ProjectRole::Admin)
                                 }
                                 Collection::Permanent { .. }
                                 | Collection::Volumes { .. }

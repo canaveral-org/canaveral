@@ -94,51 +94,6 @@ pub type CancelEphemeralRequest = EphemeralGeneration;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChangeNodeSettingParams {
-    pub node_id: Id,
-}
-
-impl Validate for ChangeNodeSettingParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
-        Ok(())
-    }
-}
-
-pub type ChangeNodeSettingRequest = SettingPatch;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChangeProjectSettingParams {
-    pub organisation_id: Id,
-    pub project_id: Id,
-}
-
-impl Validate for ChangeProjectSettingParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
-        self.project_id.validate().map_err(|e| e.within("projectId"))?;
-        Ok(())
-    }
-}
-
-pub type ChangeProjectSettingRequest = SettingPatch;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChangeSettingParams {
-}
-
-impl Validate for ChangeSettingParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-pub type ChangeSettingRequest = SettingPatch;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClaimHostnameParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -2135,19 +2090,6 @@ impl Validate for ListJoinTokensParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ListNodeSettingsParams {
-    pub node_id: Id,
-}
-
-impl Validate for ListNodeSettingsParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListNodesParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -2248,7 +2190,7 @@ impl Validate for ListProjectMembersParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ListProjectSettingChangesParams {
+pub struct ListProjectRoleChangesParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2257,26 +2199,11 @@ pub struct ListProjectSettingChangesParams {
     pub project_id: Id,
 }
 
-impl Validate for ListProjectSettingChangesParams {
+impl Validate for ListProjectRoleChangesParams {
     fn validate(&self) -> Result<(), Invalid> {
         self.cursor.validate().map_err(|e| e.within("cursor"))?;
         validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
         self.limit.validate().map_err(|e| e.within("limit"))?;
-        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
-        self.project_id.validate().map_err(|e| e.within("projectId"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ListProjectSettingsParams {
-    pub organisation_id: Id,
-    pub project_id: Id,
-}
-
-impl Validate for ListProjectSettingsParams {
-    fn validate(&self) -> Result<(), Invalid> {
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
         Ok(())
@@ -2349,35 +2276,6 @@ impl Validate for ListServicesParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ListSettingChangesParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<Cursor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u64>,
-}
-
-impl Validate for ListSettingChangesParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.cursor.validate().map_err(|e| e.within("cursor"))?;
-        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
-        self.limit.validate().map_err(|e| e.within("limit"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ListSettingsParams {
-}
-
-impl Validate for ListSettingsParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListSetupAuditParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -2436,6 +2334,21 @@ impl Validate for ListVolumesParams {
         self.limit.validate().map_err(|e| e.within("limit"))?;
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookUpModelParams {
+    pub repository: ModelRepository,
+    pub revision: ModelCommit,
+}
+
+impl Validate for LookUpModelParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.repository.validate().map_err(|e| e.within("repository"))?;
+        self.revision.validate().map_err(|e| e.within("revision"))?;
         Ok(())
     }
 }
@@ -3420,75 +3333,6 @@ impl RegisterRecoveryKeyResponse {
     }
 }
 
-/// The successes of `listSettingChanges`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ListSettingChangesResponse {
-    /// 200
-    Ok(SettingChangePage),
-}
-
-impl ListSettingChangesResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Ok(_) => 200,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `listSettings`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ListSettingsResponse {
-    /// 200
-    Ok(SettingList),
-}
-
-impl ListSettingsResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Ok(_) => 200,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `changeSetting`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ChangeSettingResponse {
-    /// 204
-    NoContent,
-}
-
-impl ChangeSettingResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::NoContent => 204,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::NoContent => Ok(None),
-        }
-    }
-}
-
 /// The successes of `listJoinTokens`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListJoinTokensResponse {
@@ -3589,6 +3433,29 @@ pub enum EditMeResponse {
 }
 
 impl EditMeResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `lookUpModel`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LookUpModelResponse {
+    /// 200
+    Ok(ModelListing),
+}
+
+impl LookUpModelResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
@@ -3784,52 +3651,6 @@ impl SetNodePlacementResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `listNodeSettings`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ListNodeSettingsResponse {
-    /// 200
-    Ok(SettingList),
-}
-
-impl ListNodeSettingsResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Ok(_) => 200,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `changeNodeSetting`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ChangeNodeSettingResponse {
-    /// 204
-    NoContent,
-}
-
-impl ChangeNodeSettingResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::NoContent => 204,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::NoContent => Ok(None),
         }
     }
 }
@@ -5053,6 +4874,29 @@ impl SetIngressPermissionResponse {
     }
 }
 
+/// The successes of `listProjectRoleChanges`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListProjectRoleChangesResponse {
+    /// 200
+    Ok(ProjectRoleChangePage),
+}
+
+impl ListProjectRoleChangesResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `listRoutes`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListRoutesResponse {
@@ -5486,75 +5330,6 @@ impl ManageServiceResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `listProjectSettingChanges`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ListProjectSettingChangesResponse {
-    /// 200
-    Ok(SettingChangePage),
-}
-
-impl ListProjectSettingChangesResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Ok(_) => 200,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `listProjectSettings`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ListProjectSettingsResponse {
-    /// 200
-    Ok(SettingList),
-}
-
-impl ListProjectSettingsResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Ok(_) => 200,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::Ok(body) => serde_json::to_vec(body).map(Some),
-        }
-    }
-}
-
-/// The successes of `changeProjectSetting`, one variant per status.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ChangeProjectSettingResponse {
-    /// 204
-    NoContent,
-}
-
-impl ChangeProjectSettingResponse {
-    /// The HTTP status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::NoContent => 204,
-        }
-    }
-
-    /// The JSON body, or `None` for a status without one.
-    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
-        match self {
-            Self::NoContent => Ok(None),
         }
     }
 }

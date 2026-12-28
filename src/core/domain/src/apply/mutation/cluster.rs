@@ -597,7 +597,7 @@ pub(in crate::apply) fn prepare(
             Ok(plan)
         }
         Mutation::SetNodeDefaults { roles, budgets } => {
-            // Only for log entries from before store schema 60. A new
+            // Only for log entries from before store schema 61. A new
             // change is recorded, as `ChangeJoinDefaults`.
             let previous = node_defaults(reader)?;
             expect_version(previous.version, version)?;

@@ -12,6 +12,8 @@ pub mod databases;
 pub mod dialogs;
 #[path = "../../cluster/model/text/installation.rs"]
 pub mod installation;
+#[path = "../../cluster/model/text/map.rs"]
+pub mod map;
 #[path = "../../access/model/text/members.rs"]
 pub mod members;
 #[path = "../../cluster/model/text/nodes.rs"]
@@ -26,6 +28,8 @@ pub mod projects;
 pub mod queue;
 #[path = "../../networking/model/text/routes.rs"]
 pub mod routes;
+#[path = "../../compute/model/text/services.rs"]
+pub mod services;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
 

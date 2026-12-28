@@ -278,6 +278,16 @@ pub(crate) const EDIT_ME: Route = Route {
     body: true,
 };
 
+/// `lookUpModel`: `GET /model-lookup`
+pub(crate) const LOOK_UP_MODEL: Route = Route {
+    operation_id: "lookUpModel",
+    method: "GET",
+    path: "/model-lookup",
+    query: &["repository", "revision"],
+    versioned: false,
+    body: false,
+};
+
 /// `listNodes`: `GET /nodes`
 pub(crate) const LIST_NODES: Route = Route {
     operation_id: "listNodes",
@@ -908,6 +918,16 @@ pub(crate) const SET_INGRESS_PERMISSION: Route = Route {
     body: true,
 };
 
+/// `listProjectRoleChanges`: `GET /organisations/{organisationId}/projects/{projectId}/role-changes`
+pub(crate) const LIST_PROJECT_ROLE_CHANGES: Route = Route {
+    operation_id: "listProjectRoleChanges",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/role-changes",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
 /// `listRoutes`: `GET /organisations/{organisationId}/projects/{projectId}/routes`
 pub(crate) const LIST_ROUTES: Route = Route {
     operation_id: "listRoutes",
@@ -1357,6 +1377,7 @@ pub(crate) const ROUTES: &[Route] = &[
     REVOKE_JOIN_TOKEN,
     GET_ME,
     EDIT_ME,
+    LOOK_UP_MODEL,
     LIST_NODES,
     GET_NODE,
     EDIT_NODE,
@@ -1420,6 +1441,7 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_PROJECT_MEMBER,
     GET_INGRESS_PERMISSION,
     SET_INGRESS_PERMISSION,
+    LIST_PROJECT_ROLE_CHANGES,
     LIST_ROUTES,
     GET_ROUTE,
     CREATE_ROUTE,

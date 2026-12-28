@@ -196,7 +196,7 @@ fn the_limits_of_the_cluster_hold_for_projects_and_machines() {
 }
 
 #[test]
-fn only_operators_and_project_owners_choose_and_read() {
+fn only_operators_and_project_admins_choose_and_read() {
     let mut cluster = Cluster::new();
     let everyone: Vec<Who> = cluster.people.iter().map(|entry| entry.0).collect();
     for who in everyone {

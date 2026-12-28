@@ -15,7 +15,7 @@ async fn settings_are_listed_changed_reset_and_recorded() {
     let server = f.serve().await;
     let cluster = "/installation/settings".to_owned();
     let project = format!("{}/settings", f.project_path());
-    let (operator, owner) = (f.auth("operator"), f.auth("project_owner"));
+    let (operator, admin) = (f.auth("operator"), f.auth("project_admin"));
     let get =
         |path: String, auth| async { server.send(Method::GET, &path, auth, None, None).await };
     let patch = |path: String, auth, body: Value, version| async {
@@ -68,7 +68,7 @@ async fn settings_are_listed_changed_reset_and_recorded() {
     }
     patch(
         project.clone(),
-        owner,
+        admin,
         json!({"key": "machine_join.roles", "reset": true}),
         1,
     )
@@ -87,7 +87,7 @@ async fn settings_are_listed_changed_reset_and_recorded() {
     )
     .await
     .code(ErrorCode::VersionConflict);
-    let seen = get(project.clone(), owner).await.json();
+    let seen = get(project.clone(), admin).await.json();
     let seen = item(&seen, RETENTION);
     assert_eq!(
         (&seen["value"], &seen["source"]),
@@ -99,7 +99,7 @@ async fn settings_are_listed_changed_reset_and_recorded() {
     );
     patch(
         project.clone(),
-        owner,
+        admin,
         json!({"key": RETENTION, "value": 31}),
         1,
     )
@@ -107,28 +107,28 @@ async fn settings_are_listed_changed_reset_and_recorded() {
     .code(ErrorCode::SettingOutsideLimits);
     patch(
         project.clone(),
-        owner,
+        admin,
         json!({"key": RETENTION, "value": 5}),
         1,
     )
     .await
     .assert_status(204);
-    let changed = get(project.clone(), owner).await;
+    let changed = get(project.clone(), admin).await;
     assert_eq!(changed.headers["etag"], "\"2\"");
     assert_eq!(item(&changed.json(), RETENTION)["source"], "project");
     patch(
         project.clone(),
-        owner,
+        admin,
         json!({"key": RETENTION, "reset": true}),
         2,
     )
     .await
     .assert_status(204);
-    let reset = get(project, owner).await.json();
+    let reset = get(project, admin).await.json();
     assert_eq!(item(&reset, RETENTION)["value"], 20);
     assert_eq!(item(&reset, RETENTION)["chosen"], Value::Null);
 
-    let history = get(format!("{}/setting-changes", f.project_path()), owner).await;
+    let history = get(format!("{}/setting-changes", f.project_path()), admin).await;
     history.assert_status(200);
     let history = history.json();
     let values: Vec<_> = history["items"]

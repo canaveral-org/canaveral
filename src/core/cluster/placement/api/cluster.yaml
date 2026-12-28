@@ -731,7 +731,7 @@ paths:
       description: Only the settings that can differ per project.
       x-authorization:
         - action: read_project
-          actors: [organisation_owner, project_owner, member, viewer, project_key]
+          actors: [organisation_owner, project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -762,7 +762,7 @@ paths:
       description: If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.
       x-authorization:
         - action: manage_project_settings
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -803,7 +803,7 @@ paths:
       description: There is no retention limit.
       x-authorization:
         - action: manage_project_settings
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []

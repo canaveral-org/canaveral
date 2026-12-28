@@ -1,6 +1,8 @@
 //! A fake installation and profiles of its own, shared by the tests and by
 //! `examples/snapshot`. The people and organisations are made up.
 
+use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+
 use canaveral_console::api::Connection;
 use canaveral_sdk::{
     generate_credential,
@@ -20,10 +22,19 @@ pub struct Fixture {
     folder: TempDir,
 }
 
+/// A folder that only its owner can change, as the profile store and the
+/// daemon require. By default, others in the group can on Ubuntu.
+pub fn private_folder() -> TempDir {
+    tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
+
 impl Fixture {
     /// Nobody has signed in.
     pub fn signed_out() -> Self {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = private_folder();
         let profiles = ProfileStore::new(folder.path().join("profiles"));
         Self {
             api: FakeApi::new(),
@@ -388,7 +399,26 @@ impl Fixture {
     /// The reads of the Nodes screen, once each, with `pending` as the change
     /// waiting in the control set.
     pub fn answer_nodes_with(&self, pending: Value) {
+        self.answer_machines();
+        // No project of the two organisations can be seen.
+        for _ in 0..2 {
+            let none = json!({ "items": [], "nextCursor": null });
+            self.api.reply("listProjects", FakeResponse::new(200, none));
+        }
+        self.answer_joining(pending);
+    }
+
+    /// Node One, Node Two and what is reserved on each, once.
+    pub fn answer_machines(&self) {
         self.api.reply("listNodes", FakeResponse::new(200, nodes()));
+        for _ in 0..2 {
+            self.api
+                .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        }
+    }
+
+    /// What the Nodes screen reads for its parts below the map, once each.
+    fn answer_joining(&self, pending: Value) {
         self.api
             .reply("getNodeDefaults", FakeResponse::new(200, node_defaults()));
         self.api
@@ -460,7 +490,7 @@ pub fn project_members() -> Value {
         "items": [
             { "id": "8c000000-0000-4000-8000-000000000001", "createdAt": 1_765_756_800,
               "version": 1, "displayName": "Ada Example", "organisationMemberId": ADA_IN_LAB,
-              "project": scope, "role": "owner" },
+              "project": scope, "role": "admin" },
             { "id": GRACE_IN_PROJECT, "createdAt": 1_765_756_800, "version": 4,
               "displayName": "Grace Example", "organisationMemberId": GRACE,
               "project": scope, "role": "member" },
@@ -510,6 +540,7 @@ impl Fixture {
             "listGrantCandidates",
             FakeResponse::new(200, grant_candidates()),
         );
+        self.answer_role_history();
         self.api
             .reply("listProjectKeys", FakeResponse::new(200, project_keys()));
     }
@@ -526,6 +557,20 @@ impl Fixture {
         self.api.reply(
             "listGrantCandidates",
             FakeResponse::new(200, grant_candidates()),
+        );
+        self.answer_role_history();
+    }
+
+    /// An empty page of project role history.
+    pub fn answer_role_history(&self) {
+        self.api.reply(
+            "listProjectRoleChanges",
+            FakeResponse::new(
+                200,
+                json!({
+                    "items": [], "nextCursor": null, "watchCursor": null,
+                }),
+            ),
         );
     }
 }
@@ -816,5 +861,312 @@ impl Fixture {
             .reply("listDatabases", FakeResponse::new(200, databases()));
         self.api
             .reply("listServices", FakeResponse::new(200, services()));
+    }
+}
+
+/// The ID of example-queue, a service of Example Website that no node can
+/// take.
+pub const QUEUE_SERVICE: &str = "2c000000-0000-4000-8000-000000000003";
+
+/// What a node reports of one copy of a service of generation 3.
+pub fn copy_report(replica: u64, state: &str, exits: u64, restarts: u64) -> Value {
+    json!({ "replica": replica, "state": state, "exits": exits, "restarts": restarts,
+            "generation": 3, "permitId": replica + 1, "sequence": 4, "stopEvidence": null })
+}
+
+/// Where one copy of a service is placed.
+pub fn placed(replica: u64, node: &str) -> Value {
+    json!({ "replica": replica, "remotePlacement": { "state": "placed", "nodeId": node } })
+}
+
+/// A copy of a service that no node can take.
+pub fn blocked(replica: u64, reason: &str) -> Value {
+    json!({ "replica": replica, "remotePlacement": { "state": "blocked", "reason": reason } })
+}
+
+/// A service of Example Website with one container, as `getService` answers.
+/// Without `steps` it is as `listServices` lists it.
+pub fn running_service(
+    id: &str,
+    name: &str,
+    replicas: u64,
+    observed: Vec<Value>,
+    steps: Option<Vec<Value>>,
+) -> Value {
+    let mut service = json!({
+        "id": id, "version": 6, "generation": 3, "state": "desired",
+        "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+        "observed": observed, "project": scope(),
+        "spec": {
+            "name": name, "schemaVersion": 1, "future": "kept",
+            "workload": { "kind": "service", "config": {
+                "architecture": "x86_64", "replicas": replicas,
+                "containers": [ {
+                    "name": "web", "image": { "id": IMAGE },
+                    "resources": { "cpuMillicores": 500, "memoryBytes": 536_870_912,
+                                   "diskBytes": 1_073_741_824, "gpuMemoryBytes": 0 },
+                    "ports": [ { "name": "http", "port": 8080 } ],
+                    "healthCheck": { "port": "http", "intervalSeconds": 10,
+                                     "timeoutSeconds": 2, "failureThreshold": 3 },
+                    "restartPolicy": "always", "volumes": [], "secrets": [],
+                } ],
+            } },
+        },
+    });
+    if let Some(steps) = steps {
+        service["replicaSteps"] = json!(steps);
+    }
+    service
+}
+
+/// example-api with four copies: a healthy one, one that starts, one that
+/// keeps stopping and one that no node can take.
+pub fn api_service() -> Value {
+    running_service(
+        SERVICE,
+        "example-api",
+        4,
+        vec![
+            copy_report(0, "ready", 0, 0),
+            // It keeps stopping. Each start is a new run, which counts anew.
+            copy_report(2, "not_ready", 0, 0),
+        ],
+        Some(vec![
+            placed(0, NODE_ONE),
+            placed(1, NODE_TWO),
+            placed(2, NODE_TWO),
+            blocked(3, "insufficient_budget"),
+        ]),
+    )
+}
+
+/// example-api with what its broken copy wrote before it stopped, as
+/// `getService` answers with `output=last_exit`.
+pub fn api_service_output() -> Value {
+    let mut service = api_service();
+    let tail = |text: &str| json!({ "text": text, "truncated": false });
+    service["replicaOutput"] = json!([
+        { "replica": 0, "state": "running",
+          "members": [ { "member": "web", "stdout": tail("ready"), "stderr": tail("") } ] },
+        { "replica": 1, "state": "tail_gone" },
+        { "replica": 2, "state": "exited",
+          "members": [ { "member": "web", "stdout": tail("starting"),
+                         "stderr": tail("error: DATABASE_URL is not set\n") } ] },
+        { "replica": 3, "state": "tail_gone" },
+    ]);
+    service
+}
+
+/// The services of Example Website with all that `listServices` says of
+/// them.
+pub fn service_resources() -> Value {
+    let mut listed = api_service();
+    listed.as_object_mut().unwrap().remove("replicaSteps");
+    let mut waiting = running_service(QUEUE_SERVICE, "example-queue", 1, Vec::new(), None);
+    waiting["conditions"] = json!([
+        { "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" },
+    ]);
+    json!({ "items": [listed, waiting], "nextCursor": null, "watchCursor": "s1" })
+}
+
+impl Fixture {
+    /// The projects of Example Lab and the services of Example Website, once
+    /// each.
+    pub fn answer_services(&self) {
+        self.answer_projects();
+        self.api
+            .reply("listServices", FakeResponse::new(200, service_resources()));
+    }
+}
+
+/// The ID of the machine at `index` of [`Fixture::answer_cluster`].
+pub fn machine_id(index: usize) -> String {
+    format!("4d000000-0000-4000-8000-{:012}", index + 1)
+}
+
+/// Machines of every kind, with made-up names. The fourth is away, and the
+/// sixth takes no new work.
+pub fn machines(count: usize) -> Value {
+    const NAMES: [&str; 10] = [
+        "Birch", "Cedar", "Willow", "Maple", "Rowan", "Hazel", "Aspen", "Larch", "Alder", "Olive",
+    ];
+    // Architecture, platform, processors and memory in GiB.
+    const KINDS: [(&str, &str, u64, u64); 5] = [
+        ("x86_64", "linux", 8, 16),
+        ("aarch64", "linux", 4, 8),
+        ("x86_64", "linux", 64, 256),
+        ("aarch64", "linux", 4, 4),
+        ("aarch64", "macos", 12, 32),
+    ];
+    let items: Vec<_> = (0..count)
+        .map(|index| {
+            let name = match index / NAMES.len() {
+                0 => NAMES[index].to_owned(),
+                round => format!("{} {}", NAMES[index % NAMES.len()], round + 1),
+            };
+            let (architecture, platform, cpus, memory) = KINDS[index % KINDS.len()];
+            let mut node = node(&machine_id(index), &name, index == 0);
+            let seen = 1_765_756_800_u64;
+            node["inventory"] = json!({
+                "architecture": architecture, "platform": platform, "logicalCpus": cpus,
+                "memoryBytes": memory << 30, "osName": "Debian", "osVersion": "12",
+                "reportedAt": if index == 3 { seen - 7_500 } else { seen },
+                "health": { "healthy": true, "reportedAt": seen },
+                "disk": { "totalBytes": (cpus * 32) << 30,
+                          "availableBytes": (cpus * (30 - index as u64 * 7 % 27)) << 30 },
+            });
+            node["cluster"]["placement"]["draining"] = json!(index == 5);
+            if count == 4 && index == 0 {
+                // It only runs the cluster, so it never reports about itself.
+                let inventory = node["inventory"].as_object_mut().unwrap();
+                inventory.insert("reportedAt".into(), json!(seen - 36_000));
+                inventory.remove("disk");
+                inventory.remove("health");
+                node["cluster"]["budgets"]["permanent"] = amounts(0, 0, 0);
+            }
+            if index == 2 {
+                // It runs apps, and nobody gave it a budget for them.
+                node["cluster"]["budgets"]["permanent"] = amounts(0, 0, 0);
+                node["cluster"]["overCommitted"] = json!(true);
+            }
+            node
+        })
+        .collect();
+    json!({ "items": items, "nextCursor": null, "watchCursor": "n1" })
+}
+
+/// A service of Example Website whose healthy copies are on `nodes`.
+fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
+    let id = format!("2c000000-0000-4000-8000-{:012}", id + 100);
+    let copies = 0..nodes.len() as u64;
+    running_service(
+        &id,
+        name,
+        nodes.len() as u64,
+        copies
+            .clone()
+            .map(|copy| copy_report(copy, "ready", 0, 0))
+            .collect(),
+        Some(
+            copies
+                .map(|copy| placed(copy, &machine_id(nodes[copy as usize])))
+                .collect(),
+        ),
+    )
+}
+
+/// A volume of Example Website on the machine at `node`.
+pub fn volume(id: usize, node: usize, gib: u64) -> Value {
+    json!({
+        "id": format!("7a000000-0000-4000-8000-{:012}", id), "version": 1, "generation": 1,
+        "state": "desired", "project": scope(), "conditions": [],
+        "observed": { "attached": true, "sizeBytes": gib << 30,
+                      "copyId": "7b000000-0000-4000-8000-000000000001" },
+        "spec": { "sizeBytes": gib << 30,
+                  "placement": { "kind": "local", "nodeId": machine_id(node) } },
+    })
+}
+
+impl Fixture {
+    /// One project of the two organisations: Example Website.
+    pub fn answer_one_project(&self) {
+        for items in [vec![project()], Vec::new()] {
+            let page = json!({ "items": items, "nextCursor": null });
+            self.api.reply("listProjects", FakeResponse::new(200, page));
+        }
+        self.answer_joining(Value::Null);
+    }
+
+    /// Everything that the map of `count` machines reads, once each: the
+    /// machines and what runs on them in the one project there is.
+    pub fn answer_cluster(&self, count: usize) {
+        let reply = |operation: &str, body: Value| {
+            self.api.reply(operation, FakeResponse::new(200, body));
+        };
+        let page = |items: Vec<Value>| json!({ "items": items, "nextCursor": null });
+        reply("getMe", operator());
+        reply("listNodes", machines(count));
+        self.answer_joining(Value::Null);
+        for index in 0..count {
+            let mut usage = node_usage();
+            let (cpus, memory) = ([8, 4, 64, 4, 12][index % 5], [16, 8, 256, 4, 32][index % 5]);
+            let part = |salt: u64| 12 + (index as u64 * 37 + salt) % 76;
+            usage["permanent"]["reserved"] =
+                amounts(cpus * 10 * part(9), (memory << 30) / 100 * part(31), 0);
+            if count == 4 && index == 0 {
+                for bucket in ["permanent", "ephemeral"] {
+                    usage[bucket]["reserved"] = amounts(0, 0, 0);
+                }
+            }
+            reply("getNodeUsage", usage);
+        }
+        let mut organisations = organisations();
+        organisations["items"].as_array_mut().unwrap().truncate(1);
+        organisations["items"][0]["projectCount"] = json!(1);
+        reply("listOrganisations", organisations);
+        reply("listProjects", page(vec![project()]));
+
+        const NAMES: [&str; 12] = [
+            "web", "api", "orders", "mailer", "search", "blog", "metrics", "queue", "images",
+            "auth", "reports", "docs",
+        ];
+        let apps = if count < 2 {
+            3
+        } else {
+            (count + 1).min(NAMES.len())
+        };
+        let mut services: Vec<_> = NAMES[..apps]
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let copies = 1 + (count / 4).min(9) / (index % 3 + 1);
+                let nodes: Vec<_> = (0..copies)
+                    .map(|copy| (index + copy * (index % 4 + 1)) % count)
+                    .map(|node| if count == 4 { node.max(1) } else { node })
+                    .collect();
+                spread(index, name, &nodes)
+            })
+            .collect();
+        // The third app keeps its data on a volume.
+        services[2]["spec"]["workload"]["config"]["containers"][0]["volumes"] = json!([
+            { "id": "7a000000-0000-4000-8000-000000000001", "destination": "/data" }
+        ]);
+        if count > 1 {
+            // Something is wrong with one app, and another finds no room.
+            services[1]["observed"][0]["state"] = json!("not_ready");
+            services[1]["observed"][0]["exits"] = json!(3);
+            services.push(running_service(
+                QUEUE_SERVICE,
+                "render",
+                2,
+                Vec::new(),
+                Some(vec![
+                    blocked(0, "insufficient_budget"),
+                    blocked(1, "insufficient_budget"),
+                ]),
+            ));
+        }
+        for service in &services {
+            reply("getService", service.clone());
+        }
+        for service in &mut services {
+            service.as_object_mut().unwrap().remove("replicaSteps");
+        }
+        reply("listServices", page(services));
+        reply(
+            "listVms",
+            if count > 1 {
+                page(vec![builder()])
+            } else {
+                page(Vec::new())
+            },
+        );
+        let mut volumes = vec![volume(1, 2 % count, 10)];
+        if count == 4 {
+            let mut going = volume(2, 1, 5);
+            going["state"] = json!("deleting");
+            volumes.push(going);
+        }
+        reply("listVolumes", page(volumes));
     }
 }

@@ -1419,9 +1419,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (60, 47));
+    assert_eq!((schema, raft), (61, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP48");
+    assert_eq!(snapshot, "CNVSNP49");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1530,6 +1530,46 @@ async fn assert_startup_refused(command: &mut Command, diagnostic: &str) {
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(!result.status.success());
     assert!(stderr.contains(diagnostic), "{stderr}");
+}
+
+/// A log collector can stop at any time. The daemon loses its log then, not
+/// its life: it serves and stops as usual.
+#[tokio::test]
+async fn a_daemon_outlives_the_readers_of_its_output() {
+    let work = WorkingDirectory::new();
+    let address = replication_address();
+    let mut process = Daemon::command(&work, address.port()).spawn().unwrap();
+    drop(process.stdout.take());
+    drop(process.stderr.take());
+    let client = Client::new();
+    timeout(TIMEOUT, async {
+        loop {
+            if let Some(ended) = process.try_wait().unwrap() {
+                panic!("the daemon ended without its log: {ended}");
+            }
+            // Any answer will do: the listener opens last.
+            if client
+                .get(format!("http://{address}/"))
+                .send()
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the daemon did not serve");
+    let pid = process.id().unwrap().to_string();
+    let signalled = Command::new("/bin/kill")
+        .args(["-TERM", &pid])
+        .status()
+        .await
+        .unwrap();
+    assert!(signalled.success());
+    let ended = timeout(TIMEOUT, process.wait()).await.unwrap().unwrap();
+    assert!(ended.success(), "{ended}");
 }
 
 #[tokio::test]

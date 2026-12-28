@@ -1730,7 +1730,7 @@ fn samples() -> Golden {
             project,
             organisation_member_id: id,
             display_name: None,
-            role: ProjectRole::Owner,
+            role: ProjectRole::Admin,
             created_at: at,
             version,
         }),

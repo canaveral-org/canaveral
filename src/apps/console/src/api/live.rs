@@ -13,10 +13,12 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, RouteResource, SetupAudit, VmResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceResource, SetupAudit,
+        VmResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
-    InvalidResponseError, ListGrantCandidatesOptions, ListOptions,
+    GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
+    ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use serde_json::Value;
@@ -26,14 +28,14 @@ use crate::{
     bridge,
     model::{
         databases::ServiceName,
-        errors,
+        errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
         live::LiveState,
     },
 };
 
-type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
-type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
+pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
+pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
 
 /// Wait between successful reads, or before the first retry.
 pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
@@ -96,6 +98,8 @@ pub struct Live<T> {
     session: Entity<Session>,
     read: Read<T>,
     is_empty: fn(&T) -> bool,
+    /// The words for a failed read.
+    describe: fn(&Error) -> Wording,
     state: LiveState<T>,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
     epoch: Option<u64>,
@@ -108,13 +112,14 @@ pub struct Live<T> {
 impl<T: Send + 'static> Live<T> {
     /// Reads with `read` whenever someone signs in. `is_empty` says when an
     /// answer has nothing to show.
-    fn new(read: Read<T>, is_empty: fn(&T) -> bool, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(read: Read<T>, is_empty: fn(&T) -> bool, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let observing = cx.observe(&session, |this, _, cx| this.session_changed(cx));
         let mut this = Self {
             session,
             read,
             is_empty,
+            describe: errors::describe,
             state: LiveState::SignedOut,
             epoch: None,
             reading: None,
@@ -141,6 +146,13 @@ impl<T: Send + 'static> Live<T> {
             })
         });
         Self::new(read, is_empty, cx)
+    }
+
+    /// Words a failed read with `describe`, where a refusal has more to say
+    /// here than on every screen.
+    fn described(mut self, describe: fn(&Error) -> Wording) -> Self {
+        self.describe = describe;
+        self
     }
 
     pub fn state(&self) -> &LiveState<T> {
@@ -196,7 +208,7 @@ impl<T: Send + 'static> Live<T> {
                 }
                 let delay = this.refresh.next(&answer);
                 this.state = LiveState::answered(
-                    answer.map_err(|error| errors::describe(&error)),
+                    answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
                 );
                 cx.notify();
@@ -214,7 +226,7 @@ impl<T: Send + 'static> Live<T> {
 }
 
 /// An answer that does not match the contract.
-fn invalid(status: u16) -> Error {
+pub(super) fn invalid(status: u16) -> Error {
     Error::InvalidResponse(InvalidResponseError {
         status,
         retry_after: None,
@@ -485,10 +497,12 @@ decode!(
     SetupAudit,
     Project,
     ProjectMember,
+    ProjectRoleChange,
     GrantCandidate,
     ProjectKey,
     VmResource,
     RouteResource,
+    ServiceResource,
     EphemeralRequest,
     EphemeralPlacement,
     EphemeralPolicy,
@@ -615,6 +629,18 @@ pub fn project_members(
     )
 }
 
+/// Changes to project access, newest first, across every page.
+pub fn project_role_changes(
+    organisation: Id,
+    project: Id,
+    cx: &mut App,
+) -> Entity<Live<Vec<ProjectRoleChange>>> {
+    list(
+        move |client, page| client.list_project_role_changes(organisation, project, page),
+        cx,
+    )
+}
+
 /// The members of the organisation who can be given access to a project:
 /// `listGrantCandidates`, every page.
 pub fn grant_candidates(
@@ -682,7 +708,7 @@ macro_rules! with_spec {
     )*};
 }
 
-with_spec!(VmResource, RouteResource);
+with_spec!(VmResource, RouteResource, ServiceResource);
 
 /// The list of `T` of the project that a screen shows last, shared by the
 /// list's screen and the screen of one item, so a change reloads it once.
@@ -724,6 +750,88 @@ fn reload_project_list<T: Send + 'static>(organisation: Id, project: Id, cx: &mu
             live.clone().update(cx, |live, cx| live.reload(cx));
         }
     }
+}
+
+/// The services of a project with all that the list says of them:
+/// `listServices`, every page, shared. [`services`] reads only their names.
+pub fn service_resources(
+    organisation: Id,
+    project: Id,
+    cx: &mut App,
+) -> Entity<Live<Vec<ServiceResource>>> {
+    shared_project_list(
+        organisation,
+        project,
+        |cx| {
+            cx.new(|cx| {
+                pages(
+                    move |client, cursor| {
+                        client.list_services(
+                            organisation,
+                            project,
+                            ListOptions {
+                                cursor,
+                                limit: None,
+                            },
+                        )
+                    },
+                    decode::<ServiceResource>,
+                    cx,
+                )
+                .described(errors::describe_services)
+            })
+        },
+        cx,
+    )
+}
+
+/// One service, with the placement of each copy: `getService`.
+pub fn service(
+    organisation: Id,
+    project: Id,
+    service: Id,
+    cx: &mut App,
+) -> Entity<Live<WithSpec<ServiceResource>>> {
+    cx.new(|cx| {
+        Live::call(
+            move |client| {
+                client.get_service(organisation, project, service, GetServiceOptions::default())
+            },
+            decode,
+            |_| false,
+            cx,
+        )
+        .described(errors::describe_services)
+    })
+}
+
+/// One service with what each copy wrote before it last stopped:
+/// `getService` with `output=last_exit`. The installation asks the nodes for
+/// it, and gives it only to an admin of the project.
+pub fn service_last_exit(
+    organisation: Id,
+    project: Id,
+    service: Id,
+    cx: &mut App,
+) -> Entity<Live<ServiceResource>> {
+    cx.new(|cx| {
+        Live::call(
+            move |client| {
+                client.get_service(
+                    organisation,
+                    project,
+                    service,
+                    GetServiceOptions {
+                        output: Some(GetServiceOutput::LastExit),
+                    },
+                )
+            },
+            decode,
+            |_| false,
+            cx,
+        )
+        .described(errors::describe_service_output)
+    })
 }
 
 /// The virtual machines of a project: `listVms`, every page, shared.
@@ -968,7 +1076,8 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
     )
 }
 
-/// Reads the services of a project again.
+/// Reads the services of a project again, for every screen that lists them.
 pub fn reload_services(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<ServiceResource>(organisation, project, cx);
     reload_project_list::<ServiceName>(organisation, project, cx);
 }

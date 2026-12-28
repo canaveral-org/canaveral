@@ -103,17 +103,22 @@ static enum lookup_result query(const char *config_path, const char *name,
         return LOOKUP_NO_ADDRESS;
     unsigned char question[128] = {0x43, 0x4e, 1, 0, 0, 1};
     size_t size = 12;
-    const char *zone = strchr(name, '.');
+    const char *zone = strrchr(name, '.');
     // The project zone is `cvl`; `cnv` is the previous release's zone, which
     // the project resolver still answers for one release.
     if (zone == NULL || (strcmp(zone, ".cvl") && strcmp(zone, ".cnv"))
-        || zone - name > 63 || zone == name)
+        || strlen(name) > 100)
         return LOOKUP_NO_ADDRESS;
-    size_t label = (size_t)(zone - name);
-    question[size++] = (unsigned char)label;
-    memcpy(question + size, name, label);
-    size += label;
-    const unsigned char suffix[] = {3, zone[1], zone[2], zone[3], 0, 0, 1, 0, 1};
+    for (const char *label = name; label != NULL;) {
+        const char *dot = strchr(label, '.');
+        size_t length = dot == NULL ? strlen(label) : (size_t)(dot - label);
+        if (length == 0 || length > 63) return LOOKUP_NO_ADDRESS;
+        question[size++] = (unsigned char)length;
+        memcpy(question + size, label, length);
+        size += length;
+        label = dot == NULL ? NULL : dot + 1;
+    }
+    const unsigned char suffix[] = {0, 0, 1, 0, 1};
     memcpy(question + size, suffix, sizeof suffix);
     size += sizeof suffix;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -260,14 +265,16 @@ static int fail_with_output(void) {
 }
 
 /* Start once, then require a fresh execution to reopen the same copy. */
-static int persist(void) {
+/* With `hold`, the first run keeps the volume busy until it is killed. */
+static int persist(int hold) {
     const char value[] = "fixture-volume-marker\n";
     int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd >= 0) {
-        if (!write_stdio(fd, value, sizeof value - 1) || fsync(fd) ||
-            close(fd) || fsync(directory) || close(directory)) return 81;
+        if (!write_stdio(fd, value, sizeof value - 1) || fsync(fd) || fsync(directory)) return 81;
+        while (hold) (void)pause();
+        if (close(fd) || close(directory)) return 81;
         return 42;
     }
     if (errno != EEXIST) return 82;
@@ -279,7 +286,8 @@ static int persist(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "persist")) return persist();
+    if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0);
+    if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1);
     unsigned long seconds;
     if (argc == 2 && !strcmp(argv[1], "fail-with-output")) return fail_with_output();
     if (argc == 2 && !strcmp(argv[1], "serve")) return serve();
