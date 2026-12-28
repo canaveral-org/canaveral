@@ -9,7 +9,7 @@
 use super::{body, input::Decoded, Binding, Endpoint, Ids, Read, State};
 use crate::{diagnostics, ApiResult};
 use axum::{extract::Request, http::Method, response::IntoResponse, Json};
-use canaveral_api::OperationId;
+use canaveral_api::{OperationId, VolumeCreate, VolumeEdit, VolumeManagementPut};
 use canaveral_domain::*;
 use canaveral_image_cache::models::hub::{Listing, LookupError, ModelName};
 use uuid::Uuid;

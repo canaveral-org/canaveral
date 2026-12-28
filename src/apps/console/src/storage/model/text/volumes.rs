@@ -88,8 +88,10 @@ fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, &'static str)> {
         DeletionPending => (3, Tone::Busy, REMOVING),
         DetachUnconfirmed => (4, Tone::Warning, "Its old node still holds it"),
         StaleCopy => (4, Tone::Warning, "An old copy is left on a node"),
+        NearlyFull => (4, Tone::Warning, "Nearly full"),
         Unavailable => (5, Tone::Danger, "Not available"),
         EngineRefused => (5, Tone::Danger, "The node refused it"),
-        Unknown(_) => return None,
+        // Who manages it says nothing about how it does.
+        ManagementDrift | Unknown(_) => return None,
     })
 }

@@ -54,7 +54,6 @@ pub(crate) mod before_volume_names {
 
 #[cfg(test)]
 pub(crate) mod before_hostname_backends {
-    pub(crate) const SCHEMA_VERSION: u32 = 65;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP53";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/41";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/41-vm-dispatch";
