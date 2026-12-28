@@ -345,22 +345,43 @@ impl BootstrapReplica {
         self.provision.admission.is_none()
     }
 
+    /// The host role of this control node. One that has enrolled as a host
+    /// keeps that role at once, whichever nodes vote now, also while it does
+    /// not vote itself. Only the first voter can still enrol here, while it
+    /// votes alone: any other node enrolled when it joined.
     pub(crate) async fn host_member(
         &self,
         directory: &Path,
         store: &SqliteStore,
     ) -> Result<MemberState, HostEnrolmentFailure> {
-        let subject = SubjectId {
-            installation_id: self.authority.installation,
-            node_id: self.authority.node.node_id,
-            incarnation: self.authority.node.incarnation,
-        };
+        if let Some(member) = self.saved_host_member(directory)? {
+            return Ok(member);
+        }
         let checkpoint = control_proof::current(store)
             .await
             .map_err(|_| HostEnrolmentFailure::Retry(Failure::Api(ErrorCode::Unavailable)))?;
         let key = key_from_base64(&self.provision.node_key)?;
         self.check_host_checkpoint(&checkpoint, &key)?;
-        MemberState::bootstrap(directory, subject, &self.provision.node_key, checkpoint).await
+        MemberState::bootstrap(
+            directory,
+            self.subject(),
+            &self.provision.node_key,
+            checkpoint,
+        )
+        .await
+    }
+
+    fn saved_host_member(&self, directory: &Path) -> Result<Option<MemberState>, Failure> {
+        let key = key_from_base64(&self.provision.node_key)?;
+        MemberState::beside_replica(directory, self.subject(), &key, self.provision.marker.epoch)
+    }
+
+    fn subject(&self) -> SubjectId {
+        SubjectId {
+            installation_id: self.authority.installation,
+            node_id: self.authority.node.node_id,
+            incarnation: self.authority.node.incarnation,
+        }
     }
 
     fn check_host_checkpoint(&self, checkpoint: &Checkpoint, key: &KeyPair) -> Result<(), Failure> {
@@ -999,6 +1020,76 @@ mod tests {
             checkpoint.voter_sets = sets;
             assert!(replica.check_host_checkpoint(&checkpoint, &key).is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn a_control_node_keeps_its_host_role_without_a_vote() {
+        let directory = crate::node_enrolment::private_scratch();
+        let path = directory.path();
+        let database = path.join("store/state.sqlite3");
+        let mut replica =
+            BootstrapReplica::prepare(path, &database, Some(test_replication_address()))
+                .unwrap()
+                .unwrap();
+        // This store has no control nodes yet, so nothing can be read from it.
+        let (store, _) = replica
+            .open(
+                path,
+                &database,
+                SnapshotLimits::default(),
+                CERTIFICATE_SECONDS,
+                Vec::new(),
+                Some(([127, 0, 0, 1], 12345).into()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            replica.host_member(path, &store).await,
+            Err(HostEnrolmentFailure::Retry(_))
+        ));
+
+        let subject = replica.subject();
+        let node = subject.node_id;
+        let node_key = key_from_base64(&replica.provision.node_key).unwrap();
+        let certificate = replica
+            .authority
+            .issue(subject, &node_key, CERTIFICATE_SECONDS)
+            .unwrap();
+        let address = test_replication_address();
+        let joined = Checkpoint {
+            installation_id: subject.installation_id,
+            epoch: EPOCH,
+            position: Position {
+                term: 1,
+                index: 1,
+                leader: node,
+            },
+            predecessor: None,
+            voter_sets: vec![[node].into()],
+            authorities: [(node, replica.authority.certificate.clone())].into(),
+            api_endpoints: BTreeMap::new(),
+            endpoints: [(node, vec![address])].into(),
+            peers: BTreeMap::new(),
+            leaf_pins: BTreeMap::new(),
+            final_disposition: None,
+            alternate_leaf_pins: BTreeMap::new(),
+        };
+        MemberState::enrolled_fixture(path, &node_key, certificate, &joined, vec![address]);
+        // The first voter, then a node that joined as a host before it became
+        // a control node.
+        for admission in [None, Some(joined)] {
+            replica.provision.admission = admission;
+            let member = replica.host_member(path, &store).await.unwrap();
+            assert_eq!(member.local_identity().unwrap().0, subject);
+        }
+        replica.provision.node_key = STANDARD.encode(key().unwrap().serialize_der());
+        assert!(matches!(
+            replica.host_member(path, &store).await,
+            Err(HostEnrolmentFailure::Stop(Failure::Local(
+                "member enrolment does not match this control node"
+            )))
+        ));
+        store.shutdown().await.unwrap();
     }
 
     #[tokio::test]

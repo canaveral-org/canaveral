@@ -51,7 +51,13 @@ pub struct Diagnostics<S> {
     pub control_set: Option<Probe<S, ControlSetReport>>,
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
+    pub clients: Option<Arc<crate::client_stream::Relay>>,
+    /// Seals the values of project secrets. Without it they are refused.
+    pub secrets: Option<Arc<dyn crate::SecretCustody>>,
     pub metrics: Arc<crate::metrics::Hub>,
+    pub systems: Arc<crate::node_system::Hub>,
+    /// What nodes offer to start for an ephemeral request.
+    pub offers: Arc<crate::ephemeral_scheduler::Offers>,
     /// Without it, an image lookup is unavailable.
     pub images: Option<Arc<dyn crate::ImageRegistry>>,
     /// Where models are looked up. Without it, a look-up is unavailable.
@@ -78,7 +84,11 @@ impl Diagnostics<SqliteStore> {
             control_set: None,
             membership: None,
             output: None,
+            clients: None,
+            secrets: None,
             metrics: Arc::default(),
+            systems: Arc::default(),
+            offers: Arc::default(),
             images: None,
             models: None,
         }
@@ -331,9 +341,9 @@ pub(crate) async fn membership<S: Store>(
                     let _ = write!(detail, "; {id}: {reason}");
                 }
                 *state.archive_failure.lock().expect("archive failure lock") = Some(failure);
-                ApiError(refusal.code).with_detail(detail)
+                ApiError::from(refusal.code).with_detail(detail)
             } else if let Some(slow) = refusal.slow {
-                ApiError(refusal.code).with_detail(format!(
+                ApiError::from(refusal.code).with_detail(format!(
                     "{} takes {} ms to store a change, and with {} ms or more it cannot vote. If it was unreachable a moment ago, try again in two minutes. Otherwise give it a faster disk or connection, or choose another machine.",
                     slow.machine,
                     millis(slow.write_time),
@@ -341,11 +351,11 @@ pub(crate) async fn membership<S: Store>(
                 ))
             } else if refusal.code == ErrorCode::ParentNotEmpty {
                 // Only container services hold a membership change back.
-                ApiError(refusal.code).with_detail(
+                ApiError::from(refusal.code).with_detail(
                     "Container services run with one control node only. Remove them before you add or replace a control node.".into(),
                 )
             } else {
-                ApiError(refusal.code).into_response()
+                ApiError::from(refusal.code).into_response()
             };
             if let Some(address) = refusal.leader {
                 let address =

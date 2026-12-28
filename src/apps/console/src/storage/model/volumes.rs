@@ -61,7 +61,7 @@ pub fn volume_rows(
                 },
                 size: words::size(volume),
                 tone,
-                state: state.into(),
+                state,
                 services,
                 attached: volume.observed.as_ref().is_some_and(|seen| seen.attached),
                 node: node.map(|node| node.name.clone()),
@@ -138,6 +138,15 @@ mod tests {
         assert_eq!(
             state(json!({ "conditions": ["growth_pending", "unavailable"] })),
             (Tone::Danger, "Not available".into())
+        );
+        // One that this Console does not know counts least.
+        assert_eq!(
+            state(json!({ "conditions": ["moved_away"] })),
+            (Tone::Idle, "Other state (moved_away)".into())
+        );
+        assert_eq!(
+            state(json!({ "conditions": ["moved_away", "growth_pending"] })),
+            (Tone::Busy, "Growing".into())
         );
         let idle = json!({ "observed": { "attached": false, "copyId": NODE, "sizeBytes": null } });
         assert_eq!(state(idle), (Tone::Idle, "Not attached".into()));

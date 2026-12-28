@@ -13,7 +13,7 @@ mod sealed;
 pub(crate) use restore::{hold, refuse_unfinished, Restore};
 
 use crate::{node_enrolment::mesh, private_file};
-use canaveral_domain::BackupKeyRequest;
+use canaveral_domain::{Actor, BackupKeyRequest, Query, QueryKind, Store, View};
 use canaveral_store::{
     backup::{BackupError, BackupImage},
     SqliteStore, STATE_FORMAT_VERSION,
@@ -57,8 +57,11 @@ const IDENTITY: [&str; 3] = [
 ];
 /// Files a control node has only with a local host role or a mesh.
 const OPTIONAL: [&str; 2] = [crate::node_enrolment::MEMBER_FILE, mesh::KEY_FILE];
-/// Its path is a setting. A restore puts it at the default one.
-const WRAPPING_KEY: &str = "hostname-wrapping-key";
+/// The keys that seal the certificates of hostnames and the secrets of
+/// projects. Without its key, what the state holds of them can't be read.
+/// Their paths are settings. A restore puts them at the default ones.
+const WRAPPING_KEYS: [&str; 2] = ["hostname-wrapping-key", SECRETS_KEY];
+const SECRETS_KEY: &str = "service-secrets-wrapping-key";
 
 /// The first part of the encrypted content: what follows, in order.
 #[derive(Serialize, Deserialize)]
@@ -77,7 +80,8 @@ struct Part {
 
 pub(crate) struct Settings {
     pub(crate) state: PathBuf,
-    pub(crate) wrapping_key: PathBuf,
+    /// In the order of [`WRAPPING_KEYS`].
+    pub(crate) wrapping_keys: [PathBuf; 2],
     /// A second place for every backup, such as a mounted disk.
     pub(crate) folder: Option<PathBuf>,
     pub(crate) every: Duration,
@@ -115,7 +119,11 @@ fn node_files(settings: &Settings) -> io::Result<Files> {
     let optional = OPTIONAL
         .into_iter()
         .map(|name| (name, settings.state.join(name)))
-        .chain([(WRAPPING_KEY, settings.wrapping_key.clone())]);
+        .chain(
+            WRAPPING_KEYS
+                .into_iter()
+                .zip(settings.wrapping_keys.clone()),
+        );
     for (name, path) in optional {
         match read(name, &path) {
             Ok(file) => files.push(file),
@@ -124,6 +132,26 @@ fn node_files(settings: &Settings) -> io::Result<Files> {
         }
     }
     Ok(files)
+}
+
+/// Say so when the state holds secrets and `files` has no key for them. A
+/// backup is still worth making, but it cannot bring the secrets back.
+async fn secrets_problem(store: &SqliteStore, files: &Files) -> Result<Option<String>, String> {
+    if files.iter().any(|(name, _)| name == SECRETS_KEY) {
+        return Ok(None);
+    }
+    let query = Query {
+        actor: Actor::Internal,
+        at: 0,
+        kind: QueryKind::SecretsKey,
+    };
+    match store.read(query).await {
+        Ok(Ok(reply)) => Ok(matches!(reply.value, View::SecretsKey(Some(_))).then(|| {
+            "the key file of the project secrets is missing, so the backup cannot bring them back"
+                .into()
+        })),
+        _ => Err("could not read the state".into()),
+    }
 }
 
 fn describe(error: BackupError) -> String {
@@ -416,7 +444,7 @@ pub(crate) async fn run(
             .and_then(|found| Some(found.first()?.0));
     });
     let mut last: Option<(tokio::time::Instant, Basis)> = None;
-    let mut copy_problem = None;
+    let mut incomplete = None;
     let mut timer = tokio::time::interval(CHECK);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -441,13 +469,18 @@ pub(crate) async fn run(
             }
             let at = crate::node_enrolment::now();
             let file = create(store, &settings, at).await?;
+            let without_key = secrets_problem(store, &basis.files).await?;
             last = Some((tokio::time::Instant::now(), basis));
             status.send_modify(|status| status.last_backup_at = Some(at));
-            copy_problem = store_copies(&settings, file, installation, at).await.err();
+            let uncopied = store_copies(&settings, file, installation, at).await.err();
+            incomplete = [without_key, uncopied]
+                .into_iter()
+                .flatten()
+                .reduce(|first, second| format!("{first}; {second}"));
             Ok(())
         }
         .await;
-        let problem = attempt.err().or_else(|| copy_problem.clone());
+        let problem = attempt.err().or_else(|| incomplete.clone());
         if problem != status.borrow().problem {
             match &problem {
                 Some(problem) => {

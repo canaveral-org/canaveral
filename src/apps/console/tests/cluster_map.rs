@@ -5,13 +5,14 @@ mod common;
 use std::time::Duration;
 
 use canaveral_console::{
+    api::Session,
     model::{route::Route, text::map as words},
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, dialog_open, machine_id, node_usage, nodes, open, operations, press, settle, spoken,
-    spread, visit, Fixture, NODE_ONE,
+    click, contract, dialog_open, known, machine_id, no_use, node_usage, nodes, open, operations,
+    press, settle, spoken, spread, visit, Fixture, NODE_ONE,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -59,7 +60,7 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
         ],
     );
     // A machine opens with the keyboard as well as with a click.
-    fixture.answer_node();
+    fixture.answer_machine(5, &machine_id(0));
     click(cx, window, format!("open-{}", machine_id(0)));
     let id = machine_id(0).parse().unwrap();
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Node(id));
@@ -107,7 +108,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
         &tree,
         &[
             "Away for 2 hours. 4 CPUs",
-            words::LAST_KNOWN,
+            "Last heard from on 14 December 2025, 21:55 UTC.",
             words::REMOVE_AWAY,
         ],
     );
@@ -128,6 +129,151 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     spoken(cx, window);
     press(cx, window, &["escape"]);
     assert_eq!(route(cx), Route::Nodes);
+}
+
+#[gpui_kit::test]
+async fn a_machine_says_how_much_of_it_each_app_takes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Processor 37% in use, 6% reserved. Memory ",
+            "Processor 12% in use, 13% reserved. Memory ",
+            &format!("{}. Processor 25% in use, ", words::REST),
+        ],
+    );
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+/// The panel of a machine with one app, where the API gives `answer` about what
+/// that uses.
+async fn on_machine_where(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    answer: FakeResponse,
+) -> AnyWindowHandle {
+    fixture.api.reply("getServiceMetrics", answer);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    window
+}
+
+#[gpui_kit::test]
+async fn without_access_to_its_use_an_app_has_only_what_it_reserves(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = on_machine_where(cx, &fixture, FakeResponse::problem(403, "forbidden")).await;
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Processor 13% reserved. Memory ",
+            &format!("{}. Processor ", words::REST),
+        ],
+    );
+    let rest = format!("{}. Processor 30% in use", words::REST);
+    assert!(!tree.contains(&rest), "{tree}");
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_what_apps_use_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = on_machine_where(cx, &fixture, FakeResponse::problem(500, "internal")).await;
+    assert_spoken(
+        &spoken(cx, window),
+        &["Processor 13% reserved. Memory ", words::USES_FAILED],
+    );
+    click(cx, window, "retry-uses");
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Processor 44% in use, 13% reserved. Memory ",
+            &format!("{}. Processor 30% in use", words::REST),
+        ],
+    );
+    assert!(!tree.contains(words::USES_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn the_last_hour_of_a_machine_ends_where_it_went_silent(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(6);
+    let (window, _) = on_map(cx, &fixture).await;
+    let opened = |cx: &mut TestAppContext, index: usize| {
+        fixture.answer_machine(6, &machine_id(index));
+        click(cx, window, format!("open-{}", machine_id(index)));
+        spoken(cx, window)
+    };
+    let tree = opened(cx, 1);
+    assert_spoken(&tree, &["Memory in the last hour: at most "]);
+    assert!(!tree.contains("nothing for the last"), "{tree}");
+    let tree = opened(cx, 3);
+    let silent = "Memory in the last hour: at most 97%, nothing for the last 12 minutes";
+    assert_spoken(&tree, &["Away for 12 minutes", silent]);
+    // Nothing is measured on a Mac.
+    let tree = opened(cx, 4);
+    assert!(!tree.contains("in the last hour"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_machine_that_does_not_say_how_much_it_has_is_not_full(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let hour = json!({
+        "nodeId": machine_id(1), "now": 1_765_756_800, "state": "current",
+        "capacity": { "cpuMillicores": 4000, "memoryBytes": 0 },
+        "points": { "start": 1_765_756_780, "stepSeconds": 10,
+                    "cpuMillicores": [1000, 2000, 1000], "memoryBytes": [100, 200, 100],
+                    "networkReceiveBytesPerSecond": [0, 0, 0],
+                    "networkSendBytesPerSecond": [0, 0, 0] },
+    });
+    let reply = FakeResponse::new(200, hour);
+    fixture.api.reply("getNodeMetrics", reply);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Processor in the last hour: at most 50%"]);
+    assert!(!tree.contains("Memory in the last hour"), "{tree}");
+
+    // The next look asks only for what is new.
+    fixture.answer_cluster(2);
+    fixture.answer_machine(2, &machine_id(1));
+    next_look(cx, window);
+    let queries: Vec<_> = fixture
+        .api
+        .requests()
+        .into_iter()
+        .filter(|sent| sent.operation == "getNodeMetrics")
+        .map(|sent| format!("{:?}", sent.query))
+        .collect();
+    assert_eq!(queries.len(), 2);
+    assert!(!queries[0].contains("since"), "{queries:?}");
+    assert!(queries[1].contains("1765756800"), "{queries:?}");
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_the_last_hour_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let failed = FakeResponse::problem(500, "internal");
+    fixture.api.reply("getNodeMetrics", failed);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    assert_spoken(&spoken(cx, window), &[words::HOUR_FAILED]);
+    click(cx, window, "retry-hour");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Memory in the last hour: at most "]);
+    assert!(!tree.contains(words::HOUR_FAILED), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -279,6 +425,10 @@ async fn the_keyboard_stays_on_an_app_in_the_panel_while_others_go(cx: &mut Test
 
     fixture.answer_machine(5, &machine_id(0));
     answer_only_web(&fixture, 5);
+    // What web uses is read once more, now that it is the only one.
+    fixture
+        .api
+        .reply("getServiceMetrics", FakeResponse::new(200, no_use()));
     let tree = next_look(cx, window);
     assert!(!tree.contains("Open blog"), "{tree}");
     assert_eq!(focused(&tree), "Open web of Example Website");
@@ -485,6 +635,27 @@ async fn a_failed_read_of_the_use_leaves_what_is_reserved(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+async fn an_older_installation_without_measurements_is_noticed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let missing = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("listNodeMetrics", missing);
+    fixture.answer_cluster(2);
+    let contract = contract(known("listNodeMetrics"));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
+    let (window, _) = on_map(cx, &fixture).await;
+    settle(cx);
+    // Only the measurements are missing, so the map stays.
+    assert_spoken(&spoken(cx, window), &["% reserved"]);
+    let older = cx.update(|cx| {
+        let session = Session::global(cx).read(cx);
+        session.compatibility().is_some_and(|found| found.older())
+    });
+    assert!(older);
+}
+
+#[gpui_kit::test]
 async fn a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture
@@ -552,6 +723,42 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
     assert_eq!(reads(), (4, 4));
     wait(cx);
     assert_eq!(reads(), (5, 5));
+}
+
+#[gpui_kit::test]
+async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(2);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let machine = Route::Node(machine_id(1).parse().unwrap());
+    let answer = || fixture.answer_machine(2, &machine_id(1));
+    answer();
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let used = "Processor 44% in use, 13% reserved. Memory ";
+    assert_spoken(&spoken(cx, window), &[used]);
+
+    visit(cx, window, &shell, Route::Connection);
+    for _ in 0..4 {
+        fixture.answer_cluster(2);
+        answer();
+        cx.executor().advance_clock(Duration::from_secs(15));
+        settle(cx);
+    }
+    // One step, so that no answer can land before the first frame.
+    let tree = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.go_to(machine, window, cx));
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+        .unwrap();
+    assert_spoken(&tree, &[r#""role": "Complementary""#]);
+    // Neither on the bars of its apps nor on its rings.
+    for old in ["% in use", "CPUs in use"] {
+        assert!(!tree.contains(old), "{old}: {tree}");
+    }
+    settle(cx);
+    assert_spoken(&spoken(cx, window), &[used]);
 }
 
 #[gpui_kit::test]

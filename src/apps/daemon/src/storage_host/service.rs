@@ -464,7 +464,7 @@ impl VolumeAuthority {
 impl<H> ServiceVolumeSlot<H> {
     /// Whether `job` attaches the same copy for `work` as a later writer than
     /// the one here. Control does so only once it counts this one as gone.
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     fn lapsed(&self, job: &WriterJob, work: PermanentWork) -> bool {
         self.object == job.object
             && self.work.permit.id < work.permit.id

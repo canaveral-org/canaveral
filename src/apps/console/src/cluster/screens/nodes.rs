@@ -9,7 +9,7 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, ElementId,
+    canvas, div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
@@ -21,7 +21,10 @@ use crate::{
         errors,
         forms::{self, BudgetForm},
         route::Route,
-        text::{self, cluster, nodes as words},
+        text::{
+            self, cluster,
+            nodes::{self as words, Names},
+        },
     },
 };
 
@@ -32,6 +35,12 @@ use super::{
     secret_dialog::{self, SecretDialog},
     Navigate,
 };
+
+/// The names of the machines read, for a record that has only their IDs.
+pub(super) fn names(nodes: &Entity<Live<Vec<Node>>>, cx: &App) -> Names {
+    let nodes = nodes.read(cx).state().loaded().into_iter().flatten();
+    nodes.map(|node| (node.id, node.name.clone())).collect()
+}
 
 /// The reads, made once an operator is signed in.
 struct Reads {
@@ -181,15 +190,18 @@ impl NodesScreen {
     }
 
     /// The panel beside the map, while a node is open.
-    fn panel(&self, reads: &Reads, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn panel(&self, reads: &Reads, narrow: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, node) = self.open.clone()?;
+        // Before the map itself is drawn, or the panel would start with what
+        // was known when it was last on screen.
+        reads.map.update(cx, |map, cx| map.seen(cx));
         let machine = reads.map.read(cx).machine(id, cx);
         // Its own read is the first to know of a new name.
         let read = node.read(cx).name(cx);
         let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
         let lit = reads.map.downgrade();
-        node.update(cx, |node, _| {
-            node.machine = machine;
+        node.update(cx, |node, cx| {
+            node.show(machine, cx);
             node.point = Some(Rc::new(move |app, on, cx| {
                 let _ = lit.update(cx, |map, cx| map.point(At::Panel, app, on, cx));
             }));
@@ -219,7 +231,15 @@ impl NodesScreen {
                     }
                 })
                 .relative()
+                .flex()
                 .flex_none()
+                .map(|this| {
+                    if narrow {
+                        this.w_full()
+                    } else {
+                        this.max_w(kit::most_beside())
+                    }
+                })
                 .h_full()
                 .child(self.take_focus())
                 .child(kit::side_panel(
@@ -309,6 +329,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -342,6 +363,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         let screen = cx.entity().downgrade();
         let shown: change_dialog::Done = Box::new(move |window, cx| {
@@ -355,7 +377,8 @@ impl NodesScreen {
     }
 
     /// Opens the dialog that revokes a join token.
-    pub fn revoke(&mut self, id: Id, version: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn revoke(&mut self, token: &JoinToken, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, version) = (token.id, token.version);
         let Some(tokens) = self.tokens().cloned() else {
             return;
         };
@@ -367,8 +390,10 @@ impl NodesScreen {
             send: Box::new(move |_, cx| api::revoke_join_token(&tokens, id, version, cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
+        change_dialog::takes_away(&self.dialog, cluster::token_name(token), cx);
     }
 
     /// Opens the dialog of a step of a control membership change.
@@ -426,6 +451,7 @@ impl NodesScreen {
                 }
             },
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -490,6 +516,7 @@ impl NodesScreen {
             cx,
         );
         let tokens = reads.tokens.clone();
+        let names = names(&reads.nodes, cx);
         let list = kit::live(
             "tokens-data",
             reads.tokens.read(cx).state(),
@@ -499,10 +526,10 @@ impl NodesScreen {
             },
             move |_, _, cx| tokens.update(cx, |live, cx| live.reload(cx)),
             |items| {
-                let rows = items
-                    .iter()
+                let rows = cluster::tokens_in_order(items)
+                    .into_iter()
                     .map(|token| {
-                        let (id, version) = (token.id, token.version);
+                        let (id, revoked) = (token.id, token.clone());
                         let actions = if token.state == JoinTokenState::Available {
                             vec![kit::action(
                                 ElementId::Name(format!("revoke-{id}").into()),
@@ -510,7 +537,7 @@ impl NodesScreen {
                                 Some(cluster::revoke(token)),
                                 true,
                                 cx.listener(move |this, _, window, cx| {
-                                    this.revoke(id, version, window, cx)
+                                    this.revoke(&revoked, window, cx)
                                 }),
                             )
                             .into_any_element()]
@@ -519,8 +546,8 @@ impl NodesScreen {
                         };
                         ListRow {
                             main: cluster::token_name(token),
-                            beside: cluster::token_detail(token),
-                            name: cluster::token_row_name(token),
+                            beside: cluster::token_detail(token, &names),
+                            name: cluster::token_row_name(token, &names),
                             current: false,
                             actions,
                         }
@@ -548,6 +575,7 @@ impl NodesScreen {
 
     fn control_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
         let control = reads.control.clone();
+        let names = names(&reads.nodes, cx);
         kit::live(
             "control-data",
             reads.control.read(cx).state(),
@@ -569,7 +597,7 @@ impl NodesScreen {
                     )
                     .into_any_element()
                 };
-                let pending = match cluster::pending(report) {
+                let pending = match cluster::pending(report, &names) {
                     None => div()
                         .flex()
                         .flex_col()
@@ -605,7 +633,7 @@ impl NodesScreen {
                     .awaiting_confirmation
                     .iter()
                     .map(|item| {
-                        let (node, detail) = cluster::awaiting(item);
+                        let (node, detail) = cluster::awaiting(item, &names);
                         ListRow {
                             name: format!("{node}, {detail}"),
                             main: node,
@@ -619,7 +647,7 @@ impl NodesScreen {
                     .progress
                     .iter()
                     .map(|item| {
-                        let (node, detail) = cluster::progress(item);
+                        let (node, detail) = cluster::progress(item, report.current.leader, &names);
                         ListRow {
                             name: format!("{node}, {detail}"),
                             main: node,
@@ -640,7 +668,7 @@ impl NodesScreen {
                     ))
                     .child(kit::fields(
                         "control-fields",
-                        cluster::committed(report),
+                        cluster::committed(report, &names),
                         cx,
                     ))
                     .child(kit::section(
@@ -707,10 +735,10 @@ impl NodesScreen {
 }
 
 impl Render for NodesScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(me) = self.session.read(cx).state().me() else {
             let text = super::signed_out(&self.session, cx);
-            return div().p_6().child(text).into_any_element();
+            return kit::scrolling("signed-out", div().p_6().child(text)).into_any_element();
         };
         let operator = me.account.operator;
         let Some(reads) = self.reads.as_ref().filter(|_| operator) else {
@@ -719,7 +747,8 @@ impl Render for NodesScreen {
         };
         let selected = self.open.as_ref().map(|(id, _)| *id);
         reads.map.update(cx, |map, _| map.selected = selected);
-        let panel = self.panel(reads, cx);
+        let narrow = kit::is_narrow(window, cx);
+        let panel = self.panel(reads, narrow, cx);
         let settings = self.settings.then(|| self.settings_part(reads, cx));
         let label = if self.settings {
             cluster::HIDE_SETTINGS
@@ -727,7 +756,7 @@ impl Render for NodesScreen {
             cluster::SETTINGS
         };
         let map = div()
-            .p(px(if panel.is_some() { 16. } else { 24. }))
+            .p(kit::points(if panel.is_some() { 16. } else { 24. }))
             .flex()
             .flex_col()
             .gap_8()
@@ -746,15 +775,15 @@ impl Render for NodesScreen {
         div()
             .size_full()
             .flex()
-            .child(
+            .children((!narrow || panel.is_none()).then(|| {
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(kit::scrolling("map-scroll", map)),
-            )
+                    .child(kit::scrolling("map-scroll", map))
+            }))
             .children(panel)
             .into_any_element()
     }

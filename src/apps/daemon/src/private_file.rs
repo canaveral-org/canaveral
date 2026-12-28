@@ -146,6 +146,11 @@ fn flush(file: &File) -> io::Result<()> {
 
 pub fn write_durable(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
     write(path, contents, replace)?;
+    sync_parent(path)
+}
+
+/// Makes the name of a file in its directory survive a power cut.
+pub fn sync_parent(path: &Path) -> io::Result<()> {
     flush(&File::open(parent(path))?)
 }
 
@@ -159,10 +164,46 @@ pub fn write_volatile(path: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// The start of the name that a daemon's report has until it is complete. Other
+/// programs can share the runtime directory, so it names its owner.
+const UNFINISHED_REPORT: &str = ".canaveral-report-";
+
+/// Replaces one of the daemon's reports in its runtime directory.
+pub fn write_report(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_as(UNFINISHED_REPORT, path, contents, true)
+}
+
+/// Removes reports that a killed daemon did not finish. The caller holds the
+/// lock of the runtime directory, so no daemon is writing one. A file that
+/// can't be removed doesn't keep the others; the first error is returned.
+pub fn clear_unfinished_reports(runtime: &Path) -> io::Result<()> {
+    let mut result = Ok(());
+    for entry in fs::read_dir(runtime)? {
+        let cleared = entry.and_then(|entry| {
+            let name = entry.file_name();
+            if !name
+                .as_encoded_bytes()
+                .starts_with(UNFINISHED_REPORT.as_bytes())
+            {
+                return Ok(());
+            }
+            remove(&entry.path())
+        });
+        result = result.and(cleared);
+    }
+    result
+}
+
 pub fn write(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
+    write_as(".tmp", path, contents, replace)
+}
+
+fn write_as(prefix: &str, path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
     let parent = parent(path);
     private_dir(parent)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    let mut file = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempfile_in(parent)?;
     file.write_all(contents)?;
     flush(file.as_file())?;
     if replace {
@@ -175,7 +216,7 @@ pub fn write(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
 
 pub fn remove_durable(path: &Path) -> io::Result<()> {
     remove(path)?;
-    flush(&File::open(parent(path))?)
+    sync_parent(path)
 }
 
 pub fn remove(path: &Path) -> io::Result<()> {

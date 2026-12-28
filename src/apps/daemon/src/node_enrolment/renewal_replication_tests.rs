@@ -46,6 +46,54 @@ struct FollowerDelay {
     release: tokio::sync::Notify,
 }
 
+/// One voter's Raft time, for a fixture that decides itself when leadership
+/// moves. A busy machine can hold up a leader for longer than an election
+/// waits, and a move that the test did not cause ends its scenario. A voter
+/// starts an election only when its own time says that the leader is gone, so
+/// time stands still for followers except while the fixture waits for a leader
+/// in [`elected`]. The leader keeps real time: its leases still run out, and it
+/// reconnects to voters after a cut. Sleeps, and so heartbeats and deadlines,
+/// are always real.
+struct ElectionClock(std::sync::Mutex<ElectionTime>);
+
+struct ElectionTime {
+    /// Real time that passed while this voter's time stood still.
+    skipped: Duration,
+    held: Option<std::time::Instant>,
+}
+
+impl ElectionClock {
+    fn new(held: bool) -> Self {
+        Self(std::sync::Mutex::new(ElectionTime {
+            skipped: Duration::ZERO,
+            held: held.then(|| TokioClock.now()),
+        }))
+    }
+
+    fn hold(&self) {
+        let mut time = self.0.lock().unwrap();
+        time.held.get_or_insert_with(|| TokioClock.now());
+    }
+
+    fn run(&self) {
+        let mut time = self.0.lock().unwrap();
+        if let Some(since) = time.held.take() {
+            time.skipped += TokioClock.now().saturating_duration_since(since);
+        }
+    }
+}
+
+impl Clock for ElectionClock {
+    fn now(&self) -> std::time::Instant {
+        let time = self.0.lock().unwrap();
+        time.held.unwrap_or_else(|| TokioClock.now()) - time.skipped
+    }
+
+    fn sleep(&self, duration: Duration) -> Task<'_, ()> {
+        TokioClock.sleep(duration)
+    }
+}
+
 impl Clock for FollowerDelay {
     fn now(&self) -> std::time::Instant {
         TokioClock.now()
@@ -129,6 +177,7 @@ pub(super) struct TestVoter {
     leaf_key: KeyPair,
     issued: Issued,
     pub(super) listener: Option<TcpListener>,
+    elections: Option<Arc<ElectionClock>>,
 }
 
 impl TestVoter {
@@ -150,6 +199,7 @@ impl TestVoter {
             leaf_key,
             issued,
             listener: Some(TcpListener::bind("127.0.0.1:0").await.unwrap()),
+            elections: None,
         }
     }
 
@@ -227,6 +277,9 @@ impl TestVoter {
         .unwrap_or_else(|_| panic!("seed {SEED}: previous transport did not close"));
         let mut options = ReplicationOptions::new(transport);
         options.timing_seed = SEED;
+        if let Some(elections) = &self.elections {
+            options.clock = elections.clone();
+        }
         options.membership_domain_effect = Some(Arc::new(ControlDomainEffect));
         options.gate = Arc::new(ControlRenewalGate::new(
             feature,
@@ -264,7 +317,7 @@ async fn enrol_voter(
         control: false,
         host: BTreeSet::from([HostRole::Vm]),
     };
-    propose(
+    tests::setup_write(
         store,
         None,
         operator,
@@ -277,9 +330,8 @@ async fn enrol_voter(
         },
         operation(100 + index * 10),
     )
-    .await
-    .unwrap();
-    propose(
+    .await;
+    tests::setup_write(
         store,
         None,
         Actor::Join(verifier),
@@ -296,9 +348,8 @@ async fn enrol_voter(
         },
         operation(101 + index * 10),
     )
-    .await
-    .unwrap();
-    let activated = propose(
+    .await;
+    let activated = tests::setup_write(
         store,
         None,
         Actor::Node(first.subject.actor()),
@@ -313,34 +364,28 @@ async fn enrol_voter(
         },
         operation(102 + index * 10),
     )
-    .await
-    .unwrap();
+    .await;
     let Applied::Resource(Resource::Node(current)) = activated else {
         panic!("activation did not return the enrolled node");
     };
-    let outcome = store
-        .propose(Command::V2(CommandV2 {
-            actor: operator,
-            at: now(),
-            operation: operation(103 + index * 10),
-            if_match: Some(current.version),
-            mutation: Mutation::ConfigureNode {
-                node: voter.subject.actor(),
-                name: None,
-                budgets: None,
-                tenancy: None,
-                roles: Some(NodeRoles {
-                    control: true,
-                    ..roles
-                }),
-            },
-        }))
-        .await
-        .unwrap();
-    assert!(matches!(
-        outcome,
-        Outcome::V1(Applied::Resource(Resource::Node(_)))
-    ));
+    let configured = tests::setup_write(
+        store,
+        Some(current.version),
+        operator,
+        Mutation::ConfigureNode {
+            node: voter.subject.actor(),
+            name: None,
+            budgets: None,
+            tenancy: None,
+            roles: Some(NodeRoles {
+                control: true,
+                ..roles
+            }),
+        },
+        operation(103 + index * 10),
+    )
+    .await;
+    assert!(matches!(configured, Applied::Resource(Resource::Node(_))));
 }
 
 async fn commit_membership(
@@ -443,7 +488,8 @@ async fn commit_membership_signed_by(
 
 // Under load the leader's Raft lease can lapse before the voters it just
 // promoted acknowledge a heartbeat. Its writes then return `Unavailable`
-// until a later heartbeat round renews the lease. Wait until this same
+// until a later heartbeat round renews the lease. A learner that did not answer
+// in time counts as behind, and the operator tries again. Wait until this same
 // leader confirms a quorum read before retrying.
 async fn lease_renewed(
     store: &SqliteStore,
@@ -453,7 +499,10 @@ async fn lease_renewed(
     barrier: &mut Option<Result<LeaderBarrier, LeaderBarrierError>>,
 ) {
     assert!(
-        matches!(error, MembershipError::Unavailable),
+        matches!(
+            error,
+            MembershipError::Unavailable | MembershipError::LearnerBehind
+        ),
         "seed {SEED}: membership {stage} failed: {error:?}"
     );
     wait_for_local_quorum(store, local, barrier).await;
@@ -652,7 +701,12 @@ async fn fixed_voters_with_clock(
     };
     let mut voters = Vec::new();
     for id in ids {
-        voters.push(TestVoter::new(id, directory().unwrap()).await);
+        let mut voter = TestVoter::new(id, directory().unwrap()).await;
+        if matches!(fixture, VoterFixture::VmMove { .. }) {
+            // The first voter leads while the others join.
+            voter.elections = Some(Arc::new(ElectionClock::new(!voters.is_empty())));
+        }
+        voters.push(voter);
     }
     eprintln!("renewal Raft transport seed {SEED}");
     let network = MemoryNetwork::new(SEED, clock);
@@ -691,7 +745,7 @@ async fn fixed_voters_with_clock(
         },
     )
     .await;
-    propose(
+    tests::setup_write(
         &leader,
         None,
         Actor::Node(first.subject.actor()),
@@ -702,8 +756,7 @@ async fn fixed_voters_with_clock(
         },
         operation(105),
     )
-    .await
-    .unwrap();
+    .await;
     if matches!(fixture, VoterFixture::Renewal) {
         place_host_vm(&leader, operator, first.subject, 0).await;
     }
@@ -786,7 +839,7 @@ async fn fixed_voters_with_clock(
         &voters,
     )
     .await;
-    let checkpoint = tokio::time::timeout(DEADLINE, async {
+    let checkpoint = tokio::time::timeout(SETTLE_LIMIT, async {
         let mut tick = tokio::time::interval(Duration::from_millis(20));
         loop {
             tick.tick().await;
@@ -1826,7 +1879,7 @@ pub(super) async fn renew_over_mtls(
     let exchange = async |attempt| {
         let mut stream = connect_heartbeat(endpoint, ca, client).await;
         send_heartbeat(&mut stream, heartbeat, attempt).await;
-        tokio::time::timeout(DEADLINE, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
+        tokio::time::timeout(SETTLE_LIMIT, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
             .await
             .unwrap()
             .unwrap()
@@ -1887,7 +1940,7 @@ async fn heartbeat_exchange(
 ) -> Reply {
     let mut stream = heartbeat_connection(endpoint, ca, client).await;
     send_heartbeat(&mut stream, heartbeat, attempt).await;
-    tokio::time::timeout(DEADLINE, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
+    tokio::time::timeout(SETTLE_LIMIT, read_frame::<Reply>(&mut stream, REPLY_LIMIT))
         .await
         .unwrap()
         .unwrap()
@@ -1923,7 +1976,7 @@ pub(super) async fn connect_heartbeat(
     root: &PublicControlCa,
     identity: (&KeyPair, &Issued),
 ) -> tokio_rustls::client::TlsStream<TcpStream> {
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         loop {
             if let Ok(stream) =
                 connect(&[endpoint], std::slice::from_ref(root), Some(identity)).await
@@ -1942,7 +1995,10 @@ pub(super) async fn elected(
     stores: &[Arc<SqliteStore>],
     excluded: Option<usize>,
 ) -> usize {
-    let result = tokio::time::timeout(Duration::from_secs(45), async {
+    for clock in voters.iter().filter_map(|voter| voter.elections.as_ref()) {
+        clock.run();
+    }
+    let result = tokio::time::timeout(SETTLE_LIMIT, async {
         let mut poll = tokio::time::interval(Duration::from_millis(20));
         loop {
             poll.tick().await;
@@ -1961,6 +2017,11 @@ pub(super) async fn elected(
     })
     .await;
     if let Ok(index) = result {
+        for (follower, voter) in voters.iter().enumerate() {
+            if let Some(clock) = voter.elections.as_ref().filter(|_| follower != index) {
+                clock.hold();
+            }
+        }
         return index;
     }
     for (index, store) in stores.iter().enumerate() {

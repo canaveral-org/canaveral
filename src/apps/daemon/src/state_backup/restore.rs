@@ -1,6 +1,6 @@
 //! Turn a backup into the state of a new machine.
 
-use super::{sealed, Contents, IDENTITY, OPTIONAL, STORE, WRAPPING_KEY};
+use super::{sealed, Contents, IDENTITY, OPTIONAL, STORE, WRAPPING_KEYS};
 use crate::{
     config, local,
     local_cli::Failure,
@@ -107,10 +107,15 @@ impl Restore {
             "backupMadeAt": request.created_at,
             "addresses": restored,
         });
-        // Its place is a setting, which this command does not read.
-        let key = state.join(WRAPPING_KEY);
-        if key.try_exists().map_err(startup)? {
-            report["wrappingKeyFile"] = json!(key);
+        // Their places are settings, which this command does not read.
+        let mut keys = Vec::new();
+        for key in WRAPPING_KEYS.map(|name| state.join(name)) {
+            if key.try_exists().map_err(startup)? {
+                keys.push(key);
+            }
+        }
+        if !keys.is_empty() {
+            report["wrappingKeyFiles"] = json!(keys);
         }
         Ok(report)
     }
@@ -297,7 +302,8 @@ fn unpack(mut content: impl Read, new: &Path) -> Result<Contents, Failure> {
     let known = |name: &str| {
         IDENTITY.contains(&name)
             || OPTIONAL.contains(&name)
-            || [WRAPPING_KEY, STORE].contains(&name)
+            || WRAPPING_KEYS.contains(&name)
+            || name == STORE
     };
     let complete = IDENTITY
         .iter()
