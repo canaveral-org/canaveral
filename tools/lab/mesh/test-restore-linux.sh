@@ -188,13 +188,9 @@ project=10000000-0000-4000-8000-000000000002
 cli org create fixture --id $org --self-owner >/dev/null
 cli project --organisation $org create fixture --id $project >/dev/null
 # Let the project start images from a registry.
-policy() {
-  jq -r '"header = \"Authorization: Bearer " + .token + "\""' "$scratch/session.json" |
-    on control curl -fsS --config - "$@" "http://127.0.0.1:18080/api/v1/organisations/$org/projects/$project/ephemeral-policy"
-}
-policy | jq '.imageSources = ["registry"]' >"$scratch/policy"
-policy -X PUT -H 'Content-Type: application/json' -H 'Operation-Id: 10000000-0000-4000-8000-000000000008' \
-  --data-binary "@$scratch/policy" >/dev/null
+environments=(environment --organisation "$org" --project "$project")
+cli "${environments[@]}" policy | jq '.imageSources = ["registry"]' >"$scratch/policy"
+cli "${environments[@]}" set-policy --spec "$scratch/policy" >/dev/null
 
 tool() {
   local path
