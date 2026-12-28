@@ -12,11 +12,20 @@ use clap_complete::{
     engine::{ArgValueCandidates, CompletionCandidate},
     env::{CompleteEnv, Shells},
 };
-use std::{collections::BTreeMap, ffi::OsString, io::Write, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    io::Write,
+    path::PathBuf,
+    sync::{mpsc, OnceLock},
+    time::Duration,
+};
 use uuid::Uuid;
 
 /// Set by the script of a shell when it asks for suggestions.
 const VARIABLE: &str = "CANAVERAL_COMPLETE";
+/// Which word the cursor is in, from the scripts of clap.
+const INDEX: &str = "_CLAP_COMPLETE_INDEX";
 /// A Tab that waits longer feels broken. Without an answer it suggests nothing.
 const PATIENCE: Duration = Duration::from_millis(1500);
 /// The names that the install script gives this program.
@@ -55,26 +64,65 @@ impl Shell {
 /// program goes on. Call it before there are threads: it changes the
 /// environment.
 pub fn answer() {
-    CompleteEnv::with_factory(|| {
-        let (words, at) = asked();
-        match words.get(at).is_none_or(|word| word.is_empty()) {
-            true => quiet(Args::command()),
-            false => Args::command(),
-        }
+    if std::env::var_os(VARIABLE).is_none() {
+        return;
+    }
+    let line = Line::asked();
+    std::env::set_var(INDEX, line.before.len().to_string());
+    let program = std::env::args_os().take(1).chain([OsString::from("--")]);
+    let words = line.before.iter().chain([&line.word]).cloned();
+    let answered = CompleteEnv::with_factory(|| match line.word.is_empty() {
+        true => quiet(Args::command()),
+        false => Args::command(),
     })
     .var(VARIABLE)
-    .complete();
+    .try_complete(
+        program.chain(words),
+        std::env::current_dir().ok().as_deref(),
+    );
+    if answered.unwrap_or_else(|error| error.exit()) {
+        std::process::exit(0);
+    }
 }
 
-/// The words of the command line, and which one the cursor is at. Without an
-/// index it is the last one, as in fish.
-fn asked() -> (Vec<OsString>, usize) {
-    let words = std::env::args_os().skip_while(|word| word != "--").skip(1);
-    let words: Vec<_> = words.collect();
-    let index = std::env::var("_CLAP_COMPLETE_INDEX").ok();
-    let index = index.and_then(|index| index.parse().ok());
-    let last = words.len().saturating_sub(1);
-    (words, index.unwrap_or(last))
+/// What a person typed up to the cursor.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Line {
+    before: Vec<OsString>,
+    /// The word that the cursor is in, which is empty after a space.
+    word: OsString,
+}
+
+impl Line {
+    /// The line that the shell asked about.
+    fn asked() -> &'static Self {
+        static ASKED: OnceLock<Line> = OnceLock::new();
+        ASKED.get_or_init(|| {
+            let words = std::env::args_os().skip_while(|word| word != "--").skip(1);
+            let index = std::env::var(INDEX).ok();
+            Self::read(words.collect(), index.and_then(|index| index.parse().ok()))
+        })
+    }
+
+    /// Without an index the cursor is in the last word, as in fish. Bash splits
+    /// `--api=http://host:1` at each `=` and `:` and replaces only the last
+    /// piece, so a value is a word of its own while the person types it.
+    fn read(mut words: Vec<OsString>, index: Option<usize>) -> Self {
+        words.truncate(index.map_or(words.len(), |index| index.saturating_add(1)));
+        let mut word = match index {
+            Some(index) if index >= words.len() => OsString::new(),
+            _ => words.pop().unwrap_or_default(),
+        };
+        if word == "=" {
+            word.clear();
+        } else if words.last().is_some_and(|last| last == "=") {
+            words.pop();
+        }
+        Self {
+            before: joined(words),
+            word,
+        }
+    }
 }
 
 /// The command with its options hidden, for an empty word. Beside every option
@@ -114,33 +162,36 @@ pub(super) fn resources() -> ArgValueCandidates {
 /// Suggestions are a help, so a failure is silent: the command that the person
 /// runs next explains it.
 fn suggest(names: Names) -> Vec<CompletionCandidate> {
-    let (words, at) = asked();
-    let find = || {
-        let typed = Typed::read(words, at)?;
-        let api = typed.api()?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .ok()?;
-        let found = runtime
-            .block_on(async { tokio::time::timeout(PATIENCE, typed.find(&api, names)).await });
-        // A slow name server must not hold up the end either.
-        runtime.shutdown_background();
-        found.ok()?.ok()
-    };
-    find().map(candidates).unwrap_or_default()
+    let (answer, found) = mpsc::channel();
+    // On a thread, because the files of the profile can be locked and a name
+    // server can be slow. The end of the program ends it.
+    std::thread::spawn(move || {
+        let find = || {
+            let typed = Typed::read(&Line::asked().before)?;
+            let api = typed.api()?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()?;
+            runtime.block_on(typed.find(&api, names)).ok()
+        };
+        let _ = answer.send(find());
+    });
+    let found = found.recv_timeout(PATIENCE).ok().flatten();
+    found.map(candidates).unwrap_or_default()
 }
 
 /// The words before the cursor, as the command itself would read them.
 struct Typed(ArgMatches);
 
 impl Typed {
-    fn read(mut words: Vec<OsString>, at: usize) -> Option<Self> {
-        words.truncate(at);
-        let mut words = joined(words);
+    fn read(before: &[OsString]) -> Option<Self> {
+        let mut words = before;
         // The option that the cursor gives a value to has none yet.
-        if words.last()?.to_string_lossy().starts_with('-') {
-            words.pop();
+        if let [rest @ .., last] = words {
+            if awaits_value(&last.to_string_lossy()) {
+                words = rest;
+            }
         }
         let command = Args::command().ignore_errors(true);
         command.try_get_matches_from(words).ok().map(Self)
@@ -198,7 +249,16 @@ impl Typed {
     }
 }
 
-/// Bash splits `--api=http://host:1` at each `=` and `:`.
+/// Whether a word is an option without a value in the same word, as
+/// `--project=shop` and `-pshop` have.
+fn awaits_value(word: &str) -> bool {
+    match word.strip_prefix("--") {
+        Some(long) => !long.contains('='),
+        None => word.len() == 2 && word.starts_with('-'),
+    }
+}
+
+/// What bash split, whole again.
 fn joined(words: Vec<OsString>) -> Vec<OsString> {
     let mut whole: Vec<OsString> = Vec::new();
     let mut open = false;
@@ -251,10 +311,12 @@ mod tests {
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
     use serde_json::{json, Value};
 
+    fn words(line: &str) -> Vec<OsString> {
+        line.split(' ').map(OsString::from).collect()
+    }
+
     fn typed(line: &str) -> Typed {
-        let words: Vec<_> = line.split(' ').map(OsString::from).collect();
-        let last = words.len() - 1;
-        Typed::read(words, last).unwrap()
+        Typed::read(&Line::read(words(line), None).before).unwrap()
     }
 
     fn id(number: u128) -> Uuid {
@@ -325,6 +387,18 @@ mod tests {
             ("cvl service --organisation = acme -p ", name("acme"), None),
             ("cvl member -o acme list -p ", name("acme"), None),
             ("cvl use acme ", name("acme"), None),
+            (
+                "cvl service --project=shop -oacme delete ",
+                name("acme"),
+                name("shop"),
+            ),
+            ("cvl service delete --project = shop ", None, None),
+            (
+                "cvl service --organisation=acme --project=",
+                name("acme"),
+                None,
+            ),
+            ("cvl member list --project=shop ", None, name("shop")),
             // A command that is not complete, or wrong elsewhere.
             (
                 "cvl permanent -o acme -p shop vm show ",
@@ -347,10 +421,57 @@ mod tests {
         let split = typed("cvl --api http : //localhost : 81 --profile lab use ");
         assert_eq!(split.value::<Url>("api").unwrap().port(), Some(81));
         assert_eq!(split.value::<String>("profile").unwrap(), "lab");
-        // What stands behind the cursor does not count.
-        let words = ["cvl", "service", "-o", "", "delete", "web"].map(OsString::from);
-        let before = Typed::read(words.into(), 3).unwrap();
-        assert_eq!(before.place().organisation, None);
+        for line in ["cvl use --profile=lab ", "cvl use --profile = lab "] {
+            assert_eq!(typed(line).value::<String>("profile").unwrap(), "lab");
+        }
+    }
+
+    #[test]
+    fn the_word_at_the_cursor_is_the_one_that_the_shell_replaces() {
+        let read = |line: &str, index| {
+            let line = Line::read(words(line), index);
+            (line.before, line.word)
+        };
+        let expected = |before: &str, word: &str| (words(before), OsString::from(word));
+        for (line, index, before, word) in [
+            // zsh and fish keep an option and its value together.
+            (
+                "cvl service --project=sh",
+                None,
+                "cvl service",
+                "--project=sh",
+            ),
+            (
+                "cvl use --profile=lab ",
+                Some(3),
+                "cvl use --profile=lab",
+                "",
+            ),
+            // Bash replaces only what follows the last of its splits.
+            (
+                "cvl service --project = sh",
+                Some(4),
+                "cvl service --project",
+                "sh",
+            ),
+            (
+                "cvl service --project =",
+                Some(3),
+                "cvl service --project",
+                "",
+            ),
+            (
+                "cvl use --profile = lab ",
+                Some(5),
+                "cvl use --profile=lab",
+                "",
+            ),
+            // What follows the cursor does not count.
+            ("cvl service delete web", Some(2), "cvl service", "delete"),
+            ("cvl service", Some(2), "cvl service", ""),
+        ] {
+            assert_eq!(read(line, index), expected(before, word), "{line}");
+        }
     }
 
     #[tokio::test]

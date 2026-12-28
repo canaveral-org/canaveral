@@ -54,6 +54,7 @@ coverage:
         tests:
           - canaveral-bin::cli::completion::tests::only_plain_names_are_suggested_and_the_rest_by_id
           - canaveral-bin::cli::completion::tests::words_are_read_as_the_command_reads_them
+          - canaveral-bin::cli::completion::tests::the_word_at_the_cursor_is_the_one_that_the_shell_replaces
           - canaveral-bin::cli::completion::tests::names_come_from_the_place_and_kind_that_were_typed
           - profiles::a_shell_completes_commands_and_the_names_of_the_cluster
           - profiles::each_shell_gets_a_script_for_both_names
