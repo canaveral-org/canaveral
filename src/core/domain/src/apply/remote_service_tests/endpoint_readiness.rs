@@ -7,6 +7,9 @@
 
 use super::*;
 
+#[path = "endpoint_readiness/hostnames.rs"]
+mod hostnames;
+
 const ROUTE_PORT: u16 = 9000;
 const SERVICE_PORT: u16 = 8080;
 
@@ -94,6 +97,7 @@ fn published() -> Published {
     spec.containers[0].ports = vec![ServicePort {
         name: "http".into(),
         port: SERVICE_PORT,
+        clients: None,
     }];
     spec.containers[0].health_check = Some(HealthCheck {
         port: "http".into(),
@@ -325,7 +329,16 @@ impl Published {
         }
     }
 
+    /// A refresh of an ingress node from before HTTPS.
     fn projection(&mut self) -> IngressProjection {
+        self.projection_of(false, IngressObservations::default())
+    }
+
+    fn projection_of(
+        &mut self,
+        serves_https: bool,
+        observations: IngressObservations,
+    ) -> IngressProjection {
         let identity_revision = fixture_node(&self.tx, HOST).cluster.identity.revision;
         let seq = self.next();
         let applied = at_committed_clock(
@@ -337,8 +350,9 @@ impl Published {
                 Mutation::IssueIngressProjection {
                     node: HOST,
                     identity_revision,
-                    observations: IngressObservations::default(),
+                    observations,
                     challenge_ack: None,
+                    serves_https,
                 },
             ),
         );
@@ -809,3 +823,6 @@ fn the_ready_set_is_bounded_by_the_service_replica_limit() {
         works
     );
 }
+
+#[path = "endpoint_readiness/client_targets.rs"]
+mod client_targets;
