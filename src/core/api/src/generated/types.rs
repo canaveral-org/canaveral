@@ -12940,6 +12940,8 @@ pub struct VmResource {
     pub managed_by: PermanentManager,
     pub observed: Vec<PermanentReplicaReport>,
     pub project: PermanentProjectScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replica_steps: Option<Vec<ServiceReplicaSteps>>,
     pub spec: VmSpec,
     pub state: PermanentState,
     pub version: Version,
@@ -12956,6 +12958,8 @@ impl Validate for VmResource {
         validate::field(&self.observed, "observed", &[Check::MinItems(0), Check::MaxItems(32)])?;
         self.observed.validate().map_err(|e| e.within("observed"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
+        validate::field(&self.replica_steps, "replicaSteps", &[Check::MinItems(1), Check::MaxItems(1)])?;
+        self.replica_steps.validate().map_err(|e| e.within("replicaSteps"))?;
         self.spec.validate().map_err(|e| e.within("spec"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.version.validate().map_err(|e| e.within("version"))?;

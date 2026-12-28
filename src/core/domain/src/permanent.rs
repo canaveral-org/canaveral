@@ -163,8 +163,8 @@ pub struct PermanentResource {
     pub drift: Option<PermanentManager>,
     pub observed: Vec<ReplicaReport>,
     pub conditions: Vec<PermanentCondition>,
-    /// Derived from committed state when a service is read, one entry per
-    /// desired replica slot. Never stored: publishing clears it.
+    /// Derived from committed state when a service or VM is read, one entry
+    /// per desired replica slot. Never stored: publishing clears it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replica_steps: Vec<ReplicaSteps>,
     /// Derived publication state on single-resource reads only.

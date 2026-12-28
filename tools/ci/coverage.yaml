@@ -4195,6 +4195,13 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_host_that_runs_only_vms_joins_a_project_network_through_the_log
   - capabilities:
+      - feature:vm-read-names-its-node
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::a_vm_that_can_move_or_has_a_macos_guest_says_which_node_it_is_on
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there
+  - capabilities:
       - feature:vm-linux-network-namespace
     checks:
       - job: core/vm-linux

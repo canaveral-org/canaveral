@@ -7633,6 +7633,13 @@ components:
           type: array
         project:
           $ref: '#/components/schemas/PermanentProjectScope'
+        replicaSteps:
+          description: The node that the virtual machine is placed on, or why it has none yet. Present on a single read while the virtual machine is desired and not stopped. A virtual machine that moves between nodes, or with a macOS guest, has it only while it is placed. Absent from pages, watch events and write responses.
+          items:
+            $ref: '#/components/schemas/ServiceReplicaSteps'
+          maxItems: 1
+          minItems: 1
+          type: array
         spec:
           $ref: '#/components/schemas/VmSpec'
         state:
