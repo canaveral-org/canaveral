@@ -6358,7 +6358,7 @@
             "type": "string"
           },
           "networks": {
-            "description": "Empty when the network service of the machine does not answer.",
+            "description": "Empty when the machine could not read them. Its log says why then.",
             "items": {
               "$ref": "#/components/schemas/NodeNetworkPort"
             },
