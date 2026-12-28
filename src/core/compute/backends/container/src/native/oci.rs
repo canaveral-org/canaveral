@@ -374,7 +374,6 @@ mod tests {
                 .try_into()
                 .unwrap(),
             working_directory: None,
-            working_directory: None,
             command: vec!["/bin/process".into(), "fixture".into()],
             environment: [("LANG".into(), "C".into())].into(),
             limits: Limits {
