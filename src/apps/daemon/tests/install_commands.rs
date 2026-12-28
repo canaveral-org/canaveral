@@ -20,6 +20,19 @@ fn installer_commands_are_advertised_only_when_enabled() {
     }
 }
 
+#[cfg(all(unix, not(target_os = "linux"), feature = "installer"))]
+#[test]
+fn taking_over_a_setup_is_refused_outside_linux() {
+    let output = Command::new(BIN)
+        .env_clear()
+        .args(["install", "--mode", "host-join", "--adopt", "{}"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("taking over a setup requires Linux"));
+}
+
 #[cfg(all(unix, not(feature = "installer")))]
 #[test]
 fn installer_free_cli_rejects_both_service_commands() {

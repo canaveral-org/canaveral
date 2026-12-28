@@ -15,8 +15,9 @@ use crate::{
 use canaveral_domain::{ErrorCode, LossTimingProfile};
 use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
 use canaverald::{
-    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, serve_ports, ApiPorts,
-    Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
+    capability_lines::CarriedConnector, control_features::OrdinaryRenewal,
+    initialise_durable_with_loss_policy, serve_ports, ApiPorts, Bootstrap, BoundListener,
+    CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
 use futures_util::{future::Shared, FutureExt};
 use std::{
@@ -851,6 +852,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             let _ = local_volumes;
             std::future::ready(())
         };
+        let copies = Arc::new(state_backup::copies::Copies::new(
+            &state,
+            store.identity(),
+        ));
+        if backup.is_some() {
+            enrolment.offer_backups(Arc::clone(&copies));
+        }
         // After a restore, anything that lets work run waits. The API answers.
         let held = state_backup::hold(&state).shared();
         let stop = stop_receiver.clone();
@@ -861,6 +869,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
         let microvms = Arc::clone(&enrolment.microvms);
+        let lines = Arc::clone(&enrolment.lines);
         let agents = Arc::clone(&microvms);
         let transport = node_enrolment::listen(
             enrolment,
@@ -891,14 +900,14 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let (backup_sender, backup_status) = tokio::sync::watch::channel(Default::default());
         let backups = async {
             match backup {
-                Some(settings) => state_backup::run(&store, settings, backup_sender).await,
+                Some(settings) => state_backup::run(&store, settings, &copies, backup_sender).await,
                 None => std::future::pending().await,
             }
         };
         let inventory = async {
             if host {
                 let node = bootstrap.node;
-                node.report(&*store, &state, change_signal.clone(), async || {
+                node.report(&*store, &state, change_signal.clone(), !local_volumes, async || {
                     host_role.is_none()
                         || node_enrolment::reports_from_its_store(&store, node.actor()).await
                 })
@@ -956,11 +965,15 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 let ports = ApiPorts {
                     store: Arc::clone(&store),
                     diagnostics: Some(diagnostics),
-                    // MicroVMs on workers are the only targets that control
-                    // reaches. Calls for any other target are refused.
+                    // MicroVMs and simulators on workers are the only targets
+                    // that control reaches. Calls for any other target are
+                    // refused.
                     capabilities: CapabilityPorts::Local {
                         node: bootstrap.node.actor(),
-                        connector: agents,
+                        connector: Arc::new(CarriedConnector {
+                            targets: lines,
+                            others: agents,
+                        }),
                     },
                 };
                 serve_ports(listener, ports, signals.wait())
@@ -1002,7 +1015,10 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                                 &runtime,
                                 renewal,
                                 member_mesh,
-                                Default::default(),
+                                node_enrolment::MemberServices {
+                                    executor_volumes: !local_volumes,
+                                    ..Default::default()
+                                },
                                 std::future::pending(),
                             )
                             .await;
