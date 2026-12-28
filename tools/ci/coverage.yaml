@@ -44,7 +44,16 @@ coverage:
           - canaveral-bin::cli::context::tests::a_remembered_project_is_used_only_in_its_own_organisation
           - canaveral-bin::cli::context::tests::a_name_that_fits_two_things_is_never_guessed
           - canaveral-bin::cli::context::tests::a_repeat_reaches_the_same_organisation_and_project_or_none
+          - canaveral-bin::cli::context::tests::a_project_is_described_by_name_or_else_by_id
+          - profiles::a_remembered_project_never_changes_what_member_and_work_are_about
           - canaveral-bin::cli::outcome_tests::shared_options_never_replace_the_help_of_a_command
+  - capabilities:
+      - feature:cli-status-overview
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::overview::tests::status_shows_ready_copies_and_why_the_rest_waits
+          - canaveral-bin::cli::overview::tests::a_member_sees_their_services_without_the_machines
   - capabilities:
       - feature:cli-readable-output
     checks:
@@ -18463,6 +18472,16 @@ coverage:
       - job: core/console
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
+          - canaveral_console::canvas::tests::arrange::all_blocks_are_arranged_from_the_menu_and_come_back_in_one_step
+          - canaveral_console::canvas::tests::arrange::a_block_that_may_not_move_stays_while_the_others_are_arranged
+          - canaveral_console::canvas::tests::arrange::what_is_fixed_stays_and_is_not_covered
+          - canaveral_console::canvas::tests::arrange::any_canvas_is_arranged_once_and_covers_nothing
+          - canaveral_console::canvas::tests::arrange::a_collapsed_group_is_arranged_as_one_block
+          - canaveral_console::canvas::tests::arrange::a_group_stays_together_with_nothing_else_in_it
+          - canaveral_console::canvas::tests::arrange::what_lines_join_stands_from_left_to_right
+          - canaveral_console::canvas::tests::arrange::lines_do_not_cross_when_another_order_prevents_it
+          - canaveral_console::canvas::tests::arrange::circles_doubled_lines_and_lines_to_itself_are_arranged
+          - canaveral_console::canvas::tests::arrange::many_blocks_fit_the_shape_of_a_window
           - canaveral_console::canvas::tests::find::the_map_shows_what_is_out_of_sight_and_goes_there
           - canaveral_console::canvas::tests::find::a_block_that_is_shown_is_not_below_the_map
           - canaveral_console::canvas::tests::find::the_map_makes_way_for_the_one_selected_block
