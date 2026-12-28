@@ -20,7 +20,8 @@ mod netlink;
 pub use host_link::{close_host_link, host_link_mark, prepare_host_link, remove_host_link};
 #[cfg(target_os = "linux")]
 pub use host_namespace::{
-    lock_namespaces, missing_kernel_features, namespace_exists, prepare_namespace, remove_namespace,
+    lock_namespaces, missing_kernel_features, namespace_exists, prepare_namespace,
+    remove_namespace, restore_bridge_filter,
 };
 #[cfg(target_os = "linux")]
 pub use native::{

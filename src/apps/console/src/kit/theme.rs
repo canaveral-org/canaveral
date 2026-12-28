@@ -7,17 +7,31 @@ use gpui_kit::{
     App, SharedString, Subscription, Window, WindowAppearance,
 };
 
+use super::text_size;
 use crate::model::palette::{Appearance, Palette, Rgb};
 
 pub(super) fn init(cx: &mut App) {
+    configure(cx);
     Theme::update(cx, |theme| {
-        theme.light_theme = Rc::new(config(Appearance::Light));
-        theme.dark_theme = Rc::new(config(Appearance::Dark));
         // The outer ring is cut off on navigation rows, which clip their
         // content. This draws a line inside the edge of every control instead.
         theme.focus_ring = false;
     });
     apply(appearance(cx.window_appearance()), cx);
+}
+
+fn configure(cx: &mut App) {
+    let scale = text_size::scale(cx);
+    Theme::update(cx, |theme| {
+        theme.light_theme = Rc::new(config(Appearance::Light, scale));
+        theme.dark_theme = Rc::new(config(Appearance::Dark, scale));
+    });
+}
+
+/// Shows every window with the size of text in use.
+pub(super) fn resize(cx: &mut App) {
+    configure(cx);
+    apply(shown(cx), cx);
 }
 
 /// Keeps the theme in the appearance the system has for this window. There is
@@ -60,7 +74,7 @@ fn mode(appearance: Appearance) -> ThemeMode {
     }
 }
 
-fn config(appearance: Appearance) -> ThemeConfig {
+fn config(appearance: Appearance, scale: f32) -> ThemeConfig {
     let mut config = ThemeConfig::default();
     config.name = match appearance {
         Appearance::Light => "Canaveral light",
@@ -68,6 +82,9 @@ fn config(appearance: Appearance) -> ThemeConfig {
     }
     .into();
     config.mode = mode(appearance);
+    // The library measures nearly everything by the text.
+    config.font_size = Some(text_size::TEXT * scale);
+    config.mono_font_size = Some(text_size::MONO * scale);
     config.radius = Some(6);
     // Dialogs and sheets have soft, large corners.
     config.radius_lg = Some(20);
@@ -160,6 +177,21 @@ mod tests {
                 // Painted surfaces come from a second copy of the colours.
                 assert_eq!(theme.tokens.sidebar.color, hsla(palette.grouped));
             }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_size_of_the_text_stays_when_the_appearance_changes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            super::super::init(cx);
+            text_size::set(150, cx);
+            for appearance in [Appearance::Dark, Appearance::Light] {
+                apply(appearance, cx);
+                assert_eq!(f32::from(cx.theme().font_size), 24.);
+                assert_eq!(f32::from(cx.theme().mono_font_size), 19.5);
+            }
+            text_size::set(100, cx);
+            assert_eq!(f32::from(cx.theme().font_size), 16.);
         });
     }
 
