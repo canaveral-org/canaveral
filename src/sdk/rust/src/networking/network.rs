@@ -25,6 +25,8 @@ use std::{
     pin::Pin,
     task::{Context, Poll},
 };
+#[cfg(feature = "local-port")]
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use uuid::Uuid;
 
 const NETWORK_PROTOCOL: &str = "canaveral.network.v1";
@@ -34,6 +36,10 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// The most that one binary frame carries, which is also the most that one
 /// credit event grants.
 pub const MAX_FRAME_BYTES: usize = 32768;
+/// How much a relayed connection holds for a slow local program before it
+/// stops reading from the API.
+#[cfg(feature = "local-port")]
+const MAX_WAITING_BYTES: usize = 8 * MAX_FRAME_BYTES;
 
 impl CanaveralClient {
     /// Open one TCP connection to the named port of a service, which has to
@@ -277,6 +283,54 @@ impl NetworkStream {
                 control(&mut socket, &bare(NetworkControlVariant1Type::Close)).await
             }
             None => Ok(()),
+        }
+    }
+
+    /// Pass bytes between this stream and `local` until both have sent their
+    /// last, so that a program can use the connection as if it were its own.
+    ///
+    /// An error is the API's reason or a lost connection. What `local` got
+    /// until then may be only a part, so close it in a way that shows that.
+    /// When `local` itself fails, the stream ends without an error.
+    #[cfg(feature = "local-port")]
+    pub async fn relay(
+        mut self,
+        local: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    ) -> Result<(), Error> {
+        let (mut read, mut write) = tokio::io::split(local);
+        let mut buffer = vec![0; MAX_FRAME_BYTES];
+        // The data being written to `local`, and how much of it is.
+        let mut front = Vec::new();
+        let mut written = 0;
+        let mut local_told = false;
+        loop {
+            if written == front.len() {
+                front = self.pending.pop_front().unwrap_or_default();
+                written = 0;
+            }
+            if front.is_empty() && self.peer_done && !local_told {
+                local_told = true;
+                if write.shutdown().await.is_err() {
+                    return self.close().await;
+                }
+            }
+            if front.is_empty() && self.finished {
+                return Ok(());
+            }
+            let room = self.credit.min(MAX_FRAME_BYTES);
+            let waiting: usize = self.pending.iter().map(Vec::len).sum();
+            tokio::select! {
+                stepped = self.step(), if waiting < MAX_WAITING_BYTES && !self.finished => stepped?,
+                read = read.read(&mut buffer[..room]), if room > 0 && !self.half_closed && !self.finished => match read {
+                    Ok(0) => self.half_close().await?,
+                    Ok(bytes) => self.write(&buffer[..bytes]).await?,
+                    Err(_) => return self.close().await,
+                },
+                wrote = write.write(&front[written..]), if !front.is_empty() => match wrote {
+                    Ok(bytes) if bytes > 0 => written += bytes,
+                    _ => return self.close().await,
+                },
+            }
         }
     }
 

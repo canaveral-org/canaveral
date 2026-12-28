@@ -380,6 +380,8 @@ pub(super) enum Key {
         project_read: bool,
         #[arg(long)]
         permanent_write: bool,
+        #[arg(long, help = "Reach service ports that are open to clients")]
+        client_connect: bool,
     },
     List(Page),
     Show {
@@ -401,12 +403,14 @@ impl Key {
                 id,
                 project_read,
                 permanent_write,
+                client_connect,
             } => {
                 let id = id.unwrap_or_else(Uuid::new_v4);
                 let token = token(CredentialKind::ProjectKey)?;
                 let actions = [
                     project_read.then_some(KeyAction::ProjectRead),
                     permanent_write.then_some(KeyAction::PermanentWrite),
+                    client_connect.then_some(KeyAction::ClientConnect),
                 ]
                 .into_iter()
                 .flatten()

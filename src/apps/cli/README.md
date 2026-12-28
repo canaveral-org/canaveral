@@ -62,6 +62,7 @@ an SSH port forward.
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
+| `connect` | Reach a private service from this computer (preview) |
 | `database`, `volume` | Storage (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 

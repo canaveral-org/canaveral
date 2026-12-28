@@ -15,6 +15,9 @@ mod generated;
 mod generated_support;
 #[path = "cluster/join.rs"]
 mod join;
+#[cfg(feature = "local-port")]
+#[path = "networking/local_port.rs"]
+mod local_port;
 mod mutation;
 #[path = "networking/network.rs"]
 mod network;
@@ -46,6 +49,8 @@ pub use generated::options::*;
 /// The wire types of the API, generated from its contract.
 pub use generated::types;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
+#[cfg(feature = "local-port")]
+pub use local_port::{LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress};
 pub use mutation::{
     establishes_outcome, refused_before_change, UncertainMutationError, UncertainReason,
 };

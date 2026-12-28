@@ -1,0 +1,313 @@
+//! `canaveral connect` as a person runs it: the real program, a local
+//! connection through it, and an API that accepts or refuses.
+
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        State,
+    },
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use canaveral_sdk::{generate_credential, stored::SessionStore, ApiOrigin, CredentialKind};
+use serde_json::{json, Value};
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+    process::{Child, Command},
+    time::timeout,
+};
+
+const LIMIT: Duration = Duration::from_secs(20);
+const ORGANISATION: &str = "00000000-0000-0000-0000-000000000001";
+const PROJECT: &str = "00000000-0000-0000-0000-000000000002";
+const SERVICE: &str = "00000000-0000-0000-0000-000000000003";
+
+#[derive(Clone, Default)]
+struct Api {
+    services: Arc<Mutex<Vec<Value>>>,
+    /// Refuses connections with this status and code.
+    refusal: Arc<Mutex<Option<(u16, &'static str)>>>,
+    /// The bearer credential and port name of each connection.
+    seen: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+/// A service with these ports, as the API describes it.
+fn service(name: &str, ports: Value) -> Value {
+    json!({
+        "id": SERVICE, "conditions": [], "drift": null, "generation": 1,
+        "managedBy": {"kind": "direct"}, "observed": [], "state": "desired", "version": 1,
+        "project": {"organisationId": ORGANISATION, "projectId": PROJECT},
+        "spec": {"name": name, "schemaVersion": 1, "workload": {"kind": "service", "config": {
+            "architecture": "aarch64", "replicas": 1, "containers": [{
+                "name": "web", "image": {"id": "00000000-0000-0000-0000-000000000004"},
+                "ports": ports, "healthCheck": null, "restartPolicy": "never",
+                "secrets": [], "volumes": [], "resources": {
+                    "cpuMillicores": 100, "memoryBytes": 0, "diskBytes": 0, "gpuMemoryBytes": 0,
+                },
+            }],
+        }}},
+    })
+}
+
+fn problem(status: u16, code: &str) -> Response {
+    let body = json!({"type": "about:blank", "title": code, "status": status, "code": code});
+    let kind = [(header::CONTENT_TYPE, "application/problem+json")];
+    (
+        StatusCode::from_u16(status).unwrap(),
+        kind,
+        body.to_string(),
+    )
+        .into_response()
+}
+
+async fn connect(
+    State(api): State<Api>,
+    axum::extract::Path(path): axum::extract::Path<(String, String, String, String)>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let bearer = headers[header::AUTHORIZATION].to_str().unwrap().to_owned();
+    api.seen.lock().unwrap().push((bearer, path.3));
+    if let Some((status, code)) = *api.refusal.lock().unwrap() {
+        return problem(status, code);
+    }
+    upgrade.protocols(["canaveral.connect.v1"]).on_upgrade(echo)
+}
+
+/// The service sends back what it gets.
+async fn echo(mut socket: WebSocket) {
+    for event in [
+        json!({"type": "open"}),
+        json!({"type": "credit", "bytes": 1000}),
+    ] {
+        socket
+            .send(Message::Text(event.to_string().into()))
+            .await
+            .unwrap();
+    }
+    while let Some(Ok(message)) = socket.recv().await {
+        if let Message::Binary(_) = message {
+            socket.send(message).await.unwrap();
+        }
+    }
+}
+
+struct Fixture {
+    api: Api,
+    origin: String,
+    directory: tempfile::TempDir,
+}
+
+impl Fixture {
+    async fn start(services: Vec<Value>) -> Self {
+        let api = Api::default();
+        *api.services.lock().unwrap() = services;
+        let base = "/api/v1/organisations/{o}/projects/{p}/services";
+        let routes = Router::new()
+            .route(
+                base,
+                get(|State(api): State<Api>| async move {
+                    axum::Json(json!({"items": *api.services.lock().unwrap(), "nextCursor": null}))
+                }),
+            )
+            // A key without project:read is told that there is nothing.
+            .route(
+                &format!("{base}/{{s}}"),
+                get(|| async { problem(404, "not_found") }),
+            )
+            .route(
+                &format!("{base}/{{s}}/ports/{{port}}/connect"),
+                get(connect),
+            )
+            .with_state(api.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        let directory = tempfile::tempdir().unwrap();
+        SessionStore::new(directory.path().join("session.json"))
+            .save(
+                &ApiOrigin::new(origin.parse().unwrap()).unwrap(),
+                generate_credential(CredentialKind::Session)
+                    .unwrap()
+                    .expose(),
+            )
+            .unwrap();
+        Self {
+            api,
+            origin,
+            directory,
+        }
+    }
+
+    fn refuse(&self, refusal: Option<(u16, &'static str)>) {
+        *self.api.refusal.lock().unwrap() = refusal;
+    }
+
+    fn run(&self, args: &[&str]) -> Child {
+        Command::new(env!("CARGO_BIN_EXE_canaveral"))
+            .env_clear()
+            .args(["--output", "json", "--api", &self.origin, "--session-file"])
+            .arg(self.directory.path().join("session.json"))
+            .args([
+                "connect",
+                "--organisation",
+                ORGANISATION,
+                "--project",
+                PROJECT,
+            ])
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    }
+
+    /// The exit code and the problem of a command that has to fail.
+    async fn failure(&self, args: &[&str]) -> (i32, Value) {
+        let output = timeout(LIMIT, self.run(args).wait_with_output()).await;
+        let output = output.expect("the command ends").unwrap();
+        assert!(output.stdout.is_empty());
+        let problem = serde_json::from_slice(&output.stderr).unwrap();
+        (output.status.code().unwrap(), problem)
+    }
+
+    fn key_file(&self) -> (PathBuf, String) {
+        let key = generate_credential(CredentialKind::ProjectKey).unwrap();
+        let path = self.directory.path().join("key");
+        std::fs::write(&path, key.expose()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        (path, format!("Bearer {}", key.expose()))
+    }
+}
+
+/// The address that the command printed.
+async fn address(child: &mut Child) -> String {
+    let mut line = String::new();
+    let mut stdout = BufReader::new(child.stdout.as_mut().unwrap());
+    timeout(LIMIT, stdout.read_line(&mut line))
+        .await
+        .expect("the command prints its address")
+        .unwrap();
+    let printed: Value = serde_json::from_str(&line).unwrap();
+    let url = printed["url"].as_str().unwrap();
+    url.strip_prefix("http://").unwrap().to_owned()
+}
+
+async fn echoes(address: &str) {
+    let mut local = TcpStream::connect(address).await.unwrap();
+    local.write_all(b"hello").await.unwrap();
+    let mut answer = [0; 5];
+    timeout(LIMIT, local.read_exact(&mut answer))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&answer, b"hello");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_reaches_the_open_port_until_access_ends() {
+    let ports =
+        json!([{"name": "admin", "port": 9000}, {"name": "http", "port": 80, "clients": true}]);
+    let fixture = Fixture::start(vec![service("web", ports)]).await;
+    let mut child = fixture.run(&["web"]);
+    let address = address(&mut child).await;
+    assert!(address.starts_with("127.0.0.1:"), "{address}");
+    echoes(&address).await;
+    echoes(&address).await;
+    let ports: Vec<_> = {
+        let seen = fixture.api.seen.lock().unwrap();
+        seen.iter().map(|(_, port)| port.clone()).collect()
+    };
+    // The check at the start and the two connections.
+    assert_eq!(ports, ["http", "http", "http"]);
+
+    fixture.refuse(Some((403, "forbidden")));
+    let _refused = TcpStream::connect(&address).await.unwrap();
+    let output = timeout(LIMIT, child.wait_with_output()).await;
+    let output = output.expect("the command ends").unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(problem["code"], "forbidden");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_says_which_service_or_port_it_needs() {
+    let open = |name: &str| json!({"name": name, "port": 80, "clients": true});
+    let closed = json!([{"name": "http", "port": 80, "clients": false}]);
+    let fixture = Fixture::start(vec![
+        service("closed", closed),
+        service("two", json!([open("http"), open("admin")])),
+        service("same", json!([open("http")])),
+        service("same", json!([open("http")])),
+    ])
+    .await;
+    for (args, expected) in [
+        (&["none"][..], "no service with that name"),
+        (&["same"], "several services have that name"),
+        (&["closed"], "\"clients\": true"),
+        (&["two"], "several ports"),
+        (&["two", "https"], "no port with that name"),
+    ] {
+        let (code, problem) = fixture.failure(args).await;
+        assert_eq!(code, 2, "{args:?}: {problem}");
+        let title = problem["title"].as_str().unwrap();
+        assert!(title.contains(expected), "{args:?}: {title}");
+    }
+    assert!(fixture.api.seen.lock().unwrap().is_empty());
+
+    // The port is there, but the API does not let this person use it.
+    fixture.refuse(Some((403, "client_port_closed")));
+    let (code, problem) = fixture.failure(&["closed", "http"]).await;
+    assert_eq!((code, &problem["code"]), (3, &json!("client_port_closed")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_works_with_a_key_that_may_only_connect() {
+    let fixture = Fixture::start(Vec::new()).await;
+    let (file, bearer) = fixture.key_file();
+    let file = file.to_str().unwrap();
+    // No copy runs yet, which does not end the command.
+    fixture.refuse(Some((503, "client_no_healthy_copy")));
+    let mut child = fixture.run(&[SERVICE, "http", "--key-file", file]);
+    let address = address(&mut child).await;
+    let mut line = String::new();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    timeout(LIMIT, stderr.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    let waiting: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(waiting["event"], "waiting");
+    assert_eq!(waiting["problem"]["code"], "client_no_healthy_copy");
+
+    fixture.refuse(None);
+    echoes(&address).await;
+    line.clear();
+    timeout(LIMIT, stderr.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"event": "connected"})
+    );
+    let seen = fixture.api.seen.lock().unwrap();
+    assert!(seen
+        .iter()
+        .all(|(used, port)| *used == bearer && port == "http"));
+}

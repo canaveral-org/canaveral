@@ -14,6 +14,8 @@ description = "The Canaveral SDK: the one client of the Canaveral API"
 component = "client"
 
 [features]
+# A port on this computer that reaches a service, on the program's tokio runtime.
+local-port = ["tokio/io-util", "tokio/macros", "tokio/net", "tokio/rt", "tokio/sync"]
 # Sign-in state and trust settings on disk, shared by the first-party programs.
 stored-credentials = ["dep:libc", "dep:rustix", "dep:tempfile"]
 # An API in memory, for the tests of programs that use the SDK.
@@ -41,8 +43,8 @@ zeroize = "1"
 [dev-dependencies]
 axum = { version = "0.8", features = ["ws"] }
 canaveral-domain = { path = "../../core/domain" }
-# The tests of this crate cover both features.
-canaveral-sdk = { path = ".", features = ["stored-credentials", "testing"] }
+# The tests of this crate cover every feature.
+canaveral-sdk = { path = ".", features = ["local-port", "stored-credentials", "testing"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 serde_yaml_ng = "0.10"
 tempfile = "3"
