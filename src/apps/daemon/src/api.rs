@@ -81,7 +81,7 @@ pub(crate) struct State<S> {
     hostname_verifier: hostname::Verifier,
     image_lookups: container::ImageLookups,
     /// Restarts run one at a time, so that two cannot count on the same room.
-    restarts: tokio::sync::Mutex<()>,
+    restarts: Arc<tokio::sync::Mutex<()>>,
     pub rate: Arc<Mutex<RateLimit>>,
     pub unknown_callers: UnknownCallers,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
@@ -579,7 +579,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         watch_limits: watch::Admission::new(limits),
         client_connections: Arc::default(),
         proposals: Arc::new(Semaphore::new(limits.connections)),
-        restarts: tokio::sync::Mutex::new(()),
+        restarts: Arc::default(),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
         image_lookups: container::ImageLookups::new(images),

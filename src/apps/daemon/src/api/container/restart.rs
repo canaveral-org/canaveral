@@ -35,9 +35,11 @@ pub(in crate::api) async fn post<S: Store + 'static>(
     id: Uuid,
 ) -> ApiResult<Response> {
     let state = Arc::clone(state);
-    // A caller that hangs up must not leave the service stopped.
+    // A caller that gives up while others restart leaves the row.
+    let alone = Arc::clone(&state.restarts).lock_owned().await;
+    // One that hangs up later must not leave the service stopped.
     let version = tokio::spawn(async move {
-        let _alone = state.restarts.lock().await;
+        let _alone = alone;
         let restart = Restart {
             state: &state,
             actor,
