@@ -939,7 +939,7 @@ impl Render for NewServiceScreen {
         let wide = self
             .width
             .is_some_and(|width| kit::in_points(width, cx) >= WIDE);
-        // Where little is in sight, the picture moves out of the way.
+        // Where little is in sight, the picture goes below the form.
         let low = kit::is_low(window, cx);
         div()
             .size_full()
@@ -961,9 +961,8 @@ impl Render for NewServiceScreen {
                     })
                     .gap_6()
                     .p_6()
-                    .children((!wide && low).then(|| self.preview(false, cx)))
                     .child(form)
-                    .children(wide.then(|| self.preview(true, cx))),
+                    .children((wide || low).then(|| self.preview(wide, cx))),
             ))
             .child(self.footer(cx))
             .into_any_element()
