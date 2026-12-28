@@ -334,7 +334,7 @@ pub(crate) async fn membership<S: Store>(
                 ApiError(refusal.code).with_detail(detail)
             } else if let Some(slow) = refusal.slow {
                 ApiError(refusal.code).with_detail(format!(
-                    "{} takes {} ms to store a change, and with {} ms or more it cannot vote. Give it a faster disk or connection, or choose another machine.",
+                    "{} takes {} ms to store a change, and with {} ms or more it cannot vote. If it was unreachable a moment ago, try again in two minutes. Otherwise give it a faster disk or connection, or choose another machine.",
                     slow.machine,
                     millis(slow.write_time),
                     millis(WRITE_TIME_LIMIT)

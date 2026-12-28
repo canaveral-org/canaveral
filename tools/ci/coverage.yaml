@@ -3514,6 +3514,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::control_membership::tests::only_a_new_voter_with_slow_writes_is_refused
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::slow_voter::a_slow_learner_is_refused_a_vote_until_it_answers_in_time_again
   - capabilities:
       - membership-error:Unavailable
     checks:
