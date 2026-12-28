@@ -1812,6 +1812,7 @@ fn rejected_join_claims_use_equal_lookup_sequences() {
                 &mut counting,
                 &command(actor, 2, None, join_claim(id(50), "wrong-key")),
                 CommandRules::OwnersBuild,
+                AT,
             )
             .unwrap_or_else(|error| match error {
                 Failure::Rejected(code) => Applied::Rejected(code).into(),
@@ -1930,7 +1931,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
     Some(match mutation {
         Mutation::ReportInventory { .. } => Report,
         Mutation::ConfigureNode { .. } => Configure,
-        Mutation::SetNodeDefaults { .. } => Defaults,
+        Mutation::SetNodeDefaults { .. }
+        | Mutation::ChangeJoinDefaults { .. }
+        | Mutation::ChangeSetting { .. } => Defaults,
         Mutation::CreateJoinToken { .. } => CreateToken,
         Mutation::RevokeJoinToken { .. } => RevokeToken,
         Mutation::EnrolNode { .. } => Enrol,
@@ -4778,6 +4781,8 @@ mod permanent_tests;
 mod database_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
+#[path = "settings_tests.rs"]
+mod settings_tests;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 

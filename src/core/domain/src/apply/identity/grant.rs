@@ -214,6 +214,7 @@ pub(in crate::apply) fn authorize<'r>(
                                     member.role == OrganisationRole::Owner
                                 }
                                 Collection::ProjectMembers { .. }
+                                | Collection::SettingChanges { .. }
                                 | Collection::ProjectKeys { .. } => {
                                     project_role == Some(ProjectRole::Owner)
                                 }

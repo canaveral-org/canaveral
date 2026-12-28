@@ -23,6 +23,7 @@ impl Resource {
                 Ok(body)
             }
             Self::NodeDefaults(value) => serde_json::to_value(value),
+            Self::SettingChange(value) => Ok(value.api_body()),
             Self::JoinToken(value) => serde_json::to_value(value),
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
@@ -156,6 +157,10 @@ impl WatchMessage {
                 },
                 _ => return Ok(None),
             },
+            Subject::Object(Object {
+                collection: Collection::SettingChanges { .. },
+                ..
+            }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),
         };
         let frame = match record.change {
@@ -197,7 +202,8 @@ impl From<Object> for WireSubject {
                 PermanentKind::Route => "route",
             },
             Collection::Ephemeral { .. } => "ephemeral",
-            Collection::LiveVolumes { .. }
+            Collection::SettingChanges { .. }
+            | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }
             | Collection::PermanentLive { .. }

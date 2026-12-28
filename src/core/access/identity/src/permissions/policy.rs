@@ -74,6 +74,7 @@ pub enum Action {
     ReadGrantCandidates,
     ReadProjectKeys,
     ManageProjectKeys,
+    ManageProjectSettings,
     WatchInstallation,
     WatchOrganisation,
     WatchProject,
@@ -250,6 +251,7 @@ pub fn authorise_under(
             | ManageProjectMembers
             | ReadProjectKeys
             | ManageProjectKeys
+            | ManageProjectSettings
             | ManageProjectEphemeral
             | ManagePermanent,
         ) => true,

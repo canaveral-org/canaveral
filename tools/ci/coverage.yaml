@@ -4473,6 +4473,63 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::joining_machines_keep_shipped_defaults_overrides_and_bound_values
   - capabilities:
+      - feature:settings-registry-complete
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_cluster::settings::tests::all_settings_have_valid_definitions
+          - canaveral_domain_cluster::settings::tests::incomplete_definitions_are_refused
+  - capabilities:
+      - command:ChangeSetting
+      - query:Settings
+      - feature:settings-levels-and-limits
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::settings_tests::a_choice_applies_below_its_level_until_it_is_reset
+          - canaveral_domain::apply::cluster_tests::settings_tests::the_limits_of_the_cluster_hold_for_projects_and_machines
+          - canaveral_domain::apply::cluster_tests::settings_tests::only_operators_and_project_owners_choose_and_read
+          - canaveral_domain::apply::cluster_tests::settings_tests::a_change_on_an_old_version_is_refused
+          - canaveral_domain::apply::cluster_tests::settings_tests::a_removed_machine_forgets_its_choices_and_keeps_its_history
+  - capabilities:
+      - feature:settings-change-history
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::settings_tests::every_change_is_recorded_with_its_person_newest_first
+      - job: core/foundation
+        tests:
+          - http::settings_routes::settings_are_listed_changed_reset_and_recorded
+  - capabilities:
+      - cli:settings
+      - cli:settings list
+      - cli:settings show
+      - cli:settings set
+      - cli:settings reset
+      - cli:settings history
+    checks:
+      - job: core/foundation
+        tests:
+          - exchanges::settings_commands_use_the_list_and_explain_refusals
+  - capabilities:
+      - command:ChangeJoinDefaults
+      - feature:settings-keep-earlier-join-defaults
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::settings_tests::join_defaults_from_before_settings_are_kept
+          - command_roundtrip::command_roundtrip
+  - capabilities:
+      - error:setting_unknown
+      - error:setting_level
+      - error:setting_type
+      - error:setting_out_of_range
+      - error:setting_outside_limits
+    checks:
+      - job: core/foundation
+        tests:
+          - http::settings_routes::settings_are_listed_changed_reset_and_recorded
+  - capabilities:
       - command:ConfigureNode
       - command:SetNodeDefaults
       - command:CreateJoinToken
@@ -4800,6 +4857,14 @@ coverage:
       - api:removeNode
       - api:getNodeDefaults
       - api:setNodeDefaults
+      - api:listSettings
+      - api:changeSetting
+      - api:listNodeSettings
+      - api:changeNodeSetting
+      - api:listProjectSettings
+      - api:changeProjectSetting
+      - api:listSettingChanges
+      - api:listProjectSettingChanges
       - api:rotateNodeIdentity
       - api:listJoinTokens
       - api:createJoinToken

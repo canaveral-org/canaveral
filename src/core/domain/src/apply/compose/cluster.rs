@@ -149,6 +149,12 @@ pub(in crate::apply) fn prepare(
             };
             storage::mark_node_copies_stale(&mut plan, reader, *node, &copies)?;
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
+            mutation::settings::forget(
+                &mut plan,
+                crate::settings::SettingsPlace::Machine {
+                    node_id: node.node_id,
+                },
+            );
             plan.outcome = Applied::Empty;
             Ok(plan)
         }

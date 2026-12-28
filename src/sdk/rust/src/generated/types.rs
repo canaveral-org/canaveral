@@ -6429,6 +6429,260 @@ string_enum! {
 pub type SessionToken = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Setting {
+    #[serde(rename = "allowed")]
+    pub allowed: String,
+    #[serde(rename = "chosen")]
+    pub chosen: Option<SettingValue>,
+    #[serde(rename = "default")]
+    pub default: SettingValue,
+    #[serde(rename = "explanation")]
+    pub explanation: String,
+    #[serde(rename = "key")]
+    pub key: SettingKey,
+    #[serde(rename = "levels")]
+    pub levels: Vec<SettingLevel>,
+    #[serde(rename = "limited")]
+    pub limited: bool,
+    #[serde(rename = "limits")]
+    pub limits: Option<SettingLimits>,
+    #[serde(rename = "maximum")]
+    pub maximum: Option<u64>,
+    #[serde(rename = "minimum")]
+    pub minimum: Option<u64>,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "source")]
+    pub source: SettingSource,
+    #[serde(rename = "takesEffect")]
+    pub takes_effect: SettingTakesEffect,
+    #[serde(rename = "type")]
+    pub r#type: SettingType,
+    #[serde(rename = "unit")]
+    pub unit: SettingUnit,
+    #[serde(rename = "value")]
+    pub value: SettingValue,
+}
+
+impl Fits for Setting {
+    fn fits(&self) -> bool {
+        true
+            && self.allowed.fits()
+            && self.chosen.fits()
+            && self.default.fits()
+            && self.explanation.fits()
+            && self.key.fits()
+            && self.levels.fits()
+            && self.limited.fits()
+            && self.limits.fits()
+            && self.maximum.fits()
+            && self.minimum.fits()
+            && self.name.fits()
+            && self.source.fits()
+            && self.takes_effect.fits()
+            && self.r#type.fits()
+            && self.unit.fits()
+            && self.value.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingChange {
+    #[serde(rename = "changedAt")]
+    pub changed_at: Timestamp,
+    #[serde(rename = "changedBy")]
+    pub changed_by: SettingChangeChangedBy,
+    #[serde(rename = "from")]
+    pub from: SettingChoice,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "key")]
+    pub key: SettingKey,
+    #[serde(rename = "level")]
+    pub level: SettingLevel,
+    #[serde(rename = "nodeId")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "to")]
+    pub to: SettingChoice,
+}
+
+impl Fits for SettingChange {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.from.fits()
+            && self.id.fits()
+            && self.key.fits()
+            && self.level.fits()
+            && self.node_id.fits()
+            && self.to.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingChangeChangedBy {
+    #[serde(rename = "accountId")]
+    pub account_id: Id,
+    #[serde(rename = "displayName")]
+    pub display_name: Name,
+}
+
+impl Fits for SettingChangeChangedBy {
+    fn fits(&self) -> bool {
+        true
+            && self.account_id.fits()
+            && self.display_name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingChangePage {
+    #[serde(rename = "items")]
+    pub items: Vec<SettingChange>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Fits for SettingChangePage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingChoice {
+    #[serde(rename = "limits")]
+    pub limits: Option<SettingLimits>,
+    #[serde(rename = "value")]
+    pub value: Option<SettingValue>,
+}
+
+impl Fits for SettingChoice {
+    fn fits(&self) -> bool {
+        true
+            && self.limits.fits()
+            && self.value.fits()
+    }
+}
+
+pub type SettingKey = String;
+
+string_enum! {
+    SettingLevel {
+        Cluster => "cluster",
+        Project => "project",
+        Machine => "machine",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingLimits {
+    #[serde(rename = "maximum", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub maximum: Option<Option<u64>>,
+    #[serde(rename = "minimum", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub minimum: Option<Option<u64>>,
+}
+
+impl Fits for SettingLimits {
+    fn fits(&self) -> bool {
+        true
+            && self.maximum.fits()
+            && self.minimum.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingList {
+    #[serde(rename = "items")]
+    pub items: Vec<Setting>,
+    #[serde(rename = "version")]
+    pub version: Version,
+}
+
+impl Fits for SettingList {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingPatch {
+    #[serde(rename = "key")]
+    pub key: SettingKey,
+    #[serde(rename = "limits", default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<SettingLimits>,
+    #[serde(rename = "reset", default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<bool>,
+    #[serde(rename = "value", default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<SettingValue>,
+}
+
+impl Fits for SettingPatch {
+    fn fits(&self) -> bool {
+        true
+            && self.key.fits()
+            && self.limits.fits()
+            && self.reset.fits()
+            && self.value.fits()
+    }
+}
+
+string_enum! {
+    SettingSource {
+        Default => "default",
+        Cluster => "cluster",
+        Project => "project",
+        Machine => "machine",
+    }
+}
+
+string_enum! {
+    SettingTakesEffect {
+        NewJoins => "new_joins",
+        NotUsedYet => "not_used_yet",
+    }
+}
+
+string_enum! {
+    SettingType {
+        Integer => "integer",
+        PublicAddresses => "public_addresses",
+        NodeRoles => "node_roles",
+        NodeBudgets => "node_budgets",
+    }
+}
+
+string_enum! {
+    SettingUnit {
+        None => "none",
+        MillicoresAndBytes => "millicores_and_bytes",
+        Days => "days",
+        Percent => "percent",
+    }
+}
+
+union! {
+    SettingValue {
+        Variant1(SettingValueVariant1),
+        Variant2(SettingValueVariant2),
+        NodeRoles(NodeRoles),
+        NodeBudgets(NodeBudgets),
+    }
+}
+
+pub type SettingValueVariant1 = u64;
+
+pub type SettingValueVariant2 = Vec<String>;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SetupAudit {
     #[serde(rename = "createdAt")]
     pub created_at: Timestamp,
@@ -7895,6 +8149,23 @@ pub fn round_trip(
         "SessionPut" => again::<SessionPut>(value),
         "SessionPutDelivery" => again::<SessionPutDelivery>(value),
         "SessionToken" => again::<SessionToken>(value),
+        "Setting" => again::<Setting>(value),
+        "SettingChange" => again::<SettingChange>(value),
+        "SettingChangeChangedBy" => again::<SettingChangeChangedBy>(value),
+        "SettingChangePage" => again::<SettingChangePage>(value),
+        "SettingChoice" => again::<SettingChoice>(value),
+        "SettingKey" => again::<SettingKey>(value),
+        "SettingLevel" => again::<SettingLevel>(value),
+        "SettingLimits" => again::<SettingLimits>(value),
+        "SettingList" => again::<SettingList>(value),
+        "SettingPatch" => again::<SettingPatch>(value),
+        "SettingSource" => again::<SettingSource>(value),
+        "SettingTakesEffect" => again::<SettingTakesEffect>(value),
+        "SettingType" => again::<SettingType>(value),
+        "SettingUnit" => again::<SettingUnit>(value),
+        "SettingValue" => again::<SettingValue>(value),
+        "SettingValueVariant1" => again::<SettingValueVariant1>(value),
+        "SettingValueVariant2" => again::<SettingValueVariant2>(value),
         "SetupAudit" => again::<SetupAudit>(value),
         "SetupAuditPage" => again::<SetupAuditPage>(value),
         "SetupGrant" => again::<SetupGrant>(value),

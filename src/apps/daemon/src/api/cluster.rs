@@ -12,7 +12,10 @@ use super::{body, input::name, input::Decoded, required, Binding, Endpoint, Ids,
 use crate::{auth::token_verifier, diagnostics, ApiResult};
 use axum::{extract::Request, http::Method, response::Response};
 use canaveral_api::OperationId;
-use canaveral_domain::*;
+use canaveral_domain::{
+    settings::{SettingLimits, SettingsPlace},
+    *,
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -37,6 +40,17 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::RemoveNode, Endpoint::RemoveNode),
     (OperationId::GetNodeDefaults, Endpoint::NodeDefaults),
     (OperationId::SetNodeDefaults, Endpoint::NodeDefaults),
+    (OperationId::ListSettings, Endpoint::Settings),
+    (OperationId::ChangeSetting, Endpoint::Settings),
+    (OperationId::ListNodeSettings, Endpoint::NodeSettings),
+    (OperationId::ChangeNodeSetting, Endpoint::NodeSettings),
+    (OperationId::ListProjectSettings, Endpoint::ProjectSettings),
+    (OperationId::ChangeProjectSetting, Endpoint::ProjectSettings),
+    (OperationId::ListSettingChanges, Endpoint::SettingChanges),
+    (
+        OperationId::ListProjectSettingChanges,
+        Endpoint::ProjectSettingChanges,
+    ),
     (OperationId::GetRecoveryKey, Endpoint::RecoveryKey),
     (OperationId::RegisterRecoveryKey, Endpoint::RecoveryKey),
     (OperationId::RotateRecoveryKey, Endpoint::RecoveryKey),
@@ -54,6 +68,9 @@ pub(super) const HIDES_UNAUTHENTICATED: &[Endpoint] = &[
     Endpoint::NodeUsage,
     Endpoint::JoinMaterial,
     Endpoint::NodeDefaults,
+    Endpoint::Settings,
+    Endpoint::NodeSettings,
+    Endpoint::SettingChanges,
     Endpoint::JoinTokens,
     Endpoint::JoinToken,
     Endpoint::RemoveNode,
@@ -97,10 +114,29 @@ pub(super) async fn query<S: Store>(
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),
         Endpoint::Diagnostics => Read::Response(diagnostics::get(state, actor).await?),
         Endpoint::ControlSet => Read::Response(diagnostics::control_set(state, actor).await?),
-        Endpoint::Nodes | Endpoint::JoinTokens => Read::List,
+        Endpoint::Settings | Endpoint::NodeSettings | Endpoint::ProjectSettings => {
+            Read::Query(QueryKind::Settings(settings_place(endpoint, ids)?))
+        }
+        Endpoint::Nodes
+        | Endpoint::JoinTokens
+        | Endpoint::SettingChanges
+        | Endpoint::ProjectSettingChanges => Read::List,
         Endpoint::Node => Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?))),
         _ => return Ok(None),
     }))
+}
+
+fn settings_place(endpoint: Endpoint, ids: &Ids) -> ApiResult<SettingsPlace> {
+    Ok(match endpoint {
+        Endpoint::Settings => SettingsPlace::Cluster,
+        Endpoint::NodeSettings => SettingsPlace::Machine {
+            node_id: required(ids.node_id)?,
+        },
+        Endpoint::ProjectSettings => SettingsPlace::Project {
+            project: ids.project()?,
+        },
+        _ => return Err(ErrorCode::Internal.into()),
+    })
 }
 
 #[derive(Deserialize)]
@@ -224,6 +260,12 @@ input!(NodeDefaultsPatch {
     roles: NodeRoles,
     budgets: NodeBudgets
 });
+input!(SettingPatch {
+    key: String,
+    reset: Option<bool>,
+    value: Option<serde_json::Value>,
+    limits: Option<SettingLimits>
+});
 input!(NodeIdentityPatch { mesh_public_key: String, endpoints: Vec<String> });
 input!(NodePlacementPut { draining: bool });
 input!(JoinTokenPut { token: String, ttl_seconds: Option<u32>, name: Option<String>, roles: Option<NodeRoles> });
@@ -262,7 +304,11 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (RemoveNode | JoinToken, &Method::DELETE)
-        | (Installation | Node | NodeDefaults | NodeIdentity, &Method::PATCH)
+        | (
+            Installation | Node | NodeDefaults | NodeIdentity | Settings | NodeSettings
+            | ProjectSettings,
+            &Method::PATCH,
+        )
         | (JoinToken | RecoveryKey | NodePlacement, &Method::PUT)
         | (RecoveryKey, &Method::PATCH) => Ok(decode(endpoint, method, ids, node, request).await),
         _ => Err(Box::new(request)),
@@ -323,7 +369,22 @@ async fn decode(
         }
         (NodeDefaults, &Method::PATCH) => {
             let NodeDefaultsPatch { roles, budgets } = body(request).await?;
-            Mutation::SetNodeDefaults { roles, budgets }
+            Mutation::ChangeJoinDefaults { roles, budgets }
+        }
+        (Settings | NodeSettings | ProjectSettings, &Method::PATCH) => {
+            let patch: SettingPatch = body(request).await?;
+            let place = settings_place(endpoint, ids)?;
+            Mutation::ChangeSetting {
+                place,
+                edit: settings::edit(
+                    place,
+                    &patch.key,
+                    patch.reset.unwrap_or_default(),
+                    patch.value,
+                    patch.limits,
+                )?,
+                key: patch.key,
+            }
         }
         (NodeIdentity, &Method::PATCH) => {
             let patch: NodeIdentityPatch = body(request).await?;

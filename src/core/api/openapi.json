@@ -263,6 +263,7 @@
                     "code": {
                       "enum": [
                         "not_found",
+                        "setting_unknown",
                         "capability_not_found"
                       ]
                     },
@@ -410,7 +411,8 @@
                         "hostname_order_transition",
                         "shared_web_listener_required",
                         "shared_web_listener_in_use",
-                        "recovery_key_nonce_used"
+                        "recovery_key_nonce_used",
+                        "setting_level"
                       ]
                     },
                     "status": {
@@ -567,6 +569,9 @@
                       "properties": {
                         "code": {
                           "enum": [
+                            "setting_type",
+                            "setting_out_of_range",
+                            "setting_outside_limits",
                             "capability_unsupported",
                             "limit_exceeded",
                             "display_size_exceeded",
@@ -584,6 +589,9 @@
                         "budget_disk_exceeded",
                         "budget_gpu_memory_exceeded",
                         "invalid_failover_reserve",
+                        "setting_type",
+                        "setting_out_of_range",
+                        "setting_outside_limits",
                         "capability_unsupported",
                         "limit_exceeded",
                         "display_size_exceeded",
@@ -599,7 +607,7 @@
             }
           }
         },
-        "description": "Invalid node budget or target capability refusal."
+        "description": "Invalid node budget, setting value or target capability refusal."
       },
       "Problem426": {
         "content": {
@@ -3533,6 +3541,11 @@
           "cancelled",
           "deadline_exceeded",
           "io",
+          "setting_unknown",
+          "setting_level",
+          "setting_type",
+          "setting_out_of_range",
+          "setting_outside_limits",
           "invalid_request",
           "unauthenticated",
           "invalid_credentials",
@@ -7961,6 +7974,382 @@
         "type": "string",
         "writeOnly": false
       },
+      "Setting": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "description": "What can be chosen here, in words.",
+            "type": "string"
+          },
+          "chosen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was chosen at this level, or null."
+          },
+          "default": {
+            "$ref": "#/components/schemas/SettingValue",
+            "description": "Our default in this version."
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/SettingKey"
+          },
+          "levels": {
+            "description": "Where the setting can be changed. Never both per project and per machine.",
+            "items": {
+              "$ref": "#/components/schemas/SettingLevel"
+            },
+            "type": "array"
+          },
+          "limited": {
+            "description": "The limits of the cluster changed the value.",
+            "type": "boolean"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingLimits"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The limits that the cluster chose, or null."
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The largest number that can be chosen here, for a number."
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The smallest number that can be chosen here, for a number."
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the value in use comes from. The most specific choice wins.",
+            "enum": [
+              "default",
+              "cluster",
+              "project",
+              "machine"
+            ],
+            "type": "string"
+          },
+          "takesEffect": {
+            "description": "new_joins works for machines that join after the change. not_used_yet means that the part of Canaveral that uses the setting is not there yet.",
+            "enum": [
+              "new_joins",
+              "not_used_yet"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "integer",
+              "public_addresses",
+              "node_roles",
+              "node_budgets"
+            ],
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "none",
+              "millicores_and_bytes",
+              "days",
+              "percent"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/SettingValue",
+            "description": "The value in use here."
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "explanation",
+          "type",
+          "unit",
+          "levels",
+          "takesEffect",
+          "default",
+          "allowed",
+          "minimum",
+          "maximum",
+          "value",
+          "source",
+          "limited",
+          "chosen",
+          "limits"
+        ],
+        "type": "object"
+      },
+      "SettingChange": {
+        "additionalProperties": false,
+        "properties": {
+          "changedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "The server's wall clock when it proposed the change."
+          },
+          "changedBy": {
+            "additionalProperties": false,
+            "properties": {
+              "accountId": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "displayName": {
+                "$ref": "#/components/schemas/Name",
+                "description": "The display name at the time of the change."
+              }
+            },
+            "required": [
+              "accountId",
+              "displayName"
+            ],
+            "type": "object"
+          },
+          "from": {
+            "$ref": "#/components/schemas/SettingChoice"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "key": {
+            "$ref": "#/components/schemas/SettingKey"
+          },
+          "level": {
+            "$ref": "#/components/schemas/SettingLevel"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The machine, for a change at that level."
+          },
+          "to": {
+            "$ref": "#/components/schemas/SettingChoice"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "level",
+          "nodeId",
+          "changedBy",
+          "from",
+          "to",
+          "changedAt"
+        ],
+        "type": "object"
+      },
+      "SettingChangePage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SettingChange"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "watchCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "watchCursor"
+        ],
+        "type": "object"
+      },
+      "SettingChoice": {
+        "additionalProperties": false,
+        "description": "What one level chose. Null means that it followed the level above.",
+        "properties": {
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingValue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "value",
+          "limits"
+        ],
+        "type": "object"
+      },
+      "SettingKey": {
+        "pattern": "^[a-z0-9_.]{1,64}$",
+        "type": "string"
+      },
+      "SettingLevel": {
+        "enum": [
+          "cluster",
+          "project",
+          "machine"
+        ],
+        "type": "string"
+      },
+      "SettingLimits": {
+        "additionalProperties": false,
+        "description": "What the cluster allows projects or machines to choose. An open end keeps the range of the setting itself.",
+        "properties": {
+          "maximum": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SettingList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Setting"
+            },
+            "type": "array"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        },
+        "required": [
+          "items",
+          "version"
+        ],
+        "type": "object"
+      },
+      "SettingPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/SettingKey"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/SettingLimits",
+            "description": "Only for a cluster, on a number that projects or machines can change too."
+          },
+          "reset": {
+            "description": "True goes back to the level above and in the end to our default. It also removes limits. Send it without value and limits.",
+            "type": "boolean"
+          },
+          "value": {
+            "$ref": "#/components/schemas/SettingValue"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "SettingValue": {
+        "description": "A whole number, a list of public IPv4 addresses, node roles or node budgets, as the type of the setting says.",
+        "oneOf": [
+          {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "$ref": "#/components/schemas/NodeRoles"
+          },
+          {
+            "$ref": "#/components/schemas/NodeBudgets"
+          }
+        ]
+      },
       "SetupAudit": {
         "additionalProperties": false,
         "properties": {
@@ -10467,7 +10856,7 @@
             "scope": "installation"
           }
         ],
-        "x-domain-binding": "Mutation::SetNodeDefaults"
+        "x-domain-binding": "Mutation::ChangeJoinDefaults"
       }
     },
     "/installation/recovery-key": {
@@ -10696,6 +11085,239 @@
           }
         ],
         "x-domain-binding": "Mutation::RegisterRecoveryKey"
+      }
+    },
+    "/installation/setting-changes": {
+      "get": {
+        "description": "There is no retention limit.",
+        "operationId": "listSettingChanges",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingChangePage"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List the changes to settings of the cluster and its machines, newest first",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(SettingChanges)"
+      }
+    },
+    "/installation/settings": {
+      "get": {
+        "description": "Every adjustable setting of Canaveral. Safety rules are not settings.",
+        "operationId": "listSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingList"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Version for If-Match on the next change here.",
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List the settings of the cluster with the values in use",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::Settings"
+      },
+      "patch": {
+        "description": "If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.",
+        "operationId": "changeSetting",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Changed"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Change one setting of the cluster, or go back to the default",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::ChangeSetting"
       }
     },
     "/join-tokens": {
@@ -11821,6 +12443,172 @@
           }
         ],
         "x-domain-binding": "Mutation::SetNodeDraining"
+      }
+    },
+    "/nodes/{nodeId}/settings": {
+      "get": {
+        "description": "Only the settings that can differ per machine.",
+        "operationId": "listNodeSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingList"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Version for If-Match on the next change here.",
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List the settings of one machine with the values in use",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::Settings"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "patch": {
+        "description": "If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.",
+        "operationId": "changeNodeSetting",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Changed"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Change one setting of one machine, or go back to the default",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::ChangeSetting"
       }
     },
     "/nodes/{nodeId}/shared-web-listeners": {
@@ -19088,6 +19876,262 @@
           }
         ],
         "x-domain-binding": "Mutation::ManagePermanent"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/setting-changes": {
+      "get": {
+        "description": "There is no retention limit.",
+        "operationId": "listProjectSettingChanges",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingChangePage"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List the changes to settings of a project, newest first",
+        "x-authorization": [
+          {
+            "action": "manage_project_settings",
+            "actors": [
+              "project_owner"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(SettingChanges)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "$ref": "#/components/parameters/projectId"
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/settings": {
+      "get": {
+        "description": "Only the settings that can differ per project.",
+        "operationId": "listProjectSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingList"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Version for If-Match on the next change here.",
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List the settings of a project with the values in use",
+        "x-authorization": [
+          {
+            "action": "read_project",
+            "actors": [
+              "organisation_owner",
+              "project_owner",
+              "member",
+              "viewer",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::Settings"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "$ref": "#/components/parameters/projectId"
+        }
+      ],
+      "patch": {
+        "description": "If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.",
+        "operationId": "changeProjectSetting",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Changed"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Change one setting of a project, or go back to the default",
+        "x-authorization": [
+          {
+            "action": "manage_project_settings",
+            "actors": [
+              "project_owner"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::ChangeSetting"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/vms": {

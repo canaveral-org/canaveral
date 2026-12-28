@@ -36,6 +36,13 @@ fn samples() -> Golden {
         gpu_memory_bytes: None,
         reported_at: at,
     };
+    let setting_choice = settings::SettingChoice {
+        value: Some(settings::SettingValue::Integer(30)),
+        limits: Some(settings::SettingLimits {
+            minimum: Some(2),
+            maximum: None,
+        }),
+    };
     let state = OrganisationState::Active;
     let mut bytes = [0; 32];
     for (index, byte) in bytes.iter_mut().enumerate() {
@@ -766,6 +773,29 @@ fn samples() -> Golden {
             Mutation::SetNodeDefaults {
                 roles: roles.clone(),
                 budgets,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ChangeJoinDefaults {
+                roles: roles.clone(),
+                budgets,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ChangeSetting {
+                place: settings::SettingsPlace::Project { project },
+                key: "paused_microvm.retention".into(),
+                edit: settings::SettingEdit::Choose(setting_choice.clone()),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ChangeSetting {
+                place: settings::SettingsPlace::Machine { node_id: id },
+                key: "paused_microvm.disk_budget".into(),
+                edit: settings::SettingEdit::Reset,
             },
         ),
         (
@@ -1619,6 +1649,18 @@ fn samples() -> Golden {
                 attached: false,
             }),
             conditions: vec![VolumeCondition::DetachUnconfirmed],
+        })),
+        Resource::SettingChange(Box::new(settings::SettingChange {
+            id,
+            key: "paused_microvm.retention".into(),
+            place: settings::SettingsPlace::Cluster,
+            changed_by: settings::SettingChangeActor {
+                account_id: id,
+                display_name: name.clone(),
+            },
+            from: settings::SettingChoice::default(),
+            to: setting_choice,
+            changed_at: at,
         })),
         Resource::NodeDefaults(NodeDefaults {
             roles,

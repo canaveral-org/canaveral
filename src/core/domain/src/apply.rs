@@ -168,7 +168,9 @@ pub enum RecordKey {
     EphemeralGeneration(ProjectScope),
     EphemeralHold(Uuid),
     EphemeralTrigger(Object),
+    /// Join defaults chosen before settings existed, until the next change.
     NodeDefaults,
+    Settings(crate::settings::SettingsPlace),
     JoinVerifier(Verifier),
     JoinBinding(Uuid),
     Subject(Subject),
@@ -419,6 +421,7 @@ pub enum Record {
     },
     EphemeralGeneration(u64),
     JoinBinding(Node),
+    Settings(crate::settings::SettingChoices),
     Resource(Resource),
     Tombstone,
     Pruned,
@@ -640,6 +643,10 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::GetNode),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::SettingChanges { project: None } => route(OperationId::ListSettingChanges),
+            Self::SettingChanges { project: Some(_) } => {
+                route(OperationId::ListProjectSettingChanges)
+            }
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
             Self::Projects { .. } => route(OperationId::GetProject),
@@ -672,6 +679,10 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::ListNodes),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::SettingChanges { project: None } => route(OperationId::ListSettingChanges),
+            Self::SettingChanges { project: Some(_) } => {
+                route(OperationId::ListProjectSettingChanges)
+            }
             Self::Organisations => route(OperationId::ListOrganisations),
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
             Self::Projects { .. } => route(OperationId::ListProjects),
@@ -884,10 +895,13 @@ pub fn apply_under(
     ) && tx
         .get(&RecordKey::Subject(Subject::Installation))?
         .is_none();
+    // History records the clock stamped on the proposal. All other decisions
+    // continue to use the committed clock.
+    let proposed_at = command.at;
     if !initialising {
         command.at = at;
     }
-    let decision = apply_command(tx, &command, rules);
+    let decision = apply_command(tx, &command, rules, proposed_at);
     match decision {
         Ok(outcome) => Ok(outcome),
         Err(Failure::Rejected(code)) => Ok(Applied::Rejected(code).into()),
@@ -1064,6 +1078,7 @@ fn apply_command(
     tx: &mut impl Transaction,
     command: &CommandV2,
     rules: CommandRules,
+    proposed_at: Timestamp,
 ) -> Decision<Outcome> {
     let (identity, receipt_key, binding_replay) = match settle(tx, command, rules.project_rules())?
     {
@@ -1097,7 +1112,7 @@ fn apply_command(
     let command = normalised.as_ref().unwrap_or(command);
     let mut plan = match binding_replay {
         Some(Outcome::V1(applied)) => Plan::new(applied),
-        None => match mutation::prepare_under(tx, identity, command, rules) {
+        None => match mutation::prepare_under(tx, identity, command, rules, proposed_at) {
             Ok(plan) => plan,
             // A stale claim must leave its operation ID available for re-proposal.
             Err(
@@ -1683,6 +1698,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     .status(),
             )
         }
+        QueryKind::Settings(place) => {
+            View::Settings(mutation::settings::view(reader, identity, place)?)
+        }
         QueryKind::NodeDefaults => {
             check(
                 reader,
@@ -1865,6 +1883,7 @@ fn list(
     let watch = match collection {
         Collection::Nodes => Some(WatchScope::Installation),
         Collection::JoinTokens
+        | Collection::SettingChanges { .. }
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
         | Collection::EphemeralTerminal

@@ -20,6 +20,7 @@ pub enum Resource {
     Installation(Installation),
     Node(Node),
     NodeDefaults(NodeDefaults),
+    SettingChange(Box<crate::settings::SettingChange>),
     JoinToken(JoinToken),
     Ephemeral(Box<EphemeralRequest>),
     Permanent(Box<PermanentResource>),
@@ -40,6 +41,7 @@ impl Resource {
             Self::Installation(value) => value.version,
             Self::Node(value) => value.version,
             Self::NodeDefaults(value) => value.version,
+            Self::SettingChange(_) => 1,
             Self::JoinToken(value) => value.version,
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
@@ -60,6 +62,7 @@ impl Resource {
             Self::Installation(value) => value.version = version,
             Self::Node(value) => value.version = version,
             Self::NodeDefaults(value) => value.version = version,
+            Self::SettingChange(_) => unreachable!("setting changes are append-only"),
             Self::JoinToken(value) => value.version = version,
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
@@ -348,6 +351,15 @@ pub enum Mutation {
     SetNodeDefaults {
         roles: NodeRoles,
         budgets: NodeBudgets,
+    },
+    ChangeJoinDefaults {
+        roles: NodeRoles,
+        budgets: NodeBudgets,
+    },
+    ChangeSetting {
+        place: crate::settings::SettingsPlace,
+        key: String,
+        edit: crate::settings::SettingEdit,
     },
     CreateJoinToken {
         id: Uuid,

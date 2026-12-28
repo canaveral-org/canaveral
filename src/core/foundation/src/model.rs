@@ -98,6 +98,10 @@ pub enum Collection {
     SetupCredentials {
         organisation_id: Uuid,
     },
+    /// Of one project, or of the cluster and its machines.
+    SettingChanges {
+        project: Option<ProjectScope>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -127,6 +131,7 @@ impl Collection {
             Self::OrganisationMembers { organisation_id }
             | Self::Projects { organisation_id }
             | Self::SetupCredentials { organisation_id } => Some(organisation_id),
+            Self::SettingChanges { project } => project.map(|project| project.organisation_id),
             Self::ProjectMembers { project }
             | Self::ProjectKeys { project }
             | Self::Permanent { project, .. }
@@ -150,6 +155,7 @@ impl Collection {
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
+            Self::SettingChanges { project } => project,
             _ => None,
         }
     }
@@ -180,6 +186,11 @@ errors! {
     VolumeDetachHeld => ("volume_detach_held", 409, "Volume detach is unconfirmed"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
+    SettingUnknown => ("setting_unknown", 404, "There is no setting with this key"),
+    SettingLevel => ("setting_level", 409, "This setting cannot be changed at this level"),
+    SettingType => ("setting_type", 422, "This is not a value of the type of the setting"),
+    SettingOutOfRange => ("setting_out_of_range", 422, "Value is outside the allowed range of the setting"),
+    SettingOutsideLimits => ("setting_outside_limits", 422, "Value is outside the limits that the cluster allows"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),

@@ -182,6 +182,8 @@ mod tests {
             | "cancel_ephemeral"
             | "configure_node"
             | "create_join_token"
+            | "change_join_defaults"
+            | "change_setting"
             | "create_organisation"
             | "create_organisation_member"
             | "create_permanent"

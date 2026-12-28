@@ -29,6 +29,7 @@ pub(crate) use apply::{Reader, Record, RecordKey, Transaction};
 pub(crate) use canaveral_domain_cluster::*;
 // Cluster's crate, at the module path domain code names it by.
 pub(crate) use canaveral_domain_cluster as cluster;
+pub use canaveral_domain_cluster::settings;
 pub use canaveral_domain_compute::{VmBoot, VmSpec};
 pub(crate) use canaveral_domain_environment::*;
 pub(crate) use canaveral_domain_network::{hostname::*, hostname_order::*, ingress::*};

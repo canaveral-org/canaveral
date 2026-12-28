@@ -283,6 +283,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         Mutation::EnrolNode { .. }
         | Mutation::ConfigureNode { .. }
         | Mutation::SetNodeDefaults { .. }
+        | Mutation::ChangeSetting { .. }
+        | Mutation::ChangeJoinDefaults { .. }
         | Mutation::CreateJoinToken { .. }
         | Mutation::RevokeJoinToken { .. }
         | Mutation::RemoveNode { .. }

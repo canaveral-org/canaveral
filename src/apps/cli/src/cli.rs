@@ -35,6 +35,8 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "cluster/settings.rs"]
+mod settings;
 #[path = "storage/volume.rs"]
 mod volume;
 
@@ -98,6 +100,11 @@ enum Operation {
     JoinToken {
         #[command(subcommand)]
         command: cluster::Token,
+    },
+    #[command(about = "Show and change the settings of the cluster, a project or a machine")]
+    Settings {
+        #[command(subcommand)]
+        command: settings::Settings,
     },
     Setup {
         #[arg(long)]
@@ -312,6 +319,11 @@ impl fmt::Display for Refusal {
 pub enum Failure {
     Api(Refusal),
     LastProjectAdmin(Refusal),
+    /// A setting was refused; `allowed` says what can be chosen.
+    Setting {
+        refusal: Refusal,
+        allowed: String,
+    },
     CurrentVersion {
         refusal: Refusal,
         version: u64,
@@ -336,6 +348,7 @@ impl Failure {
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
+            | Self::Setting { refusal, .. }
             | Self::CurrentVersion { refusal, .. } => match refusal.status {
                 401 | 403 => 3,
                 404 | 410 => 4,
@@ -350,6 +363,11 @@ impl Failure {
     pub fn json(&self) -> Value {
         match self {
             Self::Api(refusal) | Self::LastProjectAdmin(refusal) => refusal.json(),
+            Self::Setting { refusal, allowed } => {
+                let mut problem = refusal.json();
+                problem["allowed"] = json!(allowed);
+                problem
+            }
             Self::CurrentVersion { refusal, version } => {
                 let mut problem = refusal.json();
                 problem["etag"] = json!(format!("\"{version}\""));
@@ -381,6 +399,7 @@ impl fmt::Display for Failure {
                 "A project needs at least one admin ({}). Make someone else an admin first.",
                 refusal.code
             ),
+            Self::Setting { refusal, allowed } => write!(out, "{refusal}. Allowed: {allowed}"),
             Self::CurrentVersion { refusal, version } => {
                 write!(out, "{refusal}. Current ETag: \"{version}\"")
             }
@@ -655,6 +674,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
+        Operation::Settings { command } => command.run(&api).await?,
         Operation::Setup {
             credential_file,
             password_file,
