@@ -18,7 +18,9 @@ fi
 daemon=$1
 client="$(dirname "$daemon")/canaveral"
 umask 077
-ulimit -n 65536
+# A service starts with this soft limit by default. The node raises its own.
+ulimit -Hn 65536
+ulimit -Sn 1024
 unset SSL_CERT_FILE SSL_CERT_DIR
 # The host runs only tools below directories that root alone can write to.
 scratch=$(mktemp -d /var/lib/cnv-https.XXXXXXXX)

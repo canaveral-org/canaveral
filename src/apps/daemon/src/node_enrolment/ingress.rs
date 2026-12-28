@@ -248,11 +248,39 @@ pub(super) async fn drive<F, Fut, P, Probe>(
         recipient,
         platform,
         || canaveral_supervisor::BootClock::open().map(|clock| Arc::new(clock) as Arc<dyn Clock>),
-        || rustix::process::getrlimit(rustix::process::Resource::Nofile).current,
+        descriptor_limit,
         probe,
         contact,
     )
     .await;
+}
+
+/// Room for the largest ingress limits, with two sockets for each connection.
+const DESCRIPTORS: u64 = 262_144;
+
+/// The usual limit of a Linux service is 1,024 open files, too few for the
+/// default ingress limits. A process may raise its own up to a hard maximum.
+fn descriptor_limit() -> Option<u64> {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    let limit = getrlimit(Resource::Nofile);
+    if let Some(raised) = raised(limit.current, limit.maximum) {
+        let wanted = Rlimit {
+            current: Some(raised),
+            maximum: limit.maximum,
+        };
+        if let Err(error) = setrlimit(Resource::Nofile, wanted) {
+            tracing::warn!(%error, "could not raise the limit for open files");
+        }
+    }
+    getrlimit(Resource::Nofile).current
+}
+
+/// The limit to ask for, if the current one is lower than it could be.
+fn raised(current: Option<u64>, maximum: Option<u64>) -> Option<u64> {
+    let wanted = maximum.map_or(DESCRIPTORS, |maximum| maximum.min(DESCRIPTORS));
+    current
+        .is_some_and(|current| current < wanted)
+        .then_some(wanted)
 }
 
 async fn drive_platform<F, Fut, P, Probe>(
@@ -531,6 +559,19 @@ mod catch_up_tests;
 mod tests {
     use super::*;
     use std::{future::Future, pin::Pin};
+
+    #[test]
+    fn ingress_raises_a_low_descriptor_limit_as_far_as_it_may() {
+        let largest = |limit| canaverald::ingress::descriptor_budget_allows(limit, 512, u16::MAX);
+        assert_eq!(raised(Some(1024), Some(524_288)), Some(DESCRIPTORS));
+        assert!(largest(Some(DESCRIPTORS)));
+        assert_eq!(raised(Some(1024), None), Some(DESCRIPTORS));
+        assert_eq!(raised(Some(1024), Some(4096)), Some(4096));
+        // Never lower than it is.
+        assert_eq!(raised(Some(4096), Some(4096)), None);
+        assert_eq!(raised(Some(524_288), Some(524_288)), None);
+        assert_eq!(raised(None, None), None);
+    }
 
     #[test]
     fn ingress_renews_only_after_the_snapshot_covers_the_mesh_grant() {
