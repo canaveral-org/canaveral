@@ -160,7 +160,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
         let none = FakeResponse::new(200, common::no_use());
         fixture.api.reply("getServiceMetrics", none);
     }
-    let failed = FakeResponse::problem(403, "permission_denied");
+    let failed = FakeResponse::problem(503, "unavailable");
     // The first of these reads still gets the answer from before.
     read_again_as(cx, &fixture, [failed]);
     read_again(cx, &fixture, common::healthy_service());
