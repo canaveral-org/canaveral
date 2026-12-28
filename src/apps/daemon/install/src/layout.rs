@@ -196,7 +196,7 @@ impl Layout {
                      --daemon-account {account}\n\
                      Restart=always\nRestartSec=3s\nUMask=0077\nLimitCORE=0\n\
                      RuntimeDirectory=canaveral-executor\nRuntimeDirectoryMode=0711\n\
-                     RuntimeDirectoryPreserve=restart\n\n\
+                     RuntimeDirectoryPreserve=yes\n\n\
                      [Install]\nWantedBy=multi-user.target\n",
                     account = self.account,
                     binary = self.binary,

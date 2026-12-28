@@ -229,12 +229,19 @@ neither writes core dumps. A daemon that you start yourself can still swap.
 A control node with `replication_bind` backs up its cluster's state while it
 runs: every `backup_minutes`, at each start, and when a control node's
 certificate or keys change. Each backup is one file in `backups/` under the
-state directory, encrypted for the installation's recovery key. **Set
-`backup_dir` to a folder on another disk or machine**, or a lost disk takes
-the backups with it. The Linux service may write only to its own directories,
-so add `ReadWritePaths=FOLDER` with `systemctl edit canaveral-core`. Both
-folders keep the newest four backups and the last of each day for a week.
-`status --local` shows the last backup and any problem.
+state directory, encrypted for the installation's recovery key. Every other
+machine of the cluster fetches a copy into `backups/` under its own state
+directory within a minute. It cannot read it.
+
+**In a cluster of one machine, set `backup_dir` to a folder on another disk or
+machine**, or a lost disk takes the backups with it. The Linux service may
+write only to its own directories, so add `ReadWritePaths=FOLDER` with
+`systemctl edit canaveral-core`.
+
+Each place keeps the newest four backups and the last of each day for a week.
+`status --local` on the control node shows when the last backup was made
+(`lastBackupAt`), when the newest one that another machine also has was made
+(`lastCopyAt`), and any problem.
 
 Backups cover a cluster with one control node. They hold services, settings,
 accounts, certificates and secrets, with the keys that open them, not the data
@@ -242,9 +249,15 @@ in volumes.
 
 ### Restore a lost control node
 
-You need a backup and the recovery key. The new machine takes over the lost
+You need the recovery key and a backup, for example the newest file in
+`backups/` on another machine of the cluster. The new machine takes over the lost
 one's identity and addresses, so give it the same IP addresses and settings,
-and **never start the old machine again**.
+and **do not start the old machine again**. If it does come back, it stops and
+stays stopped as soon as it reaches the new one or another machine shows it that
+it was replaced. Until then it runs its own services again, next to the new ones.
+
+**To try a restore, use a machine that cannot reach the cluster.** Once started,
+it replaces the original for good, also one that still works.
 
 1. [Install](install/README.md) the same release or a later one, with the
    lost node's configuration, and stop the service. With `--managed-mesh`, also

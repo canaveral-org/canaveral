@@ -48,6 +48,11 @@ pub struct SealedServiceSecret {
     pub sealed: SealedSecret,
 }
 
+/// The newest revision of a secret that each machine received, by node and
+/// incarnation. A machine that joins again under its old ID does not make up
+/// for the one that was removed.
+pub type SecretDeliveries = BTreeMap<Uuid, BTreeMap<u64, Version>>;
+
 pub const fn secret_object(project: ProjectScope, id: Uuid) -> Object {
     Object {
         collection: crate::Collection::Secrets { project },

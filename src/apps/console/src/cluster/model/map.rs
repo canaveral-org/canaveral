@@ -5,10 +5,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use canaveral_sdk::types::{
-    Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics, NodeState,
-    NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
-    PermanentState, PlacementBlockReason, ServiceResource, VmResource, VolumeCondition,
-    VolumePlacement, VolumeResource, VolumeState,
+    HostnameStatus, Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics,
+    NodeState, NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
+    PermanentState, PlacementBlockReason, RouteResource, ServiceResource, VmResource,
+    VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::{
@@ -28,6 +28,10 @@ pub struct Work {
     pub services: Vec<ServiceResource>,
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
+    /// The addresses, and the claims of those with a hostname. The map has no
+    /// place for them, so only Home reads them.
+    pub routes: Vec<RouteResource>,
+    pub hostnames: Vec<HostnameStatus>,
     /// The name of each project that these are in.
     pub projects: HashMap<Id, String>,
     /// How many projects the account cannot see inside.
@@ -384,12 +388,13 @@ fn machine(
     let condition = match said {
         // What the cluster has on record about it holds without its reports.
         Condition::Away(_) if only_control => match condition(node, inventory.reported_at) {
-            known @ (Condition::Fenced | Condition::Unwell) => known,
+            known @ (Condition::Fenced | Condition::Unwell | Condition::Draining) => known,
             _ if current => Condition::Unreported,
             _ => Condition::Unheard,
         },
-        // Nothing says that it is well, however new its record is.
-        Condition::Working if only_control && inventory.health.is_none() => Condition::Unreported,
+        // Nothing says that it is well, however new its record is. One that has
+        // room set aside for apps can still lack the role that reports it.
+        Condition::Working if inventory.health.is_none() => Condition::Unreported,
         condition => condition,
     };
     let unmeasured = metrics.filter(|_| !current).map(|metrics| Unmeasured {
@@ -475,10 +480,13 @@ fn volume_tone(volume: &VolumeResource) -> Tone {
             DetachUnconfirmed | Unavailable | EngineRefused | StaleCopy
         )
     };
+    let busy = |condition: &VolumeCondition| !matches!(condition, ManagementDrift | NearlyFull);
     if volume.conditions.iter().any(broken) {
         Tone::Danger
-    } else if !volume.conditions.is_empty() || volume.state == VolumeState::Deleting {
+    } else if volume.conditions.iter().any(busy) || volume.state == VolumeState::Deleting {
         Tone::Busy
+    } else if volume.conditions.contains(&NearlyFull) {
+        Tone::Warning
     } else if volume.observed.is_some() {
         Tone::Active
     } else {
@@ -560,12 +568,22 @@ pub fn map(
         ..ClusterMap::default()
     };
     if let Some(work) = work {
-        place(&mut map, work);
+        place(&mut map, work, true);
     }
     map
 }
 
-fn place(map: &mut ClusterMap, work: &Work) {
+/// The same for someone who may not see the machines. All that runs is
+/// elsewhere then, and is as well as it says itself.
+pub fn without_machines(work: &Work) -> ClusterMap {
+    let mut map = ClusterMap::default();
+    place(&mut map, work, false);
+    map
+}
+
+/// Puts what runs where it is. `listed` is whether the machines are known, so
+/// that one that is not among them is gone.
+fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
     // The app that uses each volume, and where that app runs.
     let mut users: HashMap<Id, &ServiceResource> = HashMap::new();
     for service in &work.services {
@@ -756,11 +774,14 @@ fn place(map: &mut ClusterMap, work: &Work) {
             }
         }
     }
-    // On a machine that the list does not have, so one that is gone.
+    // On a machine that is not on the map.
     let mut lost: Vec<_> = placed.into_values().flatten().collect();
     lost.sort_by(|a, b| (&a.name, a.app, a.kind).cmp(&(&b.name, b.app, b.kind)));
-    for tile in &mut lost {
-        tile.tone = Tone::Idle;
+    if listed {
+        // It is gone, so nobody knows how they are.
+        for tile in &mut lost {
+            tile.tone = Tone::Idle;
+        }
     }
     // Any of these may be on the machine that is away.
     let away = |machine: &Machine| matches!(machine.condition, Condition::Away(_));
@@ -813,8 +834,13 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
     // Beside an open panel there may be no room for a large card either.
     let dense = machines > ROOMY || room < 296.;
     let (least, most) = if dense { (184., 260.) } else { (296., 420.) };
-    let columns = (((room + GAP) / (least + GAP)).floor() as usize).max(1);
-    let card = ((room - GAP * (columns - 1) as f32) / columns as f32).min(most);
+    // Large text makes a card and a gap a part of a pixel wide, and the window
+    // rounds each of them. Without some room for that the last card of a row
+    // would go to the next one.
+    const SPARE: f32 = 1.;
+    let columns = (((room + GAP) / (least + GAP + SPARE)).floor() as usize).max(1);
+    let spare = if columns > 1 { SPARE } else { 0. };
+    let card = ((room - GAP * (columns - 1) as f32) / columns as f32 - spare).min(most);
     Layout {
         columns,
         card: card.floor(),
@@ -824,7 +850,7 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::{json, Value};
 
     use super::*;
@@ -874,21 +900,22 @@ mod tests {
         assert_eq!(shows(7, false, Some(6)), (first(7), 0, false));
     }
 
-    const ONE: &str = "4d000000-0000-4000-8000-000000000001";
-    const TWO: &str = "4d000000-0000-4000-8000-000000000002";
+    pub(crate) const ONE: &str = "4d000000-0000-4000-8000-000000000001";
+    pub(crate) const TWO: &str = "4d000000-0000-4000-8000-000000000002";
     const API: &str = "2c000000-0000-4000-8000-000000000001";
 
     fn amounts(cpu: u64, memory: u64) -> Value {
         json!({ "cpuMillicores": cpu, "memoryBytes": memory, "diskBytes": 0, "gpuMemoryBytes": 0 })
     }
 
-    fn node(id: &str, name: &str, reported_at: u64) -> Node {
+    pub(crate) fn node(id: &str, name: &str, reported_at: u64) -> Node {
         serde_json::from_value(json!({
             "id": id, "name": name, "createdAt": 1, "version": 1,
             "inventory": {
                 "architecture": "aarch64", "platform": "linux", "logicalCpus": 4,
                 "memoryBytes": 8_u64 << 30, "reportedAt": reported_at,
                 "disk": { "availableBytes": 25, "totalBytes": 100 },
+                "health": { "healthy": true, "reportedAt": reported_at },
             },
             "cluster": {
                 "budgets": { "permanent": amounts(2000, 4 << 30), "ephemeral": amounts(0, 0),
@@ -918,7 +945,11 @@ mod tests {
     }
 
     /// The service api, with a step for each copy and what is seen of it.
-    fn api(steps: Vec<Value>, seen: Vec<(u64, &str, u64)>, volumes: Value) -> ServiceResource {
+    pub(crate) fn api(
+        steps: Vec<Value>,
+        seen: Vec<(u64, &str, u64)>,
+        volumes: Value,
+    ) -> ServiceResource {
         let steps: Vec<_> = steps
             .into_iter()
             .enumerate()
@@ -946,21 +977,22 @@ mod tests {
         .unwrap()
     }
 
-    fn volume(id: &str, placement: Value) -> VolumeResource {
+    pub(crate) fn volume(id: &str, placement: Value) -> VolumeResource {
         serde_json::from_value(json!({
             "id": id, "version": 1, "generation": 1, "state": "desired", "conditions": [],
             "project": { "organisationId": ONE, "projectId": ONE },
             "observed": { "attached": true, "copyId": ONE },
-            "spec": { "sizeBytes": 1 << 30, "placement": placement },
+            "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+            "spec": { "name": "data", "sizeBytes": 1 << 30, "placement": placement },
         }))
         .unwrap()
     }
 
-    fn on(node: &str) -> Value {
+    pub(crate) fn on(node: &str) -> Value {
         json!({ "state": "placed", "nodeId": node })
     }
 
-    fn draw(nodes: &[Node], work: Option<&Work>, clock: u64) -> ClusterMap {
+    pub(crate) fn draw(nodes: &[Node], work: Option<&Work>, clock: u64) -> ClusterMap {
         map(nodes, &HashMap::new(), &HashMap::new(), work, clock)
     }
 
@@ -1138,6 +1170,19 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_for_apps_that_never_said_how_it_is_is_not_called_healthy() {
+        let mut nodes = [node(ONE, "One", 1_100)];
+        let says = |nodes: &[Node]| draw(nodes, None, 1_100).machines.remove(0);
+        assert_eq!(says(&nodes).condition, Condition::Working);
+        nodes[0].inventory.health = None;
+        assert!(!says(&nodes).only_control);
+        assert_eq!(says(&nodes).condition, Condition::Unreported);
+        // What the cluster decided about it comes first.
+        nodes[0].cluster.placement.draining = true;
+        assert_eq!(says(&nodes).condition, Condition::Draining);
+    }
+
+    #[test]
     fn a_machine_that_sends_only_what_it_uses_is_not_called_healthy() {
         let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
         nodes[0].cluster.roles.control = true;
@@ -1167,6 +1212,10 @@ mod tests {
         assert_eq!(condition(&nodes, "current"), Condition::Fenced);
         assert_eq!(condition(&nodes, "outdated"), Condition::Fenced);
         nodes[1].cluster.placement.fenced = false;
+        nodes[1].cluster.placement.draining = true;
+        assert_eq!(condition(&nodes, "current"), Condition::Draining);
+        assert_eq!(condition(&nodes, "outdated"), Condition::Draining);
+        nodes[1].cluster.placement.draining = false;
         nodes[1].cluster.roles.host.clear();
         let unwell = json!({ "healthy": false, "reportedAt": 1_000 });
         nodes[1].inventory.health = serde_json::from_value(unwell).unwrap();
@@ -1395,6 +1444,8 @@ mod tests {
                         cards + aside <= width,
                         "{width}, {machines}: {columns} of {card}"
                     );
+                    let spare = width - cards - aside;
+                    assert!(columns == 1 || spare >= columns as f32, "{width}: {spare}");
                     assert!(card >= if dense { 184. } else { 296. }, "{width}: {card}");
                     assert!(waiting || !beside);
                 }

@@ -4441,6 +4441,11 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceSecrets,
         ),
         (
+            serde_json::json!({"vm_settings": {"command": bare}}),
+            None,
+            CommandRules::VmSettings,
+        ),
+        (
             serde_json::json!({"secret_files": {"command": bare}}),
             None,
             CommandRules::SecretFiles,
@@ -4495,6 +4500,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
         serde_json::json!({"service_clients": {"command": bare, "later": true}}),
         serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
+        serde_json::json!({"vm_settings": {"command": bare, "later": true}}),
         serde_json::json!({"secret_files": {"command": bare, "later": true}}),
         serde_json::json!({"secret_variables": {"command": bare, "later": true}}),
     ] {

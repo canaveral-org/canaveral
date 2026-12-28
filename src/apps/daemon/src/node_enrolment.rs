@@ -1,4 +1,4 @@
-use crate::{local, local_cli::Failure, private_file};
+use crate::{local, local_cli::Failure, private_file, state_backup::copies};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
@@ -45,6 +45,7 @@ pub(crate) mod placement;
 mod promise;
 mod renewal;
 pub(crate) mod simulators;
+mod superseded;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
 pub(crate) mod system;
@@ -56,6 +57,7 @@ pub(crate) use member::{
     join, lock_directory, lock_state, run_member, Join, MemberServices, MemberState,
 };
 pub(crate) use mesh::Advertise as MeshAdvertise;
+pub(crate) use superseded::Fence;
 
 /// Private state refuses group-writable parents, including a scratch
 /// directory created with the default permissions under umask 0002.
@@ -288,6 +290,15 @@ enum Request {
     OutputPollV1 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    /// The next part of a backup newer than the one on this machine.
+    BackupV1 {
+        request: copies::Request,
+    },
+    /// A checkpoint that a control node with this one's key signed. See
+    /// [`superseded`].
+    ControlV1 {
+        proof: Proof,
+    },
     /// The reply is a series of `OutputOfferV2` on this connection.
     OutputPollV2 {
         retained: Vec<canaverald::container_output::Slot>,
@@ -336,6 +347,8 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
+            | Self::BackupV1 { .. }
+            | Self::ControlV1 { .. }
             | Self::OutputPollV2 { .. }
             | Self::MicroVmAgentV1 { .. }
             | Self::MicroVmV1 { .. }
@@ -414,6 +427,10 @@ enum Reply {
     OutputOfferV1 {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
+    },
+    /// The bytes of the part follow the message.
+    BackupV1 {
+        part: Option<copies::Part>,
     },
     OutputOfferV2 {
         reads: Vec<canaverald::container_output::Read>,

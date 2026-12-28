@@ -237,9 +237,9 @@ impl Queue {
         save(&self.path(work, suffix), row, true)
     }
 
-    /// A directory for one execution's supervisor record. The execution's
-    /// durable cut lets a restarted executor only clean it up, so the record
-    /// serves the process that made it and nothing else reads it.
+    /// A directory for one execution's supervisor record. It only counts in
+    /// this boot: a restarted executor reads it to go on with a container
+    /// that still runs, and can only clean up one that does not.
     fn live_execution(&self, generation: Uuid) -> std::io::Result<PathBuf> {
         let directory = self.live.join(generation.to_string());
         private_file::private_state_dir(&directory)?;
@@ -1219,7 +1219,9 @@ pub(super) mod tests {
             own_queue(&queue).unwrap_err().to_string(),
             local("host_executor_already_owned").to_string()
         );
-        drop(running);
+        // A process that another test starts at this moment has this file open
+        // too, so closing it here might not free the lock.
+        running.unlock().unwrap();
         drop(own_queue(&queue).unwrap());
         for (refusal, condition) in [
             (LiveJournal, "host_executor_namespace_is_live"),

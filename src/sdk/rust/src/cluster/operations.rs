@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{ExplainPlacementOptions, GetNodeMetricsOptions, ListNodeMetricsOptions, ListOptions, RemoveNodeOptions};
+use crate::generated::options::{ExplainPlacementOptions, GetNodeMetricsOptions, ListNodeMetricsOptions, ListOptions, ReadNodeLogOptions, RemoveNodeOptions};
 
 crate::operations::operations! {
     /// Read installation settings.
@@ -154,10 +154,40 @@ crate::operations::operations! {
     go_back_node_system: GO_BACK_NODE_SYSTEM
         (node_id) json [body: crate::types::NodeGoBackRequest]
         -> crate::types::NodeSystemReceipt;
+    /// Read the hardware, disks and network ports of one machine.
+    ///
+    /// `getNodeHardware`: `GET /nodes/{nodeId}/system/hardware`
+    get_node_hardware: GET_NODE_HARDWARE
+        (node_id)
+        -> crate::types::NodeHardware;
+    /// Read the newest lines of the system log of one machine.
+    ///
+    /// `readNodeLog`: `GET /nodes/{nodeId}/system/log`
+    read_node_log: READ_NODE_LOG
+        (node_id) query [options: ReadNodeLogOptions]
+        -> crate::types::NodeLog;
     /// Restart one machine.
     ///
     /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
     restart_node: RESTART_NODE
+        (node_id) json [body: crate::types::NodeSystemRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Restart one system service of one machine.
+    ///
+    /// `restartNodeService`: `POST /nodes/{nodeId}/system/restart-service`
+    restart_node_service: RESTART_NODE_SERVICE
+        (node_id) json [body: crate::types::NodeServiceRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Read the system services of one machine.
+    ///
+    /// `listNodeServices`: `GET /nodes/{nodeId}/system/services`
+    list_node_services: LIST_NODE_SERVICES
+        (node_id)
+        -> crate::types::NodeServices;
+    /// Shut down one machine.
+    ///
+    /// `shutDownNode`: `POST /nodes/{nodeId}/system/shut-down`
+    shut_down_node: SHUT_DOWN_NODE
         (node_id) json [body: crate::types::NodeSystemRequest]
         -> crate::types::NodeSystemReceipt;
     /// Install the newest version on one machine now.

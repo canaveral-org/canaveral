@@ -158,8 +158,12 @@ impl Start {
     }
 }
 
+fn received(by_incarnation: BTreeMap<u64, Version>) -> Record {
+    Record::SecretDeliveries([(HOST.node_id, by_incarnation)].into())
+}
+
 fn on_record(revision: Version) -> Option<Record> {
-    Some(Record::SecretDeliveries([(HOST.node_id, revision)].into()))
+    Some(received([(HOST.incarnation, revision)].into()))
 }
 
 const REFUSED: ErrorCode = ErrorCode::PermanentReportAuthority;
@@ -301,13 +305,43 @@ fn a_snapshot_keeps_what_a_host_received() {
     let key = RecordKey::SecretDeliveries(object);
     let check = |record: &Record| check_snapshot_row(&key, record, Uuid::nil());
     assert!(check(&start.received(object).unwrap()).is_ok());
-    for nodes in [
-        [].into(),
-        [(HOST.node_id, 0)].into(),
-        [(Uuid::nil(), 1)].into(),
+    for record in [
+        Record::SecretDeliveries([].into()),
+        Record::SecretDeliveries([(Uuid::nil(), [(1, 1)].into())].into()),
+        received([].into()),
+        received([(0, 1)].into()),
+        received([(1, 0)].into()),
     ] {
-        assert!(check(&Record::SecretDeliveries(nodes)).is_err());
+        assert!(check(&record).is_err());
     }
+}
+
+/// The machine that was removed still has the value, whoever joins under its
+/// ID afterwards.
+#[test]
+fn a_machine_that_joins_again_does_not_hide_what_the_old_one_received() {
+    let mut start = Start::new();
+    let [one, two] = start.secrets;
+    start.report(1, RemoteResult::Accepted);
+    for secret in [one, two] {
+        let earlier = Record::SecretDeliveries([(HOST.node_id, [(9, 1)].into())].into());
+        let key = RecordKey::SecretDeliveries(secret);
+        start.tx.put(key, earlier).unwrap();
+    }
+    start.replace(two, 2, 7);
+    assert_eq!(
+        start.read(Actor::Node(HOST), 0),
+        Err(ErrorCode::PermanentReportStale)
+    );
+    assert_eq!(start.deliver(start.work, HOST_KEY), Applied::Empty);
+    // The first value is still in use, so both count. The second was replaced.
+    assert_eq!(
+        (start.received(one), start.received(two)),
+        (
+            Some(received([(HOST.incarnation, 1), (9, 1)].into())),
+            on_record(2)
+        )
+    );
 }
 
 /// Before hosts delivered secrets, control placed such a service on any host.

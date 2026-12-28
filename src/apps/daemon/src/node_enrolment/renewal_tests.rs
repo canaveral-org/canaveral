@@ -2374,6 +2374,9 @@ mod hostname_challenge_tests;
 #[path = "project_endpoint_tests.rs"]
 pub(super) mod project_endpoint_tests;
 
+#[path = "superseded_tests.rs"]
+mod superseded_tests;
+
 #[path = "client_stream_tests.rs"]
 mod client_stream_tests;
 

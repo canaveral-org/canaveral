@@ -22,7 +22,7 @@ pub use record::{
 };
 pub use state::{
     Admission, AppliedPlacement, ClockOrigin, Command, Completion, Condition, Config, Decision,
-    EmergencyStopResult, Event, Grant, Machine, Outcome, Placement, PlacementAuthority,
+    EmergencyStopResult, Event, Grant, GuardedRun, Machine, Outcome, Placement, PlacementAuthority,
     ProtectedLeaseExpired, Report, Request, Target, UnsupportedAuthority,
 };
 pub use timing::{Deadline, Instant, InvalidTiming, MaintenanceClockBound, Timing, TimingLimits};

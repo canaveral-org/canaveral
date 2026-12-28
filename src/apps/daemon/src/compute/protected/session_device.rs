@@ -361,6 +361,8 @@ mod tests {
             },
             volumes: vec![],
             secrets: vec![],
+            stopped: false,
+            ssh_keys: Vec::new(),
         };
         let staged = media.stage(&spec, &private).unwrap().0;
         assert_eq!(staged.network, Network::None);
