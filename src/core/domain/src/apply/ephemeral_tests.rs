@@ -1,5 +1,6 @@
 use super::*;
 use crate::apply::mutation::PlacementHolds;
+use canaveral_domain_cluster::KEEP_ROOM_AFTER_SECONDS;
 
 const PROJECT: ProjectScope = ProjectScope {
     organisation_id: Uuid::from_u128(10_001),
@@ -1447,6 +1448,8 @@ fn measure_admission_at_scale(distinct: bool) {
             (100, 1)
         }
     };
+    // All of them waited too long, so a machine is kept free for one.
+    let now = 10 + KEEP_ROOM_AFTER_SECONDS;
     tx.put(
         RecordKey::EphemeralQueue,
         Record::EphemeralQueue({
@@ -1507,6 +1510,7 @@ fn measure_admission_at_scale(distinct: bool) {
             id: request_id,
             spec: EphemeralSpec {
                 priority,
+                queue_deadline: now + 1_000,
                 ..spec(size)
             },
             created_at: 10,
@@ -1528,6 +1532,14 @@ fn measure_admission_at_scale(distinct: bool) {
             Record::Resource(resource.clone()),
         )
         .unwrap();
+        tx.put(
+            RecordKey::Subject(Subject::Object(obj(
+                Collection::EphemeralWaiting,
+                id(index.into()),
+            ))),
+            Record::Resource(resource.clone()),
+        )
+        .unwrap();
         let Resource::Ephemeral(value) = resource else {
             unreachable!()
         };
@@ -1539,6 +1551,21 @@ fn measure_admission_at_scale(distinct: bool) {
             100
         );
     }
+    // The sweep decides which one, a few rows at a time, so neither it nor an
+    // admission looks through the whole queue.
+    let started = std::time::Instant::now();
+    advance_fixture_clock(&mut tx, now).unwrap();
+    let sweep = started.elapsed();
+    let kept = environment::queue(&tx).unwrap().kept_for();
+    assert_eq!(kept, Some(0));
+    let reader = AdmissionReads {
+        inner: &tx,
+        requests: std::cell::Cell::new(0),
+        shapes: std::cell::Cell::new(0),
+    };
+    choose(&reader, now).unwrap();
+    let read = reader.requests.get() + reader.shapes.get();
+    assert!(read <= 300, "{read} rows for one admission");
     let started = std::time::Instant::now();
     let first = admit_and_confirm_failure(&mut tx, 1);
     let single = started.elapsed();
@@ -1559,8 +1586,9 @@ fn measure_admission_at_scale(distinct: bool) {
     let elapsed = drain.elapsed();
     let shapes = if distinct { "distinct" } else { "repeated" };
     eprintln!(
-        "100,000 waiting across 1,000 projects, {shapes} shapes: {single:?} single, {elapsed:?} for {turns}"
+        "100,000 waiting across 1,000 projects, {shapes} shapes: {sweep:?} sweep, {single:?} single, {elapsed:?} for {turns}"
     );
+    assert!(sweep < std::time::Duration::from_millis(100), "{sweep:?}");
     assert!(single < std::time::Duration::from_millis(100), "{single:?}");
     assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
 }
@@ -1791,7 +1819,7 @@ fn queue_deadline_covers_two_pre_issuance_ticks() {
     tick(&mut tx, 22, 1, 1);
     assert_eq!(choose(&tx, 23).unwrap().request_id, defaulted);
     // Finish the bounded sweep at the same still-committed time.
-    maintain_environment(&mut tx, 23).unwrap();
+    maintain_environment(&mut tx, 23, CommandRules::CURRENT).unwrap();
 
     assert!(
         matches!(read_ephemeral(&tx, owner, PROJECT, requested), Ok(View::Resource(Resource::Ephemeral(value))) if value.state == EphemeralState::DeadlinePassed)
@@ -2002,11 +2030,11 @@ fn ephemeral_preemption_is_scoped_minimal_and_cancellable() {
         .allows(&tx, HOST.node_id, 10, id(99), &placement_request())
         .unwrap());
     let mut overdue = tx.clone();
-    maintain_environment(&mut overdue, 79).unwrap();
+    maintain_environment(&mut overdue, 79, CommandRules::CURRENT).unwrap();
     assert!(!environment::Holds
         .allows(&overdue, HOST.node_id, 79, id(99), &placement_request())
         .unwrap());
-    maintain_environment(&mut overdue, 80).unwrap();
+    maintain_environment(&mut overdue, 80, CommandRules::CURRENT).unwrap();
     assert!(environment::Holds
         .allows(&overdue, HOST.node_id, 80, id(99), &placement_request())
         .unwrap());
@@ -2245,9 +2273,9 @@ fn ephemeral_terminal_history_has_a_count_and_time_limit() {
         Err(ErrorCode::NotFound)
     );
     assert!(read_ephemeral(&tx, owner, PROJECT, id(1025)).is_ok());
-    maintain_environment(&mut tx, 86_419).unwrap();
+    maintain_environment(&mut tx, 86_419, CommandRules::CURRENT).unwrap();
     assert!(read_ephemeral(&tx, owner, PROJECT, id(2)).is_ok());
-    maintain_environment(&mut tx, 86_420).unwrap();
+    maintain_environment(&mut tx, 86_420, CommandRules::CURRENT).unwrap();
     assert_eq!(
         read_ephemeral(&tx, owner, PROJECT, id(2)),
         Err(ErrorCode::NotFound)
@@ -2549,9 +2577,9 @@ impl Reader for AdmissionReads<'_> {
         let rows = self.inner.objects(collection, after, limit)?;
         let counter = match collection {
             Collection::EphemeralShapes { .. } => &self.shapes,
-            Collection::EphemeralShapeQueue { .. } | Collection::EphemeralPriority { .. } => {
-                &self.requests
-            }
+            Collection::EphemeralShapeQueue { .. }
+            | Collection::EphemeralPriority { .. }
+            | Collection::EphemeralWaiting => &self.requests,
             _ => return Ok(rows),
         };
         counter.set(counter.get() + rows.len());
@@ -3567,7 +3595,7 @@ fn ephemeral_admission_treats_the_reservation_limit_as_no_room() {
     );
     assert_eq!(choose(&tx, 10), None);
     let at = maintenance::clock(&tx).unwrap().at;
-    maintain_environment(&mut tx, at + 1).unwrap();
+    maintain_environment(&mut tx, at + 1, CommandRules::CURRENT).unwrap();
     let View::Resource(Resource::Ephemeral(waiting)) =
         read_ephemeral(&tx, owner, PROJECT, id(2)).unwrap()
     else {

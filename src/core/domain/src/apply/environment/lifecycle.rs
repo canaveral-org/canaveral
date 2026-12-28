@@ -239,11 +239,7 @@ pub(in crate::apply) fn prepare(
     rules: CommandRules,
 ) -> Decision<Plan> {
     let at = command.at;
-    let order = if rules.level_order() {
-        Order::Levels
-    } else {
-        Order::Numbers
-    };
+    let order = rules.admission_order();
     let mut plan = Plan::new(Applied::Empty);
     match &command.mutation {
         Mutation::SetEphemeralCeiling {

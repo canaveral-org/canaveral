@@ -146,15 +146,17 @@ pub(in crate::apply) fn record_terminal(
 pub(in crate::apply) fn maintain(
     tx: &mut impl Transaction,
     at: Timestamp,
+    order: Order,
 ) -> StorageResult<Vec<LeaseGeneration>> {
     let mut ended = Vec::new();
-    sweep(tx, at, &mut ended)?;
+    sweep(tx, at, order, &mut ended)?;
     Ok(ended)
 }
 
 fn sweep(
     tx: &mut impl Transaction,
     at: Timestamp,
+    order: Order,
     ended: &mut Vec<LeaseGeneration>,
 ) -> StorageResult<()> {
     for (entry, row) in tx.objects(Collection::EphemeralHoldDeadline, None, SWEEP_BATCH)? {
@@ -206,6 +208,7 @@ fn sweep(
     }
     let batch = tx.objects(Collection::EphemeralWaiting, state.sweep_after, SWEEP_BATCH)?;
     let mut after = None;
+    let mut waiting = Vec::new();
     for (object, row) in batch {
         after = Some(object.id);
         let mut value = waiting_request(tx, &row)?;
@@ -266,9 +269,16 @@ fn sweep(
                 index_shape(&mut plan, tx, &value, true).map_err(projection_failure)?;
                 commit_maintenance(tx, plan, at, ended)?;
             }
+            waiting.push(*value);
         }
     }
+    // A tick from before there were levels kept nothing free.
+    let kept = match order {
+        Order::Numbers => None,
+        Order::Levels => keep(tx, at, waiting).map_err(projection_failure)?,
+    };
     state = queue(tx)?;
+    state.kept = kept;
     state.sweep_after = after;
     records::put_now(tx, QueueKey, state)
 }
