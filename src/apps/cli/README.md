@@ -146,7 +146,8 @@ and removes services and routes that left it. Apply the same file again after an
 error: it continues where it stopped. A volume can grow, and never becomes
 smaller. One that left the file stays, with its data, until you add
 `--delete-volume NAME`. A volume is found by its name: with another name in the
-file, the service gets a new and empty one, and `apply` asks first. A new route is reachable once you publish it, and
+file, the service gets a new and empty one. `apply` asks first when a service loses a
+volume that it has now. A new route is reachable once you publish it, and
 `apply` prints the command for that.
 
 `stack export NAME` writes the file for an app that already runs. Apply it with

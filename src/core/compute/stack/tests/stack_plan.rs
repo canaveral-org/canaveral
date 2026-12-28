@@ -783,6 +783,20 @@ fn a_volume_with_another_name_does_not_start_its_service_empty_unasked() {
     };
     assert_eq!(empty(&plan), ["fresh"]);
     assert_eq!(plan.kept_volumes, ["uploads"]);
+    // Back to the old one, which is still there, or to none.
+    let mut both = applied(&other);
+    both.volumes.extend(applied(&shop).volumes);
+    let mut none = shop.stack.clone();
+    none.volumes.clear();
+    let web = none.services.get_mut("web").unwrap();
+    web.containers.get_mut("web").unwrap().volumes.clear();
+    let none = file(&canaveral_stack::write(&none));
+    for (file, live, lost) in [(&shop, &both, "fresh"), (&none, &live, "uploads")] {
+        let plan = compare(file, live);
+        assert!(plan.ready() && plan.interrupts(), "{plan:#?}");
+        assert_eq!(plan.steps[0].lost_volumes, [lost]);
+        assert!(plan.steps[0].empty_volumes.is_empty());
+    }
     live.services[0].spec = Err("a setting that this version does not know".into());
     assert_eq!(empty(&compare(&other, &live)), ["fresh"]);
 

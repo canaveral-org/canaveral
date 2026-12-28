@@ -184,7 +184,11 @@ fn question(plan: &Plan) -> String {
     let empty = some("gives a new and empty volume to", &|step| {
         !step.empty_volumes.is_empty()
     });
-    let effects: Vec<_> = removes.into_iter().chain(stops).chain(empty).collect();
+    let lost = some("takes a volume from", &|step| !step.lost_volumes.is_empty());
+    let effects: Vec<_> = [removes, stops, lost, empty]
+        .into_iter()
+        .flatten()
+        .collect();
     format!("This {}.", effects.join(" and "))
 }
 
@@ -315,7 +319,11 @@ impl From<ApplyError> for Failure {
                 }
             }),
             delete: match error.released {
-                Some(Finish::ById(id)) => Some(id),
+                Some(Finish::ById(id)) => {
+                    let volume = error.item.kind == Kind::Volume;
+                    let flag = || format!("--delete-volume {}", safe(&error.item.name));
+                    Some((id, volume.then(flag)))
+                }
                 _ => None,
             },
             down: error.stopped,
@@ -367,11 +375,21 @@ impl fmt::Display for Text<'_> {
                     "    stops while it changes, because its size or architecture is different"
                 )?;
             }
+            for name in &step.lost_volumes {
+                let deleted = plan.steps.iter().any(|step| {
+                    step.kind == Kind::Volume && step.action == Action::Remove && step.name == *name
+                });
+                let stays = if deleted {
+                    ""
+                } else {
+                    ", which stays with its data"
+                };
+                writeln!(out, "    no longer uses volume {}{stays}", safe(name))?;
+            }
             for name in &step.empty_volumes {
                 writeln!(
                     out,
-                    "    starts with volume {}, which is new and empty. The data that it has now \
-                     stays in its old volume",
+                    "    starts with volume {}, which is new and empty",
                     safe(name)
                 )?;
             }
@@ -738,8 +756,16 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             .services;
         live.services[0].spec = Ok(web);
         let text = shown(&live, &Choices::default());
+        let lines = "    no longer uses volume before, which stays with its data\n    \
+                     starts with volume uploads, which is new and empty\n";
+        assert!(text.contains(lines), "{text}");
+        let deletes = Choices {
+            delete_volumes: ["before".to_owned()].into(),
+            ..Choices::default()
+        };
+        let text = shown(&live, &deletes);
         assert!(
-            text.contains("    starts with volume uploads, which is new and empty."),
+            text.contains("    no longer uses volume before\n"),
             "{text}"
         );
         let all = Support {
@@ -751,7 +777,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         let plan = canaveral_sdk::stack::plan(&file, PROJECT, &live, all, &Choices::default());
         assert_eq!(
             question(&plan),
-            "This gives a new and empty volume to service web."
+            "This takes a volume from service web and gives a new and empty volume to service web."
         );
     }
 
@@ -791,7 +817,10 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             text.contains(&format!("Look at {id} and delete it by that ID")),
             "{text}"
         );
-        assert!(!text.contains("--delete-volume"), "{text}");
+        assert!(
+            text.ends_with("the same command again without --delete-volume old to continue."),
+            "{text}"
+        );
 
         let failure = Failure::from(ApplyError {
             item: "service/web".parse().unwrap(),

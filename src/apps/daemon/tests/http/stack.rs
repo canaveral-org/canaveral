@@ -312,7 +312,9 @@ async fn saved_data_grows_with_the_file_and_stays_until_it_is_named() {
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(stack.list("volumes").await.len(), 1);
 
-    let (code, report) = stack.run("apply", &web(""), &[]).await;
+    let (code, plan) = stack.run("apply", &web(""), &[]).await;
+    assert_eq!((code, &plan["state"]), (5, &json!("ready")));
+    let (code, report) = stack.run("apply", &web(""), &["--yes"]).await;
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["plan"]["keptVolumes"], json!(["uploads"]));
     assert_eq!(stack.list("volumes").await[0]["state"], "desired");

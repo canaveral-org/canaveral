@@ -73,6 +73,8 @@ pub struct Step {
     /// New volumes that a service gets while it had others, so it starts
     /// without the data that it has now.
     pub empty_volumes: Vec<String>,
+    /// Volumes that a service has now and no longer has after this.
+    pub lost_volumes: Vec<String>,
     /// Where the resource is in the file.
     pub line: Option<usize>,
 }
@@ -370,6 +372,7 @@ impl Planner<'_> {
                             replaces: None,
                             stops: false,
                             empty_volumes: Vec::new(),
+                            lost_volumes: Vec::new(),
                             line,
                         });
                         continue;
@@ -473,6 +476,7 @@ impl Planner<'_> {
             replaces,
             stops: false,
             empty_volumes: Vec::new(),
+            lost_volumes: Vec::new(),
             line,
         });
     }
@@ -545,7 +549,12 @@ impl Planner<'_> {
                 }
             }
             let stays = |name: &String| mounts(service).any(|(kept, _)| kept == name);
-            if mounts(now).any(|(name, _)| !stays(name)) {
+            let lost: BTreeSet<_> = mounts(now)
+                .map(|(name, _)| name.clone())
+                .filter(|name| !stays(name))
+                .collect();
+            step.lost_volumes = lost.into_iter().collect();
+            if !step.lost_volumes.is_empty() {
                 step.empty_volumes = gets.iter().map(|(name, _)| (*name).clone()).collect();
             }
         }
@@ -638,6 +647,7 @@ impl Planner<'_> {
                 replaces: None,
                 stops: false,
                 empty_volumes: Vec::new(),
+                lost_volumes: Vec::new(),
                 line: None,
             });
         }
@@ -822,10 +832,13 @@ impl Plan {
     }
 
     /// Whether something that runs is removed, stops while it changes, or
-    /// starts without its data. Ask before applying such a plan.
+    /// loses the data that it has now. Ask before applying such a plan.
     pub fn interrupts(&self) -> bool {
         self.steps.iter().any(|step| {
-            step.stops || !step.empty_volumes.is_empty() || step.action == Action::Remove
+            step.stops
+                || !step.empty_volumes.is_empty()
+                || !step.lost_volumes.is_empty()
+                || step.action == Action::Remove
         })
     }
 
