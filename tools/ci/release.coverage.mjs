@@ -3,7 +3,7 @@
 export const nodeRuns = [{
   job: 'core/tools',
   command: 'npm run test:tools',
-  files: ['candidate', 'console-app', 'goldens', 'install', 'notes', 'package', 'publish', 'sign-macos', 'signing', 'trial', 'version'].map(name => `tools/release/${name}.test.mjs`),
+  files: ['candidate', 'console-app', 'console-update', 'goldens', 'install', 'notes', 'package', 'publish', 'sign-macos', 'signing', 'trial', 'version'].map(name => `tools/release/${name}.test.mjs`),
   target: 'release',
 }, {
   job: 'core/lab-macos',

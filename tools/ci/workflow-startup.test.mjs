@@ -545,3 +545,46 @@ test('release workflows keep write access in the publish job', () => {
   assert.deepEqual(postcheck.permissions, {});
   assert.equal(release.concurrency['cancel-in-progress'], false);
 });
+
+// A pull request runs its own copy of a workflow, so a key in one would be a key for anyone.
+test('nothing that a pull request starts can reach a signing key', () => {
+  const allowed = new Set(['push', 'workflow_dispatch']);
+  const guarded = [];
+  for (const file of readdirSync(directory).filter(file => /\.ya?ml$/.test(file))) {
+    const text = readFileSync(new URL(file, directory), 'utf8'), workflow = parse(text);
+    const jobs = Object.entries(workflow.jobs).filter(([, job]) => job.environment !== undefined);
+    const secrets = [...text.matchAll(/secrets(?:\.|\[)\s*['"]?(\w+)/g)].map(match => match[1]).filter(name => name !== 'GITHUB_TOKEN');
+    if (!jobs.length && !secrets.length) continue;
+    guarded.push(file);
+    for (const event of typeof workflow.on === 'string' ? [workflow.on] : Array.isArray(workflow.on) ? workflow.on : Object.keys(workflow.on)) {
+      assert.ok(allowed.has(event), `${file} holds keys and starts on ${event}`);
+    }
+    // Outside its environment a job has no key to read.
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      if (JSON.stringify(job).includes('secrets')) assert.ok(job.environment, `${file} job ${name} reads a secret outside an environment`);
+    }
+  }
+  assert.deepEqual(guarded.sort(), ['console-release.yaml', 'release-candidate.yaml']);
+});
+
+test('the console release stays off, builds without keys and publishes without them', () => {
+  const { on: events, permissions, concurrency, jobs } = parse(readFileSync(new URL('console-release.yaml', directory), 'utf8'));
+  assert.deepEqual(events.push.branches, ['main']);
+  assert.deepEqual(permissions, {});
+  assert.equal(concurrency['cancel-in-progress'], false);
+  assert.equal(jobs.guard.if, "vars.CANAVERAL_CONSOLE_SIGNING == 'enabled' && github.ref == 'refs/heads/main'");
+  // Every other job needs the guard, or a job that needs it.
+  const needs = name => [jobs[name].needs ?? []].flat();
+  const guarded = name => name === 'guard' || needs(name).length > 0 && needs(name).every(guarded);
+  assert.deepEqual(Object.keys(jobs).filter(name => !guarded(name)), []);
+  const writes = Object.entries(jobs).filter(([, job]) => Object.values(job.permissions).includes('write')).map(([name]) => name);
+  assert.deepEqual(writes, ['publish']);
+  for (const name of ['guard', 'build', 'publish']) {
+    assert.equal(jobs[name].environment, undefined, name);
+    assert.doesNotMatch(JSON.stringify(jobs[name]), /secrets/, name);
+  }
+  // A stable build waits for the reviewer of release-signing.
+  assert.equal(jobs.promote.environment, "${{ inputs.track == 'stable' && 'release-signing' || 'console-signing' }}");
+  assert.equal(jobs.sign.environment, 'console-signing');
+  assert.doesNotMatch(JSON.stringify(jobs.sign), /STABLE_UPDATE_KEY/);
+});

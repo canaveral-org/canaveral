@@ -384,6 +384,7 @@
     "src/core/storage/domain/api/storage.yaml",
     "src/core/api/tests/support/fragments.rs",
     "tools/release/console-app.mjs",
+    "tools/release/console-update.mjs",
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
     ".github/workflows/release.yaml",
