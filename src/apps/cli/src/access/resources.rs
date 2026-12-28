@@ -513,9 +513,6 @@ pub(super) enum Key {
         id: Option<Uuid>,
         #[arg(long)]
         project_read: bool,
-        /// Let it request and use ephemeral environments, such as simulators.
-        #[arg(long)]
-        ephemeral_use: bool,
         #[arg(long)]
         permanent_write: bool,
         /// Let an agent borrow environments, for example through `canaveral mcp`.
@@ -554,7 +551,6 @@ impl Key {
                 name,
                 id,
                 project_read,
-                ephemeral_use,
                 permanent_write,
                 ephemeral_use,
                 client_connect,
@@ -565,7 +561,6 @@ impl Key {
                 let token = token(CredentialKind::ProjectKey)?;
                 let actions = [
                     project_read.then_some(KeyAction::ProjectRead),
-                    ephemeral_use.then_some(KeyAction::EphemeralUse),
                     permanent_write.then_some(KeyAction::PermanentWrite),
                     ephemeral_use.then_some(KeyAction::EphemeralUse),
                     client_connect.then_some(KeyAction::ClientConnect),
