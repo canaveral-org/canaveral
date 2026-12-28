@@ -40,6 +40,7 @@ const LIMITS: Limits = Limits {
     max_logical_bytes: SIZE,
 };
 static RUN: AtomicBool = AtomicBool::new(false);
+const KEY: [u8; 32] = [9; 32];
 
 fn fixture(filesystem: &str) -> PathBuf {
     let base = std::env::var_os("CNV_VOLUME_FIXTURE")
@@ -235,24 +236,59 @@ fn snapshot_under_load(filesystem: &str, clones: bool) {
         .unwrap();
     snapshots.restore(id, &target, &RUN).unwrap();
     drop(target);
-    let (volume_id, copy_id) = (Uuid::from_u128(2), Uuid::from_u128(102));
-    let check = Command::new("e2fsck")
-        .args(["-f", "-n"])
-        .arg(root.join(format!("volume-{volume_id}-{copy_id}-1")))
-        .output()
+    let holds = |engine: &LocalVolumes, root: &Path| {
+        let (volume_id, copy_id) = (Uuid::from_u128(2), Uuid::from_u128(102));
+        let check = Command::new("e2fsck")
+            .args(["-f", "-n"])
+            .arg(root.join(format!("volume-{volume_id}-{copy_id}-1")))
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "{}",
+            String::from_utf8_lossy(&check.stdout)
+        );
+        // The old volume is still in use beside the restored one.
+        let restored = Mounted::new(engine, 4, 2, false);
+        let first = records(&restored.path.join("first"));
+        let second = records(&restored.path.join("second"));
+        assert!(first == second || first == second + 1, "{first} {second}");
+        assert!((before..=after).contains(&second), "{second}");
+        assert!(std::fs::read(restored.path.join("large")).unwrap() == fill);
+    };
+    holds(&engine, &root);
+
+    // The same from a sealed copy, on a machine that never had the volume.
+    // The connection breaks halfway.
+    let away = root.with_file_name("away");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&away)
         .unwrap();
-    assert!(
-        check.status.success(),
-        "{}",
-        String::from_utf8_lossy(&check.stdout)
-    );
-    // The old volume is still in use beside the restored one.
-    let restored = Mounted::new(&engine, 4, 2, false);
-    let first = records(&restored.path.join("first"));
-    let second = records(&restored.path.join("second"));
-    assert!(first == second || first == second + 1, "{first} {second}");
-    assert!((before..=after).contains(&second), "{second}");
-    assert!(std::fs::read(restored.path.join("large")).unwrap() == fill);
+    let engine = LocalVolumes::open(&away, LIMITS, NO).unwrap();
+    let keeper = Snapshots::open(&away, LIMITS).unwrap();
+    let sealed = snapshots.seal(id, &KEY).unwrap();
+    let length = sealed.length();
+    for breaks in [true, false] {
+        let from = keeper.progress(id, length).unwrap();
+        assert_eq!(from, [length / 2, 0][usize::from(breaks)]);
+        let mut bytes = Vec::new();
+        sealed.send(from, &mut bytes, &RUN).unwrap();
+        if breaks {
+            bytes.truncate(length as usize / 2);
+        }
+        let received = keeper.receive(id, length, &mut &bytes[..], &RUN);
+        assert_eq!(received.is_err(), breaks, "{received:?}");
+    }
+    snapshots.delete(id).unwrap();
+    keeper.check_copy(id, &KEY, &RUN).unwrap();
+    provision(&engine, 3, 2);
+    let target = engine
+        .restore_target(request(3, 2, 1).identity, NO)
+        .unwrap();
+    keeper.restore_copy(id, &KEY, &target, &RUN).unwrap();
+    drop(target);
+    holds(&engine, &away);
 }
 
 #[test]

@@ -4,6 +4,8 @@ use crate::local::VolumeId;
 use crate::{Attachment, Confinement, Exposure, Outcome, Pass, Request};
 use std::sync::Mutex;
 
+mod sealed;
+
 static RUN: AtomicBool = AtomicBool::new(false);
 const PAUSE: Duration = Duration::from_secs(60);
 const SIZE: u64 = 3 * CHUNK + 8192;

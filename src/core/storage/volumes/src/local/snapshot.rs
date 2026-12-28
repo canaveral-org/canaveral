@@ -40,9 +40,11 @@ use std::{
 use uuid::Uuid;
 
 mod changes;
+mod sealed;
 
 pub use changes::Writes;
 use changes::{copy_parts, rehash, Changes};
+pub use sealed::{CopyKey, Progress, SealedSource};
 
 pub(crate) const DIRECTORY: &str = ".snapshots";
 /// The copy whose filesystem this disk holds. Absent on a disk that was
@@ -842,17 +844,46 @@ impl Snapshots {
     pub fn restore(&self, id: SnapshotId, target: &Target, stop: &AtomicBool) -> Result<Snapshot> {
         let _lock = self.exclusive()?;
         let (snapshot, disk, digests) = self.open_snapshot(id)?;
+        // Compare each chunk before it is written, so that a damaged snapshot
+        // is told apart from a target that does not keep what it is given.
+        self.fill(&snapshot, &digests, target, stop, |write| {
+            let mut buffer = vec![0; CHUNK as usize];
+            for (index, expected) in digests.iter().enumerate() {
+                going(stop)?;
+                let start = index as u64 * CHUNK;
+                let chunk = read_chunk(&disk, start, snapshot.logical, &mut buffer)?;
+                if digest(chunk) != *expected {
+                    return Err(SnapshotError::Damaged);
+                }
+                if *expected != ZEROS {
+                    write(index, chunk)?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(snapshot)
+    }
+
+    /// `data` hands every chunk that is not empty to the function it gets.
+    fn fill(
+        &self,
+        snapshot: &Snapshot,
+        digests: &[Digest],
+        target: &Target,
+        stop: &AtomicBool,
+        data: impl FnOnce(&mut dyn FnMut(usize, &[u8]) -> Result<()>) -> Result<()>,
+    ) -> Result<()> {
         if snapshot.logical != target.logical {
             return Err(SnapshotError::Refused(Refusal::InvalidSize));
         }
         let file = &target.file;
         let mut restore = Restore {
-            snapshot: id,
+            snapshot: snapshot.id,
             done: false,
         };
         match restored(file)? {
-            Some(old) if old.snapshot != id => return Err(SnapshotError::Conflict),
-            Some(old) if old.done => return Ok(snapshot),
+            Some(old) if old.snapshot != snapshot.id => return Err(SnapshotError::Conflict),
+            Some(old) if old.done => return Ok(()),
             Some(_) => {}
             None => {
                 if next_data(file, 0)?.is_some() {
@@ -863,27 +894,19 @@ impl Snapshots {
             }
         }
         self.boundary()?;
-        // Compare each chunk before it is written, so that a damaged snapshot
-        // is told apart from a target that does not keep what it is given.
-        let mut buffer = vec![0; CHUNK as usize];
-        for (index, expected) in digests.iter().enumerate() {
-            going(stop)?;
-            let start = index as u64 * CHUNK;
-            let chunk = read_chunk(&disk, start, snapshot.logical, &mut buffer)?;
-            if digest(chunk) != *expected {
-                return Err(SnapshotError::Damaged);
-            }
-            if *expected != ZEROS {
-                write_data(file, start, chunk)?;
-            }
-            if index == digests.len() / 2 {
+        let mut half = false;
+        data(&mut |index, chunk| {
+            write_data(file, index as u64 * CHUNK, chunk)?;
+            if !half && index >= digests.len() / 2 {
+                half = true;
                 self.boundary()?;
             }
-        }
+            Ok(())
+        })?;
         full_sync(file)?;
         self.boundary()?;
         forget(file)?;
-        matches(file, &digests, |_| going(stop)).map_err(|error| match error {
+        matches(file, digests, |_| going(stop)).map_err(|error| match error {
             SnapshotError::Damaged => SnapshotError::Volume(Error::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "the new volume did not keep the restored data",
@@ -899,7 +922,7 @@ impl Snapshots {
         restore.done = true;
         write_attribute(file, RESTORE, &restore, XattrFlags::REPLACE)?;
         full_sync(file)?;
-        Ok(snapshot)
+        Ok(())
     }
 
     /// Remove a snapshot. False when it was already gone.

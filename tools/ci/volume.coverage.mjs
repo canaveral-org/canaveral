@@ -39,6 +39,9 @@ export function derive(add, rustMembers) {
   }
   add('volume-pass', rustMembers(transfer, 'pub enum Pass\\b', /^    ([A-Z]\w*)[ {(,]/gm));
   add('snapshot-error', rustMembers(snapshot, 'pub enum SnapshotError\\b', /^    ([A-Z]\w*)[ {(,]/gm));
-  add('snapshot-operation', rustMembers(snapshot, 'impl Snapshots\\b', /^    pub fn (\w+)\b/gm));
+  const sealed = 'src/core/storage/volumes/src/local/snapshot/sealed.rs';
+  for (const file of [snapshot, sealed]) {
+    add('snapshot-operation', rustMembers(file, 'impl Snapshots\\b', /^    pub fn (\w+)\b/gm));
+  }
   add('volume-attachment', rustMembers(local, 'impl Attachment\\b', /^    pub fn (\w+)\b/gm));
 }

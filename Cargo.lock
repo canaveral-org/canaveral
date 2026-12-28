@@ -917,6 +917,7 @@ version = "0.10.0"
 dependencies = [
  "libc",
  "linux-raw-sys",
+ "ring",
  "rustix",
  "serde",
  "serde_json",
