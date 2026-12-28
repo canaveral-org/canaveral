@@ -2525,6 +2525,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
+          - canaverald-bin::local_status::tests::a_start_clears_reports_that_a_killed_daemon_did_not_finish
           - durable::acknowledged_cli_writes_survive_sigkill
       - job: core/foundation-store
         tests:
@@ -5670,9 +5671,11 @@ coverage:
       - job: core/lease-proofs
         tests:
           - lease-model::proofs/CommittedClockInterval/none/pass
+          - lease-model::proofs/CommittedClockCarry/none/pass
       - job: core/lease-mutations
         tests:
           - lease-model::mutations/CommittedClockInterval/one-cap-margin/PerInterval
+          - lease-model::mutations/CommittedClockCarry/whole-seconds-margin/PerInterval
       - job: core/lease-witnesses
         tests:
           - lease-model::witnesses/CommittedClockCapFive/none/NoTightMargin/NoTightMargin
@@ -8803,10 +8806,29 @@ coverage:
           - canaveral_console::update::tests::the_track_is_kept_on_the_app
           - canaveral_console::update::tests::a_build_that_does_not_start_is_taken_back
           - canaveral_console::update::tests::panel::quitting_before_the_new_build_has_started_puts_this_one_back
+          - canaveral_console::update::tests::quitting_stops_a_download_and_leaves_nothing_of_it
           - canaveral_console::update::tests::an_app_where_it_cannot_be_replaced_says_so
       - job: core/console
         tests:
           - canaveral_console::update::tests::a_started_build_says_so_only_in_an_update_folder
+  - capabilities:
+      - feature:console-other-version
+    checks:
+      - job: core/console
+        tests:
+          - versions::a_screen_that_an_older_installation_lacks_says_so
+          - versions::an_answer_of_a_newer_installation_says_to_update_the_console
+          - versions::an_installation_that_answers_as_expected_is_not_compared
+          - versions::a_lasting_difference_is_looked_at_less_and_less
+          - versions::a_screen_comes_back_once_the_installation_is_updated
+          - versions::another_profile_does_not_get_the_difference_of_the_last_one
+          - placement::an_older_installation_that_explains_no_placement_says_so
+          - cluster_map::an_older_installation_without_measurements_is_noticed
+          - canaveral_console::model::compatibility::tests::the_same_operations_are_no_difference
+          - canaveral_console::model::compatibility::tests::an_older_installation_lacks_the_screens_it_has_no_operation_for
+          - canaveral_console::model::compatibility::tests::a_newer_installation_has_operations_of_its_own
+          - canaveral_console::api::compatibility::tests::every_screen_but_the_consoles_own_names_what_it_reads
+          - canaveral_console::api::compatibility::tests::every_screen_reads_an_operation_that_the_sdk_has
   - capabilities:
       - feature:console-app-bundle
     checks:
