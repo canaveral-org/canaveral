@@ -1,4 +1,7 @@
-use crate::{layout::BIND, Error, Result};
+use crate::{
+    layout::{BIND, MESH_SOCKET},
+    Error, Result,
+};
 use serde::{Deserialize, Serialize};
 use std::{net::SocketAddr, path::PathBuf};
 
@@ -11,6 +14,39 @@ pub enum InstallMode {
     ControlJoin,
 }
 
+/// The mesh address of this node, or the one it has on its path to control.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MeshAdvertise {
+    Fixed(SocketAddr),
+    Auto,
+}
+
+impl Serialize for MeshAdvertise {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Fixed(address) => address.serialize(serializer),
+            Self::Auto => serializer.serialize_str("auto"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MeshAdvertise {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if text == "auto" {
+            return Ok(Self::Auto);
+        }
+        text.parse()
+            .map(Self::Fixed)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Network {
@@ -20,7 +56,7 @@ pub struct Network {
     pub tls_key: Option<PathBuf>,
     pub replication_bind: Option<SocketAddr>,
     pub enrolment_bind: Option<SocketAddr>,
-    pub mesh_advertise: Option<SocketAddr>,
+    pub mesh_advertise: Option<MeshAdvertise>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ordinary_renewal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,6 +77,10 @@ pub struct Network {
 pub struct Deployment {
     pub mode: InstallMode,
     pub network: Network,
+    /// Install the mesh network and its worker beside the daemon. Without
+    /// it, someone else provides both, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub managed_mesh: bool,
 }
 
 impl Deployment {
@@ -115,6 +155,11 @@ impl Deployment {
                 return Err(Error::Invalid("lab settings require replicated control"));
             }
         }
+        if self.managed_mesh && !self.joins() && enrolment_bind.is_none() {
+            return Err(Error::Invalid(
+                "a managed mesh needs other nodes: join a cluster, or set enrolment_bind",
+            ));
+        }
         if self.mode == InstallMode::ControlJoin && replication_bind.is_none() {
             return Err(Error::Invalid("control-join requires replication_bind"));
         }
@@ -126,12 +171,16 @@ impl Deployment {
                 "replicated bootstrap requires enrolment_bind",
             ));
         }
+        let mesh_address = match mesh_advertise {
+            Some(MeshAdvertise::Fixed(address)) => &Some(*address),
+            Some(MeshAdvertise::Auto) | None => &None,
+        };
         if [
             bind,
             api_advertise,
             replication_bind,
             enrolment_bind,
-            mesh_advertise,
+            mesh_address,
         ]
         .into_iter()
         .flatten()
@@ -169,8 +218,14 @@ impl Deployment {
             "host": self.mode == InstallMode::HostJoin
                 || (self.mode == InstallMode::Bootstrap && self.network.replication_bind.is_none())
         });
-        let network = serde_json::to_value(&self.network)
+        let mut network = serde_json::to_value(&self.network)
             .map_err(|_| Error::Invalid("could not encode installer network settings"))?;
+        if self.managed_mesh {
+            network["mesh_socket"] = MESH_SOCKET.into();
+            if self.network.mesh_advertise.is_none() {
+                network["mesh_advertise"] = "auto".into();
+            }
+        }
         settings.as_object_mut().expect("settings object").extend(
             network
                 .as_object()

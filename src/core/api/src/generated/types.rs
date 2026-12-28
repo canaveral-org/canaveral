@@ -5794,8 +5794,6 @@ impl Validate for ImageProblem {
 pub enum ImageProblemCode {
     #[serde(rename = "runs_as_root")]
     RunsAsRoot,
-    #[serde(rename = "privileged_port")]
-    PrivilegedPort,
     #[serde(rename = "working_directory")]
     WorkingDirectory,
     #[serde(rename = "image_volumes")]
@@ -5811,13 +5809,12 @@ pub enum ImageProblemCode {
 }
 
 impl ImageProblemCode {
-    pub const ALL: &'static [Self] = &[Self::RunsAsRoot, Self::PrivilegedPort, Self::WorkingDirectory, Self::ImageVolumes, Self::HealthCheck, Self::StartCommand, Self::Environment, Self::TooLarge];
+    pub const ALL: &'static [Self] = &[Self::RunsAsRoot, Self::WorkingDirectory, Self::ImageVolumes, Self::HealthCheck, Self::StartCommand, Self::Environment, Self::TooLarge];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RunsAsRoot => "runs_as_root",
-            Self::PrivilegedPort => "privileged_port",
             Self::WorkingDirectory => "working_directory",
             Self::ImageVolumes => "image_volumes",
             Self::HealthCheck => "health_check",
