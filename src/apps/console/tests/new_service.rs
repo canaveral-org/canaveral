@@ -87,7 +87,14 @@ fn look_up(
 }
 
 fn fields(cx: &mut TestAppContext, screen: &Entity<NewServiceScreen>) -> Vec<String> {
-    let fields = cx.update(|cx| screen.read(cx).fields().map(Clone::clone));
+    let fields = cx.update(|cx| {
+        screen
+            .read(cx)
+            .fields()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     fields.iter().map(|field| value(cx, field)).collect()
 }
 

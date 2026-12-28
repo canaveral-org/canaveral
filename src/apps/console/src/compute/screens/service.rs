@@ -4,7 +4,9 @@
 use std::rc::Rc;
 
 use canaveral_sdk::types::{Id, Node, ServiceReplicaOutput, ServiceResource};
-use gpui_kit::{App, Context, Entity, Subscription, WeakEntity, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, IntoElement as _, Subscription, WeakEntity, Window,
+};
 
 use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
@@ -18,8 +20,9 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, Done, Form, Values},
+    change_dialog::{self, Change, ChangeDialog, Content, Done, Form, Values},
     permanent::{self, field, Reload, Version},
+    service_size::SizeForm,
     Navigate,
 };
 
@@ -152,38 +155,48 @@ impl ServiceScreen {
         self.open(change, form, None, window, cx);
     }
 
-    /// Opens the dialog that changes how many copies there are.
-    pub fn change_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the dialog that changes how many copies there are and how much
+    /// each of them gets.
+    pub fn change_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self.loaded(cx) else {
             return;
         };
         let (place, version, reload) = (self.place, self.version(&read), self.reload());
         let WithSpec { resource, spec } = read;
+        let nodes = self.nodes.as_ref().map(|nodes| nodes.live.clone());
+        let size = cx.new(|cx| SizeForm::new(&resource.spec, place.0, nodes, window, cx));
+        let intro = match services::rest(&resource) {
+            None => words::SIZE_INTRO,
+            Some(_) => words::SIZE_LATER_INTRO,
+        };
+        let drawn = size.clone();
         let form = Form {
             note: words::managed(&resource),
+            content: Some(Content {
+                fields: size.read(cx).fields(),
+                draw: Rc::new(move |editing, cx| {
+                    drawn.update(cx, |size, _| size.edit(editing));
+                    drawn.clone().into_any_element()
+                }),
+            }),
             ..Form::default()
         };
-        let copies = resource.spec.workload.config.replicas.to_string();
-        let intro = match services::rest(&resource) {
-            None => words::COPIES_INTRO,
-            Some(_) => words::COPIES_LATER_INTRO,
-        };
         let change = Change::new(
-            words::CHANGE_COPIES,
+            words::CHANGE_SIZE,
             intro,
-            vec![field("service-copies", words::COPIES_FIELD, copies)],
+            Vec::new(),
             shared::SAVE,
-            Box::new(move |values, cx| {
-                let copies = service_forms::copies(&values.text[0], &resource.spec)?;
+            Box::new(move |_, cx| {
+                let entry = size.read(cx).entry(cx)?;
                 let (version, reload) = (version(cx)?, reload.clone());
-                api::edit_copies(place, version, &spec, copies, move |cx| reload(cx), cx)
+                api::edit_size(place, version, &spec, &entry, move |cx| reload(cx), cx)
             }),
         );
         self.open(change, form, None, window, cx);
     }
 
-    /// Opens the dialog that changes what container `index` asks for, listens
-    /// on and is checked by.
+    /// Opens the dialog that changes what container `index` listens on and is
+    /// checked by.
     pub fn change_container(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self.loaded(cx) else {
             return;
@@ -208,7 +221,6 @@ impl ServiceScreen {
             words::CHANGE_CONTAINER,
             intro,
             vec![
-                field("service-resources", words::RESOURCES_FIELD, fill.resources),
                 field("service-ports", words::PORTS_FIELD, fill.ports),
                 field("service-check", words::CHECK_FIELD, fill.check),
                 field("service-interval", words::INTERVAL_FIELD, fill.interval),
@@ -219,13 +231,12 @@ impl ServiceScreen {
             shared::SAVE,
             Box::new(move |values, cx| {
                 let form = ContainerForm {
-                    resources: &values.text[0],
-                    ports: &values.text[1],
-                    check: &values.text[2],
-                    interval: &values.text[3],
-                    timeout: &values.text[4],
-                    failures: &values.text[5],
-                    successes: &values.text[6],
+                    ports: &values.text[0],
+                    check: &values.text[1],
+                    interval: &values.text[2],
+                    timeout: &values.text[3],
+                    failures: &values.text[4],
+                    successes: &values.text[5],
                 };
                 let entry = service_forms::container(&form, &resource.spec, index)?;
                 let (version, reload) = (version(cx)?, reload.clone());

@@ -4,21 +4,24 @@
 
 use canaveral_sdk::types::{ImageLookup, ImagePlatform, ImageProblemCode};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, App, Context, FontWeight, Hsla,
+    div, prelude::FluentBuilder as _, px, svg, AnyElement, App, Context, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Toggled, Window,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
-use super::{form, Image, NewServiceScreen, Stage};
+use super::{
+    super::sizing::{beside, choice, choices, hue, quiet, Choice, Drawing},
+    form, Image, NewServiceScreen, Stage,
+};
 use crate::{
     canvas,
     kit::{self, Symbol},
     model::{
         errors::{self, Wording},
-        look::{share, Kind, Tone},
-        palette::{Appearance, Rgb},
+        look::{Kind, Tone},
+        palette::Appearance,
         route::Route,
-        service_create::{Part, Size, Verdict},
+        service_create::{Part, Verdict},
         text::{self, new_service as words},
     },
     project_canvas::{map::service_draft, provider::service_kind},
@@ -28,36 +31,8 @@ use crate::{
 const WIDE: f32 = 640.;
 /// The most copies that are drawn on one line. More are only counted.
 const MOST_MARKS: usize = 8;
-/// What the sizes are held against when nothing is known of the machines, in
-/// thousandths of a CPU and in bytes: twice the largest of them.
-const USUAL_ROOM: (u64, u64) = (4_000, 8 << 30);
 
 type Act = fn(&mut NewServiceScreen, &mut Window, &mut Context<NewServiceScreen>);
-
-fn hue(Rgb(value): Rgb) -> Hsla {
-    rgb(value).into()
-}
-
-/// Text that supports what is above it, a line for each.
-fn quiet(id: &'static str, texts: Vec<String>, cx: &App) -> AnyElement {
-    let texts = texts.into_iter().enumerate().map(|(index, text)| {
-        let text = SharedString::from(text);
-        div()
-            .id(index)
-            .role(Role::Label)
-            .aria_label(text.clone())
-            .child(text)
-    });
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .gap_1()
-        .text_xs()
-        .text_color(kit::colors(cx).quiet)
-        .children(texts)
-        .into_any_element()
-}
 
 /// What went wrong and what to do, also said aloud.
 fn problem(id: &'static str, tone: Tone, wording: &Wording, cx: &App) -> AnyElement {
@@ -81,120 +56,7 @@ fn problem(id: &'static str, tone: Tone, wording: &Wording, cx: &App) -> AnyElem
         .into_any_element()
 }
 
-/// A small card to choose among a few.
-struct Choice {
-    id: SharedString,
-    name: String,
-    /// What it is, for who cannot see it.
-    said: String,
-    /// Whether it is the one in use, unless there is no other.
-    chosen: Option<bool>,
-    /// One that is off cannot be chosen. Its facts say why.
-    on: bool,
-    /// The least width it takes.
-    width: f32,
-    facts: Vec<AnyElement>,
-}
-
-/// Small cards side by side under a heading, of which one is in use.
-fn choices(
-    id: &'static str,
-    name: &'static str,
-    several: bool,
-    cards: Vec<AnyElement>,
-    cx: &App,
-) -> AnyElement {
-    let role = match several {
-        true => Role::RadioGroup,
-        false => Role::Group,
-    };
-    div()
-        .id(id)
-        .role(role)
-        .aria_label(name)
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .text_color(kit::colors(cx).quiet)
-                .child(name),
-        )
-        .child(div().flex().flex_wrap().gap_2().children(cards))
-        .into_any_element()
-}
-
-/// Fields side by side, or below each other where they do not fit.
-fn beside(fields: impl IntoIterator<Item = AnyElement>) -> AnyElement {
-    let fields = fields
-        .into_iter()
-        .map(|field| div().flex_1().min_w_32().child(field));
-    div()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .gap_3()
-        .children(fields)
-        .into_any_element()
-}
-
 impl NewServiceScreen {
-    fn choice(
-        &self,
-        one: Choice,
-        choose: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let edge = match one.chosen {
-            Some(true) => kit::colors(cx).ink,
-            _ => gpui_kit::transparent_black(),
-        };
-        let card = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .flex_basis(px(one.width))
-            .gap_2()
-            .p_3()
-            .rounded(px(8.))
-            .border_2()
-            .border_color(edge)
-            .bg(hue(kit::palette(cx).canvas))
-            .when(!one.on, |card| card.opacity(0.6))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(one.name),
-            )
-            .children(one.facts);
-        match one.chosen {
-            Some(chosen) if one.on => {
-                let choose = cx.listener(move |this, _, window, cx| choose(this, window, cx));
-                kit::pressable(one.id, one.said, card, choose)
-                    .chosen(chosen)
-                    .into_any_element()
-            }
-            chosen => card
-                .id(one.id)
-                .test_support()
-                .aria_label(one.said)
-                // It can be the one in use, from when it still fitted.
-                .when_some(chosen, |card, chosen| {
-                    card.aria_toggled(match chosen {
-                        true => Toggled::True,
-                        false => Toggled::False,
-                    })
-                })
-                .role(match chosen {
-                    Some(_) => Role::RadioButton,
-                    None => Role::Group,
-                })
-                .into_any_element(),
-        }
-    }
-
     fn act(
         &self,
         id: &'static str,
@@ -289,7 +151,7 @@ impl NewServiceScreen {
     fn kinds(&self, found: &ImageLookup, chosen: usize, cx: &Context<Self>) -> AnyElement {
         let several = found.platforms.len() > 1;
         let cards = found.platforms.iter().enumerate().map(|(index, platform)| {
-            let name = words::architecture(platform);
+            let name = words::architecture(platform.architecture.as_str());
             // Two readings may differ for a moment, so none is never said of
             // a kind that a machine can run.
             let machines = match platform.available {
@@ -315,68 +177,19 @@ impl NewServiceScreen {
                     .map(IntoElement::into_any_element)
                     .collect(),
             };
-            self.choice(
+            choice(
                 one,
-                move |this, window, cx| this.choose(index, window, cx),
+                move |this: &mut Self, window, cx| this.choose(index, window, cx),
                 cx,
             )
         });
-        choices("machines", words::MACHINES, several, cards.collect(), cx)
-    }
-
-    /// The steps of the size, each drawn as a part of the largest machine, or
-    /// next to each other for who may not know the machines.
-    fn sizes(&self, cx: &Context<Self>) -> AnyElement {
-        let machines = self.chosen_machines(cx);
-        let largest = machines.largest();
-        let whole = largest.unwrap_or(USUAL_ROOM);
-        let color = kit::kind_color(Kind::Service, cx);
-        let cards = Size::ALL.map(|size| {
-            let name = words::step(size);
-            let fits = size.exact().is_none_or(|size| machines.fit(size));
-            let mut facts = Vec::new();
-            let mut said = vec![name.to_owned()];
-            match (words::amounts(size), size.exact()) {
-                (Some([cpu, memory]), Some(each)) => {
-                    let share = |part: u64, whole: u64| share(part as f64, whole as f64);
-                    said.extend([cpu.clone(), memory.clone()]);
-                    let bars = [
-                        ("processor", words::PROCESSOR, cpu, share(each.0, whole.0)),
-                        ("memory", words::MEMORY, memory, share(each.1, whole.1)),
-                    ];
-                    facts.extend(bars.map(|(id, name, value, share)| {
-                        kit::meter(id, name, value, share, color, cx).into_any_element()
-                    }));
-                }
-                _ => facts.push(quiet("own", vec![words::OWN_SIZE.into()], cx)),
-            }
-            if !fits {
-                said.push(words::TOO_LARGE.into());
-                facts.push(quiet("too-large", vec![words::TOO_LARGE.into()], cx));
-            }
-            let one = Choice {
-                id: format!("{size:?}").to_lowercase().into(),
-                name: name.into(),
-                said: said.join(", "),
-                chosen: Some(size == self.size),
-                on: fits,
-                width: 200.,
-                facts,
-            };
-            self.choice(
-                one,
-                move |this, window, cx| this.resize(size, window, cx),
-                cx,
-            )
-        });
-        let sizes = choices("each", words::EACH, true, cards.into(), cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(sizes)
-            .children(largest.map(|room| quiet("largest", vec![words::largest(room)], cx)))
-            .into_any_element()
+        choices(
+            "machines",
+            words::MACHINES.into(),
+            several,
+            cards.collect(),
+            cx,
+        )
     }
 
     /// One part of the settings: closed it says its value, and all of it opens
@@ -470,38 +283,14 @@ impl NewServiceScreen {
             .into_any_element()
     }
 
-    /// How many copies, drawn, and how much each of them gets.
     fn size_content(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let count = words::copies(self.copies);
-        let step = |id, label, name: &str, more| {
-            let enabled = self.editing() && form::step(self.copies, more).is_some();
-            let act = cx.listener(move |this: &mut Self, _, _, cx| this.step(more, cx));
-            kit::action(id, label, Some(name.into()), enabled, act)
+        let drawing = Drawing {
+            machines: &self.chosen_machines(cx),
+            editing: self.editing(),
+            of: Self::resizing,
+            width: 200.,
         };
-        let tones = vec![Tone::Active; usize::try_from(self.copies).unwrap_or_default()];
-        let drawn = kit::copies("copies-drawn", count.clone(), &tones, Kind::Service, cx);
-        let copies = div()
-            .id("copies")
-            .role(Role::Group)
-            .aria_label(format!("{}: {}", words::COPIES, self.copies))
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(step("fewer", "−", words::FEWER, false))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(SharedString::from(count.clone())),
-            )
-            .child(step("more", "+", words::MORE, true))
-            .child(div().flex_1().min_w_0().child(drawn))
-            .child(kit::announcement("said", count));
-        let own = (self.size == Size::Own).then(|| {
-            beside([&self.cpu, &self.memory].map(|field| field.render(cx).into_any_element()))
-        });
-        let parts = [Some(copies.into_any_element()), Some(self.sizes(cx)), own];
-        parts.into_iter().flatten().collect()
+        drawing.parts(&self.sizing, cx)
     }
 
     /// The ports as things to take away and to add, and the health check.
@@ -645,7 +434,7 @@ impl NewServiceScreen {
     /// What has a good default, each in a card with its value.
     fn settings(&self, platform: &ImagePlatform, cx: &Context<Self>) -> AnyElement {
         let [cpu, memory] = self.amounts(cx);
-        let size = words::size(self.copies, &cpu, &memory);
+        let size = words::size(self.sizing.copies(), &cpu, &memory);
         let ports: Vec<_> = self.all_ports(cx).iter().map(words::port).collect();
         let ports = match ports.is_empty() {
             true => words::NO_PORTS.into(),
@@ -711,8 +500,8 @@ impl NewServiceScreen {
             Image::Found { found, .. } if !self.renamed(cx) => Some(words::image(found).0),
             _ => None,
         };
-        let said = words::preview(name, image.as_deref(), self.copies);
-        let copies = usize::try_from(self.copies).unwrap_or_default();
+        let said = words::preview(name, image.as_deref(), self.sizing.copies());
+        let copies = usize::try_from(self.sizing.copies()).unwrap_or_default();
         let palette = kit::palette(cx);
         let preview = div()
             .id("preview")
@@ -760,7 +549,7 @@ impl NewServiceScreen {
                         .flex_none()
                         .text_xs()
                         .text_color(kit::colors(cx).quiet)
-                        .child(words::copies(self.copies)),
+                        .child(words::copies(self.sizing.copies())),
                 )
                 .into_any_element();
         }

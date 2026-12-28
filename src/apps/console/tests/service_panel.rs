@@ -122,8 +122,8 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
         &[
             "example-api",
             "Healthy. 3 of 3 copies healthy",
-            "Processor: 0.5 CPUs",
-            "Memory: 512 MiB",
+            "Processor: 0.5 CPU",
+            "Memory: 512 MB",
             // Each copy is on the card of its node.
             "Node One",
             "Copy 1: healthy. On Node One.",
@@ -134,7 +134,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "example-api:8080",
             "For this project",
             "/var/lib/uploads",
-            "10 GiB",
+            "10 GB",
             "In use",
             "/var/lib/index",
             "Being prepared",
@@ -181,9 +181,9 @@ async fn escape_closes_a_dialog_before_the_panel(cx: &mut TestAppContext) {
     click(cx, window, "change");
     expect(
         &said(cx, window),
-        &[words::CHANGES, "Number of copies. Now 3"],
+        &[words::CHANGES, "Size. 3 copies, 0.5 CPU, 512 MB each"],
     );
-    click(cx, window, "change-copies");
+    click(cx, window, "change-size");
     assert!(dialog_open(cx, window));
     press(cx, window, &["escape"]);
     assert!(!dialog_open(cx, window));
@@ -283,7 +283,7 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
     let tree = said(cx, window);
     expect(
         &tree,
-        &["https://app.example.com", "example-api:8080", "10 GiB"],
+        &["https://app.example.com", "example-api:8080", "10 GB"],
     );
     for gone in unread {
         assert!(!tree.contains(gone), "shows {gone}: {tree}");

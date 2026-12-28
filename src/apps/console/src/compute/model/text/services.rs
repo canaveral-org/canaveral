@@ -8,7 +8,7 @@ use canaveral_sdk::types::{
     ServiceImage, ServiceResource,
 };
 
-use super::permanent;
+use super::{new_service, permanent};
 use crate::model::{
     format,
     services::{self, Copy, CopyState, LastError, Rest},
@@ -34,18 +34,15 @@ pub const HEALTH_CHECK: &str = "Health check";
 pub const RESOURCES: &str = "Asks for";
 pub const RESTARTS: &str = "Restarts";
 pub const VOLUMES: &str = "Volumes";
-pub const ARCHITECTURE: &str = "Architecture";
+pub const ARCHITECTURE: &str = "Kind of machine";
 pub const NONE: &str = "None";
 
-pub const CHANGE_COPIES: &str = "Change copies";
-pub const COPIES_INTRO: &str = "The installation starts or stops copies until there are this many. It stops the ones with the highest numbers first.";
-pub const COPIES_LATER_INTRO: &str = "The service gets this many copies when it starts again.";
-pub const COPIES_FIELD: &str = "Number of copies, from 1 to 32";
-pub const CHANGE_CONTAINER: &str = "Change container";
+pub const CHANGE_SIZE: &str = "Change size";
+pub const SIZE_INTRO: &str = "With another number of copies, the ones with the highest numbers stop or are added. With another size, every copy is replaced.";
+pub const SIZE_LATER_INTRO: &str = "The service has this size when it starts again.";
+pub const CHANGE_CONTAINER: &str = "Change ports and health check";
 pub const CONTAINER_INTRO: &str = "Saving replaces every copy with one that has the new settings. What this form does not show is kept as it is.";
 pub const CONTAINER_LATER_INTRO: &str = "The service has the new settings when it starts again. What this form does not show is kept as it is.";
-pub const RESOURCES_FIELD: &str =
-    "Each copy asks for: CPU millicores, memory, disk and GPU memory, separated by commas";
 pub const PORTS_FIELD: &str = "Ports: a name and a number each, separated by commas";
 pub const CHECK_FIELD: &str = "Health check: the name of the port to check, or empty for none";
 pub const INTERVAL_FIELD: &str = "Seconds between two checks";
@@ -267,15 +264,15 @@ pub fn copy_note(copy: &Copy) -> String {
 /// Amounts, without the kinds that are zero.
 fn amounts(amounts: &PermanentResourceAmounts) -> String {
     let mut parts = vec![
-        format::cpu(amounts.cpu_millicores),
-        format!("{} memory", format::bytes(amounts.memory_bytes)),
+        new_service::processor(amounts.cpu_millicores),
+        format!("{} memory", new_service::amount(amounts.memory_bytes)),
     ];
     for (bytes, kind) in [
         (amounts.disk_bytes, "disk"),
         (amounts.gpu_memory_bytes, "GPU memory"),
     ] {
         if bytes > 0 {
-            parts.push(format!("{} {kind}", format::bytes(bytes)));
+            parts.push(format!("{} {kind}", new_service::amount(bytes)));
         }
     }
     parts.join(", ")
@@ -337,17 +334,9 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
         .collect()
 }
 
-/// What a container asks for and listens on, beside its name.
+/// What a container listens on.
 pub fn container_row(container: &PermanentContainer) -> String {
-    format!(
-        "{}. Ports: {}.",
-        amounts(&container.resources),
-        ports(container)
-    )
-}
-
-pub fn change_container(name: &str) -> String {
-    format!("{CHANGE_CONTAINER} {name}")
+    format!("Ports: {}", ports(container))
 }
 
 /// What a direct change does to a service that something else manages.
@@ -426,11 +415,7 @@ pub fn last_error(error: &LastError) -> String {
 }
 
 pub fn architecture(architecture: &PermanentServiceConfigArchitecture) -> String {
-    match architecture {
-        PermanentServiceConfigArchitecture::X8664 => "x86-64".into(),
-        PermanentServiceConfigArchitecture::Aarch64 => "ARM64 (aarch64)".into(),
-        PermanentServiceConfigArchitecture::Unknown(other) => format!("Other ({other})"),
-    }
+    new_service::architecture(architecture.as_str())
 }
 
 /// An image by the name that people know, with its registry.

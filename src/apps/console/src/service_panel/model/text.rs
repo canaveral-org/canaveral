@@ -7,8 +7,9 @@ use super::facts::{Glance, NameUse, Reach, Shown, Volume, VolumeHealth, Where};
 use crate::model::{
     format,
     ingress::Open,
+    service_create::typed,
     services::{CopyState, Rest},
-    text::services as words,
+    text::{new_service as form, services as words},
 };
 
 pub const CLOSE: &str = "Close";
@@ -23,7 +24,6 @@ pub const TECHNICAL: &str = "Technical details";
 pub const ACTIONS: &str = "What you can do";
 pub const CHANGE: &str = "Change";
 pub const CHANGES: &str = "What do you want to change?";
-pub const COPIES_CHANGE: &str = "Number of copies";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
 pub const NO_ADDRESS: &str = "Nothing can reach it: it has no port.";
@@ -33,19 +33,18 @@ pub const NAME_UNREAD: &str = "Whether other services can use its name could not
 pub const VOLUMES_UNREAD: &str = "Their size and state could not be read.";
 pub const LAST_WORDS: &str = "It wrote last:";
 
-pub fn copies_now(count: u64) -> String {
-    match count {
-        1 => "Now 1".into(),
-        count => format!("Now {count}"),
-    }
+/// How large the service is now, such as "3 copies, 0.5 CPU, 512 MB each".
+pub fn size_now(copies: u64, each: (u64, u64)) -> String {
+    let [cpu, memory] = typed(each);
+    form::size(copies, &cpu, &memory)
 }
 
 /// The change of a container, by its name when there are several.
 pub fn container_change(name: &str, several: bool) -> String {
     if several {
-        format!("{name}: limits, ports and health check")
+        format!("{name}: ports and health check")
     } else {
-        "Limits, ports and health check".into()
+        "Ports and health check".into()
     }
 }
 
@@ -178,5 +177,5 @@ pub fn volume_health(health: VolumeHealth) -> &'static str {
 }
 
 pub fn volume_size(bytes: u64) -> String {
-    format::exact_bytes(bytes)
+    form::amount(bytes)
 }

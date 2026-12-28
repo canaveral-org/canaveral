@@ -13,15 +13,13 @@ use crate::{
     kit::Field,
     model::{
         errors::{self, Wording},
-        service_create::{
-            self as form, Machines, Part, Port, ServiceEntry, ServiceForm, Size, Start,
-        },
+        service_create::{self as form, Machines, Part, Port, ServiceEntry, ServiceForm, Start},
         session::Session as State,
         text::new_service as words,
     },
 };
 
-use super::{change_dialog::Stage, permanent, Navigate};
+use super::{change_dialog::Stage, permanent, sizing::Sizing, Navigate};
 
 #[path = "new_service_view.rs"]
 mod view;
@@ -66,10 +64,7 @@ pub struct NewServiceScreen {
     name: Field,
     /// What the image filled in.
     start: Start,
-    copies: u64,
-    size: Size,
-    cpu: Field,
-    memory: Field,
+    sizing: Sizing,
     ports: Vec<Port>,
     /// The port that is being added, and why it cannot be.
     port_name: Field,
@@ -118,10 +113,6 @@ impl NewServiceScreen {
         let field = Field::new("image", words::IMAGE_FIELD, false, window, cx);
         let mut text = |id, label| Field::new(id, label, false, window, cx);
         let name = text("service-name", words::NAME_FIELD);
-        let [cpu, memory] = [
-            text("service-cpu", words::CPU_FIELD),
-            text("service-memory", words::MEMORY_FIELD),
-        ];
         let port_number = text("port-number", words::PORT_NUMBER);
         let port_name = text("port-name", words::PORT_NAME);
         let command = text("service-command", words::COMMAND_FIELD);
@@ -147,10 +138,7 @@ impl NewServiceScreen {
             machines: None,
             name,
             start: Start::default(),
-            copies: 1,
-            size: Size::default(),
-            cpu,
-            memory,
+            sizing: Sizing::new(window, cx),
             ports: Vec::new(),
             port_name,
             port_number,
@@ -217,19 +205,14 @@ impl NewServiceScreen {
 
     /// The other fields: the name, the CPUs and memory of a size of one's own,
     /// the number and name of a port to add, and the command.
-    pub fn fields(&self) -> [&Field; 6] {
-        [
-            &self.name,
-            &self.cpu,
-            &self.memory,
-            &self.port_number,
-            &self.port_name,
-            &self.command,
-        ]
+    pub fn fields(&self) -> Vec<&Field> {
+        let own = self.sizing.fields().flatten();
+        let rest = [&self.port_number, &self.port_name, &self.command];
+        [&self.name].into_iter().chain(own).chain(rest).collect()
     }
 
     pub fn copies(&self) -> u64 {
-        self.copies
+        self.sizing.copies()
     }
 
     pub fn ports(&self) -> &[Port] {
@@ -351,32 +334,15 @@ impl NewServiceScreen {
         cx.notify();
     }
 
-    fn step(&mut self, more: bool, cx: &mut Context<Self>) {
-        if let (true, Some(copies)) = (self.editing(), form::step(self.copies, more)) {
-            self.copies = copies;
-            cx.notify();
-        }
-    }
-
-    /// Takes a step of the size. One's own starts at the step before it.
-    fn resize(&mut self, size: Size, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.editing() {
-            return;
-        }
-        if let (Size::Own, Some([cpu, memory])) = (size, self.size.amounts()) {
-            self.cpu.set(cpu, window, cx);
-            self.memory.set(memory, window, cx);
-        }
-        self.size = size;
-        cx.notify();
-    }
-
     /// The CPUs and memory of each copy, as they would be typed.
     fn amounts(&self, cx: &App) -> [String; 2] {
-        match self.size.amounts() {
-            Some(amounts) => amounts.map(Into::into),
-            None => [&self.cpu, &self.memory].map(|field| field.value(cx)),
-        }
+        let mut amounts = self.sizing.amounts(cx).into_iter();
+        amounts.next().unwrap_or_default()
+    }
+
+    /// The size, while it can be changed.
+    fn resizing(&mut self) -> Option<&mut Sizing> {
+        self.editing().then_some(&mut self.sizing)
     }
 
     /// The port in the fields for a new one, unless there is none.
@@ -464,7 +430,7 @@ impl NewServiceScreen {
         let [cpu, memory] = self.amounts(cx);
         let form = ServiceForm {
             name: &self.name.value(cx),
-            copies: self.copies,
+            copies: self.sizing.copies(),
             cpu: &cpu,
             memory: &memory,
             ports: &self.all_ports(cx),

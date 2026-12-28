@@ -8293,7 +8293,9 @@ coverage:
           - services::an_operator_reads_the_names_of_the_nodes
           - services::a_member_sees_the_copies_and_who_reads_what_they_wrote
           - services::copies_that_wait_for_different_reasons_are_told_apart
-          - services::the_number_of_copies_is_changed_on_the_version_read
+          - services::the_size_is_changed_on_the_version_read
+          - services::a_size_is_held_against_the_machines_only_when_it_changes
+          - services::a_service_with_a_volume_stays_at_one_copy
           - services::a_service_is_stopped_and_started_again
           - services::a_change_is_sent_on_the_newest_version_with_the_same_settings
           - services::a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack
@@ -8350,7 +8352,7 @@ coverage:
           - canaveral_console::model::service_create::tests::a_port_is_added_beside_the_ones_that_are_there
           - canaveral_console::model::service_create::tests::an_image_is_judged_by_the_problems_that_the_form_leaves
           - canaveral_console::model::service_create::tests::variables_are_checked_by_the_rules_of_the_contract
-          - canaveral_console::model::service_forms::tests::a_number_of_copies_is_checked_before_it_is_sent
+          - canaveral_console::model::service_create::tests::a_size_that_is_there_is_shown_as_it_would_be_typed
           - canaveral_console::model::service_forms::tests::a_container_form_is_checked_before_it_is_sent
           - canaveral_console::api::permanent::tests::a_change_of_a_container_keeps_what_the_form_does_not_cover
           - canaveral_console::model::services::tests::a_copy_that_its_node_lost_is_not_healthy

@@ -28,7 +28,7 @@ use super::{
 };
 use crate::model::{
     errors::{self, Wording},
-    service_create::ServiceEntry,
+    service_create::{ServiceEntry, SizeEntry},
     service_forms::{CheckEntry, ContainerEntry, DEFAULT_SUCCESSES},
     specs::{Backend, Listener, Manager, Platform, RouteEntry, VmEntry},
 };
@@ -410,13 +410,6 @@ fn edited_container(read: &Value, index: usize, entry: &ContainerEntry) -> Value
     let Some(container) = spec.pointer_mut(&format!("/workload/config/containers/{index}")) else {
         return spec;
     };
-    let resources = &entry.resources;
-    let amounts = json!({
-        "cpuMillicores": resources.cpu_millicores,
-        "memoryBytes": resources.memory_bytes,
-        "diskBytes": resources.disk_bytes,
-        "gpuMemoryBytes": resources.gpu_memory_bytes,
-    });
     let known = container["ports"].as_array().cloned().unwrap_or_default();
     let ports = entry.ports.iter().map(|(name, port)| {
         let mut one = known
@@ -428,7 +421,7 @@ fn edited_container(read: &Value, index: usize, entry: &ContainerEntry) -> Value
         one
     });
     let ports = Value::Array(ports.collect());
-    overlay(container, json!({ "resources": amounts, "ports": ports }));
+    overlay(container, json!({ "ports": ports }));
     match &entry.check {
         Some(check) => {
             let mut typed = json!({
@@ -526,17 +519,35 @@ fn edit_service(
     edit(Kind::Service, place, version, spec, reload, cx)
 }
 
-/// Changes how many copies a service has.
-pub fn edit_copies(
+/// The spec of the service `read` with this many copies, and with the CPUs and
+/// memory of each container that has them here. The rest of what a container
+/// asks for stays.
+fn resized(read: &Value, (copies, each): &SizeEntry) -> Value {
+    let mut spec = read.clone();
+    let config = &mut spec["workload"]["config"];
+    config["replicas"] = json!(copies);
+    for (index, each) in each.iter().enumerate() {
+        let container = config.pointer_mut(&format!("/containers/{index}/resources"));
+        if let (Some(resources), Some((cpu, memory))) = (container, each) {
+            overlay(
+                resources,
+                json!({ "cpuMillicores": cpu, "memoryBytes": memory }),
+            );
+        }
+    }
+    spec
+}
+
+/// Changes how many copies a service has and how much each of them gets.
+pub fn edit_size(
     place: Place,
     version: u64,
     read: &Value,
-    copies: u64,
+    entry: &SizeEntry,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
-    let mut spec = read.clone();
-    spec["workload"]["config"]["replicas"] = json!(copies);
+    let spec = resized(read, entry);
     edit_service(place, version, read, spec, reload, cx)
 }
 
@@ -719,7 +730,6 @@ mod tests {
                   "healthCheck": { "port": "http", "intervalSeconds": 10, "timeoutSeconds": 5,
                                    "failureThreshold": 3, "later": 3 } } ] } } });
         let mut entry = ContainerEntry {
-            resources: forms::amounts("500, 1 bytes, 0, 0").unwrap(),
             ports: vec![("http".into(), 8080)],
             check: Some(CheckEntry {
                 port: "http".into(),
@@ -732,12 +742,10 @@ mod tests {
         // The form as read changes nothing.
         assert_eq!(edited_container(&read, 1, &entry), read);
 
-        entry.resources.cpu_millicores = 1000;
         entry.ports = vec![("http".into(), 8081), ("metrics".into(), 9090)];
         entry.check.as_mut().unwrap().interval_seconds = 30;
         let mut expected = read.clone();
         let container = &mut expected["workload"]["config"]["containers"][1];
-        container["resources"]["cpuMillicores"] = json!(1000);
         container["ports"] = json!([{ "name": "http", "port": 8081, "later": 2 },
                                     { "name": "metrics", "port": 9090 }]);
         container["healthCheck"]["intervalSeconds"] = json!(30);
@@ -746,6 +754,16 @@ mod tests {
         entry.check = None;
         expected["workload"]["config"]["containers"][1]["healthCheck"] = Value::Null;
         assert_eq!(edited_container(&read, 1, &entry), expected);
+
+        // Its size is another change, which keeps the rest as well.
+        let resize = |each| resized(&read, &(3, vec![None, each]));
+        let mut expected = read.clone();
+        expected["workload"]["config"]["replicas"] = json!(3);
+        assert_eq!(resize(None), expected);
+        expected["workload"]["config"]["containers"][1]["resources"] = json!({
+            "cpuMillicores": 1000, "memoryBytes": 2, "diskBytes": 0, "gpuMemoryBytes": 0,
+            "burst": 2 });
+        assert_eq!(resize(Some((1000, 2))), expected);
     }
 
     #[test]

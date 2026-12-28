@@ -6,7 +6,7 @@ use super::services;
 use crate::model::{
     format,
     look::Tone,
-    service_create::{Port, Size, Verdict},
+    service_create::{typed, Port, Size, Verdict},
 };
 
 pub const IMAGE_FIELD: &str = "Image";
@@ -21,9 +21,9 @@ pub const SIZE: &str = "Size";
 pub const COPIES: &str = "Copies";
 pub const FEWER: &str = "One copy less";
 pub const MORE: &str = "One copy more";
-pub const EACH: &str = "Each copy gets";
 pub const PROCESSOR: &str = "Processor";
 pub const MEMORY: &str = "Memory";
+pub const ONE_COPY: &str = "It uses a volume, and only one copy can write to that.";
 pub const OWN_SIZE: &str = "You say how much";
 pub const TOO_LARGE: &str = "Fits on no machine here";
 pub const CPU_FIELD: &str = "CPUs";
@@ -85,6 +85,14 @@ fn cpus(typed: &str) -> String {
     format!("{typed} CPU{}", if several { "s" } else { "" })
 }
 
+/// What the sizes are of: a copy, or one container of it.
+pub fn each(container: Option<&str>) -> String {
+    match container {
+        Some(name) => format!("Container {name} gets in each copy"),
+        None => "Each copy gets".into(),
+    }
+}
+
 /// A step of the size to choose.
 pub fn step(size: Size) -> &'static str {
     match size {
@@ -101,8 +109,14 @@ pub fn amounts(size: Size) -> Option<[String; 2]> {
     Some([cpus(cpu), memory.into()])
 }
 
+/// An amount of processor in thousandths of a CPU, in the same words.
+pub fn processor(millicores: u64) -> String {
+    let [cpu, _] = typed((millicores, 0));
+    cpus(&cpu)
+}
+
 /// A size in bytes, in the units that a machine has on the map of the cluster.
-fn amount(bytes: u64) -> String {
+pub fn amount(bytes: u64) -> String {
     const MIB: f64 = (1_u64 << 20) as f64;
     let mib = (bytes as f64 / MIB).round().max(1.);
     if mib < 1024. {
@@ -131,8 +145,8 @@ pub fn variables(count: usize) -> String {
 }
 
 /// The name of a kind of machine.
-pub fn architecture(platform: &ImagePlatform) -> String {
-    match platform.architecture.as_str() {
+pub fn architecture(name: &str) -> String {
+    match name {
         "x86_64" => "Intel or AMD, 64-bit".into(),
         "aarch64" => "ARM, 64-bit".into(),
         other => format!("Other ({other})"),

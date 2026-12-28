@@ -3,7 +3,12 @@
 mod common;
 
 use canaveral_console::{
-    model::{errors, live::LiveState, route::Route, text::services as words},
+    model::{
+        errors,
+        live::LiveState,
+        route::Route,
+        text::{new_service as form, services as words},
+    },
     screens::{
         change_dialog::{ChangeDialog, Stage},
         service::ServiceScreen,
@@ -16,8 +21,9 @@ use canaveral_sdk::{
     types::Id,
 };
 use common::{
-    blocked, click, click_far, copy_report, dialog_open, open, operations, placed, press, retype,
-    running_service, settle, spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT, SERVICE,
+    blocked, click, click_far, copy_report, dialog_open, focused, open, operations, placed, press,
+    retype, running_service, settle, spoken, value, visit, Fixture, LAB, NODE_ONE, NODE_TWO,
+    PROJECT, SERVICE,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -177,7 +183,7 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
             "It stopped and was started again, and does not pass its health check.",
             // The limit in the way, and what a copy asks for.
             "1 copy cannot be placed: no node has enough of its budget free.",
-            "Each copy asks for 0.5 CPUs, 512.0 MiB memory, 1.0 GiB disk.",
+            "Each copy asks for 0.5 CPU, 512 MB memory, 1 GB disk.",
             "error: DATABASE_URL is not set",
         ],
     );
@@ -267,7 +273,7 @@ async fn copies_that_wait_for_different_reasons_are_told_apart(cx: &mut TestAppC
         &[
             "0 of 3 copies healthy, 3 without a node",
             "2 copies cannot be placed: no node has its architecture.",
-            "The service is made for x86-64. It needs a node with that processor.",
+            "The service is made for Intel or AMD, 64-bit. It needs a node with that processor.",
             "1 copy cannot be placed: the node is draining.",
         ],
     );
@@ -561,24 +567,37 @@ fn sent(fixture: &Fixture, operation: &str) -> Vec<FakeRequest> {
 }
 
 #[gpui_kit::test]
-async fn the_number_of_copies_is_changed_on_the_version_read(cx: &mut TestAppContext) {
+async fn the_size_is_changed_on_the_version_read(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
-    change(cx, window, "change-copies");
+    change(cx, window, "change-size");
     let open = dialog(cx, &shell);
     click(cx, window, "submit");
     assert_eq!(
         stage(cx, &open),
         Stage::Editing(Some(errors::SERVICE_NOT_CHANGED))
     );
-    fill(cx, window, &open, 0, "0");
-    click(cx, window, "submit");
-    assert_eq!(stage(cx, &open), Stage::Editing(Some(errors::COPIES_ZERO)));
+    // It starts at what the service has, which is no step.
+    let own = |cx: &mut TestAppContext| {
+        let fields = cx.update(|cx| open.read(cx).inside().to_vec());
+        [0, 1].map(|field| value(cx, &fields[field]))
+    };
+    assert_eq!(own(cx), ["0.5", "512 MB"]);
+    let field = cx.update(|cx| open.read(cx).inside()[1].clone());
+    retype(cx, window, &field, "much");
+    press(cx, window, &["enter"]);
+    assert_eq!(
+        stage(cx, &open),
+        Stage::Editing(Some(errors::MEMORY_INVALID))
+    );
     assert!(sent(&fixture, "editService").is_empty());
+    click(cx, window, "medium");
 
     // A node reported a copy meanwhile, which raises the version: the service
     // is read again, and the same form is sent on the new version.
-    fill(cx, window, &open, 0, "3");
+    click(cx, window, "more");
+    click(cx, window, "more");
+    expect(&spoken(cx, window), &["Copies: 3"]);
     fixture.api.reply(
         "editService",
         FakeResponse::problem(412, "version_conflict"),
@@ -603,7 +622,65 @@ async fn the_number_of_copies_is_changed_on_the_version_read(cx: &mut TestAppCon
     assert_eq!(versions, [Some(6), Some(7)]);
     let mut spec = healthy()["spec"].clone();
     spec["workload"]["config"]["replicas"] = json!(3);
+    let resources = &mut spec["workload"]["config"]["containers"][0]["resources"];
+    resources["cpuMillicores"] = json!(1000);
+    resources["memoryBytes"] = json!(1_073_741_824);
     assert_eq!(edits[1].body, json!({ "spec": spec }));
+}
+
+#[gpui_kit::test]
+async fn a_size_is_held_against_the_machines_only_when_it_changes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.api.reply("getMe", ok(common::operator()));
+    no_routes(&fixture);
+    answer_list(&fixture);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    // The machine became too small for what the service has.
+    let mut machines = common::machines(1);
+    machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(400);
+    fixture.api.reply("listNodes", ok(machines));
+    fixture.api.reply("getService", ok(healthy()));
+    visit(cx, window, &shell, service_route());
+    settle(cx);
+    change(cx, window, "change-size");
+    let medium = format!("Medium, 1 CPU, 1 GB, {}", form::TOO_LARGE);
+    expect(&spoken(cx, window), &["Small, 0.25 CPU, 256 MB", &medium]);
+    let open = dialog(cx, &shell);
+    let field = cx.update(|cx| open.read(cx).inside()[0].clone());
+    retype(cx, window, &field, "0.6");
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &open),
+        Stage::Editing(Some(errors::NO_MACHINE_FITS))
+    );
+    assert!(sent(&fixture, "editService").is_empty());
+
+    // Another number of copies is no reason to refuse it.
+    retype(cx, window, &field, "0.5");
+    click(cx, window, "more");
+    fixture.api.reply("editService", ok(healthy()));
+    fixture.api.reply("getService", ok(healthy()));
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    let mut spec = healthy()["spec"].clone();
+    spec["workload"]["config"]["replicas"] = json!(2);
+    assert_eq!(sent(&fixture, "editService")[0].body["spec"], spec);
+}
+
+#[gpui_kit::test]
+async fn a_service_with_a_volume_stays_at_one_copy(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut service = healthy();
+    service["spec"]["workload"]["config"]["containers"][0]["volumes"] =
+        json!([{ "id": NODE_TWO, "destination": "/data" }]);
+    fixture.api.reply("listVolumes", ok(common::volumes()));
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    change(cx, window, "change-size");
+    expect(&spoken(cx, window), &[form::ONE_COPY]);
+    click(cx, window, "more");
+    expect(&spoken(cx, window), &["Copies: 1"]);
 }
 
 #[gpui_kit::test]
@@ -611,7 +688,7 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let running = healthy();
     let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
-    click(cx, window, "stop");
+    click(cx, window, "stop-or-start");
     let kept = "Kept: its settings, its number of copies, and its volumes with their data.";
     expect(&spoken(cx, window), &[words::STOP_INTRO, kept]);
     assert!(sent(&fixture, "editService").is_empty(), "it asks first");
@@ -625,6 +702,8 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     fixture.api.reply("getService", ok(stopping.clone()));
     answer_list(&fixture);
     click(cx, window, "submit");
+    // The button that was pressed is there still, and has the focus again.
+    assert_eq!(focused(cx, window), words::START);
     let mut spec = running["spec"].clone();
     spec["workload"]["config"]["stopped"] = json!(true);
     let sent_spec = |edit: usize| sent(&fixture, "editService")[edit].body.clone();
@@ -651,7 +730,7 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
 
     // What is changed now waits for the start.
     for (what, intro) in [
-        ("change-copies", words::COPIES_LATER_INTRO),
+        ("change-size", words::SIZE_LATER_INTRO),
         ("change-container-0", words::CONTAINER_LATER_INTRO),
     ] {
         change(cx, window, what);
@@ -660,7 +739,7 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     }
 
     // A start that the project has no room for says so, and can be sent again.
-    click(cx, window, "start");
+    click(cx, window, "stop-or-start");
     expect(&spoken(cx, window), &["example-api gets 1 copy again."]);
     let full = FakeResponse::problem(409, "permanent_quota");
     fixture.api.reply("editService", full);
@@ -699,9 +778,9 @@ async fn a_change_is_sent_on_the_newest_version_with_the_same_settings(cx: &mut 
     let mut given = edited.clone();
     given["managedBy"] = json!({ "kind": "stack", "id": NODE_TWO });
     for other in [edited, given] {
-        change(cx, window, "change-copies");
+        change(cx, window, "change-size");
         let open = dialog(cx, &shell);
-        fill(cx, window, &open, 0, "3");
+        click(cx, window, "small");
         read_again(cx, &fixture, &shell, other);
         click(cx, window, "submit");
         assert_eq!(
@@ -721,7 +800,7 @@ async fn a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack(cx: &mu
     let (window, shell) = on_service(cx, &fixture, vec![ok(service)]).await;
     let warning = "After a change here it cannot change the service any more";
     click_far(cx, window, "technical");
-    for button in ["change-copies", "change-container-0", "edit-json"] {
+    for button in ["change-size", "change-container-0", "edit-json"] {
         match button {
             "edit-json" => click_far(cx, window, button),
             button => change(cx, window, button),
@@ -731,7 +810,7 @@ async fn a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack(cx: &mu
         press(cx, window, &["escape"]);
     }
     read_again(cx, &fixture, &shell, healthy());
-    change(cx, window, "change-copies");
+    change(cx, window, "change-size");
     assert!(!spoken(cx, window).contains(warning));
 }
 
@@ -771,13 +850,12 @@ async fn one_of_several_containers_is_changed(cx: &mut TestAppContext) {
     expect(&spoken(cx, window), &["Container proxy"]);
     let open = dialog(cx, &shell);
     // The other container has this port.
-    fill(cx, window, &open, 1, "admin 8080");
+    fill(cx, window, &open, 0, "admin 8080");
     click(cx, window, "submit");
     assert_eq!(stage(cx, &open), Stage::Editing(Some(errors::PORTS_TWICE)));
 
-    fill(cx, window, &open, 0, "250, 128 MiB, 0, 0");
-    fill(cx, window, &open, 1, "admin 9001");
-    fill(cx, window, &open, 2, "admin");
+    fill(cx, window, &open, 0, "admin 9001");
+    fill(cx, window, &open, 1, "admin");
     fixture
         .api
         .reply("editService", FakeResponse::problem(403, "forbidden"));
@@ -789,12 +867,32 @@ async fn one_of_several_containers_is_changed(cx: &mut TestAppContext) {
     let edits = sent(&fixture, "editService");
     let mut spec = service["spec"].clone();
     let changed = &mut spec["workload"]["config"]["containers"][1];
-    changed["resources"] = json!({ "cpuMillicores": 250, "memoryBytes": 134_217_728,
-                                   "diskBytes": 0, "gpuMemoryBytes": 0 });
     changed["ports"][0]["port"] = json!(9001);
     changed["healthCheck"] = json!({ "port": "admin", "intervalSeconds": 10, "timeoutSeconds": 5,
                                      "failureThreshold": 3 });
     assert_eq!(edits[0].body, json!({ "spec": spec }));
+    press(cx, window, &["escape"]);
+
+    // Each has a size of its own, and Enter in a field sends the form.
+    change(cx, window, "change-size");
+    expect(
+        &spoken(cx, window),
+        &[
+            "Container web gets in each copy",
+            "Container proxy gets in each copy",
+        ],
+    );
+    let open = dialog(cx, &shell);
+    let field = cx.update(|cx| open.read(cx).inside()[2].clone());
+    retype(cx, window, &field, "0.25");
+    fixture.api.reply("editService", ok(service.clone()));
+    fixture.api.reply("getService", ok(service.clone()));
+    answer_list(&fixture);
+    press(cx, window, &["enter"]);
+    assert!(!dialog_open(cx, window));
+    let mut spec = service["spec"].clone();
+    spec["workload"]["config"]["containers"][1]["resources"]["cpuMillicores"] = json!(250);
+    assert_eq!(sent(&fixture, "editService")[1].body["spec"], spec);
 }
 
 #[gpui_kit::test]

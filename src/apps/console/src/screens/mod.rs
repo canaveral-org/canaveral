@@ -52,8 +52,12 @@ pub mod scope;
 pub mod secret_dialog;
 #[path = "../compute/screens/service.rs"]
 pub mod service;
+#[path = "../compute/screens/service_size.rs"]
+pub mod service_size;
 #[path = "../compute/screens/services.rs"]
 pub mod services;
+#[path = "../compute/screens/sizing.rs"]
+pub mod sizing;
 #[path = "../compute/screens/vm.rs"]
 pub mod vm;
 #[path = "../compute/screens/vms.rs"]
