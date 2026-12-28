@@ -494,6 +494,17 @@ fn mounted_volume(root: &Path) -> Option<PathBuf> {
     Some(mount)
 }
 
+/// The space that the data files of all volumes take on the node's disk.
+fn disk_blocks(local: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::read_dir(local.join("disks"))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("volume-"))
+        .map(|entry| entry.metadata().unwrap().blocks())
+        .sum()
+}
+
 async fn run(case: Case) {
     let managed = case != Case::Renewal;
     use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, util::SubscriberInitExt};
@@ -899,26 +910,22 @@ async fn run(case: Case) {
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.
         let executor = executor::socket_fixture(socket.clone());
-        let control = Arc::new(executor::FixtureControl::default());
-        let finish = FinishWorker(control.clone());
-        let same_socket = socket.clone();
         let mut unreported = true;
-        let start_daemon = daemon.clone();
-        let start = move || {
-            tokio::task::spawn_blocking(move || {
-                let daemon = start_daemon;
+        let start = || {
+            let control = Arc::new(executor::FixtureControl::default());
+            let finish = FinishWorker(control.clone());
+            let (daemon, queue_path) = (daemon.clone(), queue_path.clone());
+            let (config, socket, ca) = (config.clone(), socket.clone(), ca.clone());
+            let worker = tokio::task::spawn_blocking(move || {
                 executor::Worker::run_fixture(daemon, queue_path, config, Some(socket), ca, control)
-            })
+            });
+            (worker, finish)
         };
-        // The restart case first runs the executor as a process it can kill.
-        let mut start = Some(start);
+        // To kill the executor, it first runs as a process of its own.
         let (mut worker, mut crashing) = if case == Case::VolumeAfterRestart {
-            (
-                None,
-                Some(executor_process(local.path(), Some(&same_socket))),
-            )
+            (None, Some(executor_process(local.path(), Some(&socket))))
         } else {
-            (start.take().map(|start| start()), None)
+            (Some(start()), None)
         };
         // The restart kills the first run, so no exit of its own is reported.
         let exits: &[u32] = if case == Case::VolumeAfterRestart {
@@ -930,6 +937,35 @@ async fn run(case: Case) {
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
         let mut last = None;
+        let version = async |object| {
+            let kind = QueryKind::Get(Subject::Object(object));
+            let actor = fixture.operator;
+            let query = Query { actor, at: 0, kind };
+            match fixture.store.read(query).await.unwrap() {
+                Ok(found) => match found.value {
+                    View::Resource(found) => Some(found.version()),
+                    _ => panic!("expected one resource"),
+                },
+                Err(ErrorCode::NotFound) => None,
+                Err(error) => panic!("read failed: {error:?}"),
+            }
+        };
+        let change = async |object, mutation: Mutation| {
+            let command = Command::V2(CommandV2 {
+                actor: fixture.operator,
+                at: 0,
+                operation: Some(Operation {
+                    id: Uuid::new_v4(),
+                    fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+                }),
+                if_match: version(object).await,
+                mutation,
+            });
+            let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
+            applied
+        };
+        let delete_volume = || change(pin, Mutation::DeleteVolume { object: pin });
+        let mut refused_in_use = false;
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
             let (state, key, observed) = (&state, &key, &observed);
@@ -944,7 +980,9 @@ async fn run(case: Case) {
         tokio::time::timeout(Duration::from_secs(120), async {
             loop {
                 assert!(
-                    worker.as_ref().is_none_or(|worker| !worker.is_finished()),
+                    worker
+                        .as_ref()
+                        .is_none_or(|(worker, _)| !worker.is_finished()),
                     "managed volume worker stopped"
                 );
                 // The service is not placed before the executor says that it
@@ -980,9 +1018,17 @@ async fn run(case: Case) {
                     .await
                     .unwrap();
                 }
-                if crashing.is_some()
-                    && mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
-                {
+                let marked =
+                    || mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists());
+                if !refused_in_use && marked() {
+                    let reply = delete_volume().await;
+                    assert!(
+                        matches!(reply, Applied::Rejected(ErrorCode::VolumeReferenced)),
+                        "{reply:?}"
+                    );
+                    refused_in_use = true;
+                }
+                if crashing.is_some() && marked() {
                     let mut process = crashing.take().unwrap();
                     process.0.kill().unwrap();
                     process.0.wait().unwrap();
@@ -992,7 +1038,7 @@ async fn run(case: Case) {
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
                     println!("killed the executor of a running service with a mounted volume");
-                    worker = start.take().map(|start| start());
+                    worker = Some(start());
                 }
                 let passed = host_member
                     .pass(&probe, Some(executor.as_ref()), &mut exchange)
@@ -1095,12 +1141,49 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
         assert_eq!(mounted_volume(&root), None);
-        drop(finish);
-        tokio::time::timeout(Duration::from_secs(15), worker.unwrap())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
+        assert!(refused_in_use);
+        let stopped = async |(worker, finish): (tokio::task::JoinHandle<_>, FinishWorker)| {
+            drop(finish);
+            let result: Result<(), _> = tokio::time::timeout(Duration::from_secs(15), worker)
+                .await
+                .unwrap()
+                .unwrap();
+            result.unwrap();
+        };
+        if case == Case::VolumeAfterExit {
+            let mut gone = async |object, what: &str| {
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    while version(object).await.is_some() {
+                        let passed = host_member
+                            .pass(&probe, Some(executor.as_ref()), &mut exchange)
+                            .await
+                            .is_ok();
+                        planner
+                            .step(&fixture.store, true, Some(&imports), None)
+                            .await
+                            .unwrap();
+                        tokio::time::sleep(host_member.next_pause(passed)).await;
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("{what} was not removed"));
+            };
+            let reply = change(object, Mutation::DeletePermanent { object }).await;
+            assert!(!matches!(reply, Applied::Rejected(_)), "{reply:?}");
+            gone(object, "the service").await;
+            // Only a delete of its own removes the data.
+            stopped(worker.take().unwrap()).await;
+            let kept = disk_blocks(local.path());
+            assert!(kept > 0, "the volume went with its service");
+            let reply = delete_volume().await;
+            assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
+            assert_eq!(disk_blocks(local.path()), kept);
+            worker = Some(start());
+            gone(pin, "the volume deleted while its node was off").await;
+            assert_eq!(disk_blocks(local.path()), 0);
+            println!("deleting the volume returned {kept} blocks to the node");
+        }
+        stopped(worker.unwrap()).await;
         assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 0);
         drop(stop);
         server.await.unwrap();

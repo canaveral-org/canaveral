@@ -5,7 +5,7 @@
 use super::{local_storage_host, storage_host};
 use crate::storage_host::{
     fake::FakeVolumes, local::LocalVolumeDriver, StorageHost, StorageHostError, StorageScan,
-    StorageStep, VolumeCall, VolumeDriver, VolumeFault, VolumeHold,
+    StorageStep, VolumeCall, VolumeDriver, VolumeEffect, VolumeFault, VolumeHold,
 };
 use canaveral_domain::*;
 use std::sync::{
@@ -987,6 +987,95 @@ async fn lost_grow_and_delete_reports_replay_after_a_restart(root: impl Root) {
     assert!(f.floor().await.unwrap().deleted);
 }
 
+/// Its node is off while a volume is deleted, and a newer volume is made
+/// before it returns. The delete still happens, and neither it nor any other
+/// message about the old volume reaches the newer one.
+async fn a_delete_waits_for_its_node_and_never_reaches_a_newer_volume(root: impl Root) {
+    let mut f = Fixture::new().await;
+    let (mut host, calls) = root.counted(f.node);
+    f.provision(&mut host).await;
+    drop(host);
+    let before = f.floor().await.unwrap();
+
+    f.delete().await;
+    let ready = Some((2 * BLOCK, Some(2 * BLOCK), false));
+    let (volume, copy) = f.volume().await;
+    assert_eq!((volume.state, copy), (VolumeState::Deleting, ready));
+    let old = f.object;
+    f.object.id = Uuid::from_u128(21);
+    commit(
+        &f.store,
+        f.owner,
+        Mutation::CreateVolume {
+            object: f.object,
+            spec: VolumeSpec {
+                size_bytes: 2 * BLOCK,
+                placement: VolumePlacement::Scheduled,
+            },
+        },
+        None,
+    )
+    .await;
+
+    // The node returns and makes the newer volume first.
+    f.provision(&mut root.host(f.node)).await;
+    let kept = f.floor().await.unwrap();
+    let (mut host, deletes) = root.counted(f.node);
+    assert_eq!(
+        host.step(&f.store, old).await.unwrap(),
+        StorageStep::Reported {
+            operation: VolumeOperation::Delete,
+            event: VolumeEvent::Deleted,
+        }
+    );
+    assert_eq!(host.step(&f.store, old).await.unwrap(), StorageStep::Gone);
+    drop(host);
+
+    // Everything ever asked about the old volume arrives again, also with
+    // the floor from before its delete. The same operation only repeats its
+    // recorded answer. As a new one it makes nothing.
+    let newer = std::mem::replace(&mut f.object, old);
+    let retired = f.floor().await.unwrap();
+    f.object = newer;
+    assert!(retired.deleted && !kept.deleted);
+    let mut driver = root.driver();
+    driver.open(&[retired, kept]).unwrap();
+    let calls = [calls, deletes].map(|calls| calls.lock().unwrap().clone());
+    assert_eq!(calls.concat().len(), 2);
+    let mut operation_id = 100;
+    for call in calls.concat() {
+        for floor in [before, retired] {
+            let _ = driver.call(call, floor);
+            operation_id += 1;
+            let again = VolumeCall {
+                operation_id,
+                ..call
+            };
+            let reply = driver.call(again, floor);
+            let made = matches!(reply, Ok(VolumeEvent::Provisioned { .. }));
+            assert!(!made, "{reply:?}");
+            let look = VolumeCall {
+                effect: VolumeEffect::Observe,
+                ..call
+            };
+            assert_eq!(
+                driver.call(look, retired),
+                Ok(VolumeEvent::Observed {
+                    state: VolumeEngineState::Deleted,
+                    size_bytes: None,
+                })
+            );
+        }
+    }
+    let (volume, copy) = f.volume().await;
+    assert_eq!((volume.state, copy), (VolumeState::Desired, ready));
+    assert!(matches!(f.grow(3 * BLOCK).await, Applied::Resource(_)));
+    assert_eq!(
+        root.host(f.node).step(&f.store, newer).await.unwrap(),
+        grown(3 * BLOCK)
+    );
+}
+
 async fn out_of_date_dispatch_is_refused_before_the_engine(root: impl Root) {
     let f = Fixture::new().await;
     let (mut host, calls) = root.counted(f.node);
@@ -1268,6 +1357,7 @@ both!(
     a_rejected_first_provision_can_be_retired_without_repeated_deletes,
     lost_report_replays_the_recorded_answer,
     lost_grow_and_delete_reports_replay_after_a_restart,
+    a_delete_waits_for_its_node_and_never_reaches_a_newer_volume,
     out_of_date_dispatch_is_refused_before_the_engine,
     superseded_incarnation_cannot_step,
     a_root_behind_committed_floors_is_held,
