@@ -331,6 +331,13 @@ pub enum QueryKind {
     HostContact {
         node: crate::NodeActor,
     },
+    /// The AI models with a copy on this node, for the node itself. Only
+    /// internal actors may ask.
+    NodeModels {
+        node: Uuid,
+        after: Option<Uuid>,
+        limit: u16,
+    },
     LeaseAdmission {
         execution_generation: Uuid,
     },

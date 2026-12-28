@@ -41,7 +41,7 @@ export const partialSuites = selected => selected.filter(id => !nativeSuites[id]
 
 export function nativeGroups(selected, suites, skipped) {
   return Object.entries(nativeSuites).filter(([id]) => selected.includes(id) && suites[id]).map(([id, { packages, only = () => true }]) => ({
-    id: id.replace('core/', 'native-'), name: `Native: ${id.replace('core/', '')}`, cache: 'daemon-default', tools: true, packages, prepare: [],
+    id: id.replace('core/', 'native-'), name: `Native: ${id.replace('core/', '')}`, cache: 'daemon-binary', tools: true, packages, prepare: [],
     checks: suites[id].steps.filter(step => (!step.platform || step.platform === 'Linux') && only(step, skipped))
       .map(step => ({ command: 'bash', args: ['-euo', 'pipefail', '-c', step.run], directory: step['working-directory'] ?? '.', env: step.env ?? {} })),
   }));
@@ -81,7 +81,7 @@ export function groupChecks(checks) {
       const name = packageOf(args);
       const prepare = startsPrograms.has(name) ? builds : [];
       const count = shards[name];
-      const cache = name === 'canaveral-store' ? 'domain-store-all-features' : 'daemon-default';
+      const cache = name === 'canaveral-store' ? 'domain-store-all-features' : 'daemon-binary';
       if (count) {
         for (let shard = 1; shard <= count; shard++) {
           add(count === 1 ? name : `${name}-${shard}`, count === 1 ? `Tests: ${name}` : `Tests: ${name} ${shard}/${count}`,
