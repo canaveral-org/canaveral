@@ -20,6 +20,29 @@ const crateGroups = {
     'canaveral-mobile', 'canaveral-mobile-native', 'canaveral-apple-native'],
   hosts: ['canaveral-container', 'canaveral-network', 'canaveral-mesh', 'canaveral-volume', 'canaveral-image-cache', 'canaveral-install'],
 };
+// The suites of local-suites.yaml that need root, network namespaces, KVM or a
+// container runtime, with the packages each needs beside those of the image.
+// Every suite has a machine of its own, which is thrown away afterwards.
+const nativeSuites = {
+  // The plan runs the rest of this suite: these are its steps for Linux alone.
+  'core/foundation': { packages: ['qemu-system-x86'], only: step => step.platform === 'Linux' },
+  'core/vm-linux': { packages: ['swtpm', 'swtpm-tools'] },
+  'core/host-executor-native': { packages: ['conntrack', 'nftables'] },
+  'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'] },
+  'core/container-native': { packages: [] },
+  'core/project-network-native': { packages: ['conntrack', 'iputils-arping', 'iputils-ping', 'nftables', 'tcpdump'] },
+  'core/microvm-native': { packages: ['e2fsprogs'] },
+  'core/storage-native': { packages: ['btrfs-progs', 'jq', 'xfsprogs'] },
+};
+
+export function nativeGroups(selected, suites) {
+  return Object.entries(nativeSuites).filter(([id]) => selected.includes(id) && suites[id]).map(([id, { packages, only = () => true }]) => ({
+    id: id.replace('core/', 'native-'), name: `Native: ${id.replace('core/', '')}`, cache: 'daemon-default', tools: true, packages, prepare: [],
+    checks: suites[id].steps.filter(step => (!step.platform || step.platform === 'Linux') && only(step))
+      .map(step => ({ command: 'bash', args: ['-euo', 'pipefail', '-c', step.run], directory: step['working-directory'] ?? '.', env: step.env ?? {} })),
+  }));
+}
+
 // These tests start programs that the plan builds first.
 const startsPrograms = new Set(['canaverald', 'canaveral-cli', 'canaveral-domain-access']);
 
@@ -82,6 +105,7 @@ const portable = check => ({
 
 const label = ({ command, args, directory, shard }) => {
   const files = args.filter(arg => arg.endsWith('.test.mjs')).length;
+  if (command === 'bash') return args.at(-1).split('\n').find(line => !/^\s*(?:[({]|set |:)/.test(line)).trim() + (args.at(-1).includes('\n') ? ' …' : '');
   const shown = args[0] === '--test' && files > 3 ? ['--test', `(${files} files)`]
     : args.includes('--bins') || args.filter(arg => arg.startsWith('--test=')).length > 3 ? args.map(arg => arg.replace('--test=', '')) : args;
   return (directory === '.' ? '' : `[${directory}] `) + [command, ...shown.filter(arg => arg !== '--locked')].join(' ')
@@ -102,9 +126,13 @@ export function parseTests(output) {
   return { passed: Number(node?.[1] ?? 0), failed: [...names.matchAll(/^✖ (.+?) \([\d.]+ms\)$/gm)].map(match => match[1]), complete: false };
 }
 
-function execute(command, args, directory, quiet = false) {
+// A native suite is a script that can run several test programs.
+const parseScript = output => output.split(/^running \d+ tests?$/m).slice(1).map(parseTests)
+  .reduce((all, tests) => ({ passed: all.passed + tests.passed, failed: [...all.failed, ...tests.failed] }), { passed: 0, failed: [] });
+
+function execute(command, args, directory, quiet = false, env = {}) {
   return new Promise(done => {
-    const child = spawn(command, args, { cwd: resolve(directory), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd: resolve(directory), env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     // Kept apart, so that a message can't land inside the list of failed tests.
     const text = { stdout: '', stderr: '' };
     for (const name of ['stdout', 'stderr']) {
@@ -168,9 +196,9 @@ export async function runCheck(check, run = execute, divide = testRuns) {
   const result = { step: label(check), status: 'passed', tests: null, failed: [], note: '' };
   const finish = () => ({ ...result, seconds: Math.round((Date.now() - start) / 1000) });
   if (command !== 'cargo' || args[0] !== 'test') {
-    const { ok, output } = await run(command, args, directory);
-    const tests = parseTests(output);
-    if (args[0] === '--test') Object.assign(result, { tests: tests.passed + tests.failed.length, failed: tests.failed.map(name => ({ name })) });
+    const { ok, output } = await run(command, args, directory, false, check.env);
+    const tests = command === 'bash' ? parseScript(output) : parseTests(output);
+    if (args[0] === '--test' || command === 'bash' && tests.passed + tests.failed.length) Object.assign(result, { tests: tests.passed + tests.failed.length, failed: tests.failed.map(name => ({ name })) });
     if (!ok) Object.assign(result, { status: 'failed', note: tests.failed.length ? '' : firstErrors(output).join('; ') || 'see the log' });
     return finish();
   }
@@ -262,11 +290,12 @@ export function summarize(plan, files, seconds) {
 }
 
 async function plan() {
-  const { planChecks } = await import('./check-stack.mjs');
+  const [{ planChecks }, { parse }] = await Promise.all([import('./check-stack.mjs'), import('yaml')]);
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const head = git('rev-parse', 'HEAD');
   const base = git('merge-base', 'refs/remotes/origin/main', head);
-  const groups = groupChecks(planChecks(process.cwd(), base, head).checks.map(portable));
+  const { checks, suites } = planChecks(process.cwd(), base, head);
+  const groups = [...groupChecks(checks.map(portable)), ...nativeGroups(suites, parse(readFileSync('tools/ci/local-suites.yaml', 'utf8')))];
   return { base, head, started: Math.floor(Date.now() / 1000), groups };
 }
 
@@ -275,7 +304,7 @@ async function main([mode, ...args]) {
     const round = await plan();
     for (const group of round.groups) console.log([group.name, ...group.checks.map(check => '  ' + label(check))].join('\n'));
     const matrix = round.groups.map(group => ({
-      id: group.id, name: group.name, cache: group.cache, tools: group.tools === true, console: group.console === true, group: JSON.stringify(group),
+      id: group.id, name: group.name, cache: group.cache, tools: group.tools === true, console: group.console === true, packages: (group.packages ?? []).join(' '), group: JSON.stringify(group),
     }));
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `round=${JSON.stringify(round)}\nmatrix=${JSON.stringify(matrix)}\n`);
     return 0;
