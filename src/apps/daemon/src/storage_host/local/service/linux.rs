@@ -578,7 +578,7 @@ mod native {
     use super::{attach_request, format_ext4, io_fault, ServiceMount, ServiceVolume};
     use crate::storage_host::{
         local::service::tests::{attach_in, fixture},
-        service::Pause,
+        service::Pauses,
         VolumeFault,
     };
     use canaveral_container::VerifiedTool;
@@ -693,7 +693,10 @@ mod native {
         volume.mount(&root, &mkfs()).unwrap();
         let path = volume.mounted_path().unwrap().to_owned();
         let stop = Arc::<AtomicBool>::default();
-        let pause = Pause::new(work, volume.mounted_at().unwrap(), Arc::clone(&stop));
+        let mut pauses = Pauses::default();
+        let start =
+            |pauses: &mut Pauses, work| pauses.start(work, volume.mounted_at().unwrap(), &stop);
+        let pause = start(&mut pauses, work).unwrap();
         // It can be paused and resumed as often as needed.
         for _ in 0..2 {
             pause.flush().unwrap();
@@ -709,13 +712,21 @@ mod native {
         });
         let wait = |millis| is_written.recv_timeout(Duration::from_millis(millis));
         assert!(wait(300).is_err(), "the volume was not paused");
-        pause.end();
+        pauses.end(work);
         wait(10_000).unwrap();
         // The snapshot learns that the writes went on without it, and it
         // does not pause this service again.
         assert!(stop.load(Ordering::Relaxed));
         assert!(pause.thaw().is_err());
         assert!(pause.freeze().is_err());
+        // Nor does one that starts again, while the service writes its last.
+        assert!(start(&mut pauses, work).is_none());
+        let mut next = work;
+        next.permit.id += 1;
+        assert!(start(&mut pauses, next).is_some());
+        pauses.keep(|_| false);
+        assert!(start(&mut pauses, work).is_some());
+        drop(pause);
         // Nothing of it keeps the volume mounted.
         volume.unmount().unwrap();
         assert!(!path.exists());

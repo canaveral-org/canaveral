@@ -12,12 +12,52 @@ use std::{
     os::fd::AsFd,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, PoisonError, Weak,
     },
 };
 
+/// The one snapshot that is being made, and the services that must end.
+#[derive(Default)]
+pub(crate) struct Pauses {
+    current: Weak<Pause>,
+    ending: Vec<PermanentWork>,
+}
+
+impl Pauses {
+    /// None for a service that ends. It has a few seconds for its last writes,
+    /// which a snapshot that starts again must not hold back.
+    pub(crate) fn start(
+        &mut self,
+        work: PermanentWork,
+        mounted: MountedAt,
+        stop: &Arc<AtomicBool>,
+    ) -> Option<Arc<Pause>> {
+        if self.ending.contains(&work) {
+            return None;
+        }
+        let pause = Arc::new(Pause::new(work, mounted, Arc::clone(stop)));
+        self.current = Arc::downgrade(&pause);
+        Some(pause)
+    }
+
+    /// From now on nothing holds back the writes of `work`.
+    pub(crate) fn end(&mut self, work: PermanentWork) {
+        if !self.ending.contains(&work) {
+            self.ending.push(work);
+        }
+        if let Some(pause) = self.current.upgrade().filter(|pause| pause.work == work) {
+            pause.end();
+        }
+    }
+
+    /// Forget the ended services that have no volume here any more.
+    pub(super) fn keep(&mut self, here: impl Fn(&PermanentWork) -> bool) {
+        self.ending.retain(here);
+    }
+}
+
 pub(crate) struct Pause {
-    pub(super) work: PermanentWork,
+    work: PermanentWork,
     mounted: MountedAt,
     stop: Arc<AtomicBool>,
     /// The mount while its writes wait.
@@ -25,7 +65,7 @@ pub(crate) struct Pause {
 }
 
 impl Pause {
-    pub(crate) fn new(work: PermanentWork, mounted: MountedAt, stop: Arc<AtomicBool>) -> Self {
+    fn new(work: PermanentWork, mounted: MountedAt, stop: Arc<AtomicBool>) -> Self {
         Self {
             work,
             mounted,
@@ -36,7 +76,7 @@ impl Pause {
 
     /// Let the writes continue and give up the snapshot. A pause that is
     /// starting is waited for, and ended.
-    pub(crate) fn end(&self) {
+    fn end(&self) {
         self.stop.store(true, Ordering::Release);
         if let Err(error) = self.resume() {
             tracing::error!(%error, "could not resume a volume before its service is stopped");
