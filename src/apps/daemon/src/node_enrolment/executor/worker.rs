@@ -14,6 +14,7 @@ use std::{
     sync::Mutex,
 };
 
+mod clients;
 mod driver;
 mod ingress;
 mod routed;
@@ -277,6 +278,8 @@ struct Publication {
     network: network::Network,
     work: PermanentWork,
     handle: network::AttachmentHandle,
+    /// How a client connection gets to this copy.
+    entrance: clients::Entrance,
     local_until: Option<Instant>,
     consumer_refused: bool,
     /// Whether the resolver has answered for this replica yet, and why it
@@ -808,6 +811,12 @@ impl Host {
         let output = Arc::clone(&self.output);
         let identity = self.identity.clone();
         let subject = self.queue.subject;
+        let _clients = Background(self.io.spawn(clients::serve(
+            self.identity.clone(),
+            self.queue.subject,
+            Arc::clone(&self.publications),
+            self.queue.clone(),
+        )));
         let _metrics = Background(self.io.spawn(super::usage::run(
             self.identity.clone(),
             subject,
@@ -1805,6 +1814,8 @@ impl Host {
         {
             return Err(local("host_executor_assignment_fenced"));
         }
+        let probe_namespace = Arc::new(probe_namespace);
+        let entrance = clients::Entrance::of(intent, Arc::clone(&probe_namespace), address);
         let mut probes =
             super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         let started = cut.issue(
@@ -1831,6 +1842,7 @@ impl Host {
                 network: network_id,
                 work,
                 handle,
+                entrance,
                 local_until: None,
                 consumer_refused: false,
                 local_name: None,
@@ -2301,18 +2313,58 @@ impl Host {
                             })
                         })
                         .ok_or_else(|| local("host_executor_committed_image_missing"))?;
-                    pulled.insert(
-                        image,
-                        client
-                            .pull(&registry::ResolvedImage::from(pin))
+                    let pin = registry::ResolvedImage::from(pin);
+                    let found = self.local_image(&pin, scope, execution).await?;
+                    let ready = match found {
+                        Some(ready) => ready,
+                        None => client
+                            .pull(&pin)
                             .await
                             .map_err(|_| local("host_executor_registry_pull_refused"))?,
-                    );
+                    };
+                    pulled.insert(image, ready);
                 }
                 Err(refusal) => return Err(launch_refused(refusal)),
             }
         };
         Ok((replica, pulled.into_values().collect()))
+    }
+
+    /// The pinned image, if this machine still has it as it fetched it for
+    /// this project. Starting from it asks no registry anything.
+    async fn local_image(
+        &self,
+        pin: &registry::ResolvedImage,
+        scope: registry::RegistryProject,
+        execution: containers::Execution,
+    ) -> Result<Option<registry::PulledImage>, Failure> {
+        let preparer = self
+            .runtime
+            .lock()
+            .map_err(engine_unavailable)?
+            .image_preparer(execution);
+        let Some(preparer) = preparer else {
+            return Ok(None);
+        };
+        let wanted = pin.clone();
+        // Reading an image from a slow disk takes seconds.
+        let found = tokio::task::spawn_blocking(move || preparer.find(scope, &wanted))
+            .await
+            .map_err(engine_unavailable)?;
+        let error = match found {
+            Ok(registry::LocalImage::Ready(image)) => return Ok(Some(*image)),
+            Ok(registry::LocalImage::Absent) => return Ok(None),
+            Ok(registry::LocalImage::Damaged) => None,
+            Err(error) => Some(error),
+        };
+        tracing::warn!(
+            condition = "host_executor_local_image_unusable",
+            project = %Uuid::from(scope.project),
+            image = pin.image_digest().ok().as_ref().map(|image| image.as_str()),
+            ?error,
+            "the image this machine has is damaged or could not be checked; fetching it again"
+        );
+        Ok(None)
     }
 
     fn registry_client(
