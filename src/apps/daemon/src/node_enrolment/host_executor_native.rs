@@ -594,16 +594,19 @@ async fn run(case: Case) {
         }
     });
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
+    let client_relay = Arc::new(canaverald::client_stream::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
     let serve = |socket| {
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
+        let clients = Arc::clone(&client_relay);
         let control_store = fixture.store.clone();
         let control_state = fixture.directory.path().to_owned();
         let local_probe = probe.clone();
         async move {
             let mut listener = Listener {
                 output,
+                clients,
                 metrics,
                 socket: Some(socket),
                 ..Listener::new(None)
@@ -816,6 +819,7 @@ async fn run(case: Case) {
                             ports: vec![ServicePort {
                                 name: "http".into(),
                                 port: 80,
+                                clients: None,
                             }],
                             health_check: (!managed).then_some(HealthCheck {
                                 port: "http".into(),
@@ -1559,6 +1563,43 @@ async fn run(case: Case) {
     })
     .await
     .expect("the server's measured use did not reach control");
+
+    // A client's bytes reach exactly this copy, on a port that it declares.
+    // The fixture stays ready after a HEAD.
+    {
+        use canaverald::client_stream::{Offer, OpenFailure};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let offer = Offer {
+            work: dispatch.work,
+            port: 80,
+        };
+        let mut tunnel = client_relay
+            .open(offer)
+            .await
+            .expect("the host did not connect to its ready copy");
+        tunnel
+            .write_all(b"HEAD / HTTP/1.1\r\nHost: fixture\r\n\r\n")
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        tunnel.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer:?}");
+        let undeclared = Offer {
+            port: 8081,
+            ..offer
+        };
+        assert_eq!(
+            client_relay.open(undeclared).await.err(),
+            Some(OpenFailure::Gone)
+        );
+        let mut replaced = offer;
+        replaced.work.permit.id += 1;
+        assert_eq!(
+            client_relay.open(replaced).await.err(),
+            Some(OpenFailure::Gone)
+        );
+        println!("a client connection reached the running copy through the authenticated host");
+    }
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
     assert_eq!(shared.features, all_features());

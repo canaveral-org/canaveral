@@ -228,6 +228,12 @@ pub enum QueryKind {
     ProjectEndpoints {
         consumer: crate::PermanentWork,
     },
+    /// What the caller may reach on one named port of a service from outside
+    /// the cluster.
+    ClientTarget {
+        object: Object,
+        port: String,
+    },
     PermanentRunScan {
         after: Option<Uuid>,
     },
@@ -443,6 +449,7 @@ pub enum View {
     PermanentScanAfter(Option<Uuid>),
     ServiceEndpoints(crate::ServiceEndpointPage),
     ProjectEndpoints(crate::network::ProjectEndpointSnapshot),
+    ClientTarget(crate::ClientTarget),
     PermanentRunScan {
         work: Option<crate::PermanentWork>,
         next_after: Option<Uuid>,
