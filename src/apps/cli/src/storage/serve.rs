@@ -118,7 +118,7 @@ impl Serve {
     ) -> Result<Value, Failure> {
         let file = first_file(model, self.file.as_deref())?;
         let (registry, repository, digest) = ENGINE;
-        let args = vec![
+        let mut args = vec![
             "--model".to_owned(),
             format!("/run/model/{file}"),
             "--alias".into(),
@@ -133,13 +133,17 @@ impl Serve {
             "8".into(),
             "--offline".into(),
             "--no-ui".into(),
-            // One option with every file: of a repeated one only the last counts.
-            "--api-key-file".into(),
-            keys.iter()
-                .map(|(_, name)| format!("/run/secrets/{name}"))
-                .collect::<Vec<_>>()
-                .join(","),
+            // Without a key the engine answers everyone, and it takes no key from
+            // a secret that is only a comment or an empty line. No request can
+            // send a line break, so this one keeps the check on.
+            "--api-key".into(),
+            "\n".into(),
         ];
+        // Every file adds its keys, although the engine warns otherwise.
+        for (_, name) in keys {
+            args.push("--api-key-file".into());
+            args.push(format!("/run/secrets/{name}"));
+        }
         Ok(json!({
             "schemaVersion": 1,
             "name": self.name,
@@ -349,10 +353,9 @@ mod tests {
         for pair in [
             ["--model", "/run/model/tiny.gguf"],
             ["--threads", "3"],
-            [
-                "--api-key-file",
-                "/run/secrets/chat-key,/run/secrets/batch-key",
-            ],
+            ["--api-key", "\n"],
+            ["--api-key-file", "/run/secrets/chat-key"],
+            ["--api-key-file", "/run/secrets/batch-key"],
         ] {
             assert!(
                 args.windows(2).any(|words| words == pair),
