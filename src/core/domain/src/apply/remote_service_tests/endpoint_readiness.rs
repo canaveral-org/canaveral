@@ -97,6 +97,7 @@ fn published() -> Published {
     spec.containers[0].ports = vec![ServicePort {
         name: "http".into(),
         port: SERVICE_PORT,
+        clients: None,
     }];
     spec.containers[0].health_check = Some(HealthCheck {
         port: "http".into(),
@@ -761,13 +762,12 @@ fn the_ready_set_is_in_replica_order_and_marks_an_ineligible_host() {
         [(0, HOST, true), (1, SECOND, true)]
     );
 
-    // A draining host can no longer run its replica, so the replica leaves
-    // the set altogether.
+    // A draining host keeps serving until control withdraws the replica.
     let mut draining = published.fork();
     let mut second = fixture_node(&draining.tx, SECOND);
     second.cluster.placement.draining = true;
     put_node(&mut draining.tx, second);
-    assert_eq!(ready_set(&draining.tx, draining.service), set[..1]);
+    assert_eq!(ready_set(&draining.tx, draining.service), set);
 
     // A host that still runs a ready replica but may no longer take the
     // project's work keeps the replica, marked ineligible.
@@ -822,3 +822,6 @@ fn the_ready_set_is_bounded_by_the_service_replica_limit() {
         works
     );
 }
+
+#[path = "endpoint_readiness/client_targets.rs"]
+mod client_targets;

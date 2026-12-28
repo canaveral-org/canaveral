@@ -47,9 +47,9 @@ pub struct RenewalRosterEvidence {
 /// The sealed keys of Cluster's protected-execution records. Only Cluster
 /// builds them; the persistence adapter decodes and reads them.
 pub use crate::cluster_records::{
-    lab_loss_timing, lookup_protected_host_loss, protected_host_authority_closed,
-    protected_host_failover, protected_host_loss, protected_host_loss_target,
-    record_protected_host_loss, AdmissionId, ContactId, PermitId,
+    lab_loss_timing, lookup_protected_host_loss, moves_protected_vms,
+    protected_host_authority_closed, protected_host_failover, protected_host_loss,
+    protected_host_loss_target, record_protected_host_loss, AdmissionId, ContactId, PermitId,
 };
 pub use canaveral_domain_cluster::LeaseLedger;
 
@@ -206,6 +206,13 @@ pub fn check_snapshot_row(
             && !id.is_nil()
             && database.version > 0
             && database.service_id.is_none_or(|id| !id.is_nil())
+            && database.status.is_none()
+            && database.runtime.as_ref().is_none_or(|runtime| {
+                database.spec.server.is_some()
+                    && !runtime.node_id.is_nil()
+                    && runtime.service_id
+                        == crate::database_service_id(crate::database_object(*project, *id))
+            })
             && canaveral_domain_foundation::label(&database.spec.name) => {}
         (
             RecordKey::Subject(Subject::Object(Object {
@@ -268,6 +275,62 @@ pub fn check_snapshot_row(
         (RecordKey::ProjectCanvas(_), Record::ProjectCanvas(canvas)) if canvas.valid() => {}
         (RecordKey::ProjectCanvas(_), _) | (_, Record::ProjectCanvas(_)) => {
             return Err("invalid project canvas row in snapshot");
+        }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Secrets { .. },
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Secrets { project },
+                id,
+            })),
+            Record::Resource(Resource::Secret(secret)),
+        ) if *project == secret.project
+            && *id == secret.id
+            && !id.is_nil()
+            && secret.version > 0
+            && canaveral_domain_foundation::label(&secret.name) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Secrets { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::Secret(_))) => {
+            return Err("invalid secret row in snapshot");
+        }
+        (
+            RecordKey::SecretValue(Object {
+                collection: Collection::Secrets { .. },
+                id,
+            }),
+            Record::SecretValue { revision, .. },
+        ) if !id.is_nil() && *revision > 0 => {}
+        (RecordKey::SecretName(_, name), Record::SecretName(id))
+            if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
+        (RecordKey::SecretCount(_), Record::SecretCount(count))
+            if (1..=crate::MAX_PROJECT_SECRETS).contains(count) => {}
+        (RecordKey::SecretsKey, Record::SecretsKey(_)) => {}
+        (
+            RecordKey::SecretValue(_)
+            | RecordKey::SecretName(..)
+            | RecordKey::SecretCount(_)
+            | RecordKey::SecretsKey,
+            _,
+        )
+        | (
+            _,
+            Record::SecretValue { .. }
+            | Record::SecretName(_)
+            | Record::SecretCount(_)
+            | Record::SecretsKey(_),
+        ) => {
+            return Err("invalid secret custody row in snapshot");
         }
         (RecordKey::MeshFences, Record::MeshFences(fences)) if fences.valid() => {}
         (RecordKey::MeshFences, _) | (_, Record::MeshFences(_)) => {

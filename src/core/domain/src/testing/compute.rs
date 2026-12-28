@@ -90,6 +90,8 @@ pub fn vm_spec(architecture: &str) -> PermanentSpec {
             },
             volumes: Vec::new(),
             secrets: Vec::new(),
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
     }
 }
