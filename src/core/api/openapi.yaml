@@ -745,6 +745,7 @@ components:
       - route
       - volume
       - database
+      - secret
       type: string
     CanvasPlace:
       additionalProperties: false

@@ -1143,7 +1143,8 @@
           "vm",
           "route",
           "volume",
-          "database"
+          "database",
+          "secret"
         ],
         "type": "string"
       },

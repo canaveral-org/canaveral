@@ -514,14 +514,16 @@ fn an_entry_logged_before_secrets_existed_keeps_its_result() {
 fn a_secret_keeps_its_place_on_the_canvas_until_it_is_deleted() {
     let mut f = with_key();
     let object = secret_object(f.project, id(780));
+    let other = secret_object(f.project, id(782));
     secret(f.send(f.owner, None, create(object, "api-token")));
+    secret(f.send(f.owner, None, create(other, "mail-token")));
     let place = |number| CanvasPlace {
         kind: CanvasKind::Secret,
         id: id(number),
         x: 340,
         y: 20,
     };
-    let mut put = |f: &mut Fixture, places: &[CanvasPlace]| {
+    let put = |f: &mut Fixture, places: &[CanvasPlace]| {
         let moved = Mutation::PlaceCanvasBlocks {
             project: f.project,
             places: places.to_vec(),
@@ -535,5 +537,5 @@ fn a_secret_keeps_its_place_on_the_canvas_until_it_is_deleted() {
     assert_eq!(put(&mut f, &[place(780), place(781)]), [place(780)]);
     let delete = Mutation::DeleteSecret { object };
     assert_eq!(f.send(f.owner, Some(1), delete), Applied::Empty);
-    assert_eq!(put(&mut f, &[]), []);
+    assert_eq!(put(&mut f, &[place(782)]), [place(782)]);
 }
