@@ -381,6 +381,24 @@ fn the_worst_copy_decides_how_a_service_does() {
 }
 
 #[test]
+fn a_service_that_someone_stopped_is_not_shown_as_broken() {
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.stopped = Some(true);
+    web.replica_steps = None;
+    let thing = Thing::Service(id(2, 1));
+    assert_eq!(state(&project.map(), thing), (Tone::Busy, "Stopping"));
+
+    let web = &mut project.services[0];
+    web.observed = Vec::new();
+    let stopped = json!([{ "type": "stopped", "reason": "stopped_on_request", "since": 9 }]);
+    web.conditions = serde_json::from_value(stopped).unwrap();
+    let map = project.map();
+    assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
+    assert!(map.blocks[&thing].copies.is_empty());
+}
+
+#[test]
 fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     let mut project = Project::default();
     project.volume(json!(["growth_pending", "unavailable", "stale_copy"]));
