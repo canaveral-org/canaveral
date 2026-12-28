@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, num::NonZeroUsize};
 use super::{RemovalSubmissionId, SubmissionId};
 
 /// A canvas-local identity supplied by the code that populates the canvas.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BlockId(pub u64);
 
 /// Shared vocabulary for connections. Providers using the same name must
@@ -17,9 +17,19 @@ pub enum Direction {
     Output,
 }
 
+/// The edge of its block that a port sits on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Port {
     pub name: &'static str,
+    pub side: Side,
     pub kind: PortType,
     pub direction: Direction,
     /// None means unlimited. Drafts and busy connections reserve capacity.
@@ -29,6 +39,9 @@ pub struct Port {
 /// Names identify kinds across all providers, and ports within a kind.
 pub struct BlockKind {
     pub name: &'static str,
+    /// The path of an image in the application's assets, such as
+    /// `icons/box.svg`. It is drawn in one colour.
+    pub icon: &'static str,
     pub ports: &'static [Port],
 }
 
@@ -49,10 +62,49 @@ pub enum Zoom {
     Overview,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+/// What a block shows. The engine lays it out and draws it, so every kind
+/// zooms, dims and follows the appearance in the same way.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockVisual {
     pub label: String,
     pub detail: Option<String>,
+    /// Shown below the detail, in this order.
+    pub rows: Vec<BlockRow>,
+    pub state: Option<BlockState>,
+    /// Not real yet: the block gets a dashed edge.
+    pub draft: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BlockRow {
+    Text {
+        name: String,
+        value: String,
+    },
+    /// A share of a whole, from 0 to 1.
+    Meter {
+        name: String,
+        value: String,
+        share: f32,
+    },
+    /// Recent values, oldest first. The highest and lowest set the scale.
+    Chart(Vec<f32>),
+}
+
+/// The live state, in words and with a mark.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockState {
+    pub tone: Tone,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tone {
+    Idle,
+    Active,
+    Busy,
+    Warning,
+    Danger,
 }
 
 /// A displayable explanation for a disabled action or failed change.
