@@ -29,12 +29,13 @@ use gpui_kit::{
         live_region::LiveRegion,
         menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
-        ActiveTheme as _, Disableable as _, Selectable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Selectable as _, StyledExt as _, TitleBar,
+        WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
@@ -52,6 +53,13 @@ pub use colors::colors;
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     theme::init(cx);
+}
+
+/// The top of the window, with its title and buttons, where the desktop leaves
+/// that to the application, as GNOME does on Wayland. It also moves the window.
+pub fn title_bar(title: &'static str, window: &Window) -> Option<impl IntoElement> {
+    matches!(window.window_decorations(), Decorations::Client { .. })
+        .then(|| TitleBar::new().child(Label::new(title).id("title").text_sm()))
 }
 
 pub type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
