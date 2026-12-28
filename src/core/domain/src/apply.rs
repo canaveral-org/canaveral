@@ -155,6 +155,9 @@ pub enum RecordKey {
     VolumeConsumerStopped(storage::keys::ConsumerStoppedKey),
     VolumeUsage(storage::keys::VolumeUsageKey),
     VolumeOperationSequence(storage::keys::OperationSequenceKey),
+    VolumeSnapshotData(storage::keys::SnapshotDataKey),
+    /// The snapshot being made of a volume.
+    VolumeSnapshotActive(Object),
     PermanentRestart(Object, u16),
     ServiceReplicaSpan(Object),
     ServiceHealth(Version),
@@ -431,6 +434,7 @@ pub enum Record {
     VolumeCopyOwner(Object),
     VolumeRecoveryAudit(VolumeRecoveryAudit),
     VolumeEngineFloor(VolumeEngineFloor),
+    VolumeSnapshotData(Box<VolumeSnapshotData>),
     VolumeBytes(u64),
     VolumeObjects(Vec<Object>),
     PermanentRestart(PermanentRestart),
@@ -673,10 +677,13 @@ impl CollectionAccess for Collection {
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
+            Self::VolumeSnapshots { .. } => route(OperationId::GetVolumeSnapshot),
             Self::Secrets { .. } => route(OperationId::GetSecret),
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
-            | Self::VolumeEngineFloors { .. } => return Action::Internal,
+            | Self::VolumeEngineFloors { .. }
+            | Self::LiveVolumeSnapshots { .. }
+            | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
@@ -707,12 +714,15 @@ impl CollectionAccess for Collection {
     fn list_action(self) -> Action {
         match self {
             Self::Databases { .. } => route(OperationId::ListDatabases),
+            Self::VolumeSnapshots { .. } => route(OperationId::ListVolumeSnapshots),
             Self::Secrets { .. } => route(OperationId::ListSecrets),
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
-            | Self::VolumeEngineFloors { .. } => return Action::Internal,
+            | Self::VolumeEngineFloors { .. }
+            | Self::LiveVolumeSnapshots { .. }
+            | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
@@ -880,10 +890,12 @@ pub enum CommandRules {
     VmSettings,
     /// A drain also accepts hosts with services, and moves them.
     HostDrain,
+    /// Also recognizes the internet access of a service in an edit.
+    ServiceInternet,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::HostDrain;
+    pub const CURRENT: Self = Self::ServiceInternet;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -896,7 +908,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -909,7 +922,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -925,7 +939,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -938,9 +953,11 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings | Self::HostDrain => {
-                true
-            }
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -957,7 +974,7 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings => false,
-            Self::HostDrain => true,
+            Self::HostDrain | Self::ServiceInternet => true,
         }
     }
 
@@ -973,7 +990,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -987,7 +1005,9 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain => true,
+            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain | Self::ServiceInternet => {
+                true
+            }
         }
     }
 
@@ -1002,7 +1022,24 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain => true,
+            Self::VmSettings | Self::HostDrain | Self::ServiceInternet => true,
+        }
+    }
+
+    fn service_internet(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain => false,
+            Self::ServiceInternet => true,
         }
     }
 
@@ -1017,7 +1054,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => ProjectRules::AdminsBuild,
+            | Self::HostDrain
+            | Self::ServiceInternet => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -2035,6 +2073,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::VolumeEngineFloor { volume_id } => {
             storage::engine_floor(reader, identity, volume_id)?
         }
+        QueryKind::VolumeSnapshotPreview { object } => {
+            storage::snapshots::preview(reader, identity, object)?
+        }
+        QueryKind::VolumeSnapshotWork { after } => {
+            storage::snapshots::work(reader, identity, after)?
+        }
         QueryKind::VolumeEngineFloors { after, limit } => {
             storage::engine_floors(reader, identity, after, limit)?
         }
@@ -2188,12 +2232,15 @@ fn list(
         | Collection::VolumeReferences { .. }
         | Collection::PermanentLive { .. }
         | Collection::VolumeEngineFloors { .. }
+        | Collection::LiveVolumeSnapshots { .. }
+        | Collection::VolumeSnapshotWork { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
         | Collection::Secrets { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }
+        | Collection::VolumeSnapshots { project }
         | Collection::Permanent { project, .. }
         | Collection::ProjectMembers { project }
         | Collection::ProjectKeys { project } => Some(WatchScope::Project { project }),
@@ -2216,6 +2263,7 @@ fn list(
     let mut last = None;
     let scan_collection = match collection {
         Collection::Volumes { project } => Collection::LiveVolumes { project },
+        Collection::VolumeSnapshots { project } => Collection::LiveVolumeSnapshots { project },
         Collection::Permanent {
             project,
             resource_kind: kind,

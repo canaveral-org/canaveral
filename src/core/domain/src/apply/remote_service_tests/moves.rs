@@ -440,6 +440,34 @@ fn without_room_a_copy_stays_and_the_drain_waits() {
     assert_eq!(cluster.reserved(from), 0);
 }
 
+/// A copy with internet access leaves only for a host with a checked
+/// connection. Until there is one it keeps serving where it is.
+#[test]
+fn a_copy_with_internet_access_waits_for_a_host_with_a_connection() {
+    let ready = &[SERVICE_INTERNET_FEATURE, INTERNET_READY_FEATURE];
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    for host in [HOST, SECOND] {
+        report_features(&mut cluster.tx, host, ready);
+    }
+    cluster.edit(serde_json::json!({"workload": {"config": {"internetAccess": true}}}));
+    cluster.settle(0);
+    let service = cluster.service();
+    let [(0, from)] = cluster.serving(service)[..] else {
+        panic!("one copy serves");
+    };
+    let other = if from == HOST { SECOND } else { HOST };
+    report_features(&mut cluster.tx, other, &[SERVICE_INTERNET_FEATURE]);
+    cluster.drain(from, true);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(service), [(0, from)]);
+    assert_eq!(cluster.moves(), ServiceMoves::default(), "nothing started");
+    // The connection comes up: the drain goes on by itself.
+    report_features(&mut cluster.tx, other, ready);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(service), [(0, other)]);
+    assert_eq!(cluster.reserved(from), 0);
+}
+
 #[test]
 fn room_for_one_copy_is_enough_to_empty_a_host() {
     let mut cluster = Cluster::new(&[HOST, SECOND], 1);

@@ -1,6 +1,6 @@
 use super::*;
 use canaveral_domain::{projected_hostname, HostnameCertificate, HostnameHttpsGrant};
-use std::{net::IpAddr, sync::atomic::AtomicUsize};
+use std::net::IpAddr;
 use tokio::task::JoinSet;
 
 mod hello;
@@ -213,8 +213,7 @@ struct Host {
     refusals: BTreeMap<HttpsRefusal, u64>,
     /// A connection limit that turned someone away since the last report.
     limited: Option<IngressRuntimeState>,
-    /// The replica the next connection starts with.
-    next: Arc<AtomicUsize>,
+    rotation: Arc<Rotation>,
 }
 
 struct Installed {
@@ -229,7 +228,7 @@ impl Host {
             installed: None,
             refusals: BTreeMap::new(),
             limited: None,
-            next: Arc::default(),
+            rotation: Arc::default(),
         }
     }
 
@@ -474,7 +473,7 @@ impl Front {
             clock: Arc::clone(&self.clock),
             connector: Arc::clone(&self.dial.connector),
             policy: self.dial.policy.clone(),
-            next: Arc::clone(&host.next),
+            rotation: Arc::clone(&host.rotation),
         };
         let worker = self.worker.as_mut().expect("ready host has a worker");
         let socket = AdmittedSocket { stream, prefix };

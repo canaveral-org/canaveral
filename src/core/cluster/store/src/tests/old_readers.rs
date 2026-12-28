@@ -161,6 +161,15 @@ async fn client_port_edits_replay_the_rule_of_the_original_entry() {
     }
 }
 
+/// The same for the internet access that schema 72 added.
+#[tokio::test]
+async fn service_internet_edits_replay_the_rule_of_the_original_entry() {
+    service_edits_replay("host_drain", before_gate::SCHEMA_VERSION, |service| {
+        service.internet_access = true;
+    })
+    .await;
+}
+
 /// `envelope` is the log encoding of a raw patch at `schema`, the last
 /// format that refused what `change` writes.
 async fn service_edits_replay(
@@ -355,6 +364,7 @@ async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
 
     let object = volume_object(project, Uuid::from_u128(VOLUME));
     let create = |object, name: &str| Mutation::CreateVolume {
+        snapshot_id: None,
         object,
         spec: VolumeSpec {
             name: name.into(),

@@ -21,13 +21,13 @@ use super::{
     text as words,
 };
 use crate::{
-    api::{self, MutationId, MutationState, Mutations},
+    api::{self, MutationId, MutationState, Mutations, Session},
     canvas::{Canvas, ConnectionId, Refusal},
     kit,
     model::{
         errors::{self, Wording},
         text::volume_use::FOLLOWS,
-        volume_use::{self, Around, Offer},
+        volume_use::{self, Around, Home, Offer},
     },
 };
 
@@ -42,6 +42,8 @@ pub struct Waiting {
     landed: BTreeMap<Id, u64>,
     /// Why changes were dropped that are not possible any more.
     dropped: Vec<String>,
+    /// What is kept of the changes on this computer, once that was read.
+    kept: Option<Option<String>>,
 }
 
 impl ProjectCanvas {
@@ -73,7 +75,7 @@ impl ProjectCanvas {
         let Some(ends) = ends.flatten() else {
             return;
         };
-        if let Some(why) = self.misplaced(ends.0, [ends.1]) {
+        if let Some(why) = self.misplaced(ends.0, Some(ends.1)) {
             let why = words::no_line(&self.service_name(ends.0), &why);
             if !self.waiting.dropped.contains(&why) {
                 self.waiting.dropped.push(why);
@@ -137,9 +139,40 @@ impl ProjectCanvas {
         cx.notify();
     }
 
+    /// Finds the changes that waited here before, once it is known what the
+    /// project has.
+    fn find_changes(&mut self, cx: &App) {
+        let known = self.known_things().is_some() && !self.is_lost();
+        if self.waiting.kept.is_some() || !known || !self.is_theirs(cx) {
+            return;
+        }
+        let (_, project) = self.project_place();
+        let kept = Session::global(cx).read(cx).last_drafts(project);
+        self.waiting
+            .changes
+            .read(kept.as_deref().unwrap_or_default());
+        self.waiting.kept = Some(kept);
+    }
+
+    /// Keeps the changes on this computer until they are applied or taken back.
+    pub(super) fn keep_changes(&mut self, cx: &App) {
+        if !self.is_theirs(cx) {
+            return;
+        }
+        let written = self.waiting.changes.written();
+        let kept = &mut self.waiting.kept;
+        if kept.as_ref().is_some_and(|kept| *kept != written) {
+            let (_, project) = self.project_place();
+            let session = Session::global(cx).read(cx);
+            session.keep_drafts(project, written.as_deref());
+            self.waiting.kept = Some(written);
+        }
+    }
+
     /// Makes the canvas and the changes agree after the project was read: what
     /// is as it was wanted is no change any more, and the rest is drawn.
     pub(super) fn draw_changes(&mut self, map: &Map, cx: &mut Context<Self>) {
+        self.find_changes(cx);
         let mut over: Vec<_> = Vec::new();
         let mut applied = false;
         for (service, landed) in self.waiting.landed.clone() {
@@ -216,30 +249,57 @@ impl ProjectCanvas {
         fits.err().map(|why| Refusal::new(words::bad_folder(why)))
     }
 
-    /// Why a service would never start again with these volumes beside those
-    /// that already wait for it: all have to be on one machine that can run it.
-    fn misplaced(&self, id: Id, more: impl IntoIterator<Item = Id>) -> Option<String> {
+    /// Why a service would never start again with the volumes that wait for it,
+    /// or with one that was just drawn beside them: all have to be on one
+    /// machine that can run it.
+    fn misplaced(&self, id: Id, drawn: Option<Id>) -> Option<String> {
         let (things, service) = (self.known_things()?, self.service_of(id)?);
         let changes = self.waiting.changes.of(id).into_iter();
         let attached = changes.filter(|(_, change)| matches!(change, Change::Attach(_)));
-        let volumes: BTreeSet<_> = attached.map(|(volume, _)| volume).chain(more).collect();
+        let mut volumes: BTreeSet<_> = attached.map(|(volume, _)| volume).collect();
+        volumes.extend(drawn);
         let around = Around {
             volumes: &things.volumes,
             services: &things.services,
             vms: &things.vms,
             nodes: self.nodes(),
         };
-        let mut machines = BTreeSet::new();
-        for volume in volumes {
-            match around.check(service, volume) {
-                Ok(volume) => machines.extend(volume_use::machine(volume)),
-                Err(why) if why == errors::VOLUME_ELSEWHERE && self.nodes_unread() => {
-                    return Some(errors::MACHINES_UNREAD.what.into());
-                }
-                Err(why) => return Some(why.what.into()),
-            }
+        // What is wrong with another draft is no reason to refuse this one.
+        let mut asked = volumes
+            .iter()
+            .filter(|one| drawn.is_none_or(|it| it == **one));
+        let refused = asked.find_map(|volume| around.check(service, *volume).err());
+        if let Some(why) = refused {
+            // Nobody has to see the machines to know where its data is.
+            let known = matches!(volume_use::home(service, &things.volumes), Home::On(_));
+            return Some(match why == errors::VOLUME_ELSEWHERE {
+                true if self.nodes_unread() => errors::MACHINES_UNREAD.what.into(),
+                true if !known && !self.sees_nodes() => words::MACHINE_NOT_SEEN.into(),
+                _ => why.what.into(),
+            });
         }
+        let known = things
+            .volumes
+            .iter()
+            .filter(|one| volumes.contains(&one.id));
+        let machines: BTreeSet<_> = known.filter_map(volume_use::machine).collect();
         (machines.len() > 1).then(|| words::TWO_MACHINES.into())
+    }
+
+    /// Whether a service that loses its last volume may start where this person
+    /// cannot give it back.
+    fn strays(&self, service: &ServiceResource) -> bool {
+        let changes = self.waiting.changes.of(service.id);
+        let goes = |id: Id| {
+            let mut changes = changes.iter();
+            changes.any(|(volume, change)| *volume == id && **change == Change::Detach)
+        };
+        let containers = service.spec.workload.config.containers.iter();
+        let mut volumes = containers.flat_map(|one| &one.volumes).peekable();
+        !self.sees_nodes()
+            && volumes.peek().is_some()
+            && volumes.all(|used| goes(used.id))
+            && changes.iter().all(|(_, change)| **change == Change::Detach)
     }
 
     /// Whether a service goes to another machine for its first volume.
@@ -298,7 +358,7 @@ impl ProjectCanvas {
                 return Err(words::refused(&why));
             }
         }
-        if let Some(why) = self.misplaced(service, []) {
+        if let Some(why) = self.misplaced(service, None) {
             return Err(words::refused(&Refusal::new(why)));
         }
         let handed = self.on_blocks(cx, |blocks, canvas| blocks.submit(service, canvas));
@@ -463,6 +523,9 @@ impl ProjectCanvas {
                 });
                 if service.is_some_and(|service| self.follows(service)) {
                     texts.push(FOLLOWS.into());
+                }
+                if service.is_some_and(|service| self.strays(service)) {
+                    texts.push(words::MAY_STRAY.into());
                 }
                 (self.service_name(id), texts)
             })
