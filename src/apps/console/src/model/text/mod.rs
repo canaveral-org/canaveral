@@ -32,6 +32,10 @@ pub mod queue;
 pub mod routes;
 #[path = "../../compute/model/text/services.rs"]
 pub mod services;
+#[path = "../../access/model/text/start.rs"]
+pub mod start;
+#[path = "../../update/model/text.rs"]
+pub mod update;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
 #[path = "../../storage/model/text/volumes.rs"]
@@ -41,7 +45,7 @@ use canaveral_sdk::types::OrganisationRole;
 
 use super::{
     errors::Wording,
-    session::{ProfileRow, Session, SignedOut},
+    session::{ProfileRow, Session, SignedOut, THIS_COMPUTER},
 };
 
 pub const APP_NAME: &str = "Canaveral Console";
@@ -67,18 +71,17 @@ pub const ORGANISATIONS_SECTION: &str = "Organisations";
 pub const LOADING_ORGANISATIONS: &str = "Loading organisations…";
 pub const NO_ORGANISATIONS: &str = "You are not a member of any organisation.";
 
-pub const SIGN_IN_SECTION: &str = "Sign in";
 pub const PASSWORD: &str = "Password";
 pub const SIGN_IN: &str = "Sign in";
 pub const SIGNING_IN: &str = "Signing in…";
 pub const SIGN_OUT: &str = "Sign out";
 pub const SIGNING_OUT: &str = "Signing out…";
 
-pub const PROFILES_SECTION: &str = "Profiles";
+pub const PROFILES_SECTION: &str = "Clusters";
 pub const PROFILE_NAME: &str = "Profile name";
 pub const ADDRESS: &str = "Address";
-pub const CA_CERTIFICATE_FILE: &str = "Certificate authority file (https only)";
-pub const ADD_PROFILE: &str = "Add a profile";
+pub const CA_CERTIFICATE_FILE: &str = "Certificate authority file (empty for a public certificate)";
+pub const ADD_PROFILE: &str = "Add an address by hand";
 pub const SAVE_PROFILE: &str = "Save profile";
 pub const CLOSE: &str = "Close";
 pub const TECHNICAL: &str = "Technical details";
@@ -88,8 +91,9 @@ pub const TECHNICAL_CLOSED: &str = "Show technical details";
 pub const NO_READING: &str = "No reading";
 pub const CANCEL: &str = "Cancel";
 pub const REMOVE: &str = "Remove";
+pub const REMOVE_FROM_HERE: &str = "Remove from this computer";
 pub const USE: &str = "Use";
-pub const NO_PROFILES: &str = "No profile is saved yet.";
+pub const IN_USE: &str = "In use, signed in";
 
 pub const SETUP_SECTION: &str = "Set up an account";
 pub const SETUP_INTRO: &str = "Use the setup credential that the operator gave you. It works once.";
@@ -99,22 +103,27 @@ pub const NEW_PASSWORD: &str = "New password";
 pub const REPEAT_PASSWORD: &str = "New password again";
 pub const SET_UP: &str = "Set up account";
 
-/// How to sign in with the command line tool, the second way.
-const SIGN_IN_WITH_TOOL: &str =
-    "Sign in here, or with the command canaveral login: the Console and the command share the session.";
-
 /// The profile, if it is worth naming: every profile but `default`.
 fn named(profile: Option<&str>) -> Option<&str> {
     profile.filter(|profile| *profile != "default")
 }
 
-/// How to sign in to the profile in use.
-fn sign_in(profile: Option<&str>) -> String {
+/// The command line tool uses the same sign-in, and how to name it there.
+fn shared(profile: Option<&str>) -> String {
     match named(profile) {
-        None => SIGN_IN_WITH_TOOL.into(),
-        Some(profile) => format!(
-            "Sign in here, or with the command canaveral login --profile {profile}: the Console and the command share the session."
-        ),
+        None => "The canaveral command shares this sign-in.".into(),
+        Some(profile) => {
+            format!("The canaveral command shares this sign-in, with --profile {profile}.")
+        }
+    }
+}
+
+/// What a cluster is called inside a sentence.
+fn in_sentence(title: &str) -> &str {
+    if title == THIS_COMPUTER {
+        "this computer's cluster"
+    } else {
+        title
     }
 }
 
@@ -136,57 +145,58 @@ pub fn session_status(session: &Session, profile: Option<&str>) -> String {
     }
 }
 
-/// What the connection screen says, one paragraph each. `profile` is the
-/// profile in use, `None` for a lone session file.
-pub fn connection(session: &Session, address: &str, profile: Option<&str>) -> Vec<String> {
+/// What the connection screen says about the cluster in use, one paragraph
+/// each. `title` is what the cluster is called, and `profile` the profile in
+/// use, `None` for a lone session file.
+pub fn connection(session: &Session, title: &str, profile: Option<&str>) -> Vec<String> {
     match session {
-        Session::Connecting => vec![format!("Connecting to {address}…")],
+        Session::Connecting => vec![CONNECTING.into()],
         Session::SignedIn(me) => vec![
-            match named(profile) {
-                None => format!("Signed in to {address} as {}.", me.account.display_name),
-                Some(profile) => format!(
-                    "Signed in to {address} as {}, profile {profile}.",
-                    me.account.display_name
-                ),
-            },
-            "The Console shares this session with the canaveral command.".into(),
+            format!(
+                "Signed in to {} as {}.",
+                in_sentence(title),
+                me.account.display_name
+            ),
+            shared(profile),
         ],
-        Session::SignedOut(SignedOut::NotSignedIn) => vec![
-            match named(profile) {
-                None => format!("You are not signed in to {address}."),
-                Some(profile) => {
-                    format!("You are not signed in to {address} with profile {profile}.")
-                }
-            },
-            sign_in(profile),
-        ],
+        Session::SignedOut(SignedOut::NotSignedIn) => {
+            vec!["You are not signed in here yet.".into(), shared(profile)]
+        }
         Session::SignedOut(SignedOut::OtherInstallation) => vec![
-            "Your saved session is for another installation.".into(),
-            match (profile, named(profile)) {
-                (None, _) => format!(
-                    "The Console uses {address}. Sign in to it here or with canaveral login, or set CANAVERAL_CORE_API to the installation you signed in to."
-                ),
-                (Some(_), None) => format!(
-                    "The Console uses {address}. Sign in to it here or with canaveral login, or use the profile you signed in with: choose it below, or set CANAVERAL_CORE_PROFILE."
-                ),
-                (Some(_), Some(profile)) => format!(
-                    "The Console uses {address}. Sign in to it here or with canaveral login --profile {profile}, or use the profile you signed in with: choose it below, or set CANAVERAL_CORE_PROFILE."
-                ),
-            },
-        ],
-        Session::SignedOut(SignedOut::Unusable(wording)) => wording_paragraphs(wording),
-        Session::Expired => vec![
-            format!("Your session with {address} has ended."),
+            "Your saved session is for another address, so it is not used here.".into(),
             match profile {
-                None => SIGN_IN_WITH_TOOL.into(),
-                Some(_) => format!(
-                    "{} Or choose another profile below, or set CANAVERAL_CORE_PROFILE to one.",
-                    sign_in(profile)
-                ),
+                None => "Sign in to this one, or set CANAVERAL_CORE_API to the address that you signed in to.".into(),
+                Some(_) => format!("Sign in to this one, or use another cluster. {}", shared(profile)),
             },
         ],
-        Session::ConnectionLost(wording) => wording_paragraphs(wording),
+        Session::Expired => vec![
+            "Your session has ended. Sign in again.".into(),
+            shared(profile),
+        ],
+        Session::SignedOut(SignedOut::Unusable(wording)) | Session::ConnectionLost(wording) => {
+            wording_paragraphs(wording)
+        }
     }
+}
+
+pub const REPLACE_SAVED: &str = "Replace it and sign in here";
+
+/// What signing in does to the saved cluster whose profile a setting points at
+/// another address, one paragraph each.
+pub fn replaced(row: &ProfileRow) -> Vec<String> {
+    vec![
+        format!(
+            "Signing in here replaces {} on this computer, which is at {}.",
+            in_sentence(row.title()),
+            row.address
+        ),
+        "Its address, certificate and sign-in are forgotten here. The cluster itself keeps running. To keep both, set CANAVERAL_CORE_PROFILE to a new name.".into(),
+    ]
+}
+
+/// The title of the sign-in form.
+pub fn sign_in_to(title: &str) -> String {
+    format!("Sign in to {}", in_sentence(title))
 }
 
 /// What the account screen says while there is no account to show.
@@ -235,7 +245,7 @@ pub fn new_account(account_id: &str) -> Vec<String> {
 /// A profile in the list, as it is read out: its name, its address and
 /// whether it is signed in or in use.
 pub fn profile_row(row: &ProfileRow) -> String {
-    let mut text = format!("{}, {}", row.name, row.address);
+    let mut text = format!("{}, {}", row.title(), row.address);
     if row.signed_in {
         text.push_str(", signed in");
     }
@@ -245,38 +255,41 @@ pub fn profile_row(row: &ProfileRow) -> String {
     text
 }
 
-/// What a profile in the list shows below its name.
-pub fn profile_detail(row: &ProfileRow) -> String {
-    if row.signed_in {
-        format!("{} · signed in", row.address)
-    } else {
-        row.address.clone()
+/// Whether a saved cluster is in use and signed in, on its card.
+pub fn profile_state(row: &ProfileRow) -> &'static str {
+    match (row.current, row.signed_in) {
+        (true, true) => IN_USE,
+        (true, false) => "In use, not signed in",
+        (false, true) => "Signed in",
+        (false, false) => "Not signed in",
     }
 }
 
-/// The name of the button that switches to a profile.
-pub fn use_profile(name: &str) -> String {
-    format!("Use profile {name}")
+/// The name of the button that switches to a saved cluster.
+pub fn use_profile(title: &str) -> String {
+    format!("Use {}", in_sentence(title))
 }
 
-/// The name of the button that removes a profile.
-pub fn remove_profile(name: &str) -> String {
-    format!("Remove profile {name}")
+/// The name of the menu on a saved cluster's card.
+pub fn more_about(title: &str) -> String {
+    format!("More for {}", in_sentence(title))
 }
 
-/// The second button, which does it. The first one is still beside it.
-pub fn remove_profile_now(name: &str) -> String {
-    format!("Remove profile {name} now")
+/// The name of the button that removes a saved cluster.
+pub fn remove_profile(title: &str) -> String {
+    format!("Remove {} from this computer", in_sentence(title))
 }
 
 /// The question before a profile is removed, one paragraph each.
 pub fn confirm_removal(row: &ProfileRow) -> Vec<String> {
-    let mut text = vec![format!("Remove the profile {}?", row.name)];
-    text.push(if row.signed_in {
-        "The Console signs its session out first, as canaveral logout does.".into()
-    } else {
-        "It has no session.".into()
-    });
+    let mut text = vec![
+        format!("{}?", remove_profile(row.title())),
+        "The cluster itself keeps running, with everything in it. You can connect to it again."
+            .into(),
+    ];
+    if row.signed_in {
+        text.push("The Console signs you out first, as canaveral logout does.".into());
+    }
     text
 }
 
@@ -336,14 +349,12 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_out_person_learns_how_to_sign_in() {
-        let text = connection(
-            &Session::SignedOut(SignedOut::NotSignedIn),
-            "http://127.0.0.1:8080",
-            Some("default"),
-        );
-        assert_eq!(text[0], "You are not signed in to http://127.0.0.1:8080.");
-        assert!(text[1].contains("canaveral login"));
+    fn a_signed_out_person_learns_about_the_command() {
+        let signed_out = Session::SignedOut(SignedOut::NotSignedIn);
+        let text = connection(&signed_out, "Home lab", Some("home-lab"));
+        assert!(text[1].contains("--profile home-lab"), "{text:?}");
+        let text = connection(&signed_out, THIS_COMPUTER, Some("default"));
+        assert!(!text[1].contains("--profile"), "{text:?}");
     }
 
     fn signed_in() -> Session {
@@ -361,54 +372,24 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_other_than_default_is_named() {
-        let address = "https://canaveral.example";
-        for profile in [None, Some("default")] {
+    fn the_cluster_signed_in_to_is_named() {
+        for profile in [None, Some("default"), Some("home-lab")] {
             assert_eq!(
-                connection(&signed_in(), address, profile)[0],
-                "Signed in to https://canaveral.example as Ada Example."
-            );
-            assert_eq!(
-                session_status(&signed_in(), profile),
-                "Signed in as Ada Example"
+                connection(&signed_in(), "Home lab", profile)[0],
+                "Signed in to Home lab as Ada Example."
             );
         }
         assert_eq!(
-            connection(&signed_in(), address, Some("work"))[0],
-            "Signed in to https://canaveral.example as Ada Example, profile work."
+            connection(&signed_in(), THIS_COMPUTER, None)[0],
+            "Signed in to this computer's cluster as Ada Example."
+        );
+        assert_eq!(
+            session_status(&signed_in(), Some("default")),
+            "Signed in as Ada Example"
         );
         assert_eq!(
             session_status(&signed_in(), Some("work")),
             "Signed in as Ada Example, profile work"
         );
-        let signed_out = connection(
-            &Session::SignedOut(SignedOut::NotSignedIn),
-            address,
-            Some("work"),
-        );
-        assert_eq!(
-            signed_out[0],
-            "You are not signed in to https://canaveral.example with profile work."
-        );
-        assert!(signed_out[1].contains("canaveral login --profile work"));
-    }
-
-    #[test]
-    fn a_profile_says_how_to_sign_in_to_it_again() {
-        let address = "https://canaveral.example";
-        for session in [
-            Session::SignedOut(SignedOut::OtherInstallation),
-            Session::Expired,
-        ] {
-            let work = connection(&session, address, Some("work")).join(" ");
-            assert!(work.contains("canaveral login --profile work"), "{work}");
-            assert!(work.contains("CANAVERAL_CORE_PROFILE"), "{work}");
-            let default = connection(&session, address, Some("default")).join(" ");
-            assert!(!default.contains("--profile"), "{default}");
-            assert!(default.contains("CANAVERAL_CORE_PROFILE"), "{default}");
-            // A lone session file has no profile to name.
-            let lone = connection(&session, address, None).join(" ");
-            assert!(!lone.contains("PROFILE"), "{lone}");
-        }
     }
 }
