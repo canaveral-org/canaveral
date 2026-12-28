@@ -266,6 +266,7 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
 }
 
 const RESTART_CHILD: &str = "CNV_HOST_EXECUTOR_RESTART_CHILD";
+const RESTART_SOCKET: &str = "CNV_HOST_EXECUTOR_RESTART_SOCKET";
 
 struct FixtureProcess(std::process::Child);
 
@@ -291,10 +292,26 @@ fn restart_child(root: &Path, local: &Path) {
         local.join("daemon"),
         local.join("queue"),
         local.join("host-worker.json"),
+        std::env::var_os(RESTART_SOCKET).map(Into::into),
         std::fs::read(root.join("registry-ca.pem")).unwrap(),
         control,
     )
     .unwrap();
+}
+
+/// Run the executor of `local` in a process of its own, on `socket` or
+/// with the shared queue directory.
+fn executor_process(local: &Path, socket: Option<&Path>) -> FixtureProcess {
+    let module = module_path!().split_once("::").unwrap().1;
+    let case = format!("{module}::enrolled_container_stops_when_its_control_grants_end");
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", &case, "--ignored", "--nocapture"])
+        .env(RESTART_CHILD, local);
+    if let Some(socket) = socket {
+        command.env(RESTART_SOCKET, socket);
+    }
+    FixtureProcess(command.spawn().unwrap())
 }
 
 fn assert_restart_contains_before_opening_containerd(
@@ -321,15 +338,7 @@ fn assert_restart_contains_before_opening_containerd(
             }
         }
     }
-    let module = module_path!().split_once("::").unwrap().1;
-    let case = format!("{module}::enrolled_container_stops_when_its_control_grants_end");
-    let mut exited_worker = FixtureProcess(
-        std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &case, "--ignored", "--nocapture"])
-            .env(RESTART_CHILD, local)
-            .spawn()
-            .unwrap(),
-    );
+    let mut exited_worker = executor_process(local, None);
     let opened = local.join("restart-worker-opened");
     let until = std::time::Instant::now() + Duration::from_secs(8);
     while !opened.exists() {
@@ -367,6 +376,7 @@ fn assert_restart_contains_before_opening_containerd(
         daemon.to_owned(),
         queue.to_owned(),
         wrong_config,
+        None,
         ca,
         Arc::new(executor::FixtureControl::default()),
     );
@@ -446,16 +456,42 @@ fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture"]
 async fn enrolled_container_stops_when_its_control_grants_end() {
-    run(false).await;
+    run(Case::Renewal).await;
 }
 
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
 async fn enrolled_container_reopens_its_managed_volume_after_exit() {
-    run(true).await;
+    run(Case::VolumeAfterExit).await;
 }
 
-async fn run(managed: bool) {
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart() {
+    run(Case::VolumeAfterRestart).await;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Case {
+    Renewal,
+    VolumeAfterExit,
+    VolumeAfterRestart,
+}
+
+/// The one volume the fixture's executor has mounted.
+fn mounted_volume(root: &Path) -> Option<PathBuf> {
+    // A flush in progress has a file here too.
+    let mut mounts = std::fs::read_dir(root.join("service-mounts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir());
+    let mount = mounts.next()?;
+    assert!(mounts.next().is_none(), "one volume has two mounts");
+    Some(mount)
+}
+
+async fn run(case: Case) {
+    let managed = case != Case::Renewal;
     use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, util::SubscriberInitExt};
     let targets = tracing_subscriber::filter::Targets::new()
         .with_default(LevelFilter::WARN)
@@ -588,7 +624,7 @@ async fn run(managed: bool) {
     let project = ProjectScope {
         // Each fixture enrolls a different host. A containerd namespace
         // retains its owner even after all of its tasks are gone.
-        organisation_id: Uuid::from_u128(if managed { 2 } else { 1 }),
+        organisation_id: Uuid::from_u128(case as u128 + 1),
         project_id: Uuid::new_v4(),
     };
     let object = Object {
@@ -709,7 +745,14 @@ async fn run(managed: bool) {
                                 .collect(),
                             secrets: vec![],
                             command: managed.then(|| vec!["/hello".into()]),
-                            args: managed.then(|| vec!["persist".into()]),
+                            args: managed.then(|| {
+                                vec![if case == Case::VolumeAfterRestart {
+                                    "persist-hold"
+                                } else {
+                                    "persist"
+                                }
+                                .into()]
+                            }),
                         }],
                     }),
                 }),
@@ -815,13 +858,36 @@ async fn run(managed: bool) {
         use canaverald::container_output::{Read, Slot, Tail};
         let config = configure_worker(&root, local.path(), project, true);
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
-        let queue = executor::Queue::open(queue_path.clone(), subject).unwrap();
+        // This service goes through the executor's socket and pinned trust.
+        // The other case shares the queue directory.
+        let socket = local.path().join("executor.sock");
+        let executor = executor::socket_fixture(socket.clone());
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
-        let worker = tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, queue_path, config, ca, control)
-        });
+        let same_socket = socket.clone();
+        let start = move || {
+            tokio::task::spawn_blocking(move || {
+                executor::Worker::run_fixture(daemon, queue_path, config, Some(socket), ca, control)
+            })
+        };
+        // The restart case first runs the executor as a process it can kill.
+        let mut start = Some(start);
+        let (mut worker, mut crashing) = if case == Case::VolumeAfterRestart {
+            (
+                None,
+                Some(executor_process(local.path(), Some(&same_socket))),
+            )
+        } else {
+            (start.take().map(|start| start()), None)
+        };
+        // The restart kills the first run, so no exit of its own is reported.
+        let exits: &[u32] = if case == Case::VolumeAfterRestart {
+            &[0]
+        } else {
+            &[42, 0]
+        };
         let mut exited = Vec::new();
+        let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
         let mut last = None;
         let observed = std::cell::Cell::new(None);
@@ -837,9 +903,26 @@ async fn run(managed: bool) {
         };
         tokio::time::timeout(Duration::from_secs(120), async {
             loop {
-                assert!(!worker.is_finished(), "managed volume worker stopped");
+                assert!(
+                    worker.as_ref().is_none_or(|worker| !worker.is_finished()),
+                    "managed volume worker stopped"
+                );
+                if crashing.is_some()
+                    && mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
+                {
+                    let mut process = crashing.take().unwrap();
+                    process.0.kill().unwrap();
+                    process.0.wait().unwrap();
+                    assert!(
+                        mounted_volume(&root).unwrap().join("marker").exists(),
+                        "the volume must outlive its executor"
+                    );
+                    assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    println!("killed the executor of a running service with a mounted volume");
+                    worker = start.take().map(|start| start());
+                }
                 let passed = host_member
-                    .pass(&probe, Some(&queue), &mut exchange)
+                    .pass(&probe, Some(executor.as_ref()), &mut exchange)
                     .await
                     .is_ok();
                 planner
@@ -870,6 +953,7 @@ async fn run(managed: bool) {
                         copy.attachment.map(|a| (a.work.permit.id, a.attached)),
                         copy.dispatch.map(|d| d.operation),
                     );
+                    writers.extend(copy.attachment.map(|a| a.work.permit.id));
                     if last != Some(phase) {
                         println!("managed volume phase {phase:?}");
                         last = Some(phase);
@@ -888,8 +972,7 @@ async fn run(managed: bool) {
                                 container: 0,
                                 exit_status,
                             } if !exited.contains(&work) => {
-                                assert_eq!(exit_status, if exited.is_empty() { 42 } else { 0 });
-                                assert!(exited.len() < 2);
+                                assert_eq!(Some(&exit_status), exits.get(exited.len()));
                                 exited.push(work);
                                 println!(
                                     "managed volume exit {exit_status} on permit {}",
@@ -902,7 +985,10 @@ async fn run(managed: bool) {
                             _ => {}
                         }
                     }
-                    if exited.len() == 2 && copy.attachment.is_none() && copy.dispatch.is_none() {
+                    if exited.len() == exits.len()
+                        && copy.attachment.is_none()
+                        && copy.dispatch.is_none()
+                    {
                         assert_eq!(copy.observed_bytes, Some(VOLUME_BYTES));
                         break;
                     }
@@ -912,12 +998,13 @@ async fn run(managed: bool) {
         })
         .await
         .expect("service did not restart, reread the marker and release its writer");
-        assert_ne!(exited[0].permit.id, exited[1].permit.id);
+        assert_eq!(writers.len(), 2, "each run needs a writer of its own");
+        let reader = exited.last().unwrap();
         let slot = Slot {
             object,
-            generation: exited[1].generation(),
+            generation: reader.generation(),
             replica: 0,
-            reservation_revision: exited[1].permit.reservation_revision.unwrap(),
+            reservation_revision: reader.permit.reservation_revision.unwrap(),
         };
         let mut tails = output_relay
             .read(
@@ -934,14 +1021,9 @@ async fn run(managed: bool) {
         };
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
-        assert_eq!(
-            std::fs::read_dir(root.join("service-mounts"))
-                .unwrap()
-                .count(),
-            0
-        );
+        assert_eq!(mounted_volume(&root), None);
         drop(finish);
-        tokio::time::timeout(Duration::from_secs(15), worker)
+        tokio::time::timeout(Duration::from_secs(15), worker.unwrap())
             .await
             .unwrap()
             .unwrap()
@@ -1000,7 +1082,7 @@ async fn run(managed: bool) {
         let (current, fetched) = tokio::join!(
             output_relay.read(subject.actor(), vec![request]),
             member::poll_output(
-                &daemon,
+                &state,
                 subject,
                 vec![running_slot, old_reservation],
                 |read| {
@@ -1069,6 +1151,20 @@ async fn run(managed: bool) {
     let rejected_path = unaccepted.join("queue");
     let refused_queue = executor::Queue::open(rejected_path.clone(), subject).unwrap();
     let _ = refused_queue.start(&dispatch).await;
+    // The same launch for a project this work does not belong to.
+    let mut other_project = (*dispatch).clone();
+    let Collection::Permanent {
+        project: claimed, ..
+    } = &mut other_project.work.object.collection
+    else {
+        unreachable!()
+    };
+    claimed.project_id = Uuid::new_v4();
+    // A hostile daemon also derives the matching assignment.
+    other_project.assignment_id =
+        permanent_assignment(other_project.work.object, other_project.work.replica);
+    other_project.work.permit.id += 1;
+    let _ = refused_queue.start(&other_project).await;
     let rejected_config = setup_worker(&root, &unaccepted, project);
     let rejected_control = Arc::new(executor::FixtureControl::default());
     let refused_worker = {
@@ -1076,14 +1172,17 @@ async fn run(managed: bool) {
         let daemon = daemon.clone();
         let ca = ca.clone();
         tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, rejected_path, rejected_config, ca, control)
+            executor::Worker::run_fixture(daemon, rejected_path, rejected_config, None, ca, control)
         })
     };
     let finish_rejected = FinishWorker(rejected_control);
     tokio::time::timeout(Duration::from_secs(12), async {
         while !matches!(
-            refused_queue.observe(&dispatch).await,
-            RemoteResult::Refused { .. }
+            (
+                refused_queue.observe(&dispatch).await,
+                refused_queue.observe(&other_project).await
+            ),
+            (RemoteResult::Refused { .. }, RemoteResult::Refused { .. })
         ) {
             assert!(
                 !refused_worker.is_finished(),
@@ -1122,7 +1221,7 @@ async fn run(managed: bool) {
             ca.clone(),
         );
         tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, queue_path, config, ca, finished_worker)
+            executor::Worker::run_fixture(daemon, queue_path, config, None, ca, finished_worker)
         })
     };
     let client_terminal = std::cell::Cell::new(None);

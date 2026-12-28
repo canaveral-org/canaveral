@@ -80,6 +80,9 @@ remove the scratch directory with `sudo rm -r`. Sign in with
 
 ## Upgrade
 
+Before you upgrade from v0.10.0-rc.1, run the new CLI’s
+`canaveral upgrade-preview` against the running daemon.
+
 Run the newer release's executable.
 
 ```sh
@@ -108,7 +111,12 @@ your own backup of the state directory first.
 Replicated clusters: `--allow-state-format-change` permits a local change
 only. It cannot keep a mixed group available or coordinate rollback across
 nodes. A rolling upgrade across a replication protocol change, such as
-database schema 57 to 58, is unsupported. Plan for loss of quorum.
+database schema 59 to 60, is unsupported. Plan for loss of quorum.
+
+One control node with host-only workers: only the control node holds the
+cluster's database, and workers do not use the replication protocol, so there
+is no quorum to lose. The installer compares releases without looking at the
+node's role: give `--allow-state-format-change` on the workers too.
 
 ## Uninstall
 

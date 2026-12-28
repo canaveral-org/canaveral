@@ -1,0 +1,221 @@
+//! What the map of the cluster reads besides the nodes: what is reserved on
+//! each, and what runs in every project that the account can see. The API has
+//! no read of all that at once, so these make several, a few at a time.
+
+use std::{
+    collections::HashMap,
+    future::{poll_fn, Future},
+    sync::Arc,
+    task::Poll,
+};
+
+use canaveral_sdk::{
+    collect_pages,
+    types::{Id, NodeUsage, OrganisationListItem, Project, ServiceResource},
+    Call, CanaveralClient, Error, ErrorCode, GetServiceOptions, ListOptions,
+};
+use gpui_kit::{App, AppContext as _, Entity};
+use serde_json::Value;
+
+use super::live::{invalid, Live};
+use crate::model::map::Work;
+
+/// How many reads are out at the same time.
+const AT_ONCE: usize = 6;
+
+/// The type of an answer, as the generated types read it.
+fn typed<T>(value: Value, status: u16, read: fn(Value) -> Option<T>) -> Result<T, Error> {
+    read(value).ok_or_else(|| invalid(status))
+}
+
+async fn one<T, R: Send + 'static>(
+    call: Call<R>,
+    read: fn(Value) -> Option<T>,
+) -> Result<T, Error> {
+    let response = call.await?;
+    typed(response.data, response.status, read)
+}
+
+/// Every page of a list.
+async fn all<T, R: 'static>(
+    page: impl Fn(ListOptions) -> Call<R> + Send + Sync + 'static,
+    read: fn(Value) -> Option<T>,
+) -> Result<Vec<T>, Error> {
+    let page = move |cursor| {
+        page(ListOptions {
+            cursor,
+            limit: None,
+        })
+    };
+    let items = collect_pages(page).await?.items;
+    items
+        .into_iter()
+        .map(|item| typed(item, 200, read))
+        .collect()
+}
+
+/// `None` for what the account may not see, or what is gone by now.
+fn visible<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
+    match answer {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => match error.code() {
+            Some(ErrorCode::Forbidden | ErrorCode::NotFound) => Ok(None),
+            _ => Err(error),
+        },
+    }
+}
+
+/// Reads each of `items`, a few at a time, and keeps their order. The first
+/// failure ends it, and so does dropping it.
+async fn each<I, T, F>(items: Vec<I>, read: impl Fn(I) -> F) -> Result<Vec<T>, Error>
+where
+    F: Future<Output = Result<T, Error>>,
+{
+    let mut left = items.into_iter().enumerate();
+    let mut running = Vec::new();
+    let mut done = Vec::new();
+    loop {
+        while running.len() < AT_ONCE {
+            let Some((index, item)) = left.next() else {
+                break;
+            };
+            running.push((index, Box::pin(read(item))));
+        }
+        if running.is_empty() {
+            break;
+        }
+        let (at, answer) = poll_fn(|cx| {
+            for (at, (_, read)) in running.iter_mut().enumerate() {
+                if let Poll::Ready(answer) = read.as_mut().poll(cx) {
+                    return Poll::Ready((at, answer));
+                }
+            }
+            Poll::Pending
+        })
+        .await;
+        let (index, _) = running.remove(at);
+        done.push((index, answer?));
+    }
+    done.sort_by_key(|(index, _)| *index);
+    Ok(done.into_iter().map(|(_, value)| value).collect())
+}
+
+/// What is reserved on each of `nodes`: `getNodeUsage` for each. A node that
+/// is gone by now is left out.
+pub fn node_usages(nodes: Vec<Id>, cx: &mut App) -> Entity<Live<HashMap<Id, NodeUsage>>> {
+    cx.new(|cx| {
+        Live::new(
+            Arc::new(move |client: &CanaveralClient| {
+                let (client, nodes) = (client.clone(), nodes.clone());
+                Box::pin(async move {
+                    let read = each(nodes, |id| {
+                        let call = client.get_node_usage(id);
+                        async move {
+                            let usage = one(call, |value| serde_json::from_value(value).ok());
+                            Ok(visible(usage.await)?.map(|usage: NodeUsage| (id, usage)))
+                        }
+                    });
+                    Ok(read.await?.into_iter().flatten().collect())
+                })
+            }),
+            |_| false,
+            cx,
+        )
+    })
+}
+
+/// What one project runs, or nothing where the account cannot see inside.
+async fn project_work(
+    client: CanaveralClient,
+    organisation: Id,
+    project: Id,
+) -> Result<Option<Work>, Error> {
+    let lists = client.clone();
+    let services = all(
+        move |page| lists.list_services(organisation, project, page),
+        |value| serde_json::from_value::<ServiceResource>(value).ok(),
+    );
+    let Some(listed) = visible(services.await)? else {
+        return Ok(None);
+    };
+    let lists = client.clone();
+    let vms = all(
+        move |page| lists.list_vms(organisation, project, page),
+        |value| serde_json::from_value(value).ok(),
+    );
+    let vms = visible(vms.await)?.unwrap_or_default();
+    let lists = client.clone();
+    let volumes = all(
+        move |page| lists.list_volumes(organisation, project, page),
+        |value| serde_json::from_value(value).ok(),
+    );
+    let volumes = visible(volumes.await)?.unwrap_or_default();
+    // Only the read of one service says where its copies are.
+    let mut services = Vec::new();
+    for service in listed {
+        let call = client.get_service(
+            organisation,
+            project,
+            service.id,
+            GetServiceOptions::default(),
+        );
+        let read = one(call, |value| serde_json::from_value(value).ok());
+        services.extend(visible(read.await)?);
+    }
+    Ok(Some(Work {
+        services,
+        vms,
+        volumes,
+        hidden: 0,
+    }))
+}
+
+async fn work(client: CanaveralClient) -> Result<Work, Error> {
+    let lists = client.clone();
+    let organisations = all(
+        move |page| lists.list_organisations(page),
+        |value| serde_json::from_value::<OrganisationListItem>(value).ok(),
+    );
+    let organisations = organisations.await?;
+    let counted: u64 = organisations.iter().map(|item| item.project_count).sum();
+    let projects = each(organisations, |organisation| {
+        let lists = client.clone();
+        let organisation = organisation.id;
+        async move {
+            let projects = all(
+                move |page| lists.list_projects(organisation, page),
+                |value| serde_json::from_value::<Project>(value).ok(),
+            );
+            let projects = visible(projects.await)?.unwrap_or_default();
+            Ok(projects
+                .into_iter()
+                .map(|project| (organisation, project.id))
+                .collect::<Vec<_>>())
+        }
+    });
+    let projects: Vec<_> = projects.await?.into_iter().flatten().collect();
+    let read = each(projects, |(organisation, project)| {
+        project_work(client.clone(), organisation, project)
+    });
+    let mut found = Work::default();
+    let mut seen = 0;
+    for project in read.await?.into_iter().flatten() {
+        seen += 1;
+        found.services.extend(project.services);
+        found.vms.extend(project.vms);
+        found.volumes.extend(project.volumes);
+    }
+    found.hidden = counted.saturating_sub(seen);
+    Ok(found)
+}
+
+/// What runs in every project that the account can see, with where it runs.
+pub fn cluster_work(cx: &mut App) -> Entity<Live<Work>> {
+    cx.new(|cx| {
+        Live::new(
+            Arc::new(|client: &CanaveralClient| Box::pin(work(client.clone()))),
+            |_| false,
+            cx,
+        )
+    })
+}

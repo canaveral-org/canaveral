@@ -22,7 +22,7 @@ const CALLERS: &[(&str, &str)] = &[
     ("left", "left_project"),
     // The people of the project and its organisation, and the operator.
     ("memb", "member"),
-    ("admin", "project_owner"),
+    ("admin", "project_admin"),
     ("owner", "organisation_owner"),
     ("oper", "operator"),
     // A project key without an action, and one for each action.
@@ -125,12 +125,14 @@ listOrganisationMembers           401   401   401   404   404   404   403   403 
 listOrganisations                 401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403
 listProjectKeys                   401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
 listProjectMembers                401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
+listProjectRoleChanges            401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
 listProjects                      401   401   401   404   404   404   ok    ok    ok    ok    403   404   404   404   404
 listRoutes                        401   401   401   404   404   404   404   ok    ok    403   404   404   ok    404   404
 listServices                      401   401   401   404   404   404   404   ok    ok    403   404   404   ok    404   404
 listSetupAudit                    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404
 listVms                           401   401   401   404   404   404   404   ok    ok    403   404   404   ok    404   404
 listVolumes                       401   401   401   404   404   404   404   ok    ok    403   404   404   ok    404   404
+lookUpModel                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 manageControlMembership           404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 manageRoute                       401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
 manageService                     401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
@@ -280,18 +282,18 @@ pub(super) fn added(actor: &str) -> bool {
 /// Adds the table's own callers to the fixture.
 pub(super) async fn add_callers(f: &mut Fixture) {
     let organisation_owner = session_actor(f.auth("organisation_owner"));
-    let project_owner = session_actor(f.auth("project_owner"));
+    let project_admin = session_actor(f.auth("project_admin"));
     let organisation_members = Collection::OrganisationMembers {
         organisation_id: f.org,
     };
     for (n, name) in [(1400, "removed_member"), (1401, "left_project")] {
         let setup = seat(&f.s, organisation_owner, f.org, n, time() + 1800, time()).await;
         f.auth.insert(name, person(&f.s, &setup).await.auth);
-        project_member(&f.s, project_owner, f.project, n, ProjectRole::Owner).await;
+        project_member(&f.s, project_admin, f.project, n, ProjectRole::Admin).await;
     }
     let project_members = Collection::ProjectMembers { project: f.project };
-    delete(f, project_owner, project_members, 1450).await;
-    delete(f, project_owner, project_members, 1451).await;
+    delete(f, project_admin, project_members, 1450).await;
+    delete(f, project_admin, project_members, 1451).await;
     delete(f, organisation_owner, organisation_members, 1400).await;
 
     let every = [
@@ -307,12 +309,12 @@ pub(super) async fn add_callers(f: &mut Fixture) {
     ] {
         // Some operations bring their own key for writing.
         if !f.auth.contains_key(name) {
-            let token = key(&f.s, project_owner, f.project, n, actions.to_vec()).await;
+            let token = key(&f.s, project_admin, f.project, n, actions.to_vec()).await;
             f.auth.insert(name, Auth::key(&token));
         }
     }
     let keys = Collection::ProjectKeys { project: f.project };
-    delete(f, project_owner, keys, 1473).await;
+    delete(f, project_admin, keys, 1473).await;
     assert!(CALLERS.iter().all(|(_, actor)| f.auth.contains_key(actor)));
 }
 
@@ -355,16 +357,16 @@ fn every_operation_has_an_answer_for_every_caller() {
     );
 }
 
-/// The lease belongs to the project owner. Another person of the project gets
+/// The lease belongs to the project admin. Another person of the project gets
 /// no key for it, and nothing but that key reaches the lease itself.
 #[tokio::test]
 async fn lease_and_recovery_key_answers() {
     let mut f = Fixture::build().await;
     seed_ephemeral_matrix(&f, "renewEphemeral").await;
     add_callers(&mut f).await;
-    let request_id = ephemeral_request_id("project_owner");
+    let request_id = ephemeral_request_id("project_admin");
     let request = f.s.read(Query {
-        actor: session_actor(f.auth("project_owner")),
+        actor: session_actor(f.auth("project_admin")),
         at: time(),
         kind: QueryKind::Get(Subject::Object(Object {
             collection: Collection::Ephemeral { project: f.project },

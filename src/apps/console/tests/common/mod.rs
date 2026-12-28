@@ -6,6 +6,8 @@
 
 use std::{thread, time::Duration};
 
+#[cfg(feature = "daemon-integration")]
+pub mod daemon;
 mod fixture;
 
 use canaveral_console::{
@@ -14,12 +16,13 @@ use canaveral_console::{
 };
 use gpui_kit::{
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, Modifiers, Role, TestAppContext, VisualTestContext,
 };
 
 pub use fixture::*;
 
-/// Opens the window the way the application does, on this connection.
+/// Opens the window on this connection. It stays on the Connection screen, so
+/// that a test decides which screen reads from the fake API.
 pub async fn open(
     cx: &mut TestAppContext,
     connection: Connection,
@@ -29,7 +32,7 @@ pub async fn open(
     cx.executor().allow_parking();
     cx.update(|cx| {
         init(connection, cx);
-        gpui_kit::open_window(window_options(), cx, Shell::build)
+        gpui_kit::open_window(window_options(), cx, Shell::build_on_connection)
     })
     .await
     .unwrap()
@@ -134,6 +137,25 @@ pub fn operations(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
+/// Chooses `option` in the picker `id`, as a person does: open it, then click
+/// the option in its menu.
+pub fn choose(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str, option: &str) {
+    click(cx, window, id);
+    let mut context = VisualTestContext::from_window(window, cx);
+    let centre = context.update(|window, cx| {
+        window.render_frame(cx);
+        window
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|item| item.label() == Some(option))
+            .unwrap_or_else(|| panic!("no option {option}"))
+            .bounds()
+            .center()
+    });
+    context.simulate_click(centre, Modifiers::none());
+    settle(cx);
+}
+
 /// Goes to a screen, draws it and waits for what it reads.
 pub fn visit(
     cx: &mut TestAppContext,
@@ -190,6 +212,20 @@ pub fn click_within(
     })
     .unwrap();
     settle(cx);
+}
+
+/// What the bar above the screen says about the session, if anything.
+pub fn notice(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let id = gpui_kit::ElementId::from("session");
+        let elements = window.elements();
+        let notice = elements
+            .iter()
+            .find(|element| element.path().last() == Some(&id));
+        notice.map(|notice| notice.label().expect("it has words").to_string())
+    })
+    .unwrap()
 }
 
 /// Whether a dialog is open, after its frames are drawn.
