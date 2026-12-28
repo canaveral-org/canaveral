@@ -275,11 +275,11 @@ async fn a_draft_goes_when_someone_else_takes_the_volume(cx: &mut TestAppContext
         let view = drawing.screen.read(cx).view().unwrap().read(cx);
         let canvas = view.canvas();
         let (_, line) = canvas.visible_connections().next().expect("a draft");
-        canvas
-            .view(line.end.block, Zoom::Normal)
-            .unwrap()
-            .visual
-            .label
+        let service = canvas.view(line.end.block, Zoom::Normal);
+        let Some(BlockView::Known(service)) = service else {
+            panic!("the service is on the canvas");
+        };
+        service.label
     });
     let (taker, loser) = match drawn.as_str() {
         "api" => (1, "api"),
