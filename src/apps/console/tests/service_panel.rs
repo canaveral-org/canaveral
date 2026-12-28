@@ -295,6 +295,10 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
         words::USE_UNREAD,
     ];
     expect(&tree, &unread);
+    let aloud = common::said_aloud(cx, window);
+    for text in unread {
+        assert!(aloud.iter().any(|said| said == text), "{aloud:?}");
+    }
     // The volumes are in what the service asks for, so they are shown.
     expect(&tree, &["/var/lib/uploads"]);
     for wrong in ["example-api:8080", words::NO_ADDRESS] {
