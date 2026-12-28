@@ -1124,6 +1124,8 @@ fn samples() -> Golden {
             },
             volumes: vec![VolumeRef { id }],
             secrets: vec![SecretRef { id }],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
     };
     let service_spec = PermanentSpec {

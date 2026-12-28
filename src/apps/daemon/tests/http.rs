@@ -1630,6 +1630,8 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
             boot: VmBoot::Linux { image },
             volumes: vec![],
             secrets: vec![],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
         PermanentKind::Service => PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),

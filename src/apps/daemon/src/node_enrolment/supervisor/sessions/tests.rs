@@ -98,6 +98,8 @@ pub(in crate::node_enrolment) fn fixture(permit: u64, boot: Uuid, state: State) 
         },
         volumes: vec![],
         secrets: vec![],
+        stopped: false,
+        ssh_keys: Vec::new(),
     };
     Entry {
         exact,

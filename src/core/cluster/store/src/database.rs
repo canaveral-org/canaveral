@@ -1405,8 +1405,9 @@ fn migrate(
             // and node features.
             // Format 62 gates stopped services.
             // Format 63 gates operator accounts and the password change.
+            // Format 64 gates stopped VMs and their SSH keys.
             // None of them changes the SQLite tables.
-            56..=63 => {
+            56..=64 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

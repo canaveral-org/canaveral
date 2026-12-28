@@ -8828,6 +8828,10 @@ pub struct PermanentVmConfig {
     pub boot: PermanentVmBoot,
     pub resources: PermanentResourceAmounts,
     pub secrets: Vec<SecretRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_keys: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
     pub volumes: Vec<VolumeRef>,
 }
 
@@ -8838,6 +8842,9 @@ impl Validate for PermanentVmConfig {
         self.resources.validate().map_err(|e| e.within("resources"))?;
         validate::field(&self.secrets, "secrets", &[Check::MinItems(0), Check::MaxItems(8)])?;
         self.secrets.validate().map_err(|e| e.within("secrets"))?;
+        validate::field(&self.ssh_keys, "sshKeys", &[Check::MinItems(0), Check::MaxItems(16), Check::Items(&[Check::MinLength(1), Check::MaxLength(2048)])])?;
+        self.ssh_keys.validate().map_err(|e| e.within("sshKeys"))?;
+        self.stopped.validate().map_err(|e| e.within("stopped"))?;
         validate::field(&self.volumes, "volumes", &[Check::MinItems(0), Check::MaxItems(8)])?;
         self.volumes.validate().map_err(|e| e.within("volumes"))?;
         Ok(())

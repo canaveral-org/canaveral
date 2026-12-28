@@ -2668,6 +2668,17 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for a VM's `stopped` and `sshKeys` before schema 64.
+            if kind == PermanentKind::Vm
+                && !rules.vm_settings()
+                && ["stopped", "sshKeys"].iter().any(|field| {
+                    merged
+                        .pointer(&format!("/workload/config/{field}"))
+                        .is_some()
+                })
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             let spec = PermanentSpec::decode_write(merged)?;
             // Likewise for a volume destination before schema 59.
             if !rules.service_volume_destinations()
@@ -2769,7 +2780,7 @@ pub(super) fn prepare_under(
                     value.generation = generation;
                 }
                 value.spec = spec;
-                if kind == PermanentKind::Service {
+                if kind == PermanentKind::Service || stop {
                     let span = (held > next_count).then_some(held);
                     project_retiring(&mut plan, reader, object, &mut value, span)?;
                 }
@@ -3214,9 +3225,12 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     }
     for (object, span) in &spans {
         if !resources.get(object).is_some_and(|value| {
-            value.spec.kind() == PermanentKind::Service
-                && *span > value.spec.replica_count()
-                && *span <= MAX_SERVICE_REPLICAS
+            let most = match value.spec.kind() {
+                PermanentKind::Service => MAX_SERVICE_REPLICAS,
+                PermanentKind::Vm => 1,
+                PermanentKind::Route => 0,
+            };
+            *span > value.spec.replica_count() && *span <= most
         }) {
             return fail(format!("{object:?} holds an invalid replica span {span}"));
         }

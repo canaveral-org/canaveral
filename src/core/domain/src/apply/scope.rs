@@ -447,11 +447,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ManagePermanent { object, .. }
         | M::ReportPermanent { object, .. }
         | M::SetPermanentProtection { object, .. }
+        | M::FinishServiceScaleDown { object, .. }
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
-        M::ReportServiceProbe { .. }
-        | M::RefreshServiceReadiness { .. }
-        | M::FinishServiceScaleDown { .. } => Owner::Container,
+        M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
         M::RelativeTime { .. } => Owner::Foundation,
         M::AdvanceClock { .. } => Owner::Environment,
         // Initialise stages the installation, the first node, the receipt

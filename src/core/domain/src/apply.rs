@@ -835,22 +835,28 @@ pub enum CommandRules {
     ServiceInputs,
     /// Also recognizes a stopped service in an edit.
     ServiceStop,
+    /// Also recognizes a stopped VM and its SSH keys in an edit.
+    VmSettings,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceStop;
+    pub const CURRENT: Self = Self::VmSettings;
 
     fn service_volume_destinations(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild => false,
-            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => true,
+            Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::VmSettings => true,
         }
     }
 
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceStop => true,
+            Self::ServiceInputs | Self::ServiceStop | Self::VmSettings => true,
         }
     }
 
@@ -861,15 +867,19 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop => true,
+            Self::ServiceStop | Self::VmSettings => true,
         }
+    }
+
+    fn vm_settings(self) -> bool {
+        self == Self::VmSettings
     }
 
     fn project_rules(self) -> ProjectRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => {
+            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::VmSettings => {
                 ProjectRules::AdminsBuild
             }
         }

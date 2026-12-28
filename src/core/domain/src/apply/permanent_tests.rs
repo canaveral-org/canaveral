@@ -11,6 +11,8 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
             boot: VmBoot::Linux { image },
             volumes: vec![],
             secrets: vec![SecretRef { id: id(992) }],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
         PermanentKind::Service => PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
@@ -6322,6 +6324,136 @@ fn repeated_mark_dispatched_keeps_the_first_dispatch_id() {
         ),
         Err(ErrorCode::PermanentReportStale)
     );
+}
+
+#[test]
+fn a_vm_turns_off_and_on_and_keeps_its_settings() {
+    let (mut tx, _, owner, project) = fixture_with_project();
+    let scope = EphemeralScope::Project { project };
+    let vm = object(project, PermanentKind::Vm, 1_310);
+    let created = resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            1,
+            None,
+            create(vm, spec(PermanentKind::Vm, 10), PermanentManager::Direct),
+        ),
+    ));
+    assert_eq!(permanent::usage(&tx, scope).unwrap().count, 1);
+    let edit = |config: serde_json::Value| Mutation::EditPermanent {
+        object: vm,
+        patch: serde_json::json!({"workload": {"config": config}}),
+        manager: PermanentManager::Direct,
+    };
+    let kinds = |value: &PermanentResource| -> Vec<_> {
+        value.conditions.iter().map(|entry| entry.kind).collect()
+    };
+
+    // An entry logged before schema 64 keeps its refusal.
+    for config in [
+        serde_json::json!({"stopped": true}),
+        serde_json::json!({"sshKeys": []}),
+    ] {
+        let old = command(owner, 2, Some(created.version), edit(config));
+        let Outcome::V1(outcome) =
+            apply_under(&mut tx.clone(), Command::V2(old), CommandRules::ServiceStop).unwrap();
+        assert_eq!(outcome, Applied::Rejected(ErrorCode::InvalidRequest));
+    }
+
+    let off = resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            3,
+            Some(created.version),
+            edit(serde_json::json!({"stopped": true})),
+        ),
+    ));
+    assert_eq!(kinds(&off), [PermanentConditionType::Stopping]);
+    // Its room comes free once control has confirmed that nothing runs.
+    assert_eq!(permanent::usage(&tx, scope).unwrap().count, 1);
+    run(
+        &mut tx,
+        CommandV2 {
+            if_match: Some(off.version),
+            ..command(
+                Actor::Node(CONTROL),
+                6,
+                None,
+                Mutation::FinishServiceScaleDown {
+                    object: vm,
+                    replica: 0,
+                },
+            )
+        },
+    );
+    let off = stored(&tx, vm);
+    assert_eq!(kinds(&off), [PermanentConditionType::Stopped]);
+    assert_eq!(permanent::usage(&tx, scope).unwrap().count, 0);
+
+    // Its settings can change while it is off.
+    let key = format!("ssh-ed25519 {} someone", "A".repeat(68));
+    let keyed = resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            4,
+            Some(off.version),
+            edit(serde_json::json!({"sshKeys": [key]})),
+        ),
+    ));
+    assert_eq!(kinds(&keyed), [PermanentConditionType::Stopped]);
+
+    let on = resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            5,
+            Some(keyed.version),
+            edit(serde_json::json!({"stopped": false})),
+        ),
+    ));
+    assert_eq!(kinds(&on), [PermanentConditionType::ReadinessPending]);
+    assert!(on.generation > created.generation);
+    assert_eq!(permanent::usage(&tx, scope).unwrap().count, 1);
+    let PermanentConfig::Vm(settings) = &on.spec.workload else {
+        panic!("not a VM")
+    };
+    assert_eq!((settings.stopped, &settings.ssh_keys), (false, &vec![key]));
+}
+
+#[test]
+fn only_whole_public_keys_reach_a_linux_vm() {
+    let text = "A".repeat(68);
+    let good = format!("ssh-ed25519 {text} someone@example.com");
+    let valid = |keys: Vec<String>, boot: Option<VmBoot>| {
+        let mut spec = spec(PermanentKind::Vm, 10);
+        let PermanentConfig::Vm(vm) = &mut spec.workload else {
+            unreachable!()
+        };
+        vm.ssh_keys = keys;
+        if let Some(boot) = boot {
+            vm.boot = boot;
+        }
+        spec.validate().is_ok()
+    };
+    assert!(valid(vec![good.clone()], None));
+    for bad in [
+        String::new(),
+        "ssh-ed25519".into(),
+        format!("ssh-ed25519 {text}\nssh-ed25519 {text}"),
+        format!("command=\"id\" ssh-ed25519 {text}"),
+        "ssh-ed25519 -----BEGIN OPENSSH PRIVATE KEY-----".into(),
+    ] {
+        assert!(!valid(vec![bad.clone()], None), "{bad:?}");
+    }
+    assert!(!valid(vec![good.clone(), good.clone()], None));
+    let macos = VmBoot::Macos {
+        image: ImageRef { id: id(990) },
+    };
+    assert!(valid(Vec::new(), Some(macos.clone())));
+    assert!(!valid(vec![good], Some(macos)));
 }
 
 #[path = "remote_service_tests.rs"]

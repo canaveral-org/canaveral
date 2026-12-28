@@ -813,6 +813,8 @@ mod tests {
                 },
                 volumes: vec![],
                 secrets: vec![],
+                stopped: false,
+                ssh_keys: Vec::new(),
             }),
         }
     }
