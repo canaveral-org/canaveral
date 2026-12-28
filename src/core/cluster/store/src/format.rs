@@ -50,7 +50,6 @@ pub(crate) mod before_hostname_backends {
 
 #[cfg(test)]
 pub(crate) mod before_canvas_places {
-    pub(crate) const SCHEMA_VERSION: u32 = 64;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP52";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/40";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/40-vm-dispatch";
@@ -58,7 +57,6 @@ pub(crate) mod before_canvas_places {
 
 #[cfg(test)]
 pub(crate) mod before_models {
-    pub(crate) const SCHEMA_VERSION: u32 = 63;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP51";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/39";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/39-vm-dispatch";
