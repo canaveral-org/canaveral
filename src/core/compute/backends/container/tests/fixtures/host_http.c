@@ -278,7 +278,7 @@ static int leave_cleanly(int directory) {
 }
 
 /* Start once, then require a fresh execution to reopen the same copy. */
-/* With `hold`, the first run keeps the volume busy until it is killed. */
+/* With `hold`, the first run keeps writing to the volume until it is killed. */
 /* With `term`, it ends on SIGTERM and the next run needs what it left. */
 static int persist(int hold, int term) {
     const char *greeting = getenv("FIXTURE_GREETING");
@@ -290,7 +290,12 @@ static int persist(int hold, int term) {
     if (fd >= 0) {
         if (!write_stdio(fd, value, sizeof value - 1) || fsync(fd) || fsync(directory)) return 81;
         if (term) return leave_cleanly(directory);
-        while (hold) (void)pause();
+        const struct timespec between = { .tv_nsec = 20000000 };
+        int busy = hold ? openat(directory, "busy", O_CREAT | O_WRONLY | O_NOFOLLOW, 0600) : -1;
+        while (hold) {
+            if (busy < 0 || pwrite(busy, value, sizeof value, 0) < 0 || fsync(busy)) return 86;
+            (void)nanosleep(&between, NULL);
+        }
         if (close(fd) || close(directory)) return 81;
         return 42;
     }

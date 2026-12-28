@@ -1655,6 +1655,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: "app.example.com".into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: id(991),
