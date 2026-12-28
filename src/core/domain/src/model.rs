@@ -1,11 +1,12 @@
 use crate::{
     Account, Actor, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy, EphemeralPreemption,
     EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken, KeyAction,
-    LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles, NodeTenancy,
-    Organisation, OrganisationMember, OrganisationRole, OrganisationState, PasswordHash,
-    PermanentManager, PermanentResource, PermanentSpec, PlacementHold, PlacementRequest, Project,
-    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
-    Session, SetupAudit, SetupGrant, Verifier,
+    LeaseScope, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory,
+    NodeRoles, NodeTenancy, Organisation, OrganisationMember, OrganisationRole, OrganisationState,
+    PasswordHash, PermanentManager, PermanentResource, PermanentSpec, PlacementHold,
+    PlacementRequest, PriorityLevels, PriorityLevelsEdit, Project, ProjectKey, ProjectMember,
+    ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport, Session, SetupAudit,
+    SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
     issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,

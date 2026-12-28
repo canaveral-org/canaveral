@@ -652,10 +652,7 @@ mod tests {
         ];
         // The lowest level first, and one is enough.
         assert_eq!(leaves(&levels, 250, 1, work), Some([4].into()));
-        assert_eq!(
-            leaves(&levels, 500, 1, work),
-            Some([2, 4].into())
-        );
+        assert_eq!(leaves(&levels, 500, 1, work), Some([2, 4].into()));
         // Equal work never gives way.
         assert_eq!(leaves(&levels, 500, 2, work), None);
         // Nothing is interrupted when all of it would still not be enough.
@@ -665,25 +662,26 @@ mod tests {
     #[test]
     fn work_gives_way_only_as_far_as_its_level_allows() {
         let mut levels = PriorityLevels::default();
-        let work = |kind| [(LevelKind::App, 1), (LevelKind::App, 1), (LevelKind::App, 1), (kind, 2)];
+        let work = |kind| {
+            [
+                (LevelKind::App, 1),
+                (LevelKind::App, 1),
+                (LevelKind::App, 1),
+                (kind, 2),
+            ]
+        };
         // Normal allows a pause, and a simulator cannot be paused.
         assert_eq!(
             leaves(&levels, 250, 1, work(LevelKind::Desktop)),
             Some([4].into())
         );
-        assert_eq!(
-            leaves(&levels, 250, 1, work(LevelKind::Simulator)),
-            None
-        );
+        assert_eq!(leaves(&levels, 250, 1, work(LevelKind::Simulator)), None);
         levels.levels[2].gives_way = GivesWay::Stop;
         assert_eq!(
             leaves(&levels, 250, 1, work(LevelKind::Simulator)),
             Some([4].into())
         );
         levels.levels[2].gives_way = GivesWay::Unload;
-        assert_eq!(
-            leaves(&levels, 250, 1, work(LevelKind::Desktop)),
-            None
-        );
+        assert_eq!(leaves(&levels, 250, 1, work(LevelKind::Desktop)), None);
     }
 }

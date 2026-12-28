@@ -4651,6 +4651,30 @@ coverage:
           - http::tenant_matrix
           - http::ephemeral_http_hides_foreign_requests_and_reservations
   - capabilities:
+      - api:getPriorityLevels
+      - api:setPriorityLevels
+      - api:getProjectPriority
+      - api:setProjectPriorityMaximum
+      - api:setWorkPriority
+      - query:PriorityLevels
+      - query:ProjectPriority
+      - query:WaitingToNote
+      - command:SetPriorityLevels
+      - command:SetProjectPriorityMaximum
+      - command:SetWorkPriority
+      - command:NoteWaiting
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::priority_levels_are_set_and_followed_over_http
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::an_operator_changes_the_levels_and_nothing_that_waits_is_lost
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::a_project_chooses_levels_up_to_its_maximum
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::only_a_project_owner_chooses_a_level_and_only_for_what_exists
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait
+  - capabilities:
       - feature:work-queue-order-and-reasons
       - feature:work-queue-tenant-isolation
       - feature:work-queue-smallest-room

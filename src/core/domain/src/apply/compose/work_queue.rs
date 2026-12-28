@@ -568,12 +568,7 @@ fn permanent_waiting<R: Reader>(
 fn permanent_slots<R: Reader>(
     judge: &Judge<'_, R>,
     sight: &mut Sight<'_, R>,
-    mut visit: impl FnMut(
-        &PermanentResource,
-        u16,
-        WaitReason,
-        Option<MissingRoom>,
-    ) -> Decision<bool>,
+    mut visit: impl FnMut(&PermanentResource, u16, WaitReason, Option<MissingRoom>) -> Decision<bool>,
 ) -> Decision<()> {
     let collections = match judge.project {
         None => vec![Collection::PermanentReconcile],

@@ -763,6 +763,44 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::SetPriorityLevels {
+                edit: Box::new(PriorityLevelsEdit {
+                    levels: vec![LevelEdit {
+                        id: Some(2),
+                        name: "High".into(),
+                        gives_way: GivesWay::Pause,
+                    }],
+                    defaults: PriorityLevels::default().defaults,
+                    project_maximum: 2,
+                    replace: vec![Replaced { id: 1, by: 2 }],
+                }),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetProjectPriorityMaximum {
+                project,
+                maximum: Some(1),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetWorkPriority {
+                project,
+                work_kind: LevelKind::App,
+                id,
+                level: Some(4),
+            },
+        ),
+        (
+            Actor::Node(controller),
+            Mutation::NoteWaiting {
+                node: controller,
+                slots: vec![(database_object(project, id), 1)],
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::SetNodeDefaults {
                 roles: roles.clone(),
                 budgets,
@@ -923,6 +961,7 @@ fn samples() -> Golden {
         duration_seconds: 600,
         access: Default::default(),
         priority: 1,
+        level: None,
         preemptible: true,
         queue_deadline: 500,
     };
@@ -1620,6 +1659,7 @@ fn samples() -> Golden {
             }),
             conditions: vec![VolumeCondition::DetachUnconfirmed],
         })),
+        Resource::PriorityLevels(Box::default()),
         Resource::NodeDefaults(NodeDefaults {
             roles,
             budgets,

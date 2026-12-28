@@ -1088,38 +1088,38 @@ pub(in crate::apply) fn line(
     let mut line = Vec::new();
     let turn = |service: &Service| (service.work, service.active);
     for rank in 0..levels.levels.len() {
-    while let Some((organisation, lanes)) = organisations
-        .iter_mut()
-        .filter(|(_, lanes)| lanes.iter().any(|lane| lane.waits(rank)))
-        .min_by_key(|(service, _)| turn(service))
-    {
-        if line.len() == limit {
-            return Ok((line, true));
-        }
-        let lane = lanes
+        while let Some((organisation, lanes)) = organisations
             .iter_mut()
-            .filter(|lane| lane.waits(rank))
-            .min_by_key(|lane| turn(&lane.service))
-            .ok_or(StoreError::Corrupt)?;
-        let request = lane.take(reader, rank)?.ok_or(StoreError::Corrupt)?;
-        let resources = request.spec.resources;
-        let project_floor = organisation.floor;
-        organisation.floor = project_floor.max(lane.service.work.max(project_floor));
-        lane.service.served(project_floor, resources, rotation);
-        let organisation_floor = floor;
-        floor = floor.max(organisation.work);
-        organisation.served(organisation_floor, resources, rotation);
-        rotation = rotation.saturating_add(1);
-        if at < request.spec.queue_deadline {
-            line.push(InLine {
-                limited: load_scopes(reader, request.project, &queue)?
-                    .iter()
-                    .any(|scope| !admission_fits(scope, &request)),
-                request,
-                rank,
-            });
+            .filter(|(_, lanes)| lanes.iter().any(|lane| lane.waits(rank)))
+            .min_by_key(|(service, _)| turn(service))
+        {
+            if line.len() == limit {
+                return Ok((line, true));
+            }
+            let lane = lanes
+                .iter_mut()
+                .filter(|lane| lane.waits(rank))
+                .min_by_key(|lane| turn(&lane.service))
+                .ok_or(StoreError::Corrupt)?;
+            let request = lane.take(reader, rank)?.ok_or(StoreError::Corrupt)?;
+            let resources = request.spec.resources;
+            let project_floor = organisation.floor;
+            organisation.floor = project_floor.max(lane.service.work.max(project_floor));
+            lane.service.served(project_floor, resources, rotation);
+            let organisation_floor = floor;
+            floor = floor.max(organisation.work);
+            organisation.served(organisation_floor, resources, rotation);
+            rotation = rotation.saturating_add(1);
+            if at < request.spec.queue_deadline {
+                line.push(InLine {
+                    limited: load_scopes(reader, request.project, &queue)?
+                        .iter()
+                        .any(|scope| !admission_fits(scope, &request)),
+                    request,
+                    rank,
+                });
+            }
         }
-    }
     }
     Ok((line, false))
 }

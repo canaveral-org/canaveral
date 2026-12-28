@@ -1686,11 +1686,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         } => environment::explain(reader, identity, at, project, request_id)?,
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
-            View::EphemeralAdmission(environment::choose(
-                reader,
-                at,
-                environment::Order::Levels,
-            )?)
+            View::EphemeralAdmission(environment::choose(reader, at, environment::Order::Levels)?)
         }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
@@ -1716,9 +1712,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 route(OperationId::GetPriorityLevels).action(),
                 Target::Installation,
             )?;
-            View::Resource(Resource::PriorityLevels(Box::new(mutation::levels::levels(
-                reader,
-            )?)))
+            View::Resource(Resource::PriorityLevels(Box::new(
+                mutation::levels::levels(reader)?,
+            )))
         }
         QueryKind::ProjectPriority(project) => {
             check(

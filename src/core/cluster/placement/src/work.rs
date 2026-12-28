@@ -1,7 +1,9 @@
 //! What runs and what waits for room, and what would have to go to make
 //! room. The answers here only explain: nothing in this module stops work.
 
-use crate::{allocation, LevelId, CapacityLedger, PlacementNode, PlacementRequest, Resources, Timestamp};
+use crate::{
+    allocation, CapacityLedger, LevelId, PlacementNode, PlacementRequest, Resources, Timestamp,
+};
 use serde::Serialize;
 use uuid::Uuid;
 

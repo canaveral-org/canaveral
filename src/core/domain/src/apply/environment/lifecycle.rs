@@ -236,8 +236,13 @@ pub(in crate::apply) fn prepare(
     reader: &impl Reader,
     identity: Identity,
     command: &CommandV2,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let at = command.at;
+    let order = match rules {
+        CommandRules::LevelOrder => Order::Levels,
+        _ => Order::Numbers,
+    };
     let mut plan = Plan::new(Applied::Empty);
     match &command.mutation {
         Mutation::SetEphemeralCeiling {

@@ -31,6 +31,8 @@ mod mcp;
 mod output;
 #[path = "compute/permanent.rs"]
 mod permanent;
+#[path = "cluster/priority.rs"]
+mod priority;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
 #[path = "access/resources.rs"]
@@ -157,6 +159,11 @@ enum Operation {
         organisation: Option<Uuid>,
         #[arg(long, requires = "organisation")]
         project: Option<Uuid>,
+    },
+    /// Show and set priority levels: which work gets room first.
+    Priority {
+        #[command(subcommand)]
+        command: priority::Priority,
     },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
@@ -779,6 +786,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Account { command } => command.run(&api).await?,
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
+        Operation::Priority { command } => command.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
         Operation::Work {
             organisation: Some(organisation),

@@ -1439,6 +1439,7 @@ fn ephemeral_spec() -> EphemeralSpec {
         duration_seconds: 600,
         access: BTreeSet::new(),
         priority: 1,
+        level: None,
         preemptible: true,
         queue_deadline: time() + 1800,
     }
@@ -1774,6 +1775,15 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "setNodeDefaults" => Some(json!({
             "roles": NodeDefaults::default().roles, "budgets": NodeBudgets::default(),
         })),
+        "setPriorityLevels" => {
+            let levels = serde_json::to_value(PriorityLevels::default()).unwrap();
+            Some(json!({
+                "levels": levels["levels"], "defaults": levels["defaults"],
+                "projectMaximum": levels["projectMaximum"],
+            }))
+        }
+        "setProjectPriorityMaximum" => Some(json!({"level": 3})),
+        "setWorkPriority" => Some(json!({"kind": "app", "id": id(995), "level": 4})),
         "rotateNodeIdentity" => Some(json!({"meshPublicKey": "fixture-key", "endpoints": []})),
         "setNodePlacement" => {
             ids.insert("nodeId", vm_host_id(actor));
@@ -2386,6 +2396,9 @@ async fn tenant_matrix() {
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
         }
+        if name == "setWorkPriority" {
+            seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+        }
         let databases = template.contains("/databases");
         if databases {
             seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -2571,15 +2584,14 @@ async fn tenant_matrix() {
                     }
                 }
                 if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut")
-                    || name == "setNodePlacement"
+                    || matches!(name, "setNodePlacement" | "setPriorityLevels")
                 {
                     // Confirm the current version independently using the correct
                     // actor to avoid baking state changes into the matrix.
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
-                        | "rotateNodeIdentity" | "setNodePlacement" | "setNodeDefaults" => {
-                            f.auth("operator")
-                        }
+                        | "rotateNodeIdentity" | "setNodePlacement" | "setNodeDefaults"
+                        | "setPriorityLevels" => f.auth("operator"),
                         "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
                             f.auth("project_owner")
                         }
@@ -6379,6 +6391,170 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
+    server.stop().await;
+}
+
+/// An operator changes the levels, a project owner chooses among them, and
+/// the queue shows what each choice did.
+#[tokio::test]
+async fn priority_levels_are_set_and_followed_over_http() {
+    let mut f = Fixture::build().await;
+    seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+    // No room for environments, so what is asked for keeps waiting.
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = |actor: &str| {
+        let path = directory.path().join(actor);
+        let token = f.auth(actor).0.as_deref().unwrap();
+        let token = token.strip_prefix("Bearer ").unwrap();
+        private_test_file(
+            &path,
+            &json!({"token": token, "origin": server.base}).to_string(),
+        );
+        path
+    };
+    let (owner, operator) = (session("project_owner"), session("operator"));
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let app = id(995).to_string();
+    let scope = ["--organisation", &org, "--project", &project];
+
+    let mut levels = cli(&server, &operator, &["priority", "show"]).await;
+    let names = |levels: &Value| -> Vec<String> {
+        let levels = levels["levels"].as_array().unwrap().iter();
+        levels
+            .map(|level| level["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&levels), ["Critical", "High", "Normal", "Low"]);
+    assert_eq!(levels["version"], 1);
+    levels.as_object_mut().unwrap().remove("version");
+    levels["levels"][3]["name"] = json!("Leftovers");
+    let file = directory.path().join("levels.json");
+    std::fs::write(&file, levels.to_string()).unwrap();
+    let file = file.to_str().unwrap();
+    let update = [
+        "priority",
+        "update",
+        "--version",
+        "1",
+        "--levels-file",
+        file,
+    ];
+    assert_eq!(cli(&server, &operator, &update).await["version"], 2);
+    let stale = server
+        .send(
+            Method::PUT,
+            "/priority-levels",
+            f.auth("operator"),
+            Some(levels),
+            Some(1),
+        )
+        .await;
+    stale.code(ErrorCode::VersionConflict);
+
+    let choose = |level: &'static str| {
+        let mut args = vec!["priority", "set"];
+        args.extend(scope);
+        args.extend(["--app", &app, "--level", level]);
+        args
+    };
+    cli(&server, &owner, &choose("leftovers")).await;
+    let mut shown = vec!["priority", "project"];
+    shown.extend(scope);
+    let shown = cli(&server, &owner, &shown).await;
+    assert_eq!(
+        shown["work"],
+        json!([{"kind": "app", "id": app, "level": 4}])
+    );
+    check_schema(
+        "getProjectPriority/200".to_owned(),
+        &contract()["components"]["schemas"]["ProjectPriority"],
+        &shown,
+    );
+    let work = format!("{}/priority/work", f.project_path());
+    let put = |body: Value| {
+        let (server, work, auth) = (&server, &work, f.auth("project_owner"));
+        async move { server.send(Method::PUT, work, auth, Some(body), None).await }
+    };
+    put(json!({"kind": "app", "id": app, "level": 1}))
+        .await
+        .code(ErrorCode::PriorityLevelNotAllowed);
+    // Leaving the level out is not the same as choosing the default.
+    put(json!({"kind": "app", "id": app}))
+        .await
+        .assert_status(400);
+
+    let mut maximum = vec!["priority", "maximum"];
+    maximum.extend(scope);
+    maximum.extend(["--level", "critical"]);
+    cli(&server, &operator, &maximum).await;
+    put(json!({"kind": "app", "id": app, "level": 1}))
+        .await
+        .assert_status(204);
+
+    // A request may name a level or an earlier number, not both.
+    let ask = |number: u128, level: Value| {
+        let mut body = json!(ephemeral_spec());
+        let fields = body.as_object_mut().unwrap();
+        fields.remove("queueDeadline");
+        fields.remove("priority");
+        fields.extend(level.as_object().unwrap().clone());
+        let path = format!("{}/ephemeral-requests/{}", f.project_path(), id(number));
+        let (server, auth) = (&server, f.auth("project_owner"));
+        async move {
+            server
+                .send(Method::PUT, &path, auth, Some(body), None)
+                .await
+        }
+    };
+    for refused in [
+        json!({"level": 2, "priority": 6}),
+        json!({"level": 0}),
+        json!({"level": 99}),
+    ] {
+        ask(7_100, refused).await.assert_status(400);
+    }
+    for (number, level) in [
+        (7_101, json!({"priority": 0})),
+        (7_102, json!({})),
+        (7_103, json!({"level": 2})),
+    ] {
+        ask(number, level).await.assert_status(201);
+    }
+    let queue = server
+        .send(
+            Method::GET,
+            &format!("{}/work-queue", f.project_path()),
+            f.auth("project_owner"),
+            None,
+            None,
+        )
+        .await;
+    queue.assert_status(200);
+    let queue = queue.json();
+    check_schema(
+        "getProjectWorkQueue/200".to_owned(),
+        &contract()["components"]["schemas"]["WorkQueue"],
+        &queue,
+    );
+    let waiting = |kind: &str| -> Vec<(Value, Value)> {
+        let waiting = queue["waiting"].as_array().unwrap().iter();
+        waiting
+            .map(|item| &item["work"])
+            .filter(|work| work["kind"] == kind)
+            .map(|work| (work["id"].clone(), work["level"]["name"].clone()))
+            .collect()
+    };
+    assert_eq!(waiting("app"), [(json!(app), json!("Critical"))]);
+    assert_eq!(
+        waiting("sandbox"),
+        [
+            (json!(id(7_103)), json!("High")),
+            (json!(id(7_102)), json!("Normal")),
+            (json!(id(7_101)), json!("Leftovers")),
+        ]
+    );
     server.stop().await;
 }
 

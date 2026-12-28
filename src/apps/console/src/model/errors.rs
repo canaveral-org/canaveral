@@ -1012,6 +1012,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",
         ),
+        PriorityLevelNotAllowed => w(
+            "This project may not choose that priority level.",
+            "Choose a lower level, or ask an operator to raise the project's highest level.",
+        ),
         EphemeralPolicyDenied => w(
             "This request is outside the policy for short-lived machines.",
             "Change the request, or ask an owner to change the policy.",

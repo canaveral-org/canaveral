@@ -1955,6 +1955,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::Initialise { .. }
         | Mutation::RefreshOperatorSetup { .. }
         | Mutation::EditInstallation { .. }
+        | Mutation::SetPriorityLevels { .. }
+        | Mutation::SetProjectPriorityMaximum { .. }
+        | Mutation::SetWorkPriority { .. }
+        | Mutation::NoteWaiting { .. }
         | Mutation::RegisterRecoveryKey { .. }
         | Mutation::RotateRecoveryKey { .. }
         | Mutation::CreateOrganisation { .. }
@@ -6077,6 +6081,7 @@ fn compose_fenceable() -> (MemoryTransaction, Uuid, Uuid) {
                     duration_seconds: 100,
                     access: BTreeSet::new(),
                     priority: 1,
+                    level: None,
                     preemptible: false,
                     queue_deadline: 500,
                 },

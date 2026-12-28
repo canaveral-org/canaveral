@@ -23,6 +23,7 @@ fn spec(cpu_count: u64) -> EphemeralSpec {
         duration_seconds: 100,
         access: BTreeSet::new(),
         priority: 1,
+        level: None,
         preemptible: false,
         queue_deadline: 500,
     }
@@ -862,7 +863,7 @@ fn admit_and_clear(tx: &mut MemoryTransaction, owner: Actor, op: u64) -> Ephemer
 }
 
 #[test]
-fn ephemeral_fairness_bounds_and_priority_age() {
+fn ephemeral_fairness_bounds_and_priority_order() {
     // One organisation shards its backlog into four projects. It still gets
     // one of every two equal-cost turns. Each of its projects gets one of eight.
     let (mut tx, _, owner, account) = world();
@@ -982,7 +983,8 @@ fn ephemeral_fairness_bounds_and_priority_age() {
             EphemeralState::Waiting,
         );
     }
-    for turn in 0..56 {
+    // A number waits as a level now: 0 is Low and 7 is High.
+    for turn in 0..57 {
         assert_ne!(
             admit_and_clear(&mut tx, owner, 100 + 3 * turn).request_id,
             id(1)
@@ -1097,6 +1099,7 @@ fn run_generated(seed: u64, turns: u64) {
                         EphemeralSpec {
                             duration_seconds: 4 + rng.next(9) as u32,
                             priority: rng.next(8) as u8,
+                            level: None,
                             preemptible: rng.next(2) == 1,
                             queue_deadline: at + 3 + rng.next(25),
                             ..spec(100 + rng.next(601))
@@ -1448,7 +1451,11 @@ fn measure_admission_at_scale(distinct: bool) {
         RecordKey::EphemeralQueue,
         Record::EphemeralQueue({
             let mut queue = environment::Queue::default();
-            queue.seed(size, size);
+            let mut classes = BTreeMap::new();
+            for index in 0..size {
+                *classes.entry(shape(index).1.into()).or_insert(0) += 1;
+            }
+            queue.seed(size, size, classes);
             queue
         }),
     )
@@ -1535,12 +1542,12 @@ fn measure_admission_at_scale(distinct: bool) {
     let started = std::time::Instant::now();
     let first = admit_and_confirm_failure(&mut tx, 1);
     let single = started.elapsed();
-    // The first project in rank order serves its oldest request of the
-    // highest priority.
+    // The first project in rank order serves its oldest request on the
+    // highest level.
     assert_eq!(first.project, project(1, 10_000));
     assert_eq!(
         first.request_id,
-        id(if distinct { 75 * 1_000 + 1 } else { 1 })
+        id(if distinct { 50 * 1_000 + 1 } else { 1 })
     );
     // Distinct shapes make each admission walk up to 100 fit groups, so that
     // run drains half as many under the same bound.
@@ -1914,6 +1921,7 @@ fn ephemeral_preemption_is_scoped_minimal_and_cancellable() {
     for (n, size) in [(1, 200), (2, 200), (3, 600)] {
         let value = EphemeralSpec {
             priority: n as u8,
+            level: None,
             preemptible: true,
             ..spec(size)
         };
@@ -3451,12 +3459,9 @@ fn ephemeral_fairness_holds_after_service_counters_saturate() {
     for pair in served.windows(2) {
         assert_ne!(pair[0], pair[1], "{served:?}");
     }
-    // The priority-0 request ages across the turn counter's wrap and is
-    // admitted once it reaches priority 1 and is the oldest there: after
-    // at most eight of its project's admissions, plus the three older
-    // priority-1 requests queued ahead of it.
-    let aged = aged.expect("aged request was never admitted");
-    assert!(aged <= 8 + 1, "admitted at project turn {aged}");
+    // Priorities 0 and 1 are one level, so the oldest goes first, also across
+    // the turn counter's wrap.
+    assert_eq!(aged, Some(1));
 }
 
 #[test]
@@ -6039,3 +6044,6 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
 
 #[path = "ephemeral_tests/work_queue.rs"]
 mod work_queue;
+
+#[path = "ephemeral_tests/levels.rs"]
+mod levels;

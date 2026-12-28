@@ -89,7 +89,12 @@ impl ProjectLevels {
 
     /// The place of the level of an app or virtual machine. A service that
     /// runs a database counts as that database.
-    pub(in crate::apply) fn rank(&self, levels: &PriorityLevels, kind: LevelKind, id: Uuid) -> usize {
+    pub(in crate::apply) fn rank(
+        &self,
+        levels: &PriorityLevels,
+        kind: LevelKind,
+        id: Uuid,
+    ) -> usize {
         let database = self.databases.iter().find(|(service, _)| *service == id);
         let (kind, id) = match database {
             Some((_, database)) if kind == LevelKind::App => (LevelKind::Database, *database),
@@ -200,7 +205,12 @@ fn write_project(scope: ProjectScope, value: ProjectPriority) -> Plan {
 
 /// Whether the project has this app, virtual machine or database. Other
 /// kinds choose their level when they are asked for.
-fn exists(reader: &impl Reader, project: ProjectScope, kind: LevelKind, id: Uuid) -> Decision<bool> {
+fn exists(
+    reader: &impl Reader,
+    project: ProjectScope,
+    kind: LevelKind,
+    id: Uuid,
+) -> Decision<bool> {
     let permanent = |resource_kind| Collection::Permanent {
         project,
         resource_kind,

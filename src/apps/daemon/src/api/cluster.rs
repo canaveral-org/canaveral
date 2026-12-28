@@ -36,7 +36,10 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetPriorityLevels, Endpoint::PriorityLevels),
     (OperationId::SetPriorityLevels, Endpoint::PriorityLevels),
     (OperationId::GetProjectPriority, Endpoint::ProjectPriority),
-    (OperationId::SetProjectPriorityMaximum, Endpoint::PriorityMaximum),
+    (
+        OperationId::SetProjectPriorityMaximum,
+        Endpoint::PriorityMaximum,
+    ),
     (OperationId::SetWorkPriority, Endpoint::WorkPriority),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
     (OperationId::GetNode, Endpoint::Node),
@@ -82,10 +85,7 @@ pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ControlMembership];
 /// Cluster's PUT endpoints that replace part of an existing resource and
 /// answer 200 with it, not 201.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
-    matches!(
-        endpoint,
-        Endpoint::NodePlacement | Endpoint::PriorityLevels
-    )
+    matches!(endpoint, Endpoint::NodePlacement | Endpoint::PriorityLevels)
 }
 
 /// Cluster's reads. `None` for an endpoint Cluster does not read.

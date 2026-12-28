@@ -1,9 +1,9 @@
-//! The old-reader gate for service volume destinations.
+//! The old-reader gate for priority levels.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_volume_destinations as before_gate, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
+    before_priority_levels as before_gate, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
     VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};

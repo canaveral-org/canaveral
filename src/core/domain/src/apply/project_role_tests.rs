@@ -228,6 +228,7 @@ fn borrow(project: ProjectScope, number: u128) -> Mutation {
             duration_seconds: 100,
             access: BTreeSet::new(),
             priority: 1,
+            level: None,
             preemptible: true,
             queue_deadline: AT + 100_000,
         },

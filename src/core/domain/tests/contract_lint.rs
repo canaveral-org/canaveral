@@ -341,6 +341,7 @@ fn contract_lint() {
                             | "manageRoute"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setPriorityLevels"
                     ),
                 "{id}"
             );
@@ -626,11 +627,11 @@ fn resource_event_and_problem_samples_match_the_contract() {
             _ => {}
         }
         let (schema, subject) = match &resource {
-            Resource::NodeDefaults(_) | Resource::JoinToken(_) => {
-                let schema = if matches!(resource, Resource::NodeDefaults(_)) {
-                    "NodeDefaults"
-                } else {
-                    "JoinToken"
+            Resource::NodeDefaults(_) | Resource::PriorityLevels(_) | Resource::JoinToken(_) => {
+                let schema = match resource {
+                    Resource::NodeDefaults(_) => "NodeDefaults",
+                    Resource::PriorityLevels(_) => "PriorityLevels",
+                    _ => "JoinToken",
                 };
                 assert!(seen.insert(schema));
                 assert!(conforms(
@@ -791,6 +792,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "Installation",
             "Node",
             "NodeDefaults",
+            "PriorityLevels",
             "JoinToken",
             "Organisation",
             "OrganisationMember",

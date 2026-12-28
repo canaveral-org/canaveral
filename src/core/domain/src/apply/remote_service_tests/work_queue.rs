@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::testing::compute::vm_spec;
-use canaveral_domain_cluster::{WaitReason, WaitingWork, WorkKind, WorkQueue};
+use canaveral_domain_cluster::{
+    LevelId, LevelKind, WaitReason, WaitingWork, WorkKind, WorkQueue, CRITICAL, HIGH, LOW, NORMAL,
+};
 
 fn work(tx: &MemoryTransaction, actor: Actor, project: ProjectScope) -> WorkQueue {
     let View::WorkQueue(queue) = read_as(tx, actor, QueryKind::ProjectWorkQueue(project)).unwrap()
@@ -180,4 +182,199 @@ fn work_queue_says_why_a_virtual_machine_waits() {
         (waiting.work.project_id, waiting.work.id, &waiting.work.name),
         (None, None, &None)
     );
+}
+
+fn choose(project: ProjectScope, kind: LevelKind, id: Uuid, level: Option<LevelId>) -> Mutation {
+    Mutation::SetWorkPriority {
+        project,
+        work_kind: kind,
+        id,
+        level,
+    }
+}
+
+fn to_note(tx: &MemoryTransaction) -> Option<Vec<(Object, u16)>> {
+    let kind = QueryKind::WaitingToNote { observed_at: AT };
+    let View::WaitingToNote(slots) = read_as(tx, Actor::Node(CONTROL), kind).unwrap() else {
+        panic!("not waiting work");
+    };
+    slots
+}
+
+/// Tells the store what waits, as the scheduler does, at this time.
+fn note(tx: &mut MemoryTransaction, at: Timestamp) {
+    tx.put(
+        RecordKey::Maintenance,
+        Record::Maintenance(Maintenance {
+            at,
+            ..maintenance::clock(tx).unwrap()
+        }),
+    )
+    .unwrap();
+    let slots = to_note(tx).expect("what waits changed");
+    let node = CONTROL;
+    let sent = run(
+        tx,
+        internal(Actor::Node(node), Mutation::NoteWaiting { node, slots }),
+    );
+    assert_eq!(sent, Applied::Empty);
+    assert_eq!(to_note(tx), None);
+}
+
+fn internal(actor: Actor, mutation: Mutation) -> CommandV2 {
+    CommandV2 {
+        actor,
+        at: 0,
+        operation: None,
+        if_match: None,
+        mutation,
+    }
+}
+
+#[test]
+fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
+    let (mut tx, first, owner) = status_fixture(&[HOST], 1);
+    let project = first.collection.project().unwrap();
+    // Room for neither: each needs more than is free, but less than all.
+    budget(&mut tx, 1_000);
+    let mut host = fixture_node(&tx, HOST);
+    host.cluster.placement.draining = true;
+    put_node(&mut tx, host);
+    note(&mut tx, AT + 5);
+    let second = second_app(&mut tx, owner, first, 20);
+    pin(&mut tx, second);
+    note(&mut tx, AT + 9);
+    let listed = |tx: &MemoryTransaction| -> Vec<_> {
+        work(tx, owner, project)
+            .waiting
+            .into_iter()
+            .map(|work| (work.work.id.unwrap(), work.work.level.name, work.since))
+            .collect()
+    };
+    let high = String::from("High");
+    let (since_first, since_second) = (Some(AT + 5), Some(AT + 9));
+    assert_eq!(
+        listed(&tx),
+        [
+            (first.id, high.clone(), since_first),
+            (second.id, high.clone(), since_second),
+        ]
+    );
+    // The first moves down, and neither forgets how long it waited.
+    let down = choose(project, LevelKind::App, first.id, Some(LOW));
+    assert_eq!(run(&mut tx, command(owner, 60, None, down)), Applied::Empty);
+    assert_eq!(
+        listed(&tx),
+        [
+            (second.id, high.clone(), since_second),
+            (first.id, "Low".into(), since_first),
+        ]
+    );
+    // A service that runs a database counts as that database.
+    let database = crate::database_object(project, Uuid::from_u128(1_500));
+    put_resource(
+        &mut tx,
+        Subject::Object(database),
+        Resource::Database(Box::new(crate::Database {
+            id: database.id,
+            project,
+            version: 1,
+            spec: crate::DatabaseSpec {
+                name: "orders".into(),
+                engine: crate::DatabaseEngine::Postgresql,
+            },
+            service_id: Some(first.id),
+        })),
+    );
+    assert_eq!(listed(&tx)[0].1, "Critical");
+    let normal = choose(project, LevelKind::Database, database.id, Some(NORMAL));
+    assert_eq!(
+        run(&mut tx, command(owner, 61, None, normal)),
+        Applied::Empty
+    );
+    assert_eq!(listed(&tx)[1].1, "Normal");
+
+    // What has room again is no longer noted once it has a machine.
+    let mut host = fixture_node(&tx, HOST);
+    host.cluster.placement.draining = false;
+    put_node(&mut tx, host);
+    assert_eq!(to_note(&tx), None);
+    reserve_replica(&mut tx, first, 0);
+    assert_eq!(to_note(&tx), Some(vec![(second, 0)]));
+}
+
+#[test]
+fn only_a_project_owner_chooses_a_level_and_only_for_what_exists() {
+    let (mut tx, first, owner) = status_fixture(&[HOST], 1);
+    let project = first.collection.project().unwrap();
+    let (member, member_id) = put_person(&mut tx, 71, false);
+    let (stranger, _) = put_person(&mut tx, 72, false);
+    put_tenant(
+        &mut tx,
+        project,
+        &[(member_id, OrganisationRole::Member, ProjectRole::Member)],
+    );
+    let app = |level| choose(project, LevelKind::App, first.id, level);
+    let mut op = 100;
+    let mut sent = |tx: &mut MemoryTransaction, actor, mutation| {
+        op += 1;
+        run(tx, command(actor, op, None, mutation))
+    };
+    for (actor, mutation, code) in [
+        (member, app(Some(LOW)), ErrorCode::Forbidden),
+        (stranger, app(Some(LOW)), ErrorCode::NotFound),
+        (
+            owner,
+            app(Some(CRITICAL)),
+            ErrorCode::PriorityLevelNotAllowed,
+        ),
+        (owner, app(Some(77)), ErrorCode::InvalidRequest),
+        (
+            owner,
+            choose(project, LevelKind::App, Uuid::from_u128(9), Some(LOW)),
+            ErrorCode::NotFound,
+        ),
+        (
+            owner,
+            choose(project, LevelKind::Vm, first.id, Some(LOW)),
+            ErrorCode::NotFound,
+        ),
+        // A sandbox names its level when it is asked for.
+        (
+            owner,
+            choose(project, LevelKind::Sandbox, first.id, Some(LOW)),
+            ErrorCode::InvalidRequest,
+        ),
+        // Only the scheduler says what waits.
+        (
+            owner,
+            Mutation::NoteWaiting {
+                node: CONTROL,
+                slots: Vec::new(),
+            },
+            ErrorCode::NotFound,
+        ),
+    ] {
+        assert_eq!(sent(&mut tx, actor, mutation), Applied::Rejected(code));
+    }
+    let view = |tx: &MemoryTransaction, actor| {
+        read_as(tx, actor, QueryKind::ProjectPriority(project)).map(|view| match view {
+            View::ProjectPriority(priority) => *priority,
+            view => panic!("not a project's levels: {view:?}"),
+        })
+    };
+    assert_eq!(view(&tx, stranger), Err(ErrorCode::NotFound));
+    let before = view(&tx, member).unwrap();
+    assert_eq!((before.maximum, before.work.len()), (HIGH, 0));
+    let allowed = before.levels.iter().map(|option| option.allowed);
+    assert!(allowed.eq([false, true, true, true]));
+
+    let generation = shown(&tx, owner, first).generation;
+    assert_eq!(sent(&mut tx, owner, app(Some(LOW))), Applied::Empty);
+    assert_eq!(view(&tx, member).unwrap().work[0].level, LOW);
+    // Nothing about the app itself changed, so nothing restarts.
+    assert_eq!(shown(&tx, owner, first).generation, generation);
+    assert_eq!(sent(&mut tx, owner, app(None)), Applied::Empty);
+    assert_eq!(view(&tx, member).unwrap().work, []);
+    assert_eq!(tx.get(&RecordKey::ProjectPriority(project)).unwrap(), None);
 }
