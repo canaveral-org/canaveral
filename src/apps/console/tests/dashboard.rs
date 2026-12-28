@@ -212,7 +212,18 @@ async fn an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other(
     let mut reported = shown_apps(true);
     reported["items"][2]["reportedAt"] = json!(1_880);
     reported["items"][2]["reportedBy"] = json!("Lin Example");
-    let (fixture, window, shell) = as_member(cx, [reported, other_apps()]).await;
+    let fixture = Fixture::signed_in();
+    fixture.answer_member([reported, other_apps()]);
+    fixture
+        .api
+        .reply("listOrganisations", ok(member_organisations()));
+    fixture.answer_projects();
+    fixture.answer_empty_projects();
+    let (window, shell) = launch(cx, &fixture).await;
+    // Someone who builds starts where they build, once their projects say so.
+    assert_eq!(route(cx, &shell), Route::Projects);
+    click(cx, window, "Apps");
+    assert_eq!(route(cx, &shell), Route::Dashboard);
     let tree = spoken(cx, window);
     expect(
         &tree,
@@ -278,6 +289,7 @@ async fn on_service(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entit
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     let (window, shell) = launch(cx, &fixture).await;
     let nothing =
         json!({ "items": [], "manages": true, "admins": ["Ada Example"], "clock": 2_000 });

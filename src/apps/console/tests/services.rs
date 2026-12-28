@@ -699,6 +699,7 @@ async fn the_size_is_changed_on_the_version_read(cx: &mut TestAppContext) {
 async fn a_size_is_held_against_the_machines_only_when_it_changes(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.api.reply("getMe", ok(common::operator()));
+    fixture.answer_no_choice();
     no_routes(&fixture);
     answer_list(&fixture);
     let (window, shell) = open(cx, fixture.connection()).await;
@@ -740,6 +741,7 @@ async fn a_size_is_held_against_the_machines_only_when_it_changes(cx: &mut TestA
 async fn several_containers_are_held_against_the_machines_together(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.api.reply("getMe", ok(common::operator()));
+    fixture.answer_no_choice();
     no_routes(&fixture);
     answer_list(&fixture);
     let (window, shell) = open(cx, fixture.connection()).await;

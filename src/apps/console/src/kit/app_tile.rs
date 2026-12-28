@@ -15,7 +15,7 @@ use canaveral_sdk::types::AppIcon;
 
 use super::{
     cards::card,
-    look::{dot, hsla, palette},
+    look::{hsla, palette, status},
 };
 use crate::model::look::Tone;
 
@@ -119,27 +119,9 @@ impl AppTile {
                     })),
             )
             .children(corner);
-        // The words may take a second line, and the mark stays at the first.
-        let state = div()
-            .flex()
-            .items_start()
-            .gap_2()
-            .text_sm()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h_5()
-                    .child(dot(self.tone, cx)),
-            )
-            .child(
-                Label::new(self.state)
-                    .id("state")
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(hsla(self.tone.text(palette(cx)))),
-            );
+        let state = status("state", self.tone, self.state, cx)
+            .wraps()
+            .text_size(px(14.));
         let notes = self.notes.into_iter().enumerate().map(|(index, note)| {
             Label::new(note)
                 .id(("note", index))

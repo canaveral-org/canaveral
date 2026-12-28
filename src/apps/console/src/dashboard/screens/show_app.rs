@@ -18,7 +18,7 @@ use crate::{
         apps::{self, Target},
         errors,
         look::Tone,
-        text::{self, apps as words},
+        text::apps as words,
     },
 };
 
@@ -216,10 +216,11 @@ fn preview(values: &Values, targets: &[Target], cx: &App) -> AnyElement {
         project: None,
         notes: Vec::new(),
     };
+    let said = |text: &str| kit::note("opens-note", vec![text.into()], cx).into_any_element();
     let note = match chosen(values, targets) {
-        Some(Target::Address { .. }) => vec![words::PUBLIC_WARNING.into()],
-        Some(Target::Port(_)) => vec![words::PORT_NOTE.into()],
-        None => text::wording_paragraphs(&errors::NOTHING_TO_OPEN),
+        Some(Target::Address { .. }) => said(words::PUBLIC_WARNING),
+        Some(Target::Port(_)) => said(words::PORT_NOTE),
+        None => kit::problem("opens-note", &errors::NOTHING_TO_OPEN, cx).into_any_element(),
     };
     // As wide as a tile on the dashboard.
     let tile = div()
@@ -230,7 +231,7 @@ fn preview(values: &Values, targets: &[Target], cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .gap_4()
-        .child(kit::note("opens-note", note, cx))
+        .child(note)
         .child(kit::group("preview", words::PREVIEW, vec![tile], cx))
         .into_any_element()
 }
