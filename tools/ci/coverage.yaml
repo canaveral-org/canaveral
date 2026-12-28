@@ -16447,6 +16447,12 @@ coverage:
         tests:
           - canaverald-bin::tests::raft_logs_from_warn_and_the_daemon_from_info
   - capabilities:
+      - feature:control-ends-after-a-failed-store-write
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::control_ends_after_a_failed_write_and_starts_again
+  - capabilities:
       - feature:daemon-outlives-its-closed-log
     checks:
       - job: core/foundation
