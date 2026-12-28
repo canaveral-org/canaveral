@@ -240,6 +240,12 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         ReplaceSecret { object, .. } => {
             return secrets::access(object, route(OperationId::ReplaceSecret), false)
         }
+        AddOwnImage { object, .. } => {
+            return own_images::access(object, route(OperationId::AddSystemImage), true)
+        }
+        RemoveOwnImage { object } => {
+            return own_images::access(object, route(OperationId::RemoveSystemImage), false)
+        }
         DeleteSecret { object } => {
             return secrets::access(object, route(OperationId::DeleteSecret), false)
         }
@@ -696,6 +702,9 @@ pub(super) fn prepare_under(
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. } => secrets::prepare(reader, command),
+        Mutation::AddOwnImage { .. } | Mutation::RemoveOwnImage { .. } => {
+            own_images::prepare(reader, command)
+        }
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::DeleteVolume { .. }
@@ -976,6 +985,7 @@ fn tenant(
                 || permanent::usage(reader, scope)?.count != 0
                 || database::project_has_databases(reader, project)?
                 || secrets::count(reader, project)? != 0
+                || own_images::count(reader, project)? != 0
             {
                 ProjectEmpty::InUse
             } else {

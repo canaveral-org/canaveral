@@ -306,6 +306,37 @@ pub fn check_snapshot_row(
             if (1..=crate::MAX_PROJECT_SECRETS).contains(count) => {}
         (RecordKey::SecretsKey, Record::SecretsKey(_)) => {}
         (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::OwnImages { .. },
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::OwnImages { project },
+                id,
+            })),
+            Record::Resource(Resource::OwnImage(image)),
+        ) if *project == image.project
+            && *id == image.id
+            && !id.is_nil()
+            && image.version > 0
+            && image.spec.valid() => {}
+        (RecordKey::OwnImageCount(_), Record::OwnImageCount(count))
+            if (1..=crate::MAX_OWN_IMAGES).contains(count) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::OwnImages { .. },
+                ..
+            }))
+            | RecordKey::OwnImageCount(_),
+            _,
+        )
+        | (_, Record::Resource(Resource::OwnImage(_)) | Record::OwnImageCount(_)) => {
+            return Err("invalid system image row in snapshot");
+        }
+        (
             RecordKey::SecretValue(_)
             | RecordKey::SecretName(..)
             | RecordKey::SecretCount(_)

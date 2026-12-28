@@ -33,6 +33,25 @@ impl Validate for AddModelParams {
 
 pub type AddModelRequest = ModelPut;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AddSystemImageParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for AddSystemImageParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type AddSystemImageRequest = OwnSystemImageSpec;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum BindDatabaseOkBody {
@@ -2946,6 +2965,23 @@ pub struct RemoveOperatorParams {
 impl Validate for RemoveOperatorParams {
     fn validate(&self) -> Result<(), Invalid> {
         self.operator_id.validate().map_err(|e| e.within("operatorId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveSystemImageParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for RemoveSystemImageParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
         Ok(())
     }
 }
@@ -6546,6 +6582,52 @@ impl ListSystemImagesResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `removeSystemImage`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoveSystemImageResponse {
+    /// 204
+    NoContent,
+}
+
+impl RemoveSystemImageResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `addSystemImage`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AddSystemImageResponse {
+    /// 201
+    Created(OwnSystemImageResource),
+}
+
+impl AddSystemImageResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Created(_) => 201,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Created(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

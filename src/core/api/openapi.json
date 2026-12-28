@@ -366,6 +366,8 @@
                         "volume_writer_busy",
                         "volume_detach_held",
                         "volume_report_stale",
+                        "system_image_quota",
+                        "system_image_in_use",
                         "secret_quota",
                         "secret_in_use",
                         "secret_unresolved",
@@ -501,7 +503,7 @@
         "description": "Resource version changed",
         "headers": {
           "ETag": {
-            "description": "Current resource version on authorized permanent, volume, database and secret mutations.",
+            "description": "Current resource version on authorized permanent, volume, database, secret and system image mutations.",
             "schema": {
               "type": "string"
             }
@@ -3681,6 +3683,8 @@
           "volume_detach_held",
           "volume_report_stale",
           "volume_report_authority",
+          "system_image_quota",
+          "system_image_in_use",
           "secret_quota",
           "secret_in_use",
           "secret_unresolved",
@@ -7366,6 +7370,78 @@
         ],
         "type": "string"
       },
+      "OwnSystemImageResource": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectScope"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/OwnSystemImageSpec"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "version",
+          "spec"
+        ],
+        "type": "object"
+      },
+      "OwnSystemImageSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "architecture": {
+            "enum": [
+              "aarch64",
+              "x86_64"
+            ]
+          },
+          "checksum": {
+            "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+            "type": "string"
+          },
+          "downloadBytes": {
+            "description": "The exact size of the file. Leave it out when you don't know it.",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "format": {
+            "enum": [
+              "raw",
+              "qcow2"
+            ]
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[!-~]([ -~]*[!-~])?$",
+            "type": "string"
+          },
+          "source": {
+            "description": "An https address without a user name or password.",
+            "maxLength": 2048,
+            "minLength": 9,
+            "pattern": "^https://[!-~]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "architecture",
+          "source",
+          "checksum",
+          "format"
+        ],
+        "type": "object"
+      },
       "OwnerSetup": {
         "description": "Pending until the organisation's first owner redeems setup. Complete from creation if the operator takes ownership directly.",
         "enum": [
@@ -10186,6 +10262,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "own": {
+            "description": "The project added it. Only such an image can be removed.",
+            "type": "boolean"
+          },
           "source": {
             "anyOf": [
               {
@@ -10204,6 +10284,7 @@
             "type": "boolean"
           },
           "system": {
+            "description": "other for an image the project added.",
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
@@ -10231,6 +10312,7 @@
         },
         "required": [
           "id",
+          "own",
           "system",
           "version",
           "name",
@@ -10248,7 +10330,7 @@
         "additionalProperties": false,
         "properties": {
           "images": {
-            "description": "The whole list, the newest build of each system first.",
+            "description": "The whole list, the project's own images first, then the newest build of each system.",
             "items": {
               "$ref": "#/components/schemas/SystemImage"
             },
@@ -11237,7 +11319,8 @@
               "route",
               "volume",
               "database",
-              "secret"
+              "secret",
+              "system_image"
             ],
             "type": "string"
           },
@@ -11306,6 +11389,9 @@
               },
               {
                 "$ref": "#/components/schemas/SecretResource"
+              },
+              {
+                "$ref": "#/components/schemas/OwnSystemImageResource"
               }
             ]
           },
@@ -24206,6 +24292,215 @@
           }
         }
       ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}": {
+      "delete": {
+        "description": "Returns system_image_in_use while a VM of the project starts from it. The version of an image is always 1. The ID cannot be used again.",
+        "operationId": "removeSystemImage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Operation completed"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Remove a system image of your own",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::RemoveOwnImage"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "Stores where the image is and its checksum. Nothing is downloaded until a node needs it, and a node refuses a file with another checksum. An image can't be changed: add a changed file under a new ID. Everybody who can read the project sees the address, so don't put a password in it.",
+        "operationId": "addSystemImage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnSystemImageSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSystemImageResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Add a system image of your own",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::AddOwnImage"
+      }
     },
     "/organisations/{organisationId}/projects/{projectId}/vms": {
       "get": {

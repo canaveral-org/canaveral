@@ -1368,6 +1368,26 @@ pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
     body: false,
 };
 
+/// `addSystemImage`: `PUT /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+pub(crate) const ADD_SYSTEM_IMAGE: Route = Route {
+    operation_id: "addSystemImage",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeSystemImage`: `DELETE /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+pub(crate) const REMOVE_SYSTEM_IMAGE: Route = Route {
+    operation_id: "removeSystemImage",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1726,6 +1746,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
     LIST_SYSTEM_IMAGES,
+    ADD_SYSTEM_IMAGE,
+    REMOVE_SYSTEM_IMAGE,
     LIST_VMS,
     GET_VM,
     CREATE_VM,

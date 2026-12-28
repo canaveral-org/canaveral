@@ -45,6 +45,20 @@ pub struct VmSpec {
     pub secrets: Vec<SecretRef>,
 }
 
+impl VmBoot {
+    /// The image the machine starts from, or is installed from.
+    pub fn image(&self) -> ImageRef {
+        match *self {
+            Self::Linux { image }
+            | Self::Macos { image }
+            | Self::Windows {
+                install_media: image,
+                ..
+            } => image,
+        }
+    }
+}
+
 /// The workload kind a virtual machine places as, from its boot platform.
 pub fn vm_workload_kind(boot: &VmBoot) -> WorkloadKind {
     match boot {

@@ -324,6 +324,10 @@ pub enum ErrorCode {
     SshHostKeyChanged,
     /// `stale_incarnation`
     StaleIncarnation,
+    /// `system_image_in_use`
+    SystemImageInUse,
+    /// `system_image_quota`
+    SystemImageQuota,
     /// `unauthenticated`
     Unauthenticated,
     /// `unavailable`
@@ -524,6 +528,8 @@ impl ErrorCode {
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
         Self::StaleIncarnation,
+        Self::SystemImageInUse,
+        Self::SystemImageQuota,
         Self::Unauthenticated,
         Self::Unavailable,
         Self::UnsupportedMediaType,
@@ -704,6 +710,8 @@ impl ErrorCode {
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
             Self::StaleIncarnation => "stale_incarnation",
+            Self::SystemImageInUse => "system_image_in_use",
+            Self::SystemImageQuota => "system_image_quota",
             Self::Unauthenticated => "unauthenticated",
             Self::Unavailable => "unavailable",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -887,6 +895,8 @@ impl From<&str> for ErrorCode {
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,
             "stale_incarnation" => Self::StaleIncarnation,
+            "system_image_in_use" => Self::SystemImageInUse,
+            "system_image_quota" => Self::SystemImageQuota,
             "unauthenticated" => Self::Unauthenticated,
             "unavailable" => Self::Unavailable,
             "unsupported_media_type" => Self::UnsupportedMediaType,

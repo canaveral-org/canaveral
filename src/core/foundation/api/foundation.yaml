@@ -150,6 +150,7 @@ components:
             - volume
             - database
             - secret
+            - system_image
         id: {$ref: '#/components/schemas/Id'}
         organisationId: {$ref: '#/components/schemas/Id'}
         projectId: {$ref: '#/components/schemas/Id'}
@@ -188,6 +189,7 @@ components:
             - {$ref: '#/components/schemas/VolumeResource'}
             - {$ref: '#/components/schemas/DatabaseResource'}
             - {$ref: '#/components/schemas/SecretResource'}
+            - {$ref: '#/components/schemas/OwnSystemImageResource'}
         resourceVersion:
           $ref: '#/components/schemas/Version'
     WatchDelete:

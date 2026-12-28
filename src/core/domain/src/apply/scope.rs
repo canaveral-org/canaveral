@@ -268,6 +268,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::SecretName(..)
         | K::SecretCount(_)
         | K::SecretsKey
+        | K::OwnImageCount(_)
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
         | K::VolumeCopyIdentity(_)
@@ -377,6 +378,7 @@ fn object_owner(object: &Object) -> Owner {
         Collection::Models
         | Collection::Databases { .. }
         | Collection::Secrets { .. }
+        | Collection::OwnImages { .. }
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
@@ -448,6 +450,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::CreateSecret { .. }
         | M::ReplaceSecret { .. }
         | M::DeleteSecret { .. }
+        | M::AddOwnImage { .. }
+        | M::RemoveOwnImage { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
         | M::DeleteVolume { .. }

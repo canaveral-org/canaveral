@@ -27,6 +27,7 @@ pub enum Resource {
     Database(Box<crate::Database>),
     Model(Box<crate::Model>),
     Secret(Box<crate::Secret>),
+    OwnImage(Box<crate::OwnImage>),
     Organisation(Organisation),
     OrganisationMember(OrganisationMember),
     Project(Project),
@@ -75,6 +76,7 @@ impl Resource {
             Self::Database(value) => value.version,
             Self::Model(value) => value.version,
             Self::Secret(value) => value.version,
+            Self::OwnImage(value) => value.version,
             Self::Ephemeral(value) => value.version,
             Self::Organisation(value) => value.version,
             Self::OrganisationMember(value) => value.version,
@@ -99,6 +101,7 @@ impl Resource {
             Self::Database(value) => value.version = version,
             Self::Model(value) => value.version = version,
             Self::Secret(value) => value.version = version,
+            Self::OwnImage(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
             Self::Organisation(value) => value.version = version,
             Self::OrganisationMember(value) => value.version = version,
@@ -280,6 +283,13 @@ pub enum Mutation {
         sealed: crate::SealedSecret,
     },
     DeleteSecret {
+        object: Object,
+    },
+    AddOwnImage {
+        object: Object,
+        spec: Box<crate::OwnImageSpec>,
+    },
+    RemoveOwnImage {
         object: Object,
     },
     CreateVolume {

@@ -1738,6 +1738,17 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
     .await;
 }
 
+fn own_image_spec() -> OwnImageSpec {
+    OwnImageSpec {
+        name: "Our base".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/base.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: Some(4096),
+        format: OwnImageFormat::Qcow2,
+    }
+}
+
 fn volume_actor_id(actor: &str) -> Uuid {
     id(match actor {
         "member" => 996,
@@ -1844,6 +1855,14 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             Some(json!({"valueBase64": "YW5vdGhlcg=="}))
         }
         "deleteSecret" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
+        }
+        "addSystemImage" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(serde_json::to_value(own_image_spec()).unwrap())
+        }
+        "removeSystemImage" => {
             ids.insert("resourceId", volume_actor_id(actor));
             None
         }
@@ -2555,6 +2574,20 @@ async fn tenant_matrix() {
         if secrets {
             secret_cases::seed_matrix(&mut f, name == "createSecret").await;
         }
+        if template.contains("/system-images/") {
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+            f.auth.insert("permanent_key", Auth::key(&token));
+            if name == "removeSystemImage" {
+                for number in 995..=998 {
+                    let add = Mutation::AddOwnImage {
+                        object: own_image_object(f.project, id(number)),
+                        spec: Box::new(own_image_spec()),
+                    };
+                    proposal(&f.s, owner, add, None, time()).await;
+                }
+            }
+        }
         let volumes = template.contains("/volumes");
         if volumes {
             let owner = session_actor(f.auth("project_admin"));
@@ -2801,7 +2834,7 @@ async fn tenant_matrix() {
                         }
                         _ => f.auth("organisation_owner"),
                     };
-                    if name == "revokeJoinToken" {
+                    if matches!(name, "revokeJoinToken" | "removeSystemImage") {
                         case.version = Some(1);
                     } else if is_allowed(actor) {
                         let current_path = case
@@ -7327,6 +7360,138 @@ async fn system_images_show_which_vms_of_the_project_use_them() {
         .map(|image| serde_json::from_value(image["usedBy"].clone()).unwrap())
         .collect();
     assert_eq!(used, expected);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_project_adds_its_own_image_by_address_and_removes_it() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let image = |rest: &[&str]| -> Vec<String> {
+        ["image", "--organisation", &org, "--project", &project]
+            .iter()
+            .chain(rest)
+            .map(|word| (*word).to_owned())
+            .collect()
+    };
+    let run = async |rest: &[&str]| {
+        let words = image(rest);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        cli(&server, &session, &words).await
+    };
+    let checksum = format!("sha512:{}", "cd".repeat(64));
+    let own = id(800).to_string();
+    let address = "https://images.example.com/base.raw";
+    let added = run(&[
+        "add",
+        "Our base",
+        "--from",
+        address,
+        "--checksum",
+        &checksum,
+        "--architecture",
+        "amd64",
+        "--format",
+        "raw",
+        "--id",
+        &own,
+    ])
+    .await;
+    assert_eq!(added["version"], 1);
+    assert_eq!(added["spec"]["format"], "raw");
+
+    let list = run(&["list"]).await;
+    let typed: canaveral_api::SystemImageList = serde_json::from_value(list.clone()).unwrap();
+    canaveral_api::Validate::validate(&typed).unwrap();
+    assert_eq!(
+        list["images"][0],
+        json!({
+            "id": own, "own": true, "system": "other", "version": null,
+            "name": "Our base", "build": null, "architecture": "x86_64",
+            "downloadBytes": null, "source": address, "checksum": checksum,
+            "superseded": false, "usedBy": [],
+        })
+    );
+    assert_eq!(list["images"][1]["own"], false);
+
+    // An address without a checksum, and the ID of a listed image.
+    let admin = || f.auth("project_admin");
+    let base = format!("/organisations/{org}/projects/{project}/system-images");
+    let spec = serde_json::to_value(own_image_spec()).unwrap();
+    let mut moving = spec.clone();
+    moving.as_object_mut().unwrap().remove("checksum");
+    let listed = list["images"][1]["id"].as_str().unwrap().to_owned();
+    for (target, body, code) in [
+        (id(801).to_string(), moving, ErrorCode::InvalidRequest),
+        (listed, spec, ErrorCode::AlreadyExists),
+    ] {
+        server
+            .send(
+                Method::PUT,
+                &format!("{base}/{target}"),
+                admin(),
+                Some(body),
+                None,
+            )
+            .await
+            .code(code);
+    }
+
+    let mut vm = permanent_spec(PermanentKind::Vm);
+    let PermanentConfig::Vm(config) = &mut vm.workload else {
+        unreachable!()
+    };
+    config.boot = VmBoot::Linux {
+        image: ImageRef { id: id(800) },
+    };
+    let create = Mutation::CreatePermanent {
+        object: Object {
+            collection: Collection::Permanent {
+                project: f.project,
+                resource_kind: PermanentKind::Vm,
+            },
+            id: id(10_000),
+        },
+        spec: Box::new(vm),
+        manager: PermanentManager::Direct,
+    };
+    proposal(&f.s, session_actor(admin()), create, None, time()).await;
+    let list = run(&["list"]).await;
+    assert_eq!(list["images"][0]["usedBy"], json!([id(10_000)]));
+    server
+        .send(
+            Method::DELETE,
+            &format!("{base}/{own}"),
+            admin(),
+            None,
+            Some(1),
+        )
+        .await
+        .code(ErrorCode::SystemImageInUse);
+
+    let unused = Mutation::AddOwnImage {
+        object: own_image_object(f.project, id(801)),
+        spec: Box::new(own_image_spec()),
+    };
+    proposal(&f.s, session_actor(admin()), unused, None, time()).await;
+    let own_images = async || {
+        let list = run(&["list"]).await;
+        let images = list["images"].as_array().unwrap().clone();
+        let own = images.into_iter().filter(|image| image["own"] == true);
+        own.map(|image| image["id"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(own_images().await, [json!(id(800)), json!(id(801))]);
+    run(&["remove", &id(801).to_string()]).await;
+    assert_eq!(own_images().await, [json!(id(800))]);
     server.stop().await;
 }
 

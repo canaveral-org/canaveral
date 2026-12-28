@@ -5776,6 +5776,70 @@ string_enum! {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnSystemImageResource {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "spec")]
+    pub spec: OwnSystemImageSpec,
+    #[serde(rename = "version")]
+    pub version: Version,
+}
+
+impl Fits for OwnSystemImageResource {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.project.fits()
+            && self.spec.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnSystemImageSpec {
+    #[serde(rename = "architecture")]
+    pub architecture: OwnSystemImageSpecArchitecture,
+    #[serde(rename = "checksum")]
+    pub checksum: String,
+    #[serde(rename = "downloadBytes", default, skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<u64>,
+    #[serde(rename = "format")]
+    pub format: OwnSystemImageSpecFormat,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "source")]
+    pub source: String,
+}
+
+impl Fits for OwnSystemImageSpec {
+    fn fits(&self) -> bool {
+        true
+            && self.architecture.fits()
+            && self.checksum.fits()
+            && self.download_bytes.fits()
+            && self.format.fits()
+            && self.name.fits()
+            && self.source.fits()
+    }
+}
+
+string_enum! {
+    OwnSystemImageSpecArchitecture {
+        Aarch64 => "aarch64",
+        X8664 => "x86_64",
+    }
+}
+
+string_enum! {
+    OwnSystemImageSpecFormat {
+        Raw => "raw",
+        Qcow2 => "qcow2",
+    }
+}
+
 string_enum! {
     OwnerSetup {
         Pending => "pending",
@@ -8127,6 +8191,8 @@ pub struct SystemImage {
     pub id: Id,
     #[serde(rename = "name")]
     pub name: String,
+    #[serde(rename = "own")]
+    pub own: bool,
     #[serde(rename = "source")]
     pub source: Option<String>,
     #[serde(rename = "superseded")]
@@ -8148,6 +8214,7 @@ impl Fits for SystemImage {
             && self.download_bytes.fits()
             && self.id.fits()
             && self.name.fits()
+            && self.own.fits()
             && self.source.fits()
             && self.superseded.fits()
             && self.system.fits()
@@ -9112,6 +9179,7 @@ string_enum! {
         Volume => "volume",
         Database => "database",
         Secret => "secret",
+        SystemImage => "system_image",
     }
 }
 
@@ -9160,6 +9228,7 @@ union! {
         VolumeResource(VolumeResource),
         DatabaseResource(DatabaseResource),
         SecretResource(SecretResource),
+        OwnSystemImageResource(OwnSystemImageResource),
     }
 }
 
@@ -9586,6 +9655,10 @@ pub fn round_trip(
         "OrganisationPut" => again::<OrganisationPut>(value),
         "OrganisationRole" => again::<OrganisationRole>(value),
         "OrganisationState" => again::<OrganisationState>(value),
+        "OwnSystemImageResource" => again::<OwnSystemImageResource>(value),
+        "OwnSystemImageSpec" => again::<OwnSystemImageSpec>(value),
+        "OwnSystemImageSpecArchitecture" => again::<OwnSystemImageSpecArchitecture>(value),
+        "OwnSystemImageSpecFormat" => again::<OwnSystemImageSpecFormat>(value),
         "OwnerSetup" => again::<OwnerSetup>(value),
         "Password" => again::<Password>(value),
         "PasswordChange" => again::<PasswordChange>(value),

@@ -160,6 +160,18 @@ crate::operations::operations! {
     list_system_images: LIST_SYSTEM_IMAGES
         (organisation_id, project_id)
         -> crate::types::SystemImageList;
+    /// Add a system image of your own.
+    ///
+    /// `addSystemImage`: `PUT /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+    add_system_image: ADD_SYSTEM_IMAGE
+        (organisation_id, project_id, resource_id) json [body: crate::types::OwnSystemImageSpec]
+        -> crate::types::OwnSystemImageResource;
+    /// Remove a system image of your own.
+    ///
+    /// `removeSystemImage`: `DELETE /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+    remove_system_image: REMOVE_SYSTEM_IMAGE
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> ();
     /// List VM resources.
     ///
     /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`

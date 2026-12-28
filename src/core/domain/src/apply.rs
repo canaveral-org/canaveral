@@ -9,7 +9,7 @@ use uuid::Uuid;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
-use storage::{database, secrets};
+use storage::{database, own_images, secrets};
 mod endpoint_projection;
 mod environment;
 pub(crate) use environment::memory_assignment_ids;
@@ -145,6 +145,8 @@ pub enum RecordKey {
     /// How many secrets the project keeps. Absent for none.
     SecretCount(ProjectScope),
     SecretsKey,
+    /// How many system images the project keeps. Absent for none.
+    OwnImageCount(ProjectScope),
     // Storage's volume keys are sealed: only Storage builds their payloads.
     VolumeCopy(storage::keys::VolumeCopyKey),
     VolumeCopyIdentity(storage::keys::CopyIdentityKey),
@@ -378,6 +380,7 @@ pub enum Record {
     },
     SecretName(Uuid),
     SecretCount(u64),
+    OwnImageCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
     SharedWebListeners(NodeActor, SharedWebListeners),
@@ -666,7 +669,7 @@ impl CollectionAccess for Collection {
 
     fn read_action(self) -> Action {
         match self {
-            Self::Permanent { .. } => return Action::ReadPermanent,
+            Self::Permanent { .. } | Self::OwnImages { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
             Self::Secrets { .. } => route(OperationId::GetSecret),
@@ -704,7 +707,7 @@ impl CollectionAccess for Collection {
         match self {
             Self::Databases { .. } => route(OperationId::ListDatabases),
             Self::Secrets { .. } => route(OperationId::ListSecrets),
-            Self::Permanent { .. } => return Action::ReadPermanent,
+            Self::Permanent { .. } | Self::OwnImages { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
@@ -2108,6 +2111,7 @@ fn list(
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
         | Collection::Secrets { .. }
+        | Collection::OwnImages { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }

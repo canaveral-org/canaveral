@@ -603,6 +603,24 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                                 .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
                     })
                 }
+                "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$" => value
+                    .as_str()
+                    .and_then(|s| s.split_once(':'))
+                    .is_some_and(|(kind, digits)| {
+                        matches!((kind, digits.len()), ("sha256", 64) | ("sha512", 128))
+                            && digits
+                                .bytes()
+                                .all(|ch| matches!(ch, b'0'..=b'9' | b'a'..=b'f'))
+                    }),
+                "^https://[!-~]+$" => value
+                    .as_str()
+                    .and_then(|s| s.strip_prefix("https://"))
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|ch| ch.is_ascii_graphic())),
+                "^[!-~]([ -~]*[!-~])?$" => value.as_str().is_some_and(|s| {
+                    !s.is_empty()
+                        && s.trim() == s
+                        && s.bytes().all(|ch| ch == b' ' || ch.is_ascii_graphic())
+                }),
                 "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" => value
                     .as_str()
                     .and_then(|s| s.split_once('/'))
@@ -773,6 +791,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "SecretResource",
                 Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
             ),
+            Resource::OwnImage(value) => (
+                "OwnSystemImageResource",
+                Subject::Object(canaveral_domain::own_image_object(value.project, value.id)),
+            ),
             Resource::Volume(value) => (
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
@@ -850,6 +872,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "DatabaseResource",
             "ModelResource",
             "SecretResource",
+            "OwnSystemImageResource",
             "VolumeResource",
             "ServiceResource",
             "RouteResource",

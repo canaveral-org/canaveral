@@ -174,6 +174,8 @@ mod tests {
             | "create_secret"
             | "replace_secret"
             | "delete_secret"
+            | "add_own_image"
+            | "remove_own_image"
             | "create_volume"
             | "grow_volume"
             | "delete_volume"
@@ -509,7 +511,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 122, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 124, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
