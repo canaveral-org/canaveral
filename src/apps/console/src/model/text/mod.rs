@@ -16,6 +16,8 @@ pub mod installation;
 pub mod map;
 #[path = "../../access/model/text/members.rs"]
 pub mod members;
+#[path = "../../compute/model/text/new_service.rs"]
+pub mod new_service;
 #[path = "../../cluster/model/text/nodes.rs"]
 pub mod nodes;
 #[path = "../../access/model/text/organisations.rs"]
@@ -346,6 +348,7 @@ mod tests {
                 version: 4,
             },
             memberships: Vec::new(),
+            password_change: None,
         })
     }
 

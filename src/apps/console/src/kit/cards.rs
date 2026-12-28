@@ -10,8 +10,8 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathBuilder, Pixels, Role, SharedString, Stateful,
+    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
@@ -71,41 +71,8 @@ pub fn card(
     children: Vec<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
-    surface(id, name, on_open, None, children, cx)
-}
-
-/// A card that is one button, whose focus the caller keeps.
-pub fn card_button(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    on_open: Option<OnSelect>,
-    focus: &FocusHandle,
-    children: Vec<AnyElement>,
-    cx: &App,
-) -> impl IntoElement {
-    let focus = focus.clone().tab_index(0).tab_stop(on_open.is_some());
-    surface(id, name, on_open, Some(focus), children, cx)
-}
-
-fn surface(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    on_open: Option<OnSelect>,
-    focus: Option<FocusHandle>,
-    children: Vec<AnyElement>,
-    cx: &App,
-) -> impl IntoElement {
     let hover = hsla(palette(cx).tile);
-    let ring = cx.theme().ring;
-    div()
-        .id(id)
-        .test_support()
-        .role(if on_open.is_some() {
-            Role::Button
-        } else {
-            Role::Group
-        })
-        .aria_label(name)
+    let surface = div()
         .flex()
         .flex_col()
         .gap_4()
@@ -117,15 +84,20 @@ fn surface(
         .border_color(gpui_kit::transparent_black())
         .rounded(px(16.))
         .bg(hsla(palette(cx).card))
-        .when_some(focus, |card, focus| card.track_focus(&focus))
-        .when_some(on_open, |card, on_open| {
-            card.tab_index(0)
-                .cursor_pointer()
-                .hover(|style| style.bg(hover))
-                .focus_visible(|style| style.border_color(ring))
-                .on_click(move |_, window, cx| on_open(window, cx))
-        })
-        .children(children)
+        .children(children);
+    match on_open {
+        Some(on_open) => {
+            let surface = surface.hover(|style| style.bg(hover));
+            super::pressable(id, name, surface, move |_, window, cx| on_open(window, cx))
+                .into_any_element()
+        }
+        None => surface
+            .id(id)
+            .test_support()
+            .role(Role::Group)
+            .aria_label(name)
+            .into_any_element(),
+    }
 }
 
 /// The top of a card: what it is, by its symbol, its name and a quiet line.
@@ -183,26 +155,11 @@ pub fn side_panel(
     let name = name.into();
     let on_close = Rc::new(on_close);
     let escape = on_close.clone();
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Complementary)
-        .aria_label(name.clone())
-        .on_key_down(move |event, window, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
-                escape(window, cx);
-            }
-        })
+    let content = div()
         .flex()
-        .flex_none()
         .flex_col()
         .gap_6()
-        .w(px(360.))
-        .h_full()
         .p_4()
-        .overflow_y_scroll()
-        .bg(hsla(palette(cx).grouped))
         .child(
             div()
                 .flex()
@@ -218,7 +175,7 @@ pub fn side_panel(
                         .min_w_0()
                         .truncate()
                         .font_semibold()
-                        .child(name),
+                        .child(name.clone()),
                 )
                 .child(
                     Button::new("close-panel")
@@ -228,7 +185,25 @@ pub fn side_panel(
                         .on_click(move |_, window, cx| on_close(window, cx)),
                 ),
         )
-        .children(children)
+        .children(children);
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Complementary)
+        .aria_label(name)
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                escape(window, cx);
+            }
+        })
+        .flex()
+        .flex_none()
+        .flex_col()
+        .w(px(360.))
+        .h_full()
+        .bg(hsla(palette(cx).grouped))
+        .child(super::scrolling("panel-content", content))
 }
 
 /// What only someone who looks for it needs, such as identifiers. It is

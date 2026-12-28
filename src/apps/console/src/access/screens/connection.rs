@@ -310,6 +310,9 @@ impl ConnectionScreen {
                 true,
                 cx.listener(|this, _, window, cx| {
                     this.adding = true;
+                    this.removing = None;
+                    this.setting_up = false;
+                    this.removing = None;
                     this.profile_name.focus(window, cx);
                     cx.notify();
                 }),
@@ -393,6 +396,8 @@ impl ConnectionScreen {
                         !sending,
                         cx.listener(|this, _, window, cx| {
                             this.setting_up = true;
+                            this.adding = false;
+                            this.removing = None;
                             this.credential.focus(window, cx);
                             cx.notify();
                         }),
@@ -432,6 +437,9 @@ impl ConnectionScreen {
         let remove: kit::OnSelect = Rc::new(move |_, cx| {
             let _ = this.update(cx, |this, cx| {
                 this.removing = Some(removing.clone());
+                // One question or form at a time, so there is one Cancel.
+                this.adding = false;
+                this.setting_up = false;
                 cx.notify();
             });
         });

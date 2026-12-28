@@ -7,6 +7,8 @@ mod changes;
 mod databases;
 #[path = "../compute/api/ephemeral.rs"]
 mod ephemeral;
+#[path = "../compute/api/images.rs"]
+mod images;
 #[path = "../networking/api/ingress.rs"]
 mod ingress;
 #[path = "../access/api/links.rs"]
@@ -41,6 +43,7 @@ pub use changes::{
 };
 pub use databases::{bind_database, create_database};
 pub use ephemeral::{cancel_ephemeral, release_ephemeral, renew_ephemeral};
+pub use images::lookup_image;
 pub use ingress::{
     claim_hostname, publish, verify_hostname, withdraw_hostname, withdraw_publication,
 };
@@ -52,8 +55,8 @@ pub use nodes::{
     set_node_defaults, Membership,
 };
 pub use permanent::{
-    create_from_json, create_route, create_vm, delete, edit_container, edit_copies, edit_from_json,
-    edit_route, edit_vm, manage, spec_text, Kind, Place,
+    create_from_json, create_route, create_service, create_vm, delete, edit_container, edit_copies,
+    edit_from_json, edit_route, edit_vm, manage, spec_text, Kind, Place,
 };
 
 use crate::{

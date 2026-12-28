@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, Div, Entity, FocusHandle,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, Context, Div, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -36,8 +36,6 @@ pub struct StartView {
     name: Field,
     /// The person agreed to the link in review, and it is being saved.
     accepting: bool,
-    /// The keyboard's place on the card of each way.
-    focus: [FocusHandle; 3],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,7 +86,6 @@ impl StartView {
             link,
             name,
             accepting: false,
-            focus: std::array::from_fn(|_| cx.focus_handle()),
             _subscriptions: subscriptions,
         }
     }
@@ -154,7 +151,6 @@ impl StartView {
     /// A way to a cluster, on a card that is one button.
     fn way(
         &self,
-        index: usize,
         way: &text::Way,
         symbol: Symbol,
         page: Page,
@@ -170,8 +166,7 @@ impl StartView {
             kit::card_text("about", way.about, cx).into_any_element(),
         ];
         let open = (!sending).then_some(open);
-        kit::card_button(way.id, way.title, open, &self.focus[index], content, cx)
-            .into_any_element()
+        kit::card(way.id, way.title, open, content, cx).into_any_element()
     }
 
     /// The cards of the ways to another cluster, which come after those of
@@ -179,9 +174,8 @@ impl StartView {
     /// and last for someone who has no cluster yet.
     pub fn ways(&self, first: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut ways = vec![
-            self.way(0, &text::TO_CREATE, Symbol::Cluster, Page::Create, cx),
+            self.way(&text::TO_CREATE, Symbol::Cluster, Page::Create, cx),
             self.way(
-                1,
                 &text::TO_CONNECT,
                 Symbol::Kind(Kind::Address),
                 Page::Link,
@@ -190,7 +184,7 @@ impl StartView {
         ];
         if self.offers_this_computer(cx) {
             let here = Symbol::Kind(Kind::Vm);
-            let card = self.way(2, &text::TO_THIS_COMPUTER, here, Page::ThisComputer, cx);
+            let card = self.way(&text::TO_THIS_COMPUTER, here, Page::ThisComputer, cx);
             ways.insert(if first { ways.len() } else { 0 }, card);
         }
         ways

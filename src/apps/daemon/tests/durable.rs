@@ -1419,9 +1419,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (62, 47));
+    assert_eq!((schema, raft), (63, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP50");
+    assert_eq!(snapshot, "CNVSNP51");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -2392,8 +2392,9 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         replicas.push((daemon, raft, join));
     }
 
+    let refusal = std::cell::RefCell::new(String::new());
     let follow = |live: Vec<SocketAddr>, op, body: Value| {
-        let submit = &submit;
+        let (submit, refusal) = (&submit, &refusal);
         async move {
             let mut candidates = live.iter().copied().cycle();
             let mut target = candidates.next().unwrap();
@@ -2410,6 +2411,8 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
                             target = hint
                                 .filter(|address| live.contains(address))
                                 .unwrap_or_else(|| candidates.next().unwrap());
+                            let problem = response.text().await.unwrap_or_default();
+                            refusal.replace(format!("{body}: {problem}"));
                         }
                         Err(error) if error.is_connect() || error.is_timeout() => {
                             target = candidates.next().unwrap();
@@ -2437,6 +2440,7 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         let follow = &follow;
         let submit = &submit;
         let ca_files = &ca_files;
+        let refusal = &refusal;
         async move {
             let mut committed_archive = false;
             timeout(TIMEOUT, async {
@@ -2510,12 +2514,18 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
                         }
                     } else {
                         assert_eq!(problem["code"], "operation_conflict");
+                        refusal.replace(format!("{problem}: {}", control_set(live[0]).await));
                     }
                     tokio::time::sleep(Duration::from_millis(70 + seed % 61)).await;
                 }
             })
             .await
-            .expect("voter transition did not finish");
+            .unwrap_or_else(|_| {
+                panic!(
+                    "voter transition {op} did not finish; last refusal {}",
+                    refusal.borrow()
+                )
+            });
         }
     };
     let mut live = vec![leader.address];
@@ -2975,6 +2985,36 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
     assert_eq!(refused.status(), 400, "{}", refused.text().await.unwrap());
     let problem: Value = refused.json().await.unwrap();
     assert_eq!(problem["code"], "invalid_request");
+
+    // Two voters become one. The old pair must sign the configuration it
+    // leaves, so the departing voter signs too.
+    let elected = wait_for_raft_leader(surviving_work, |leader| leader["status"] == "known").await;
+    let (surviving, other) = if seed & 2 != 0 {
+        (&voters[2], &voters[1])
+    } else {
+        (&voters[1], &voters[2])
+    };
+    // A departing voter soon refuses reads, so the one that stays goes first.
+    let (last, departing, live) = if elected["nodeId"] == *surviving {
+        (surviving, other, vec![survivor.address, second.address])
+    } else {
+        (other, surviving, vec![second.address, survivor.address])
+    };
+    let shrink = Uuid::new_v4();
+    let change = json!({"Transition":{"voters":[last],
+        "departing":{(departing.as_str().unwrap()):"Remove"}}});
+    let prepared = follow(
+        live.clone(),
+        shrink,
+        json!({"action":"prepare","expectedRevision":fixed,"change":change}),
+    )
+    .await;
+    assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+    finalize(live.clone(), shrink, fixed, false).await;
+    assert_eq!(
+        control_set(live[0]).await["current"]["voterSets"],
+        json!([[last]])
+    );
     second.stop("-TERM").await;
     survivor.stop("-TERM").await;
     eprintln!(

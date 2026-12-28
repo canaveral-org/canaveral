@@ -35,6 +35,8 @@ test('a package is complete, depends on what the Console uses and runs', { skip:
   const depends = execFileSync('dpkg-deb', ['--field', path, 'Depends'], { encoding: 'utf8' });
   assert.match(depends, /\blibc6 \(>= 2\.\d+\)/);
   assert.match(depends, /mesa-vulkan-drivers \| vulkan-icd/);
+  // A machine without a desktop has neither a font nor the Wayland side of OpenGL.
+  for (const name of ['fontconfig-config', 'libwayland-egl1']) assert.ok(depends.trim().split(', ').includes(name), name);
   // The same build gives the same bytes.
   assert.ok(readFileSync(make(temporary(t))).equals(readFileSync(path)));
 });
