@@ -123,7 +123,10 @@ impl Member<'_> {
                     .writer(store, after, receipt.as_deref(), now, notify)
                     .await;
             }
-            Request::Usage { report } => return self.usage(store, report, notify).await,
+            // On the heap, so that it does not add to the stack of every request.
+            Request::Usage { report } => {
+                return Box::pin(self.usage(store, report, notify)).await;
+            }
             Request::Floors { after } => {
                 let query = QueryKind::VolumeEngineFloors {
                     after,

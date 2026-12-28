@@ -12441,6 +12441,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::storage_host::service::enrolled::tests::usage_is_news_only_when_it_tells_people_something
+          - canaverald::storage_host::member::disk::tests::volumes_with_constant_news_never_keep_other_work_waiting
           - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
       - job: core/host-executor-native
         tests:

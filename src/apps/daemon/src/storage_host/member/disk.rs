@@ -18,7 +18,29 @@ pub struct MemberDisk {
     #[cfg(target_os = "linux")]
     writer_after: Option<Uuid>,
     #[cfg(target_os = "linux")]
-    writer_turn: bool,
+    last: Turn,
+}
+
+/// What a sweep does for a worker that also mounts volumes.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Turn {
+    Usage,
+    Writer,
+    #[default]
+    Disk,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Turn {
+    /// Busy volumes always have news. It never keeps the other work waiting.
+    fn next(self, news: bool) -> Self {
+        match self {
+            Self::Disk if news => Self::Usage,
+            Self::Disk | Self::Usage => Self::Writer,
+            Self::Writer => Self::Disk,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -37,12 +59,12 @@ impl MemberDisk {
             #[cfg(target_os = "linux")]
             writer_after: None,
             #[cfg(target_os = "linux")]
-            writer_turn: false,
+            last: Turn::default(),
         }
     }
 
-    /// With the optional mount port installed, alternate disk work and
-    /// writer work. Never use a partial recovery snapshot or hold a
+    /// With the optional mount port installed, alternate disk work, writer
+    /// work and reports of the used space. Never use a partial recovery snapshot or hold a
     /// runtime lock while waiting for the controller.
     #[cfg(target_os = "linux")]
     pub async fn worker_step(
@@ -55,13 +77,16 @@ impl MemberDisk {
             return self.step(exchange).await;
         };
         let now = std::time::Instant::now();
-        if let Some(report) = writers.measure(now) {
+        let news = (self.last == Turn::Disk)
+            .then(|| writers.measure(now))
+            .flatten();
+        self.last = self.last.next(news.is_some());
+        if let Some(report) = news {
             let reply = exchange(Request::Usage { report }).await;
             writers.measured(report, matches!(reply, Ok(Reply::Reported)), now);
             return Ok(());
         }
-        self.writer_turn = !self.writer_turn;
-        if !self.writer_turn {
+        if self.last == Turn::Disk {
             return self.step(exchange).await;
         }
         let after = self.writer_after;
@@ -178,6 +203,20 @@ impl MemberDisk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volumes_with_constant_news_never_keep_other_work_waiting() {
+        let turns = |news| {
+            let mut last = Turn::default();
+            [(); 6].map(|()| {
+                last = last.next(news);
+                last
+            })
+        };
+        use Turn::{Disk, Usage, Writer};
+        assert_eq!(turns(true), [Usage, Writer, Disk, Usage, Writer, Disk]);
+        assert_eq!(turns(false), [Writer, Disk, Writer, Disk, Writer, Disk]);
+    }
 
     #[tokio::test]
     async fn recovery_restarts_at_the_first_page_when_the_floor_revision_changes() {
