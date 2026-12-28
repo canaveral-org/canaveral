@@ -60,7 +60,7 @@ pub(super) fn body(name: &str) -> Value {
 /// The keys the matrix compares, and secrets for the reads and changes.
 pub(super) async fn seed_matrix(f: &mut Fixture, create: bool) {
     register_key(f).await;
-    let owner = session_actor(f.auth("project_owner"));
+    let owner = session_actor(f.auth("project_admin"));
     for (name, number, actions) in [
         ("secret_key", 990, vec![KeyAction::SecretWrite]),
         (
@@ -86,7 +86,7 @@ pub(super) async fn seed_matrix(f: &mut Fixture, create: bool) {
             .send(
                 Method::PUT,
                 &format!("{}/secrets/{}", f.project_path(), id(number)),
-                f.auth("project_owner"),
+                f.auth("project_admin"),
                 Some(body(&format!("seeded-{number}"))),
                 None,
             )
@@ -151,7 +151,7 @@ async fn a_secret_value_goes_in_once_and_never_comes_back() {
     let f = Fixture::build().await;
     register_key(&f).await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let base = format!("{}/secrets", f.project_path());
     let path = format!("{base}/{}", id(6000));
     let values = [Uuid::new_v4(), Uuid::new_v4()].map(|value| value.simple().to_string());
@@ -351,7 +351,7 @@ async fn a_service_names_only_secrets_of_its_project_and_holds_them() {
     let mut f = Fixture::build().await;
     seed_matrix(&mut f, false).await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let secret = format!("{}/secrets/{}", f.project_path(), id(995));
     let service = |number| format!("{}/services/{}", f.project_path(), id(number));
     let naming = |number| {

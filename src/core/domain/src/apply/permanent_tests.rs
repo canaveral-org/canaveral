@@ -85,7 +85,7 @@ fn fixture_with_project() -> (MemoryTransaction, Actor, Actor, ProjectScope) {
     put_tenant(
         &mut tx,
         project,
-        &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     (tx, operator, owner, project)
 }
@@ -1076,7 +1076,7 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
         put_tenant(
             &mut tx,
             second,
-            &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
         );
         let mut ceiling = EphemeralPolicy::default();
         ceiling.held.count = 8;
@@ -1320,7 +1320,7 @@ fn permanent_project_list_and_watch_are_bounded_at_scale() {
             put_tenant(
                 &mut tx,
                 project,
-                &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+                &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
             );
             for i in 0..10u64 {
                 let object = object(project, PermanentKind::Vm, u128::from(i + 1));

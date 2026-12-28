@@ -26,15 +26,13 @@ paths:
         - action: watch_organisation
           actors:
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
           scope: organisation
         - action: watch_project
           actors:
-            - project_owner
+            - project_admin
             - member
-            - viewer
             - project_key
           scope: project
       security:
@@ -102,9 +100,8 @@ paths:
           actors:
             - operator
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
             - foreign_organisation_owner
           scope: visible
       security:
