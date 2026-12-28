@@ -55,12 +55,12 @@ fn ingress_sources(
     project: ProjectScope,
 ) -> StorageResult<BTreeSet<(NodeActor, Uuid)>> {
     let view = OwnerView::reader(reader);
+    let mut sources = BTreeSet::from_iter(network::hostname_sources(reader, project)?);
     let objects = match network::ingress_project_routes(&view, project)? {
-        None => return Ok(BTreeSet::new()),
+        None => return Ok(sources),
         Some(objects) if objects.len() <= usize::from(MAX_INGRESS_ROUTES_PER_PROJECT) => objects,
         _ => return Err(StoreError::Corrupt),
     };
-    let mut sources = BTreeSet::new();
     for object in objects {
         let Some(claim) = network::ingress_claim(&view, object)? else {
             return Err(StoreError::Corrupt);

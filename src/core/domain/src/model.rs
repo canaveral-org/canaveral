@@ -1,11 +1,11 @@
 use crate::{
-    Account, Actor, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy, EphemeralPreemption,
-    EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken, KeyAction,
-    LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles, NodeTenancy,
-    Operator, Organisation, OrganisationMember, OrganisationRole, OrganisationState, PasswordHash,
-    PermanentManager, PermanentResource, PermanentSpec, PlacementHold, PlacementRequest, Project,
-    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
-    Session, SetupAudit, SetupGrant, Verifier,
+    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy,
+    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken,
+    KeyAction, LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles,
+    NodeTenancy, Operator, Organisation, OrganisationMember, OrganisationRole, OrganisationState,
+    PasswordHash, PermanentManager, PermanentResource, PermanentSpec, PlacementHold,
+    PlacementRequest, Project, ProjectKey, ProjectMember, ProjectRole, PublicControlCa,
+    PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
     issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
@@ -173,6 +173,11 @@ pub enum Mutation {
         identity_revision: Option<Version>,
         withdrawn: bool,
     },
+    /// The leader's time of day. Certificate dates are compared with it: the
+    /// service clock stands still while control is off.
+    SetCertificateClock {
+        time_of_day: Timestamp,
+    },
     CheckHostnameWrappingKey {
         check: crate::HostnameWrappingKeyCheck,
     },
@@ -204,6 +209,11 @@ pub enum Mutation {
         observations: crate::IngressObservations,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         challenge_ack: Option<Version>,
+        /// The node serves HTTPS, so its hostnames get backend access. The
+        /// entry decides: without it, apply gives the result it gave before
+        /// schema 66.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        serves_https: bool,
     },
     SetIngressLimits {
         limits: crate::IngressLimits,
@@ -617,6 +627,11 @@ pub enum Mutation {
     SetEphemeralPolicy {
         scope: EphemeralScope,
         policy: EphemeralPolicy,
+    },
+    /// Moves blocks on a project's canvas; the others stay where they are.
+    PlaceCanvasBlocks {
+        project: ProjectScope,
+        places: Vec<CanvasPlace>,
     },
     SubmitEphemeral {
         project: ProjectScope,

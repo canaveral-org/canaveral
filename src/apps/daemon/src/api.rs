@@ -204,6 +204,7 @@ enum Endpoint {
     OrganisationEphemeralPolicy,
     OrganisationEphemeralCeiling,
     ProjectEphemeralPolicy,
+    ProjectCanvas,
     EphemeralQueue,
     Node,
     NodeUsage,
@@ -949,7 +950,10 @@ pub(crate) async fn body<T: DeserializeOwned>(request: Request) -> ApiResult<T> 
     bounded_body(request, 16 * 1024).await
 }
 
-async fn bounded_body<T: DeserializeOwned>(request: Request, limit: usize) -> ApiResult<T> {
+pub(crate) async fn bounded_body<T: DeserializeOwned>(
+    request: Request,
+    limit: usize,
+) -> ApiResult<T> {
     let bytes = bounded_bytes(request, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| ErrorCode::InvalidRequest.into())
 }
@@ -1095,6 +1099,7 @@ async fn get<S: Store>(
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
+        View::ProjectCanvas(canvas) => Ok(Json(canvas).into_response()),
         View::EphemeralQueue(summary) => Ok(Json(summary).into_response()),
         _ => Err(ErrorCode::Internal.into()),
     }
