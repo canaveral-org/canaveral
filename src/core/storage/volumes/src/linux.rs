@@ -1,6 +1,6 @@
 mod writes;
 
-pub use writes::DiskWrites;
+pub use writes::{locked_down, DiskWrites};
 
 use crate::{disk::Root, Error};
 use linux_raw_sys::{ioctl, loop_device as loopdev};

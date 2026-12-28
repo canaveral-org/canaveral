@@ -17,7 +17,7 @@ images=$(mktemp -d "$HOME/cnv-volume.XXXXXX")
 devices=()
 cleanup() {
   local device
-  for mount in ext4 xfs btrfs small promised traced sectors stable; do
+  for mount in ext4 xfs btrfs small promised traced busy sectors stable; do
     if mountpoint -q "${fixture:?}/${mount:?}"; then
       sudo -n umount "${fixture:?}/${mount:?}"
     fi
@@ -66,6 +66,7 @@ image btrfs 512M mkfs.btrfs -q
 image small 112M mkfs.ext4 -q -m 0
 image promised 112M mkfs.ext4 -q -m 0
 image traced 128M mkfs.ext4 -q
+image busy 768M mkfs.ext4 -q -m 0
 disk sectors --sector-size 4096
 disk stable
 

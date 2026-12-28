@@ -72,7 +72,10 @@ pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
 #[cfg(any(target_os = "linux", test))]
 fn features() -> Vec<&'static str> {
     let mut features = [&SERVICE_FEATURES[..], &[VOLUME_SNAPSHOT_FEATURE]].concat();
-    if traces_disks(std::path::Path::new("/sys/block")) {
+    let follows = traces_disks(std::path::Path::new("/sys/block"));
+    #[cfg(target_os = "linux")]
+    let follows = follows && !canaveral_volume::linux::locked_down();
+    if follows {
         features.push(VOLUME_SNAPSHOT_FOLLOW_FEATURE);
     }
     features
