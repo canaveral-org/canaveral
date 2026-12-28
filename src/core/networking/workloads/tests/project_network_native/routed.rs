@@ -49,7 +49,7 @@ pub(super) fn tcp_dns_answer(gateway: &str, name: &str) {
 fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
     let mut stream = TcpStream::connect((gateway, DNS)).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(1)))
+        .set_read_timeout(Some(Duration::from_secs(4)))
         .unwrap();
     let question = dns_query(name);
     let mut frame = (question.len() as u16).to_be_bytes().to_vec();
@@ -58,7 +58,7 @@ fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
     let mut header = [0; 2];
     stream.read_exact(&mut header).unwrap();
     let size = usize::from(u16::from_be_bytes(header));
-    assert!(size <= 800);
+    assert!(size <= 4096);
     let mut response = vec![0; size];
     stream.read_exact(&mut response).unwrap();
     (question, response)
@@ -66,14 +66,14 @@ fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
 
 /// Runs a fixture client in `guest` while `poll` serves the resolver.
 /// Returns what the client printed.
-fn routed_client(guest: &Guest, args: &[&str], mut poll: impl FnMut()) -> String {
+pub(super) fn routed_client(guest: &Guest, args: &[&str], mut poll: impl FnMut()) -> String {
     let mut client = guest
         .command(&std::env::current_exe().unwrap())
         .args(args)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         poll();
         if client.try_wait().unwrap().is_some() {
@@ -184,7 +184,7 @@ fn routed_udp_dns(
 /// that decides this on an enrolled host is the executor's, not this crate's.
 /// `dead` is a handle with no live attachment on this host.
 ///
-/// The routed engine accepts no upstream, so a query the resolver chose to
+/// This engine has no upstream, so a query the resolver chose to
 /// forward would get no reply. Each reply here is the resolver's own.
 #[allow(clippy::too_many_arguments)]
 fn routed_project_answers(
@@ -732,7 +732,11 @@ pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempD
             conntrack: tool("/usr/sbin/conntrack"),
             uplink: uplink.map(str::to_owned),
             denied: vec![],
-            upstream: None,
+            upstream: uplink.map_or_else(Vec::new, |_| {
+                super::internet::RESOLVERS
+                    .map(|address| SocketAddrV4::new(address.parse().unwrap(), 53))
+                    .into()
+            }),
             dns_port: DNS,
         },
         host.ns(),

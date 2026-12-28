@@ -216,7 +216,7 @@ fn controller_with(
             conntrack: tool("/usr/sbin/conntrack"),
             uplink: None,
             denied: Vec::new(),
-            upstream: None,
+            upstream: Vec::new(),
             dns_port: 53,
         },
         network::NetNamespace::new(namespace.descriptor().unwrap()).unwrap(),
