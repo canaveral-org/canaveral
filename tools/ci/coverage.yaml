@@ -7443,6 +7443,7 @@ coverage:
           - stack::a_removal_that_was_begun_is_finished_when_it_is_named
           - stack::a_service_stops_changes_and_starts_when_its_size_changes
           - stack::a_service_that_cannot_change_runs_as_before_again
+          - stack::an_error_says_when_the_service_may_be_stopped
           - stack::whether_a_route_is_published_is_read_for_each_route
           - stack::a_refused_deletion_leaves_the_resource_with_its_stack
           - stack::a_plan_with_blockers_or_for_another_stack_changes_nothing
