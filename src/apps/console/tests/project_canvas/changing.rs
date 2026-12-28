@@ -1,12 +1,15 @@
 //! Lines between services and volumes: drawn or taken away on the canvas,
 //! reviewed, and applied. Everything goes through the keyboard.
 
-use std::thread;
+use std::{fs, thread};
 
 use canaveral_console::canvas::ConnectionState;
 use canaveral_sdk::testing::FakeRequest;
 
-use super::*;
+use super::{
+    common::{ADA, GRACE},
+    *,
+};
 
 /// A service called api, a volume that nothing uses, and their canvas.
 struct Drawing {
@@ -183,6 +186,29 @@ async fn a_draft_waits_until_the_project_opens_again(cx: &mut TestAppContext) {
     click(cx, window, "take-back");
     drawing.open_again(cx);
     assert!(!drawing.says(cx).contains(WAITS));
+}
+
+/// Two people can use one profile, one after the other.
+#[gpui_kit::test]
+async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, _| session.follow_places());
+    });
+    let service = drawing.shop.services[0]["id"].as_str().unwrap();
+    let draft = format!("attach {service} {} /data api\n", drawing.volume);
+    let profile = drawing.fixture.folder().join("profiles/default");
+    let file = |account| profile.join(format!("console-drafts-{account}-{PROJECT}"));
+    fs::write(file(GRACE), &draft).unwrap();
+    drawing.open_again(cx);
+    assert!(!drawing.says(cx).contains(WAITS));
+
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    assert_eq!(fs::read_to_string(file(ADA)).unwrap(), draft);
+    click(cx, drawing.window, "take-back");
+    assert!(!file(ADA).exists());
+    assert_eq!(fs::read_to_string(file(GRACE)).unwrap(), draft);
 }
 
 #[gpui_kit::test]
