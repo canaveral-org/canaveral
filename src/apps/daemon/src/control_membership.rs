@@ -3,8 +3,8 @@ use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
     control_relay_allows, eligible_control_learner, remove_control_authority, Actor, Collection,
     Command, ErrorCode, HostPlatform, Node, NodeActor, PermanentKind, PermanentProtection,
-    PublicControlCa, Query, QueryKind, StorageResult, Store, View, CONTROL_ROLE_EFFECT_VERSION,
-    DEFAULT_PAGE_SIZE,
+    PermanentReconcileItem, PublicControlCa, Query, QueryKind, StorageResult, Store, View,
+    CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE,
 };
 use canaveral_store::{
     replication::{
@@ -343,6 +343,14 @@ struct LeasedWork {
     placed: bool,
 }
 
+/// Every slot in which `item` can have a copy, also one that is leaving and
+/// the extra ones of a service that moves off a host.
+fn slots(item: &PermanentReconcileItem) -> impl Iterator<Item = u16> + '_ {
+    (0..item.replicas)
+        .chain(item.retiring)
+        .chain(item.standins.iter().copied())
+}
+
 async fn leased_work(
     store: &SqliteStore,
     committed: &Configuration,
@@ -375,11 +383,9 @@ async fn leased_work(
                 } => Some((item, kind)),
                 _ => None,
             });
-        for (item, kind, replica) in work.flat_map(|(item, kind)| {
-            (0..item.replicas)
-                .chain(item.retiring)
-                .map(move |slot| (item, kind, slot))
-        }) {
+        for (item, kind, replica) in
+            work.flat_map(|(item, kind)| slots(item).map(move |slot| (item, kind, slot)))
+        {
             let object = item.object;
             let query = QueryKind::PermanentExecution { object, replica };
             let slot = match view(store, actor, query).await {
@@ -654,6 +660,27 @@ mod tests {
             identity: identity(2),
         };
         assert!(!ends_sole_control_node(&sole, &remove));
+    }
+
+    #[test]
+    fn every_copy_of_a_service_counts_where_it_is() {
+        let item = PermanentReconcileItem {
+            object: canaveral_domain::Object {
+                collection: Collection::Permanent {
+                    project: canaveral_domain::ProjectScope {
+                        organisation_id: Uuid::from_u128(1),
+                        project_id: Uuid::from_u128(2),
+                    },
+                    resource_kind: PermanentKind::Service,
+                },
+                id: Uuid::from_u128(3),
+            },
+            replicas: 2,
+            retiring: Some(4),
+            standins: vec![30, 31],
+            moving: true,
+        };
+        assert_eq!(slots(&item).collect::<Vec<_>>(), [0, 1, 4, 30, 31]);
     }
 
     #[test]
