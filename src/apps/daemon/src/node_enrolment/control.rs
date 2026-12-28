@@ -4316,11 +4316,12 @@ mod tests {
         .await
         .unwrap();
         assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+        // The control node is a host too, for no organisation in particular.
         let current = cluster(&host.store).await.unwrap();
         let node = current
             .nodes
             .iter()
-            .find(|node| !node.cluster.roles.host.is_empty())
+            .find(|node| node.id != host.controller.node_id)
             .unwrap();
         let configured = host
             .store
@@ -4345,7 +4346,10 @@ mod tests {
             }))
             .await
             .unwrap();
-        assert!(matches!(configured, Outcome::V1(Applied::Resource(_))));
+        assert!(
+            matches!(configured, Outcome::V1(Applied::Resource(_))),
+            "{configured:?}"
+        );
         host.scan().await;
         assert!(!host.reserved(low).await);
         assert!(host.reserved(vm).await);
