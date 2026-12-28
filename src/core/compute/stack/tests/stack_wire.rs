@@ -433,7 +433,7 @@ fn a_cluster_says_what_it_can_do_in_its_contract() {
         "PermanentContainer": {"properties": {"environment": {}}},
         "VolumeSpec": {"properties": {"name": {}}},
         "VolumeResource": {"properties": {"managedBy": {}}},
-        "ServiceSpec": {"properties": {"internetAccess": {}}},
+        "PermanentServiceConfig": {"properties": {"internetAccess": {}}},
     }}});
     let all = Support::of(&current);
     assert!(all.images && all.environment && all.volumes && all.internet);
@@ -441,4 +441,8 @@ fn a_cluster_says_what_it_can_do_in_its_contract() {
         Support::of(&json!({"components": {"schemas": {"VolumeSpec": {"properties": {}}}}}));
     assert!(!older.images && !older.environment && !older.volumes && !older.internet);
     assert!(!all.secrets);
+    // The names above are those of the contract that the daemon serves.
+    let served = include_str!("../../../api/openapi.json");
+    let served = Support::of(&serde_json::from_str(served).unwrap());
+    assert!(served.images && served.environment && served.internet);
 }

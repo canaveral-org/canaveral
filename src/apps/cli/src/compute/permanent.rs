@@ -139,6 +139,9 @@ pub(super) enum Command {
         version: Option<u64>,
     },
     /// Give a service internet access, or take it away. Its copies are replaced.
+    ///
+    /// With access, a service runs only on a node with a verified internet
+    /// connection. It stops and waits while there is none.
     InternetAccess {
         /// Name in this project, or ID.
         #[arg(value_name = "NAME_OR_ID")]
