@@ -7,8 +7,6 @@ use canaveral_sdk::{
     CanaveralClient, Error,
 };
 use gpui_kit::{App, AppContext as _, Entity};
-use serde::de::DeserializeOwned;
-use serde_json::Value;
 
 use super::{
     live::Live,
@@ -52,10 +50,6 @@ pub fn project_lists(
     })
 }
 
-fn typed<T: DeserializeOwned>(value: Value) -> Option<T> {
-    serde_json::from_value(value).ok()
-}
-
 /// First the routes, then the services, then the volumes, so whatever one of
 /// them names was there to be read after it.
 async fn lists(
@@ -66,19 +60,19 @@ async fn lists(
     let api = client.clone();
     let routes = all(
         move |page| api.list_routes(organisation, project, page),
-        typed,
+        |value| serde_json::from_value(value).ok(),
     )
     .await?;
     let api = client.clone();
     let services = all(
         move |page| api.list_services(organisation, project, page),
-        typed,
+        |value| serde_json::from_value(value).ok(),
     )
     .await?;
     let api = client.clone();
     let volumes = all(
         move |page| api.list_volumes(organisation, project, page),
-        typed,
+        |value| serde_json::from_value(value).ok(),
     )
     .await?;
     Ok(ProjectLists {
