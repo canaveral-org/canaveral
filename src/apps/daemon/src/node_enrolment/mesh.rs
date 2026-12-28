@@ -52,9 +52,16 @@ const REPAIR_RETRY_MAX: Duration = Duration::from_secs(30);
 /// How often a repair that keeps failing is reported again at warning level.
 #[cfg(any(test, target_os = "linux"))]
 const REPAIR_REMINDER: Duration = Duration::from_secs(60);
-const KEY_FILE: &str = "mesh-key.json";
+pub(crate) const KEY_FILE: &str = "mesh-key.json";
 const STATUS_FILE: &str = "mesh-status.json";
 const CONTACT_INTERVAL: Duration = Duration::from_secs(5);
+/// How soon a contact that did not reach control is tried again. A grant lasts
+/// 20 s and is renewed every 5 s, so at the ordinary pace one contact lost just
+/// as control returns can outlast the grant and stop the traffic between hosts.
+const CONTACT_RETRY: Duration = Duration::from_secs(1);
+/// The lost contacts in a row that are tried again soon, which is as long as a
+/// grant can last. After those the ordinary pace is enough.
+const CONTACT_RETRIES: u32 = 20;
 /// How often the daemon refreshes the status report from the worker.
 const STATUS_REFRESH: Duration = Duration::from_millis(500);
 /// How long a status report may serve admission-dependent answers: three
@@ -198,7 +205,23 @@ impl IdentityFile {
         Ok(())
     }
 
+    /// Whether other nodes do not know the current key yet.
+    pub(crate) fn pending(directory: &Path) -> Result<bool, Failure> {
+        Ok(load::<Self>(&directory.join(KEY_FILE))?.is_some_and(|record| record.key.pending))
+    }
+
     pub(crate) fn rotate(directory: &Path) -> Result<(), Failure> {
+        Self::replace_key(directory, false)
+    }
+
+    /// A new key for a node restored from a backup. The mesh worker finds no
+    /// journal of peer plans on the new machine, and starts one only for the
+    /// first use of a key.
+    pub(crate) fn rotate_restored(directory: &Path) -> Result<(), Failure> {
+        Self::replace_key(directory, true)
+    }
+
+    fn replace_key(directory: &Path, restored: bool) -> Result<(), Failure> {
         let _lock = member::lock_state(directory)?;
         let path = directory.join(KEY_FILE);
         let mut record = load::<Self>(&path)?.ok_or_else(|| local("no local mesh identity"))?;
@@ -206,7 +229,7 @@ impl IdentityFile {
             return Err(local("the current mesh key is still pending publication"));
         }
         let mut next = LocalKey::generate()?;
-        next.first_use = record.key.first_use;
+        next.first_use = restored || record.key.first_use;
         next.previous_public = Some(record.key.public());
         record.key = next;
         save(&path, &record, true)
@@ -1371,6 +1394,17 @@ pub(super) async fn drive_pinned<F, Fut>(
     contact(config, locator, directory, runtime, pin, probes, fetch).await;
 }
 
+/// Whether a plan fetch failed before a working control could answer it.
+fn in_transit(error: &Failure) -> bool {
+    matches!(
+        error,
+        Failure::Network | Failure::Api(ErrorCode::ControlLeaderRequired | ErrorCode::Unavailable)
+    ) || matches!(
+        super::member::control_contact_condition(error),
+        Some("control_endpoint_unreachable" | "control_tls_incomplete")
+    )
+}
+
 /// The contact rounds of a host that can run the native worker.
 async fn contact<F, Fut>(
     config: Config,
@@ -1406,6 +1440,8 @@ async fn contact<F, Fut>(
     // The coming round was started early to report an exclusion. It cannot
     // start another one, so at most one extra fetch follows a regular round.
     let mut brought_forward = false;
+    // Contacts in a row that did not reach control.
+    let mut lost = 0_u32;
     let mut endpoint = locator.locate();
     let mut unlocated_logged = false;
     loop {
@@ -1447,6 +1483,8 @@ async fn contact<F, Fut>(
             }
             continue;
         };
+        let started = tokio::time::Instant::now();
+        let mut unreached = false;
         let mut excluded = false;
         let update = async {
             if client.is_none() {
@@ -1495,6 +1533,11 @@ async fn contact<F, Fut>(
                     "mesh plan request timed out".into(),
                 )),
             };
+            unreached = match &result {
+                Ok(Ok(_)) => false,
+                Ok(Err(error)) => in_transit(error),
+                Err(_) => true,
+            };
             if fetch_error != previous_fetch_error {
                 if let Some((condition, error)) = &fetch_error {
                     tracing::warn!(condition, %error, "mesh plan fetch failed");
@@ -1537,6 +1580,11 @@ async fn contact<F, Fut>(
         brought_forward = excluded && !brought_forward;
         if brought_forward {
             interval.reset_immediately();
+        }
+        lost = if unreached { lost.saturating_add(1) } else { 0 };
+        let retry = tokio::time::Instant::now() + CONTACT_RETRY;
+        if (1..=CONTACT_RETRIES).contains(&lost) && retry < started + CONTACT_INTERVAL {
+            interval.reset_at(retry);
         }
     }
 }

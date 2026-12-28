@@ -108,6 +108,9 @@ enum Operation {
         #[arg(long)]
         system: bool,
     },
+    /// Restore this cluster's lost control node on this machine from a backup.
+    /// Stop the daemon first. The machine must have the lost node's addresses.
+    Restore(crate::state_backup::Restore),
     Status {
         #[arg(long, required = true)]
         local: bool,
@@ -188,19 +191,48 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         #[cfg(feature = "installer")]
         Operation::Installer(command) => {
+            // An earlier setup that still runs also keeps the network busy.
+            #[cfg(target_os = "linux")]
+            let takeover = command.adopts().map(crate::takeover::plan).transpose()?;
+            // A retry without the option goes on with what the first run recorded.
+            #[cfg(target_os = "linux")]
+            let resumes = takeover.is_none()
+                && command.installs()
+                && rustix::process::geteuid().is_root()
+                && {
+                    let moves = canaveral_install::unfinished_takeover()
+                        .map_err(|error| Failure::Startup(error.to_string()))?;
+                    crate::takeover::unused(&moves)?;
+                    !moves.is_empty()
+                };
+            #[cfg(target_os = "linux")]
+            if command.gives_back() {
+                crate::takeover::vacant()?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let takeover = None;
             // Say what this machine lacks before anything changes.
             // The installer itself refuses anybody but root.
             if command.manages_mesh() && rustix::process::geteuid().is_root() {
                 crate::host_network::suitable()?;
             }
+            #[cfg(target_os = "linux")]
+            if rustix::process::geteuid().is_root()
+                && command
+                    .runs_containers(canaveral_install::installed_runtime)
+                    .map_err(|error| Failure::Startup(error.to_string()))?
+            {
+                crate::host_runtime::suitable(takeover.is_some() || resumes)?;
+            }
             command
-                .run()
+                .run(takeover)
                 .map_err(|error| Failure::Startup(error.to_string()))
         }
         Operation::Serve(serve) => {
             Box::pin(serve.run(args.output)).await?;
             Ok(None)
         }
+        Operation::Restore(restore) => restore.run().await.map(Some),
         Operation::VmPlacement { state_dir, system } => {
             let state = config::state_path(system, state_dir)?;
             crate::node_enrolment::MemberState::vm_placement(&state).map(Some)
@@ -318,6 +350,7 @@ mod tests {
             "simulators status",
             "mesh-rotate-local",
             "vm-placement",
+            "restore",
             "status",
         ];
         expected.extend(

@@ -439,6 +439,11 @@ impl ControlState {
         }
     }
 
+    /// Whether a change of the control nodes, or its seal, is in flight.
+    pub(crate) fn changing(&self) -> bool {
+        self.pending.is_some() || self.seal_required
+    }
+
     /// The VM dispatch capability committed in `epoch` itself, never one
     /// inherited from an earlier epoch.
     pub(super) fn dispatch_support(&self, epoch: u64) -> Option<&super::vm_dispatch::Supported> {
@@ -1291,6 +1296,48 @@ pub(crate) fn rebase_for_recovery(
     }
     save_control_state(tx, &state)?;
     Ok(true)
+}
+
+/// Continue the trust chain at the position where a restored control node
+/// starts (`next`), with the roster unchanged. The new link follows the last
+/// one of the backup, so a worker that trusts any retained link can follow to
+/// it, and refuses the lost node's older position from then on.
+pub(crate) fn extend_for_restore(
+    tx: &Connection,
+    marker: StoreMarker,
+    old: &Membership,
+    next: &Membership,
+) -> StorageResult<()> {
+    let mut state = control_state(tx)?;
+    if state.changing() || old.membership() != next.membership() {
+        return Err(StoreError::Corrupt);
+    }
+    if !trusted(next) {
+        return Ok(());
+    }
+    let id = next.log_id().ok_or(StoreError::Corrupt)?;
+    let position = LogPosition::from_log_id(&id);
+    let local = PeerIdentity::from_marker(marker, 1);
+    // Still activated where it was: the voters did not change.
+    state.voter_activations = voter_activations(old, &state).ok_or(StoreError::Corrupt)?;
+    let trust_bundle = trust_bundle(next, &state.revoked_learner_cas);
+    let evidence = CommittedTrustEvidence {
+        installation_id: marker.installation_id,
+        epoch: marker.epoch,
+        position,
+        predecessor: Some(trust_configuration(local, old, &state)),
+        configuration: trust_configuration(local, next, &state),
+        predecessor_trust_bundle: Some(trust_bundle.clone()),
+        trust_bundle,
+        final_disposition: None,
+        predecessor_disposition: None,
+        archived_signatures: BTreeMap::new(),
+    };
+    state.evidence.insert(position.index, evidence);
+    if state.evidence.len() > RETAINED_EVIDENCE {
+        state.evidence.pop_first();
+    }
+    save_control_state(tx, &state)
 }
 
 pub(crate) fn apply_control_membership(

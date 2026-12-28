@@ -22,9 +22,10 @@ pub fn gauge(
 ) -> impl IntoElement {
     let reserved = reserved.map(|part| part.clamp(0., 1.)).filter(|p| *p > 0.);
     let ink = cx.theme().foreground.opacity(0.75);
+    let reserved_part = super::system::contrast(cx).band(0.3);
     let band = move |bounds, window: &mut Window| {
         if let Some(part) = reserved {
-            arc(bounds, 0., part, color.opacity(0.3), window);
+            arc(bounds, 0., part, color.opacity(reserved_part), window);
         }
     };
     let mark = move |bounds: Bounds<Pixels>, window: &mut Window| {
@@ -37,7 +38,7 @@ pub fn gauge(
     div()
         .relative()
         .flex_none()
-        .size(px(size))
+        .size(super::points(size))
         .child(layer(band))
         .child(ring(used, size, color, cx))
         .child(layer(mark))

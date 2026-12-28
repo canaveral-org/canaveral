@@ -81,6 +81,7 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | `cluster connect`, `cluster link` | Connect to a cluster with a link |
 | `status`, `installation`, `openapi` | The installation |
 | `recovery-key` | Offline recovery key |
+| `backup unlock` | Unlock a backup of the cluster state, offline |
 | `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
 | `use` | The organisation and project of later commands |

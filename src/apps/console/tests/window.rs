@@ -7,7 +7,7 @@ use canaveral_console::{
     api::Session,
     kit,
     model::{
-        palette::Appearance,
+        palette::{Appearance, Contrast},
         route::{Area, Route, AREAS},
         text,
     },
@@ -24,7 +24,7 @@ use gpui_kit::{
 /// The menus at the top of the window, which come first for Tab. macOS shows
 /// them at the top of the screen instead.
 const MENUS: &[&str] = if cfg!(target_os = "linux") {
-    &[text::APP_NAME, text::GO_MENU]
+    &[text::APP_NAME, text::GO_MENU, text::VIEW_MENU]
 } else {
     &[]
 };
@@ -345,6 +345,22 @@ async fn changing_the_appearance_keeps_the_place(cx: &mut TestAppContext) {
         for appearance in [Appearance::Dark, Appearance::Light] {
             kit::theme::apply(appearance, cx);
             window.render_frame(cx);
+            assert_eq!(shell.read(cx).route(), Route::Databases);
+            assert_eq!(focus(window), "Storage");
+        }
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn asking_for_more_contrast_keeps_the_place(cx: &mut TestAppContext) {
+    in_shell(cx, |shell, window, cx| {
+        press(window, cx, &["shift-tab", "shift-tab", "up", "enter"]);
+        let usual = kit::colors(cx).quiet;
+        for contrast in [Contrast::More, Contrast::Usual] {
+            kit::system::set_contrast(contrast, cx);
+            window.render_frame(cx);
+            assert_eq!(kit::colors(cx).quiet == usual, contrast == Contrast::Usual);
             assert_eq!(shell.read(cx).route(), Route::Databases);
             assert_eq!(focus(window), "Storage");
         }

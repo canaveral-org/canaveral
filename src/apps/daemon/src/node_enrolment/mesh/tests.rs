@@ -890,10 +890,17 @@ fn durable_mesh_identity_rotates_without_disclosing_the_private_key() {
     assert_eq!(reopened.key.public(), public);
     first.published(&directory).unwrap();
     IdentityFile::rotate(&directory).unwrap();
-    let rotated = IdentityFile::open_or_create(&directory, local, None).unwrap();
+    let mut rotated = IdentityFile::open_or_create(&directory, local, None).unwrap();
     assert_ne!(rotated.key.public(), public);
     assert_eq!(rotated.key.previous_public, Some(public));
     assert!(!rotated.key.first_use && rotated.key.pending);
+    // A restore brings no journal of peer plans, so the worker starts one.
+    let public = rotated.key.public();
+    rotated.published(&directory).unwrap();
+    IdentityFile::rotate_restored(&directory).unwrap();
+    let restored = IdentityFile::open_or_create(&directory, local, None).unwrap();
+    assert_eq!(restored.key.previous_public, Some(public));
+    assert!(restored.key.first_use && restored.key.pending);
     assert!(IdentityFile::open_or_create(
         &directory,
         SubjectId {
@@ -1676,7 +1683,10 @@ enum Answer {
     Plan(u64, &'static [u128]),
     /// The same, but only after the challenge's grant window has passed.
     Late(u64, &'static [u128]),
-    Fail,
+    /// Control is there and refuses.
+    Refuse,
+    /// Nothing answers, which takes this many seconds to find out.
+    Lost(u64),
 }
 
 /// Runs the daemon's contact rounds against the worker state machine until
@@ -1712,7 +1722,11 @@ async fn fetches(script: &[Answer]) -> Vec<(Duration, Option<u64>)> {
                     time.set(time.get() + GRANT_DURATION);
                     (revision, peers)
                 }
-                Some(Answer::Fail) => return Err(unavailable()),
+                Some(Answer::Refuse) => return Err(Failure::Api(ErrorCode::RateLimited)),
+                Some(Answer::Lost(seconds)) => {
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                    return Err(Failure::Network);
+                }
                 None => std::future::pending().await,
             };
             let peers: Vec<_> = peers.iter().map(|&node| Uuid::from_u128(node)).collect();
@@ -1771,13 +1785,13 @@ async fn an_enforced_exclusion_is_read_back_at_once_and_only_once() {
 
 #[tokio::test(start_paused = true)]
 async fn a_refused_plan_or_failed_read_back_keeps_the_normal_cadence() {
-    use Answer::{Fail, Late, Plan};
+    use Answer::{Late, Plan, Refuse};
     let fetches = fetches(&[
         Plan(10, &[3, 4]),
         Late(11, &[4]),
         Plan(12, &[4]),
-        Fail,
-        Fail,
+        Refuse,
+        Refuse,
         Plan(13, &[4]),
     ])
     .await;
@@ -1794,6 +1808,40 @@ async fn a_refused_plan_or_failed_read_back_keeps_the_normal_cadence() {
             (25, Some(13)),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_contact_that_does_not_reach_control_is_tried_again_soon() {
+    use Answer::{Lost, Plan};
+    // Control is back 1.5 s after the first loss: a grant of 20 s that was
+    // renewed 5 s before is still there.
+    let short = fetches(&[Plan(10, &[3]), Lost(0), Lost(0), Plan(11, &[3])]).await;
+    assert_eq!(
+        schedule(&short),
+        [
+            (0, None),
+            (5, Some(10)),
+            (6, Some(10)),
+            (7, Some(10)),
+            (12, Some(11)),
+        ]
+    );
+    // Dropped packets take as long to notice as the ordinary pace: no faster.
+    let slow = fetches(&[Plan(10, &[3]), Lost(4), Plan(11, &[3])]).await;
+    assert_eq!(
+        schedule(&slow),
+        [(0, None), (5, Some(10)), (10, Some(10)), (15, Some(11))]
+    );
+    // A long outage returns to the ordinary pace, and a success ends the count.
+    let mut script = vec![Lost(0); 22];
+    script.extend([Plan(10, &[3]), Lost(0)]);
+    let long: Vec<_> = fetches(&script)
+        .await
+        .iter()
+        .map(|f| f.0.as_secs())
+        .collect();
+    let expected: Vec<_> = (0..=20).chain([25, 30, 35, 36]).collect();
+    assert_eq!(long, expected);
 }
 
 #[test]
