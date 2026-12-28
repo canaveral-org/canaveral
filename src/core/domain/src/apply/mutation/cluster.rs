@@ -612,7 +612,7 @@ pub(in crate::apply) fn prepare(
         } => levels::choose(reader, *project, *work_kind, *id, *level),
         Mutation::NoteWaiting { slots, .. } => levels::note_waiting(reader, at, slots),
         Mutation::SetNodeDefaults { roles, budgets } => {
-            // Only for log entries from before store schema 64. A new
+            // Only for log entries from before settings were stored. A new
             // change is recorded, as `ChangeJoinDefaults`.
             let previous = node_defaults(reader)?;
             expect_version(previous.version, version)?;
