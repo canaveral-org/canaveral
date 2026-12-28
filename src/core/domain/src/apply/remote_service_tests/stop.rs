@@ -651,6 +651,10 @@ fn a_planned_stop_or_start_names_no_lost_replica_while_its_host_answers() {
         report(&mut tx, work, sequence, RemoteResult::Absent);
     }
     drive(&mut tx, object);
+    for host in [HOST, SECOND] {
+        confirm_network_cleanup(&mut tx, object, host);
+    }
+    drive(&mut tx, object);
     let next = work(&tx, object, 1);
     assert!(next.permit.id > works[2].permit.id);
     report(&mut tx, next, 1, RemoteResult::Accepted);
