@@ -115,8 +115,8 @@ function write(output, zip, files) {
 }
 
 /** Describes and signs a freshly notarised app as a dev build. The key is at hand here, so nothing of the app runs. */
-export function describe({ app, zip, output, env = process.env, check = path => checkApp(path, { signature: 'developer-id', run: false }) }) {
-  const build = check(app), executable = readFileSync(join(app, 'Contents/MacOS', EXECUTABLE));
+export function describe({ app, zip, output, env = process.env, check = checkApp }) {
+  const build = check(app, { signature: 'developer-id', run: false }), executable = readFileSync(join(app, 'Contents/MacOS', EXECUTABLE));
   // A Console without the keys could never update again.
   for (const key of new Set([...publicKeys('dev', env), ...publicKeys('stable', env)])) {
     if (!executable.includes(key)) throw new Error('The app was built without the current update keys.');
@@ -219,6 +219,9 @@ export function newKeys({ repository, run }) {
   const places = ['console-signing', 'release-signing'], names = [...new Set(Object.values(TRACKS))];
   // GitHub makes a missing environment, without protection, when a value is set.
   for (const name of places) run('gh', ['api', `repos/${repository}/environments/${name}`]);
+  // A Console that is out there trusts the old keys only, also when a variable got lost.
+  const tags = JSON.parse(run('gh', ['api', `repos/${repository}/git/matching-refs/tags/console-`]));
+  if (tags.length) throw new Error('Builds of the Console are published already, and new keys would strand every installed one. If a variable is lost, set it to the old public key again: the published apps contain it.');
   const existing = JSON.parse(run('gh', ['variable', 'list', '--repo', repository, '--env', 'console-signing', '--json', 'name'])).map(item => item.name);
   // The variables of console-signing go last, so both are there only after a run that finished.
   if (names.every(name => existing.includes(name))) throw new Error('console-signing has both update keys already. Replacing them would strand every installed Console. If no build was published with them, delete the two variables there and run this again.');
@@ -247,8 +250,9 @@ const commands = {
     return `Signed dev build ${build} of version ${version}.`;
   },
   promote(args) {
-    const { from, track, output } = options(args, ['from', 'track', 'output']);
-    const { build } = promote({ from: resolve(from), track, output: resolve(output) });
+    const { from, track, output, 'github-output': facts } = options(args, ['from', 'track', 'output'], ['github-output']);
+    const { build, commit } = promote({ from: resolve(from), track, output: resolve(output) });
+    if (facts) writeFileSync(facts, `commit=${commit}\n`, { flag: 'a' });
     return `Signed build ${build} for the ${track} track.`;
   },
   async next(args) {

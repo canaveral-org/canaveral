@@ -28,7 +28,11 @@ function dev(root, number, { env = preview, keys = `${PREVIEW.text},${STABLE.tex
   mkdirSync(join(app, 'Contents/MacOS'), { recursive: true });
   writeFileSync(join(app, 'Contents/MacOS', EXECUTABLE), `binary ${keys}`);
   writeFileSync(zip, `archive ${number}`);
-  describe({ app, zip, output, env, check: () => ({ version: '1.2.3', build: number, commit: String(number % 10).repeat(40) }) });
+  describe({ app, zip, output, env, check: (path, options) => {
+    // The key is within reach here, so the app must not run.
+    assert.deepEqual([path, options], [app, { signature: 'developer-id', run: false }]);
+    return { version: '1.2.3', build: number, commit: String(number % 10).repeat(40) };
+  } });
   return output;
 }
 
@@ -169,8 +173,9 @@ test('a signing environment that another branch could reach is refused', async (
 
 test('new keys go to GitHub only, each private half to its own environment', () => {
   const calls = [];
-  const run = existing => (command, args, input) => {
+  const run = (existing, tags = []) => (command, args, input) => {
     calls.push({ args, input });
+    if (args[1]?.includes('/matching-refs/')) return JSON.stringify(tags);
     return args[1] === 'list' ? JSON.stringify(existing) : '';
   };
   const printed = newKeys({ repository: 'o/r', run: run([]) });
@@ -187,6 +192,10 @@ test('new keys go to GitHub only, each private half to its own environment', () 
   assert.throws(() => newKeys({ repository: 'o/r', run: run(both.map(name => ({ name }))) }), /strand every installed Console/);
   // A run that stopped part way can be repeated, and a missing environment stops it before anything is set.
   assert.doesNotThrow(() => newKeys({ repository: 'o/r', run: run([{ name: both[0] }]) }));
+  // Once a build is out, a lost variable is no reason for new keys.
+  calls.length = 0;
+  assert.throws(() => newKeys({ repository: 'o/r', run: run([{ name: both[0] }], [{ ref: 'refs/tags/console-dev-1' }]) }), /published already/);
+  assert.ok(!calls.some(({ args }) => args[1] === 'set'));
   calls.length = 0;
   assert.throws(() => newKeys({ repository: 'o/r', run: (command, args) => { calls.push({ args }); throw new Error('404'); } }), /404/);
   assert.deepEqual(calls.map(({ args }) => args[0]), ['api']);

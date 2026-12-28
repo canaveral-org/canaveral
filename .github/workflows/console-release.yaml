@@ -109,7 +109,7 @@ jobs:
           STABLE: ${{ vars.CONSOLE_STABLE_UPDATE_PUBLIC_KEY }}
         run: |
           if [ -z "$PREVIEW" ] || [ -z "$STABLE" ]; then
-            echo 'The console-signing environment has no update keys. Run console-update.mjs new-keys.' >&2
+            echo 'The console-signing environment misses an update key. If no build was ever published, run console-update.mjs new-keys. Otherwise put the old public key back.' >&2
             exit 1
           fi
           printf 'preview=%s\nstable=%s\n' "$PREVIEW" "$STABLE" >> "$GITHUB_OUTPUT"
@@ -211,6 +211,7 @@ jobs:
     outputs:
       preview: ${{ vars.CONSOLE_PREVIEW_UPDATE_PUBLIC_KEY }}
       stable: ${{ vars.CONSOLE_STABLE_UPDATE_PUBLIC_KEY }}
+      commit: ${{ steps.sign.outputs.commit }}
     env:
       SOURCE: ${{ needs.guard.outputs.source }}
       CONSOLE_PREVIEW_UPDATE_PUBLIC_KEY: ${{ vars.CONSOLE_PREVIEW_UPDATE_PUBLIC_KEY }}
@@ -227,9 +228,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "$SOURCE" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/source"
       - name: Verify its signature and sign it for the track
+        id: sign
         env:
           CONSOLE_UPDATE_KEY: ${{ inputs.track == 'stable' && secrets.CONSOLE_STABLE_UPDATE_KEY || secrets.CONSOLE_PREVIEW_UPDATE_KEY }}
-        run: node tools/release/console-update.mjs promote --from "$RUNNER_TEMP/source" --track "$TRACK" --output "$RUNNER_TEMP/update"
+        run: node tools/release/console-update.mjs promote --from "$RUNNER_TEMP/source" --track "$TRACK" --output "$RUNNER_TEMP/update" --github-output "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: console-update-promoted
@@ -237,10 +239,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # What a Mac that downloads the app does, with no key within reach.
+  # What a Mac that downloads the app does, with no key within reach. Each build
+  # has a job of its own, so an old one that fails does not hold up the new one.
   check:
-    needs: [sign, promote]
-    if: ${{ !cancelled() && (needs.sign.result == 'success' || needs.promote.result == 'success') }}
+    needs: sign
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
@@ -254,24 +256,49 @@ jobs:
           node-version: '24.11.0'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: console-update-*
-          path: updates
-      - name: Check, assess and run each app
+          name: console-update-dev
+          path: update
+      - name: Check, assess and run the app
         run: |
-          for update in updates/*; do
-            unpacked="$RUNNER_TEMP/$(basename "$update")"
-            ditto -x -k "$update"/canaveral-console-*.zip "$unpacked"
-            app="$unpacked/Canaveral Console.app"
-            xcrun stapler validate "$app"
-            spctl --assess --type execute --verbose=2 "$app"
-            node tools/release/console-app.mjs check --app "$app" --signature developer-id
-          done
+          ditto -x -k update/canaveral-console-*.zip "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/Canaveral Console.app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          node tools/release/console-app.mjs check --app "$app" --signature developer-id
+
+  # The bundle may have changed since the promoted build was made, so the script
+  # of its own commit checks it. The signed description names that commit.
+  check-promoted:
+    needs: promote
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.promote.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.11.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: console-update-promoted
+          path: update
+      - name: Check, assess and run the app
+        run: |
+          ditto -x -k update/canaveral-console-*.zip "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/Canaveral Console.app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          node tools/release/console-app.mjs check --app "$app" --signature developer-id
 
   # The only job that may write. It has no key and refuses a build whose
   # signature does not match.
   publish:
-    needs: [keys, sign, promote, check]
-    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    needs: [keys, promote, check, check-promoted]
+    if: ${{ !cancelled() && (needs.check.result == 'success' || needs.check-promoted.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -289,11 +316,17 @@ jobs:
         with:
           node-version: '24.11.0'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.check.result == 'success'
         with:
-          pattern: console-update-*
-          path: updates
+          name: console-update-dev
+          path: updates/console-update-dev
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.check-promoted.result == 'success'
+        with:
+          name: console-update-promoted
+          path: updates/console-update-promoted
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: needs.sign.result == 'success'
+        if: needs.check.result == 'success'
         with:
           subject-path: updates/console-update-dev/canaveral-console-*.zip
       - name: Publish each build on its track
