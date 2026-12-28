@@ -375,7 +375,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&project.map(), thing),
         (
             Tone::Warning,
-            "2 of 3 healthy. No node has enough of its budget free"
+            "2 of 3 healthy. No machine has enough room left"
         )
     );
 }

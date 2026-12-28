@@ -8078,6 +8078,7 @@ coverage:
           - installation::a_rename_on_an_old_version_says_so_and_reads_again
           - canaveral_console::model::text::installation::tests::every_diagnostic_has_a_label
           - canaveral_console::model::format::tests::sizes_use_binary_units
+          - canaveral_console::model::format::tests::sizes_to_read_have_the_units_that_people_know
           - canaveral_console::model::format::tests::durations_name_their_two_largest_units
   - capabilities:
       - feature:console-organisations

@@ -76,28 +76,28 @@ pub fn manager(manager: &PermanentManager) -> String {
 pub fn block_reason(reason: &PlacementBlockReason) -> String {
     use PlacementBlockReason::*;
     let text = match reason {
-        NoEligibleHost => "no node can take it",
-        TenancyNotDedicated => "it needs a node of its own, and none is dedicated",
-        PlatformUnsupported => "no node runs its platform",
-        RoleMissing => "no node has the host role it needs",
-        HostJoining => "the node is still joining",
-        HostRemoved => "the node was removed",
-        HostFenced => "the node is fenced",
-        HostDraining => "the node is draining",
-        HostNotEnrolled => "the node is not enrolled",
-        HostOutdated => "the node runs an earlier version that cannot run it",
-        MeshAdmissionMissing => "the node is not admitted to the mesh",
+        NoEligibleHost => "no machine can take it",
+        TenancyNotDedicated => "it needs a machine of its own, and none is dedicated",
+        PlatformUnsupported => "no machine runs its platform",
+        RoleMissing => "no machine has the host role it needs",
+        HostJoining => "the machine is still joining",
+        HostRemoved => "the machine was removed",
+        HostFenced => "the machine is fenced",
+        HostDraining => "the machine is draining",
+        HostNotEnrolled => "the machine is not enrolled",
+        HostOutdated => "the machine runs an earlier version that cannot run it",
+        MeshAdmissionMissing => "the machine is not admitted to the mesh",
         ProjectNetworkPoolExhausted => "the project's network addresses are used up",
-        ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",
-        ProjectHostAddressesExhausted => "the project's addresses on the node are used up",
-        HostProjectNetworkLimit => "the node holds as many project networks as it may",
+        ProjectHostSlicesExhausted => "the project's network slices on machines are used up",
+        ProjectHostAddressesExhausted => "the project's addresses on the machine are used up",
+        HostProjectNetworkLimit => "the machine holds as many project networks as it may",
         ProjectNetworkCleanupPending => {
-            "the project's network on the node is still being cleaned up"
+            "the project's network on the machine is still being cleaned up"
         }
-        VolumeHostMismatch => "its volumes are on another node",
+        VolumeHostMismatch => "its volumes are on another machine",
         CapacityHeld => "the capacity it needs is held",
-        ArchitectureMismatch => "no node has its architecture",
-        InsufficientBudget => "no node has enough of its budget free",
+        ArchitectureMismatch => "no machine has the processor it needs",
+        InsufficientBudget => "no machine has enough room left",
         ImageSourceNotAllowed => "its image source is not allowed",
         ImagesUnresolved => "its images are not resolved yet",
         VolumeUnavailable => "a volume it needs is unavailable",
@@ -119,11 +119,11 @@ pub fn condition(condition: &PermanentCondition) -> String {
         ReferenceUnresolved => "A reference is not resolved",
         VolumeNotReady => "A volume is not ready",
         VolumeWriterBusy => "A volume is in use by another writer",
-        VolumeDetachHeld => "A volume is still held by its old node",
+        VolumeDetachHeld => "A volume is still held by its old machine",
         PublicationPending => "Its publication is pending",
         ReadinessPending => "Its readiness is pending",
         NotReady => "Not ready",
-        HostUncertain => "Its node's state is uncertain",
+        HostUncertain => "Its machine's state is uncertain",
         ManagementDrift => "It drifted from its manager",
         DeletionPending => "Its deletion is pending",
         ScalingDown => "Scaling down",
@@ -234,11 +234,11 @@ mod tests {
         };
         assert_eq!(
             condition(&blocked),
-            "Placement blocked: no node has enough of its budget free."
+            "Placement blocked: no machine has enough room left."
         );
         assert_eq!(
             placement_blocked(std::slice::from_ref(&blocked)).as_deref(),
-            Some("placement blocked, no node has enough of its budget free")
+            Some("placement blocked, no machine has enough room left")
         );
         let later = PermanentCondition {
             reason: "later_reason".into(),

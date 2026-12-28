@@ -222,8 +222,8 @@ async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
         &[
             "Waiting for a machine",
             "Without a machine",
-            "2 copies cannot be placed: no node has enough of its budget free.",
-            "1 copy cannot be placed: the node is draining.",
+            "2 copies cannot be placed: no machine has enough room left.",
+            "1 copy cannot be placed: the machine is draining.",
         ],
     );
     assert!(!tree.contains(words::VOLUMES), "{tree}");

@@ -65,6 +65,21 @@ pub fn bytes(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// A size with the units that people know, such as "512 MB" for what the API
+/// and the forms call 512 MiB.
+pub fn size(size: u64) -> String {
+    plain(&bytes(size))
+}
+
+/// As [`size`], without rounding, for a size that someone chose.
+pub fn exact_size(size: u64) -> String {
+    plain(&exact_bytes(size))
+}
+
+fn plain(size: &str) -> String {
+    size.replacen(".0 ", " ", 1).replacen("iB", "B", 1)
+}
+
 /// A length of time in its two largest units, such as "1 day 2 hours".
 pub fn duration(seconds: u64) -> String {
     let parts = [
@@ -181,6 +196,15 @@ mod tests {
         assert_eq!(bytes(1536), "1.5 KiB");
         assert_eq!(bytes(2 * 1024 * 1024), "2.0 MiB");
         assert_eq!(bytes(3 << 50), "3.0 PiB");
+    }
+
+    #[test]
+    fn sizes_to_read_have_the_units_that_people_know() {
+        assert_eq!(size(512 << 20), "512 MB");
+        assert_eq!(size(1536 << 20), "1.5 GB");
+        assert_eq!(size(10 << 20 | 1), "10 MB");
+        assert_eq!(size(12), "12 bytes");
+        assert_eq!(exact_size(1280 << 20), "1280 MB");
     }
 
     #[test]

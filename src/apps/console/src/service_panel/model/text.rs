@@ -48,16 +48,10 @@ pub fn measure(measure: Measure, several: bool) -> String {
     }
 }
 
-/// A size with the units that people know, as the map of the cluster has them:
-/// "512 MB" is what the API and the forms call 512 MiB.
-fn plain(size: &str) -> String {
-    size.replacen(".0 ", " ", 1).replacen("iB", "B", 1)
-}
-
 fn amount(measure: Measure, amount: u64) -> String {
     match measure {
         Measure::Processor => format::cpu(amount),
-        Measure::Memory => plain(&format::bytes(amount)),
+        Measure::Memory => format::size(amount),
     }
 }
 
@@ -246,9 +240,4 @@ pub fn volume_health(health: VolumeHealth) -> &'static str {
         VolumeHealth::Unavailable => "Not available",
         VolumeHealth::Gone => "No longer exists",
     }
-}
-
-/// A size that someone chose.
-pub fn size(bytes: u64) -> String {
-    plain(&format::exact_bytes(bytes))
 }

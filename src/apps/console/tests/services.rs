@@ -171,15 +171,15 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
     expect(
         &tree,
         &[
-            "1 of 4 copies healthy, 1 broken, 1 without a node",
+            "1 of 4 copies healthy, 1 broken, 1 without a machine",
             // Ada is not an operator, who alone may list the nodes.
-            &format!("Copy 1: healthy. On node {NODE_ONE}."),
-            &format!("Copy 2: starting. On node {NODE_TWO}. Its node is starting it."),
+            &format!("Copy 1: healthy. On machine {NODE_ONE}."),
+            &format!("Copy 2: starting. On machine {NODE_TWO}. Its machine is starting it."),
             "Copy 3: broken.",
             "It stopped and was started again, and does not pass its health check.",
             // The limit in the way, and what a copy asks for.
-            "1 copy cannot be placed: no node has enough of its budget free.",
-            "Each copy asks for 0.5 CPUs, 512.0 MiB memory, 1.0 GiB disk.",
+            "1 copy cannot be placed: no machine has enough room left.",
+            "Each copy asks for 0.5 CPUs, 512 MB memory, 1 GB disk.",
             "error: DATABASE_URL is not set",
         ],
     );
@@ -267,10 +267,10 @@ async fn copies_that_wait_for_different_reasons_are_told_apart(cx: &mut TestAppC
     expect(
         &spoken(cx, window),
         &[
-            "0 of 3 copies healthy, 3 without a node",
-            "2 copies cannot be placed: no node has its architecture.",
-            "The service is made for x86-64. It needs a node with that processor.",
-            "1 copy cannot be placed: the node is draining.",
+            "0 of 3 copies healthy, 3 without a machine",
+            "2 copies cannot be placed: no machine has the processor it needs.",
+            "The service is made for x86-64. It needs a machine with that processor.",
+            "1 copy cannot be placed: the machine is draining.",
         ],
     );
 
@@ -375,7 +375,7 @@ async fn a_copy_that_starts_for_the_first_time_has_no_last_error(cx: &mut TestAp
     let answers = vec![ok(one_copy("starting", 0)), ok(output)];
     let (window, _) = on_service(cx, &fixture, answers).await;
     let tree = spoken(cx, window);
-    expect(&tree, &["Copy 1: starting.", "Its node is starting it."]);
+    expect(&tree, &["Copy 1: starting.", "Its machine is starting it."]);
     assert!(!tree.contains(words::LAST_ERROR_SECTION), "{tree}");
 }
 
@@ -396,9 +396,9 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
     expect(
         &tree,
         &[
-            "0 of 1 copy healthy, 1 not confirmed by its node",
+            "0 of 1 copy healthy, 1 not confirmed by its machine",
             "Copy 1: unknown.",
-            "Its node does not confirm whether it runs.",
+            "Its machine does not confirm whether it runs.",
         ],
     );
     assert!(!tree.contains("execution_supervision_lost"), "{tree}");
@@ -413,12 +413,12 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
     read_again(cx, &fixture, &shell, unsure);
     expect(
         &spoken(cx, window),
-        &["Its node is not sure of copy 1 (later_reason)."],
+        &["Its machine is not sure of copy 1 (later_reason)."],
     );
     let mut refused = one_copy("ready", 0);
     refused["conditions"] = condition("no_executor", Some("Replica 0, permit 1"));
     read_again(cx, &fixture, &shell, refused);
-    expect(&spoken(cx, window), &["A node refused to start copy 1."]);
+    expect(&spoken(cx, window), &["A machine refused to start copy 1."]);
 }
 
 #[gpui_kit::test]
@@ -517,7 +517,7 @@ async fn a_service_that_waits_for_an_image_or_an_update_says_what_helps(cx: &mut
         (
             "host_outdated",
             &public,
-            "Ask the operator to update Canaveral on the nodes.",
+            "Ask the operator to update Canaveral on the machines.",
         ),
     ] {
         let fixture = Fixture::signed_in();

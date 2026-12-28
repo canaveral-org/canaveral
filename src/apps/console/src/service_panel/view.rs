@@ -309,7 +309,11 @@ impl ServicePanel {
                 words::PROCESSOR,
                 format::cpu(needs.cpu_millicores),
             ),
-            limit("memory", words::MEMORY, words::size(needs.memory_bytes)),
+            limit(
+                "memory",
+                words::MEMORY,
+                format::exact_size(needs.memory_bytes),
+            ),
         ];
         let cards = look::cards("limit-cards", words::LIMITS, limits);
         look::part("limits", words::LIMITS, None, cards, cx)
@@ -590,7 +594,7 @@ impl ServicePanel {
                     cx,
                 ))
             }));
-            let size = said("size", size.map(words::size).unwrap_or_default())
+            let size = said("size", size.map(format::exact_size).unwrap_or_default())
                 .flex_none()
                 .text_color(colors.quiet);
             ended(index, Kind::Volume, text, size, cx)
