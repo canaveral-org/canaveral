@@ -4,7 +4,7 @@ use super::{
     PeerIdentity, PromiseScope, Replication, Revision, RPC_TIMEOUT,
 };
 use crate::{
-    database::{raft_state, save_raft_state, sql_error},
+    database::{decode, raft_state, save_raft_state, sql_error, sql_index},
     raft::{Entry, LogId, Membership, Payload, Vote, MEMBERSHIP, VOTE},
     Database,
 };
@@ -195,22 +195,49 @@ pub(crate) fn admits(
 /// A sealed final step waits for its joint step to apply. A later step to one
 /// voter list waits for that final step: judged against the joint state, it
 /// looks like a way around the seal, and a new node that replays a finished
-/// change would refuse the same append for ever.
-pub(super) fn judged(entries: &[Entry], applied: Option<LogId>) -> usize {
+/// change would refuse the same append for ever. The final step can also be
+/// in the log already, when this node went down before it applied.
+pub(super) fn judged(
+    tx: &Connection,
+    entries: &[Entry],
+    applied: Option<LogId>,
+) -> StorageResult<usize> {
     let mut finishes = false;
-    entries
-        .iter()
-        .position(|entry| {
-            let Payload::Control(proposed, effect) = &entry.payload else {
-                return false;
-            };
-            if effect.lease_seal.is_some() {
-                finishes = true;
-                return applied.is_none_or(|through| through.index < effect.previous.index);
-            }
-            finishes && proposed.get_joint_config().len() == 1
-        })
-        .unwrap_or(entries.len())
+    for (offset, entry) in entries.iter().enumerate() {
+        let Payload::Control(proposed, effect) = &entry.payload else {
+            continue;
+        };
+        let waits = if effect.lease_seal.is_some() {
+            finishes = true;
+            applied.is_none_or(|through| through.index < effect.previous.index)
+        } else {
+            proposed.get_joint_config().len() == 1
+                && (finishes || stores_final(tx, applied, entries[0].log_id.index)?)
+        };
+        if waits {
+            return Ok(offset);
+        }
+    }
+    Ok(entries.len())
+}
+
+/// Whether the log before `end` holds a sealed final step that has not applied.
+fn stores_final(tx: &Connection, applied: Option<LogId>, end: u64) -> StorageResult<bool> {
+    let after = applied.map_or(Ok(-1), |id| sql_index(id.index))?;
+    let mut query = tx
+        .prepare(
+            "SELECT entry FROM raft_log WHERE position > ?1 AND position < ?2
+             AND instr(entry, '\"lease_seal\":') > 0",
+        )
+        .map_err(sql_error)?;
+    let mut rows = query.query([after, sql_index(end)?]).map_err(sql_error)?;
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let entry: Entry = decode(&row.get::<_, Vec<u8>>(0).map_err(sql_error)?)?;
+        if matches!(&entry.payload, Payload::Control(_, effect) if effect.lease_seal.is_some()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl Replication {

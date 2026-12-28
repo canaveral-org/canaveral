@@ -196,6 +196,19 @@ impl IdentityValue for Verifier {
     }
 }
 
+impl IdentityValue for ProjectCanvas {
+    fn decode(record: Record) -> StorageResult<Self> {
+        match record {
+            Record::ProjectCanvas(value) => Ok(value),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+
+    fn encode(self) -> Record {
+        Record::ProjectCanvas(self)
+    }
+}
+
 impl IdentityValue for LeaseCredential {
     fn decode(record: Record) -> StorageResult<Self> {
         match record {
@@ -274,6 +287,10 @@ identity_key!(
 identity_key!(
     /// An organisation member's grant on a project.
     ProjectGrantKey(project: ProjectScope, member: Uuid) => ProjectGrant, GrantRow
+);
+identity_key!(
+    /// Where the blocks of a project's canvas stand.
+    ProjectCanvasKey(project: ProjectScope) => ProjectCanvas, ProjectCanvas
 );
 identity_key!(
     /// The project key a verifier is bound to.

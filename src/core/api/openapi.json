@@ -352,6 +352,8 @@
                   "properties": {
                     "code": {
                       "enum": [
+                        "model_in_use",
+                        "model_removing",
                         "image_access_denied",
                         "image_unsupported",
                         "volume_shrink",
@@ -1123,6 +1125,47 @@
         "description": "Lowercase hexadecimal SHA-256 of the certificate DER.",
         "pattern": "^[a-f0-9]{64}$",
         "type": "string"
+      },
+      "CanvasKind": {
+        "enum": [
+          "service",
+          "vm",
+          "route",
+          "volume",
+          "database"
+        ],
+        "type": "string"
+      },
+      "CanvasPlace": {
+        "additionalProperties": false,
+        "description": "Where a block stands, by its top left corner.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CanvasKind"
+          },
+          "x": {
+            "format": "int32",
+            "maximum": 1000000,
+            "minimum": -1000000,
+            "type": "integer"
+          },
+          "y": {
+            "format": "int32",
+            "maximum": 1000000,
+            "minimum": -1000000,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "x",
+          "y"
+        ],
+        "type": "object"
       },
       "CapabilityByteRange": {
         "additionalProperties": false,
@@ -3655,6 +3698,8 @@
           "ephemeral_unsatisfiable",
           "ephemeral_admission_changed",
           "internal",
+          "model_in_use",
+          "model_removing",
           "model_not_found",
           "model_publisher_unavailable",
           "unavailable",
@@ -4099,7 +4144,13 @@
               "validation_rejected",
               "finalisation_rejected",
               "certificate_rejected",
-              "hostname_wrapping_key_unavailable"
+              "hostname_wrapping_key_unavailable",
+              "address_not_found",
+              "port_unreachable",
+              "wrong_answer",
+              "authority_limited",
+              "order_limit_reached",
+              "control_clock_wrong"
             ]
           },
           "lastAttemptAt": {
@@ -4109,6 +4160,11 @@
               "integer",
               "null"
             ]
+          },
+          "nextAttemptAt": {
+            "description": "Earliest next certificate attempt in Unix seconds, while one waits for a fixed time.",
+            "minimum": 0,
+            "type": "integer"
           },
           "state": {
             "enum": [
@@ -4173,6 +4229,37 @@
         ],
         "type": "object"
       },
+      "HostnameNodeStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reason": {
+            "enum": [
+              "verification_required",
+              "node_unavailable",
+              "listener_required",
+              "node_upgrade_required",
+              "network_address_unavailable",
+              "network_pending",
+              "certificate_required",
+              "certificate_pending",
+              "listener_pending",
+              "listener_address_in_use",
+              "descriptor_limit_insufficient",
+              "no_ready_replica",
+              "serving",
+              "withdrawal_pending"
+            ]
+          }
+        },
+        "required": [
+          "nodeId",
+          "reason"
+        ],
+        "type": "object"
+      },
       "HostnameState": {
         "enum": [
           "pending",
@@ -4195,6 +4282,14 @@
             "description": "Canonical absolute DNS name without the trailing dot.",
             "maxLength": 242,
             "type": "string"
+          },
+          "nodeStatus": {
+            "description": "What each chosen node does for the hostname or waits for. Present on a read, not in the answer to a change.",
+            "items": {
+              "$ref": "#/components/schemas/HostnameNodeStatus"
+            },
+            "maxItems": 64,
+            "type": "array"
           },
           "nodes": {
             "items": {
@@ -5300,6 +5395,31 @@
         "pattern": "^[0-9a-f]{40}$",
         "type": "string"
       },
+      "ModelCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "inUse": {
+            "type": "boolean"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ModelProgress"
+          },
+          "removing": {
+            "description": "The node has been told to delete its copy.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nodeId",
+          "progress",
+          "inUse",
+          "removing"
+        ],
+        "type": "object"
+      },
       "ModelFile": {
         "additionalProperties": false,
         "properties": {
@@ -5353,6 +5473,12 @@
             "description": "Downloading needs an account that has accepted the publisher's terms.",
             "type": "boolean"
           },
+          "omittedFiles": {
+            "description": "How many more GGUF files with a checksum there are. They are left out because their name is not supported or the list is full.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "repository": {
             "$ref": "#/components/schemas/ModelRepository"
           },
@@ -5365,9 +5491,147 @@
           "revision",
           "license",
           "needsAccount",
-          "files"
+          "files",
+          "omittedFiles"
         ],
         "type": "object"
+      },
+      "ModelNodes": {
+        "additionalProperties": false,
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "type": "object"
+      },
+      "ModelPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelResource"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "watchCursor": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "watchCursor"
+        ],
+        "type": "object"
+      },
+      "ModelProgress": {
+        "additionalProperties": false,
+        "description": "receivedBytes comes with downloading, and reason with refused.",
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/ModelRefusal"
+          },
+          "receivedBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "waiting",
+              "downloading",
+              "ready",
+              "refused"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "ModelPut": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "In path order, each path once.",
+            "items": {
+              "$ref": "#/components/schemas/ModelFile"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The licence as published, or null when the publisher states none. A licence of the publisher's own starts with \"other\"."
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "repository": {
+            "$ref": "#/components/schemas/ModelRepository"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/ModelCommit"
+          }
+        },
+        "required": [
+          "repository",
+          "revision",
+          "license",
+          "files",
+          "nodes"
+        ],
+        "type": "object"
+      },
+      "ModelRefusal": {
+        "enum": [
+          "not_enough_space",
+          "checksum_mismatch",
+          "needs_account",
+          "not_found",
+          "host_not_allowed",
+          "publisher_unavailable",
+          "storage_failed"
+        ],
+        "type": "string"
       },
       "ModelRepository": {
         "description": "The published name, as owner/name.",
@@ -5375,6 +5639,77 @@
         "minLength": 3,
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$",
         "type": "string"
+      },
+      "ModelResource": {
+        "additionalProperties": false,
+        "properties": {
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/ModelCopy"
+            },
+            "type": "array"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "removing": {
+            "type": "boolean"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ModelSpec"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "spec",
+          "removing",
+          "copies"
+        ],
+        "type": "object"
+      },
+      "ModelSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "In path order, each path once.",
+            "items": {
+              "$ref": "#/components/schemas/ModelFile"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The licence as published, or null when the publisher states none."
+          },
+          "repository": {
+            "$ref": "#/components/schemas/ModelRepository"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/ModelCommit"
+          }
+        },
+        "required": [
+          "repository",
+          "revision",
+          "license",
+          "files"
+        ],
+        "type": "object"
       },
       "Name": {
         "maxLength": 128,
@@ -6762,7 +7097,7 @@
       "PermanentContainer": {
         "properties": {
           "args": {
-            "description": "Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, and the host refuses it unless its first item is an absolute executable within the same bounds.",
+            "description": "Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Without command, its first item may also be a name that is found along PATH in the container, or a path from the image's working directory without '..'.",
             "items": {
               "description": "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.",
               "maxLength": 4096,
@@ -7163,6 +7498,10 @@
                   },
                   "kind": {
                     "const": "https"
+                  },
+                  "redirectHttp": {
+                    "description": "Whether port 80 sends visitors to HTTPS once the hostname has a certificate. Absent means yes. When false, port 80 answers only the certificate authority.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -7647,6 +7986,22 @@
           "version",
           "project",
           "name"
+        ],
+        "type": "object"
+      },
+      "ProjectCanvas": {
+        "additionalProperties": false,
+        "properties": {
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasPlace"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "places"
         ],
         "type": "object"
       },
@@ -12381,6 +12736,430 @@
         "x-domain-binding": "NodeLocal::ModelListing"
       }
     },
+    "/models": {
+      "get": {
+        "operationId": "listModels",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPage"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List the AI models of the installation",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(Models)"
+      }
+    },
+    "/models/{modelId}": {
+      "delete": {
+        "description": "The model stays listed as removing until every node has deleted its copy. This is refused while a node uses the model.",
+        "operationId": "removeModel",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Completed"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Remove an AI model from every node",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::RemoveModel"
+      },
+      "get": {
+        "operationId": "getModel",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read an AI model and the state of its copies",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::Get(Models)"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "modelId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "patch": {
+        "description": "A node that is left out deletes its copy. This is refused while that node uses the model.",
+        "operationId": "setModelNodes",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelNodes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Choose the nodes that hold an AI model",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::SetModelNodes"
+      },
+      "put": {
+        "description": "Send what the look-up showed, with only the wanted files. Each node checks every file against its checksum.",
+        "operationId": "addModel",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Add an AI model to chosen nodes",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::AddModel"
+      }
+    },
     "/node-metrics": {
       "get": {
         "description": "The newest measured use of every machine in one answer, without pages. The answering control node keeps these numbers in memory only.",
@@ -15512,6 +16291,162 @@
           }
         ],
         "x-domain-binding": "Mutation::CreateProject"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/canvas": {
+      "get": {
+        "operationId": "getProjectCanvas",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectCanvas"
+                }
+              }
+            },
+            "description": "The placed blocks. A block without a place has not been moved yet. A place can name something that was removed since."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read where the blocks of a project's canvas stand",
+        "x-authorization": [
+          {
+            "action": "read_permanent",
+            "actors": [
+              "project_admin",
+              "member",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ProjectCanvas"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "$ref": "#/components/parameters/projectId"
+        }
+      ],
+      "put": {
+        "description": "Sets the place of each block named. Every other block stays where it is, so two people can arrange a canvas at the same time. The last place given to a block wins. Repeating a request with the same operation ID more than five minutes later places the blocks again. An account or a key places blocks up to 1,024 times in five minutes, and that does not count towards its other changes.",
+        "operationId": "placeCanvasBlocks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCanvas"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The blocks were placed. A block that stands for nothing in the project is left out."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Place blocks on a project's canvas",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::PlaceCanvasBlocks"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/databases": {
