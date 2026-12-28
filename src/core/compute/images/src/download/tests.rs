@@ -261,6 +261,28 @@ async fn a_server_cannot_keep_a_download_going_for_ever() {
 }
 
 #[tokio::test]
+async fn an_unreliable_server_gets_as_many_tries_after_a_fresh_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let content = content().repeat(24);
+    let mut request = request("", &content);
+    request.max_bytes = 1 << 24;
+    let path = folder.path().join(request.checksum.file_name());
+    std::fs::write(&path, vec![0; content.len() - 100_000]).unwrap();
+
+    // After the damaged bytes, every connection brings a bit over 1 MiB.
+    let step = PROGRESS as usize + 100_000;
+    let whole = content.clone();
+    let server = Server::start(vec![Box::new(move |offset| {
+        let until = offset.unwrap_or(0) as usize + step;
+        serve(&whole, until.min(whole.len()))(offset)
+    })])
+    .await;
+    request.url = server.url.clone();
+    assert_eq!(read(fetch(&request, &folder).await.unwrap()), content);
+    assert!(server.offsets().len() > 1 + ATTEMPTS as usize);
+}
+
+#[tokio::test]
 async fn a_trickle_is_given_up() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/disk.img", listener.local_addr().unwrap());
