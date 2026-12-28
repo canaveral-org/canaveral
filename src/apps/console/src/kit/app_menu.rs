@@ -4,7 +4,7 @@
 use gpui_kit::{
     base::actions::Cancel,
     component::{menu::AppMenuBar, ActiveTheme as _, GlobalState, TitleBar},
-    div, px, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    div, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     Menu, ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
@@ -87,7 +87,7 @@ impl Render for AppMenus {
         }
         div()
             .flex_none()
-            .h(px(34.))
+            .h(super::points(34.))
             .px_2()
             .border_b_1()
             .border_color(cx.theme().border)

@@ -19,6 +19,7 @@
 //!    every step either is idempotent or recognises its own partial result.
 
 mod account;
+mod adopt;
 mod deployment;
 #[cfg(any(unix, test))]
 mod directory_plist;
@@ -28,7 +29,8 @@ mod ledger;
 mod service;
 mod state_format;
 
-pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network};
+pub use adopt::{Takeover, KEPT_SETTINGS};
+pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network, Runtime};
 #[cfg(unix)]
 pub use host::NativeHost;
 pub use host::{Entry, Host, Kind, Output};
@@ -126,6 +128,8 @@ pub enum Removal {
     KeepState,
     ConfirmName,
     DeleteAllState,
+    /// Remove everything and return the data to the setup it came from.
+    GiveBack,
 }
 
 #[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -215,6 +219,8 @@ struct Manifest {
     account_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     supervisor_account: Option<Account>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adoption: Option<adopt::Adoption>,
     release: Option<Release>,
     active: bool,
     enable_parent_owned: bool,
@@ -281,6 +287,8 @@ pub struct InstallOptions {
     /// The running build contains the lab Raft fault hook. Only such a build
     /// may install or upgrade a deployment with lab settings.
     pub lab_hooks: bool,
+    /// Take over the data of a setup made by hand. A retry may omit this.
+    pub takeover: Option<Takeover>,
 }
 
 pub fn install_current_with_options(
@@ -298,6 +306,30 @@ pub fn install_current_with_options(
     #[cfg(not(unix))]
     {
         let _ = (platform, version, state_format, options);
+        Err(Error::Unsupported)
+    }
+}
+
+/// What the installed node runs projects with, as its install record says.
+pub fn installed_runtime() -> Result<Option<Runtime>> {
+    let platform = Platform::native()?;
+    #[cfg(unix)]
+    return Installer::new(&NativeHost::new()?, platform).recorded_runtime();
+    #[cfg(not(unix))]
+    {
+        let _ = platform;
+        Err(Error::Unsupported)
+    }
+}
+
+/// What an interrupted takeover on this machine still has to move.
+pub fn unfinished_takeover() -> Result<Vec<(String, String)>> {
+    let platform = Platform::native()?;
+    #[cfg(unix)]
+    return Installer::new(&NativeHost::new()?, platform).unfinished_takeover();
+    #[cfg(not(unix))]
+    {
+        let _ = platform;
         Err(Error::Unsupported)
     }
 }
@@ -328,6 +360,12 @@ impl<'a, H: Host> Installer<'a, H> {
         }
     }
 
+    pub fn recorded_runtime(&self) -> Result<Option<Runtime>> {
+        Ok(self
+            .load()?
+            .and_then(|manifest| manifest.deployment.runtime))
+    }
+
     pub fn install(&self, version: &str) -> Result<InstallReport> {
         self.install_with_options(version, InstallOptions::default())
     }
@@ -354,6 +392,16 @@ impl<'a, H: Host> Installer<'a, H> {
                     .is_some_and(|deployment| deployment != &manifest.deployment)
                 {
                     return Err(Error::Invalid("installed service settings are fixed"));
+                }
+                if options.takeover.as_ref().is_some_and(|takeover| {
+                    !manifest
+                        .adoption
+                        .as_ref()
+                        .is_some_and(|adoption| adoption.is(self.layout.state, takeover))
+                }) {
+                    return Err(Error::Invalid(
+                        "an existing installation cannot take over another setup",
+                    ));
                 }
                 if options.stage && manifest.active {
                     return Err(Error::Invalid("an active service cannot be staged"));
@@ -435,7 +483,7 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         let definition = self
             .layout
-            .definition_with(deployment.is_default(), deployment.lab_raft_cuts());
+            .definition_with(deployment.is_default(), &deployment);
         let supervisor_definition = (self.layout.platform == Platform::Linux
             && deployment.mode == InstallMode::HostJoin)
             .then(|| self.layout.supervisor().supervisor_definition());
@@ -524,6 +572,11 @@ impl<'a, H: Host> Installer<'a, H> {
         let mut manifest = match manifest {
             Some(manifest) => manifest,
             None => {
+                let adoption = options
+                    .takeover
+                    .as_ref()
+                    .map(|takeover| self.plan_takeover(takeover, deployment.runtime.is_some()))
+                    .transpose()?;
                 let account = account::plan(self.host, self.layout)?;
                 let manifest = Manifest {
                     schema: SCHEMA,
@@ -534,6 +587,7 @@ impl<'a, H: Host> Installer<'a, H> {
                     account_sha256: account_hash(&account)?,
                     account,
                     supervisor_account: None,
+                    adoption,
                     release: None,
                     active: false,
                     enable_parent_owned: self.layout.platform == Platform::Linux
@@ -685,6 +739,10 @@ impl<'a, H: Host> Installer<'a, H> {
             {
                 return Err(Error::ConfirmationRequired);
             }
+        }
+        if removal == Removal::GiveBack {
+            self.plan_return(&mut manifest)?;
+            self.hold_for_return(&manifest)?;
         }
         let purge = removal != Removal::KeepState;
         manifest.operation = Some(Operation::Remove {
@@ -902,11 +960,7 @@ impl<'a, H: Host> Installer<'a, H> {
     }
 
     fn companions(&self, deployment: &Deployment) -> Vec<(Layout, String)> {
-        if deployment.managed_mesh {
-            self.layout.mesh_units().into()
-        } else {
-            Vec::new()
-        }
+        self.layout.companions(deployment)
     }
 
     fn companions_ready(&self, deployment: &Deployment) -> Result<bool> {
@@ -936,19 +990,24 @@ impl<'a, H: Host> Installer<'a, H> {
         Ok(())
     }
 
-    /// Only the worker runs the installed binary. The network it works in
-    /// stays, with the containers that use it.
+    /// These run the installed binary. The network they work in stays. A new
+    /// executor ends the containers of the one before in any case.
     fn stop_workers(&self, deployment: &Deployment) -> Result<()> {
-        match self.companions(deployment).last() {
-            Some((worker, _)) => service::stop(self.host, *worker),
-            None => Ok(()),
+        for (unit, _) in self.companions(deployment).iter().skip(1).rev() {
+            service::stop(self.host, *unit)?;
         }
+        Ok(())
     }
 
     fn stop_services(&self, manifest: &Manifest) -> Result<()> {
+        self.stop_workers(&manifest.deployment)?;
+        if manifest.deployment.runtime.is_some() && self.host.entry(self.layout.binary)?.is_some() {
+            // Containers outlive their runtime's service.
+            command(self.host, self.layout.binary, &["host-runtime", "release"])?;
+        }
         // Stopping the network removes it, for which it needs the node's state.
-        for (unit, _) in self.companions(&manifest.deployment).iter().rev() {
-            service::stop(self.host, *unit)?;
+        if let Some((network, _)) = self.companions(&manifest.deployment).first() {
+            service::stop(self.host, *network)?;
         }
         service::stop(self.host, self.layout)?;
         if manifest.supervisor_account.is_some() {
@@ -1032,6 +1091,7 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         self.ensure_dir(parent(self.layout.binary), 0o755, ROOT)?;
         self.ensure_dir(parent(self.layout.config), 0o755, ROOT)?;
+        self.take_over(manifest)?;
         self.ensure_dir(self.layout.state, 0o700, manifest.account.owner())?;
         if self.layout.platform == Platform::MacOs {
             self.ensure_dir(self.layout.runtime, 0o700, manifest.account.owner())?;
@@ -1100,6 +1160,10 @@ impl<'a, H: Host> Installer<'a, H> {
         target: Option<&Release>,
     ) -> Result<()> {
         self.check(manifest, target, true)?;
+        if Self::returning(manifest) {
+            // After an interruption, the services may have run again.
+            self.hold_for_return(manifest)?;
+        }
         self.stop_services(manifest)?;
         self.remove_network(&manifest.deployment)?;
         service::disable(self.host, self.layout)?;
@@ -1129,10 +1193,14 @@ impl<'a, H: Host> Installer<'a, H> {
         // document identifies, so the documents outlive the accounts.
         self.prune_assets(manifest, None, true)?;
         if purge {
+            self.give_back(manifest)?;
             self.host.remove_file(self.layout.config)?;
             self.host.remove_directory(self.layout.runtime, true)?;
             self.host.remove_directory(self.layout.state, true)?;
             self.remove_empty(parent(self.layout.config))?;
+            if manifest.deployment.runtime.is_some() {
+                self.host.remove_directory(layout::CONTAINERS, true)?;
+            }
             account::remove(self.host, self.layout, &manifest.account)?;
             if let Some(account) = &manifest.supervisor_account {
                 let layout = self.layout.supervisor();
