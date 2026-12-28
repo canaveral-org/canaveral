@@ -18896,6 +18896,7 @@ coverage:
           - canaveral_console::canvas::tests::find::a_line_drawn_with_the_keys_needs_no_room_for_the_map
           - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
           - canaveral_console::canvas::tests::groups::a_line_starts_at_the_block_of_a_group_that_allows_it
+          - canaveral_console::canvas::tests::groups::a_line_from_a_group_passes_a_full_port_and_names_its_block
           - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
           - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden
           - canaveral_console::canvas::tests::groups::a_failed_block_stays_in_its_collapsed_group
@@ -18938,6 +18939,7 @@ coverage:
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_block_that_does_not_offer_it
           - canaveral_console::canvas::tests::view::a_line_starts_only_at_a_port_that_its_provider_accepts
+          - canaveral_console::canvas::tests::view::no_line_starts_at_a_full_port
           - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 
