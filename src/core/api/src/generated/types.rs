@@ -8928,7 +8928,7 @@ impl Validate for PermanentProjectScope {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PermanentReplicaReport {
     pub exits: u64,
-    pub generation: PermanentReplicaReportGeneration,
+    pub generation: Version,
     pub permit_id: Version,
     pub replica: u64,
     pub restarts: u64,
@@ -8951,17 +8951,6 @@ impl Validate for PermanentReplicaReport {
         self.sequence.validate().map_err(|e| e.within("sequence"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.stop_evidence.validate().map_err(|e| e.within("stopEvidence"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PermanentReplicaReportGeneration {
-}
-
-impl Validate for PermanentReplicaReportGeneration {
-    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

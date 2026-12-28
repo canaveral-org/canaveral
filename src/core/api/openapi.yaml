@@ -5174,15 +5174,14 @@ components:
       - projectId
       type: object
     PermanentReplicaReport:
+      description: The newest report of one copy. Its generation names the settings the copy runs. A copy that a later change leaves as it is shows the current generation.
       properties:
         exits:
           maximum: 4294967295
           minimum: 0
           type: integer
         generation:
-          allOf:
-          - $ref: '#/components/schemas/Version'
-          description: The settings this copy runs. A copy that a later change leaves as it is shows the current generation.
+          $ref: '#/components/schemas/Version'
         permitId:
           $ref: '#/components/schemas/Version'
         replica:

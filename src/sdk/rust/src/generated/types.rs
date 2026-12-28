@@ -5865,7 +5865,7 @@ pub struct PermanentReplicaReport {
     #[serde(rename = "exits")]
     pub exits: u64,
     #[serde(rename = "generation")]
-    pub generation: PermanentReplicaReportGeneration,
+    pub generation: Version,
     #[serde(rename = "permitId")]
     pub permit_id: Version,
     #[serde(rename = "replica")]
@@ -5891,16 +5891,6 @@ impl Fits for PermanentReplicaReport {
             && self.sequence.fits()
             && self.state.fits()
             && self.stop_evidence.fits()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PermanentReplicaReportGeneration {
-}
-
-impl Fits for PermanentReplicaReportGeneration {
-    fn fits(&self) -> bool {
-        true
     }
 }
 
@@ -9374,7 +9364,6 @@ pub fn round_trip(
         "PermanentPatch" => again::<PermanentPatch>(value),
         "PermanentProjectScope" => again::<PermanentProjectScope>(value),
         "PermanentReplicaReport" => again::<PermanentReplicaReport>(value),
-        "PermanentReplicaReportGeneration" => again::<PermanentReplicaReportGeneration>(value),
         "PermanentReplicaReportStopEvidence" => again::<PermanentReplicaReportStopEvidence>(value),
         "PermanentReplicaState" => again::<PermanentReplicaState>(value),
         "PermanentResourceAmounts" => again::<PermanentResourceAmounts>(value),
