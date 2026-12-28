@@ -2385,13 +2385,7 @@ pub(super) fn prepare(
     identity: Identity,
     command: &CommandV2,
 ) -> Decision<Plan> {
-    prepare_under(
-        reader,
-        quota,
-        identity,
-        command,
-        CommandRules::for_mutation(command),
-    )
+    prepare_under(reader, quota, identity, command, CommandRules::CURRENT)
 }
 
 pub(super) fn prepare_under(
@@ -2612,7 +2606,7 @@ pub(super) fn prepare_under(
             let spec = PermanentSpec::decode_write(merged)?;
             // Before schema 59, a destination was an unknown write field.
             // Replay that rejection even if its original receipt was lost.
-            if rules != CommandRules::ServiceEdit
+            if !rules.service_volume_destinations()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.volumes)
                         .any(|volume| volume.destination.is_some()))

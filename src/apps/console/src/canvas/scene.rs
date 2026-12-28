@@ -10,7 +10,8 @@ use super::{
     geometry::{End, Place, Rect, Route, GRID},
     paint::Texts,
     BlockColor, BlockId, BlockRow, BlockState, BlockView, BlockVisual, Canvas, ConnectionId,
-    ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, Port, Side, Tone, Zoom,
+    ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, Port, RemovalDraftId, RemovalState,
+    Side, Tone, Zoom,
 };
 
 /// The measures of a block, in canvas units.
@@ -60,7 +61,10 @@ pub(super) struct Line {
     pub id: ConnectionId,
     pub start: Tip,
     pub end: Tip,
-    pub state: ConnectionState,
+    /// It is to be removed: as a draft, or on its way.
+    pub removal: Option<RemovalDraftId>,
+    /// How it is drawn: its state, or that of its removal.
+    pub drawn: ConnectionState,
 }
 
 #[derive(Default)]
@@ -100,11 +104,17 @@ impl Scene {
             for tip in [start, end] {
                 scene.nodes[tip.node].dots[tip.dot].connected = true;
             }
+            let removal = canvas.removal_of(line.id);
             scene.lines.push(Line {
                 id: line.id,
                 start,
                 end,
-                state: line.state.clone(),
+                removal: removal.map(|(id, _)| id),
+                drawn: match removal {
+                    Some((_, RemovalState::Draft)) => ConnectionState::Draft,
+                    Some(_) => ConnectionState::Busy,
+                    None => line.state.clone(),
+                },
             });
         }
         scene
