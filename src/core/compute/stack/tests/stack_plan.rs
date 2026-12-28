@@ -705,6 +705,15 @@ fn an_exported_app_is_adopted_without_changes() {
     );
     live.services[0].spec.as_mut().unwrap().stopped = false;
 
+    // So is a place that somebody chose for a volume.
+    live.volumes[0].spec.as_mut().unwrap().fixed = true;
+    let fixed = export("mine", stack_id(PROJECT, "mine"), &live, &[]);
+    assert_eq!(fixed.text, exported.text);
+    assert_eq!(
+        fixed.left_out,
+        ["volume \"uploads\" is on a chosen node, which the file does not say"]
+    );
+
     // What a file cannot say is named, also when the rest then misses it.
     live.volumes[0].spec = Err("a size that a file cannot hold".into());
     let exported = export("mine", stack_id(PROJECT, "mine"), &live, &[]);

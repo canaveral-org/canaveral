@@ -797,6 +797,26 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
     }
 
     #[test]
+    fn the_example_in_the_guide_is_a_whole_app() {
+        let guide = include_str!("../../README.md");
+        let (_, example) = guide.split_once("```yaml\nstack:").unwrap();
+        let (example, _) = example.split_once("```").unwrap();
+        let file = read(&format!("stack:{example}")).unwrap();
+        let all = Support {
+            images: true,
+            volumes: true,
+            environment: true,
+            internet: false,
+            secrets: false,
+        };
+        let plan = plan(&file, PROJECT, &Live::default(), all, &Choices::default());
+        assert!(plan.ready(), "{:#?}", plan.blockers);
+        let kinds: Vec<_> = plan.steps.iter().map(|step| step.kind).collect();
+        let service = Kind::Service;
+        assert_eq!(kinds, [Kind::Volume, service, service, Kind::Route]);
+    }
+
+    #[test]
     fn a_new_route_comes_with_the_command_that_publishes_it() {
         let file = read(&shop()).unwrap();
         let done = [Done {

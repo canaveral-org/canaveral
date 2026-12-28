@@ -7447,6 +7447,7 @@ coverage:
           - stack::a_service_that_cannot_change_runs_as_before_again
           - stack::an_error_says_when_the_service_may_be_stopped
           - stack::whether_a_route_is_published_is_read_for_each_route
+          - stack::a_volume_is_created_grown_and_adopted_and_its_data_deleted_only_by_name
           - stack::a_refused_deletion_leaves_the_resource_with_its_stack
           - stack::a_plan_with_blockers_or_for_another_stack_changes_nothing
   - capabilities:
@@ -7466,11 +7467,13 @@ coverage:
           - canaveral-bin::cli::stack::tests::the_question_names_what_is_removed_and_what_stops
           - canaveral-bin::cli::stack::tests::what_a_removal_left_comes_with_the_way_to_finish_it
           - canaveral-bin::cli::stack::tests::an_export_has_what_is_free_or_its_own_and_names_the_rest
+          - canaveral-bin::cli::stack::tests::the_example_in_the_guide_is_a_whole_app
           - canaveral-bin::cli::stack::tests::a_new_route_comes_with_the_command_that_publishes_it
           - canaveral-bin::cli::stack::tests::a_file_with_mistakes_lists_each_with_its_place
           - http::stack_cases::a_stack_does_not_touch_what_it_does_not_manage
           - http::stack_cases::a_change_behind_a_published_route_is_refused_before_anything_changes
           - http::stack_cases::an_app_made_by_hand_is_exported_and_taken_over_unchanged
+          - http::stack_cases::saved_data_grows_with_the_file_and_stays_until_it_is_named
           - http::stack_cases::a_stack_file_is_applied_changed_and_cleaned_up
   - capabilities:
       - feature:sdk-transport

@@ -380,7 +380,7 @@ impl Run<'_> {
             of_kind!(
                 run,
                 kind,
-                grow_volume,
+                edit_volume,
                 edit_service,
                 edit_route,
                 (held.id, held.version, Body::raw(body.clone()))
@@ -474,30 +474,17 @@ impl Run<'_> {
             Manager::Stack(id) => json!({"kind": "stack", "id": id}),
             _ => json!({"kind": "direct"}),
         };
-        // The API has no manager for volumes yet. `Support::volumes` says so, and
-        // a plan that needs one is blocked.
-        if kind == Kind::Volume {
-            return Err(ApplyFailure::Refused);
-        }
+        let body = json!({"manager": manager_body});
         let response = self
             .write(kind, held, |run, held| {
-                let StackProject {
-                    client,
-                    organisation,
-                    project,
-                    ..
-                } = run.on;
-                let (id, version) = (held.id, held.version);
-                let body = Body::raw(json!({"manager": manager_body}));
-                if kind == Kind::Service {
-                    client
-                        .manage_service(*organisation, *project, id, version, body)
-                        .untyped()
-                } else {
-                    client
-                        .manage_route(*organisation, *project, id, version, body)
-                        .untyped()
-                }
+                of_kind!(
+                    run,
+                    kind,
+                    manage_volume,
+                    manage_service,
+                    manage_route,
+                    (held.id, held.version, Body::raw(body.clone()))
+                )
             })
             .await?;
         (held.manager, held.drift) = (manager, None);
