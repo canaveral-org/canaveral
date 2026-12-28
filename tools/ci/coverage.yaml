@@ -18536,6 +18536,14 @@ coverage:
       - job: core/linux-https-wire
         tests:
           - https_linux_wire::a_verified_hostname_serves_https_from_claim_to_withdrawal
+  # An app from a stack file on three machines, while two of them lose power
+  # one after the other and come back.
+  - capabilities:
+      - feature:ingress-https-host-loss
+    checks:
+      - job: core/linux-https-wire
+        tests:
+          - https_linux_wire::a_public_app_keeps_answering_when_a_host_loses_power
   - capabilities:
       - feature:ingress-hostname-status-in-words
     checks:
