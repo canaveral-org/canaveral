@@ -14,6 +14,8 @@ mod ingress;
 #[path = "../access/api/links.rs"]
 mod links;
 pub mod live;
+#[path = "../networking/api/local_ports.rs"]
+mod local_ports;
 #[path = "../cluster/api/map.rs"]
 mod map;
 mod mutations;
@@ -27,6 +29,8 @@ mod permanent;
 mod places;
 #[path = "../access/api/profiles.rs"]
 mod profiles;
+#[path = "../project_canvas/api/write.rs"]
+mod project_canvas;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
 
@@ -52,7 +56,8 @@ pub use ingress::{
     claim_hostname, publish, verify_hostname, withdraw_hostname, withdraw_publication,
 };
 pub use live::{Live, WithSpec};
-pub use map::{cluster_work, node_metrics, node_usages};
+pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
+pub use map::{cluster_work, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
@@ -64,6 +69,7 @@ pub use permanent::{
     edit_from_json, edit_route, edit_size, edit_vm, manage, set_internet, set_stopped, spec_text,
     Kind, Place,
 };
+pub use project_canvas::place_blocks;
 
 use crate::{
     bridge,
@@ -503,6 +509,7 @@ pub fn init(connection: Connection, cx: &mut App) {
     });
     cx.set_global(SessionGlobal(session));
     mutations::init(cx);
+    local_ports::init(cx);
 }
 
 impl Session {
@@ -662,6 +669,9 @@ impl Session {
                 let _ = this.update(cx, |this, cx| {
                     this.client = Some(client);
                     this.credentials = Some(credentials);
+                    // Ports of an earlier sign-in close now: the API may answer
+                    // late, and `report` only then.
+                    cx.notify();
                     this.read_me(cx);
                 });
             }

@@ -49,10 +49,13 @@ fn problem(id: &'static str, tone: Tone, wording: &Wording, cx: &App) -> AnyElem
                 .aria_label(what.clone())
                 .text_sm()
                 .text_color(hue(tone.text(kit::palette(cx))))
-                .child(what.clone()),
+                .child(what),
         )
         .child(quiet("then", vec![wording.then.to_string()], cx))
-        .child(kit::announcement("announcement", what))
+        .child(kit::announcement(
+            "announcement",
+            format!("{} {}", wording.what, wording.then),
+        ))
         .into_any_element()
 }
 
