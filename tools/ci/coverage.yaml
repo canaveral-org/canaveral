@@ -9045,6 +9045,29 @@ coverage:
           - canaveral_console::model::services::tests::a_copy_that_its_node_lost_is_not_healthy
           - canaveral_console::model::services::tests::output_from_before_a_stop_tells_a_broken_copy_from_a_new_one
   - capabilities:
+      - feature:console-simulator-screen
+    checks:
+      - job: core/console
+        tests:
+          - queue::a_borrower_watches_and_controls_their_simulator
+          - queue::a_key_that_arrives_after_the_screen_closed_is_kept
+          - queue::a_short_outage_costs_nobody_their_simulator
+          - queue::only_who_is_signed_in_uses_the_key_of_a_simulator
+          - queue::a_picture_that_breaks_during_a_drag_lets_go_of_it
+          - queue::the_page_scrolls_past_a_screen_in_use
+          - queue::a_simulator_that_is_not_theirs_or_ends_says_so
+          - queue::only_a_simulator_that_runs_has_a_screen
+          - canaveral_console::api::simulator_screen::tests::a_slow_simulator_gets_a_drag_in_fewer_steps_and_is_let_go
+          - canaveral_console::api::simulator_screen::tests::a_screen_that_ended_leaves_the_one_after_it_alone
+          - canaveral_console::api::simulator_screen::tests::nothing_is_held_down_after_the_end
+          - canaveral_console::model::simulator_keys::tests::every_character_of_a_us_keyboard_has_its_key
+          - canaveral_console::model::screen_keys::tests::a_us_keyboard_types_as_it_is
+          - canaveral_console::model::screen_keys::tests::another_keyboard_writes_the_same_characters
+          - canaveral_console::model::screen_keys::tests::option_writes_characters_on_a_mac_and_is_alt_otherwise
+          - canaveral_console::model::screen_keys::tests::a_shortcut_presses_the_key_with_its_modifiers
+          - canaveral_console::model::screen_keys::tests::no_key_stays_down_when_a_person_leaves_or_its_name_changes
+          - canaveral_console::kit::screen::tests::a_place_on_the_page_is_a_place_on_the_picture
+  - capabilities:
       - feature:console-queue
     checks:
       - job: core/console

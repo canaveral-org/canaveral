@@ -20,6 +20,7 @@ mod miniature;
 mod paint;
 pub mod ring;
 mod said;
+pub mod screen;
 pub mod search;
 pub mod system;
 pub mod text_size;
