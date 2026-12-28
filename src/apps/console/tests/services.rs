@@ -496,6 +496,7 @@ async fn the_number_of_copies_is_changed_on_the_version_read(cx: &mut TestAppCon
     let mut newer = healthy();
     newer["version"] = json!(7);
     fixture.api.reply("getService", ok(newer.clone()));
+    answer_list(&fixture);
     click(cx, window, "submit");
     assert_eq!(
         stage(cx, &open),
