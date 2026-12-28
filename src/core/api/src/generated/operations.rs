@@ -2919,7 +2919,7 @@ pub static OPERATIONS: &[Operation] = &[
         problems: &[400, 401, 403, 404, 405, 408, 429, 500, 503],
         versioned: false,
         takes_operation_id: false,
-        actions: &[Action { name: "read_permanent", actors: &["project_admin", "member", "project_key"], scope: "project" }],
+        actions: &[Action { name: "read_permanent", actors: &["project_admin", "project_key"], scope: "project" }],
         binding: Some("QueryKind::ProjectWorkQueue"),
         websocket: None,
         capability_results: &[],

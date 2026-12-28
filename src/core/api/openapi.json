@@ -23423,7 +23423,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
