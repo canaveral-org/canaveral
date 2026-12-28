@@ -674,6 +674,7 @@ mod linux {
                 println!("native in-task x86-64 fork, creat and open syscalls confirmed");
                 println!("native shell writes to stdout and stderr under set -e");
                 println!("native libc positional writes and sendfile response bytes confirmed");
+                println!("native port 80 without a capability confirmed");
                 println!("native preadv2, pwritev2 and clone3 syscalls return ENOSYS");
                 for name in [
                     "unshare",
@@ -684,6 +685,7 @@ mod linux {
                     "mknod",
                     "PID limit",
                     "tmpfs limit",
+                    "/run tmpfs limit",
                     "unprivileged socket(AF_NETLINK, NETLINK_ROUTE)",
                     "/proc/uptime mask",
                 ] {
@@ -844,7 +846,7 @@ mod linux {
         // A fresh journal against the same engine, as on a re-joined host,
         // reads the namespace the first journal labelled as another journal's.
         assert_eq!(
-            runtime.namespace_claim(request(1206, 3).execution).unwrap(),
+            runtime.namespace_claim().unwrap(),
             NamespaceClaim::ThisJournal
         );
         drop(runtime);
@@ -853,19 +855,14 @@ mod linux {
         std::fs::create_dir(&rejoined).unwrap();
         std::fs::set_permissions(&rejoined, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut fresh = open_at(&rejoined);
-        let NamespaceClaim::OtherJournal(previous) =
-            fresh.namespace_claim(request(1206, 3).execution).unwrap()
-        else {
+        let NamespaceClaim::OtherJournal(previous) = fresh.namespace_claim().unwrap() else {
             panic!("a fresh journal did not read the namespace as another journal's");
         };
         println!("a fresh journal reads the namespace as another journal's");
         // The operator's clear removes the emptied namespace and its images.
         let cleared = fresh.clear_foreign_namespace(previous).unwrap();
         assert!(cleared.is_ok(), "namespace clear refused: {cleared:?}");
-        assert_eq!(
-            fresh.namespace_claim(request(1206, 3).execution).unwrap(),
-            NamespaceClaim::Absent
-        );
+        assert_eq!(fresh.namespace_claim().unwrap(), NamespaceClaim::Absent);
         assert!(ctr(&root, &["namespaces", "list", "--quiet"])
             .lines()
             .all(|name| name != NAMESPACE));

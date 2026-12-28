@@ -237,6 +237,95 @@ fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
     later
 }
 
+/// What control answers a host that asks which images it should keep.
+fn kept(
+    tx: &MemoryTransaction,
+    node: NodeActor,
+    images: &[ProjectImage],
+) -> Result<Vec<ProjectImage>, ErrorCode> {
+    let images = images.iter().cloned().collect();
+    let asked = QueryKind::PinnedImages { node, images };
+    match read_as(tx, Actor::Internal, asked)? {
+        View::PinnedImages(pinned) => Ok(pinned.into_iter().collect()),
+        view => panic!("no image view: {view:?}"),
+    }
+}
+
+#[test]
+fn a_host_keeps_the_images_of_services_that_run_or_are_stopped() {
+    let (mut tx, object, owner, works) = running();
+    let project = object.collection.project().unwrap();
+    let (_, descriptor) = images().pop_first().unwrap();
+    let image = ProjectImage {
+        project_id: project.project_id,
+        digest: descriptor.root.digest,
+    };
+    let replaced = ProjectImage {
+        digest: format!("sha256:{}", "b2".repeat(32)),
+        ..image.clone()
+    };
+    // The same digest in a project whose services do not have it.
+    let elsewhere = ProjectImage {
+        project_id: id(4_321),
+        ..image.clone()
+    };
+    let asked = [image.clone(), replaced, elsewhere];
+    assert_eq!(kept(&tx, HOST, &asked), Ok(vec![image.clone()]));
+    assert_eq!(kept(&tx, SECOND, &asked), Ok(vec![image.clone()]));
+    assert_eq!(kept(&tx, HOST, &asked[1..]), Ok(Vec::new()));
+
+    stop(&mut tx, owner, object, 50);
+    for work in works {
+        report(&mut tx, work, 3, RemoteResult::Absent);
+    }
+    drive(&mut tx, object);
+    assert_eq!(held(&tx, object), 0);
+    assert_eq!(kept(&tx, HOST, &asked), Ok(vec![image.clone()]));
+
+    // Only the host itself, for the organisation it works for.
+    let before = NodeActor {
+        incarnation: HOST.incarnation + 1,
+        ..HOST
+    };
+    assert_eq!(kept(&tx, before, &asked), Err(ErrorCode::StaleIncarnation));
+    let refused = QueryKind::PinnedImages {
+        node: HOST,
+        images: asked.iter().cloned().collect(),
+    };
+    assert_eq!(
+        read_as(&tx, Actor::Node(SECOND), refused).unwrap_err(),
+        ErrorCode::Unauthenticated
+    );
+    let mut other = fixture_node(&tx, SECOND);
+    other.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: id(8_765),
+    };
+    put_node(&mut tx, other);
+    assert_eq!(kept(&tx, SECOND, &asked), Ok(Vec::new()));
+    let many: Vec<_> = (0..=MAX_PROJECT_IMAGES as u128)
+        .map(|project| ProjectImage {
+            project_id: id(project),
+            ..image.clone()
+        })
+        .collect();
+    assert_eq!(kept(&tx, HOST, &many), Err(ErrorCode::InvalidRequest));
+    assert_eq!(kept(&tx, HOST, &many[1..]), Ok(Vec::new()));
+
+    // A deleted service needs no image.
+    let version = permanent::row(&tx, object).ok().unwrap().version;
+    at_committed_clock(
+        &mut tx,
+        command(
+            owner,
+            51,
+            Some(version),
+            Mutation::DeletePermanent { object },
+        ),
+    );
+    drive(&mut tx, object);
+    assert_eq!(kept(&tx, HOST, &asked), Ok(Vec::new()));
+}
+
 #[test]
 fn a_stop_ends_every_replica_and_a_start_brings_the_same_service_back() {
     let (mut tx, object, owner, works) = running();

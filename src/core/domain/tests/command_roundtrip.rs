@@ -1065,6 +1065,19 @@ fn samples() -> Golden {
         ),
         (
             Actor::Node(node),
+            Mutation::AdmitOfferedEphemeral {
+                expected: EphemeralAdmission {
+                    project,
+                    request_id: id,
+                    generation: 7,
+                    node,
+                    expected_revision: 3,
+                },
+                lease_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
             Mutation::ReadyEphemeral {
                 project,
                 request_id: id,

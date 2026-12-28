@@ -140,7 +140,9 @@ pub(super) enum Command {
     },
     /// Give a service internet access, or take it away. Its copies are replaced.
     InternetAccess {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         access: Switch,
         /// Refuse if the service changed since this version.
         #[arg(long)]
@@ -1353,7 +1355,7 @@ mod setting_tests {
             fake.reply("editService", FakeResponse::new(200, service(5, false)));
             let access_switch = if access { Switch::On } else { Switch::Off };
             Command::InternetAccess {
-                id,
+                id: Reference::Id(id),
                 access: access_switch,
                 version: Some(4),
             }
@@ -1368,7 +1370,7 @@ mod setting_tests {
             assert_eq!(edit.expected_version, Some(4));
         }
         let refused = Command::InternetAccess {
-            id,
+            id: Reference::Id(id),
             access: Switch::On,
             version: None,
         }

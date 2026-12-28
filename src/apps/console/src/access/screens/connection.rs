@@ -711,15 +711,8 @@ impl Render for ConnectionScreen {
             *session.state() == model::Session::Connecting && session.profile().is_none();
         let first = session.profiles().is_empty() && !self.has_place(cx);
         let page = self.start.read(cx).page();
-        let problem = self.problem(cx).map(|wording| {
-            div()
-                .child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-said", wording.what.to_string()))
-        });
+        let problem = self.problem(cx);
+        let problem = problem.map(|wording| kit::problem("problem", &wording, cx));
         let screen = div().flex().flex_col().gap_6().children(problem);
         if starting {
             let connecting = vec![text::CONNECTING.into()];
