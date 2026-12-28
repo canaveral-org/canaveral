@@ -653,9 +653,11 @@ impl ServicePanel {
 
     fn beside(&self, content: Loaded, cx: &Context<Self>) -> AnyElement {
         let colors = colors(cx);
+        let mut name = SharedString::from(list_words::PANEL);
         let (head, body, foot) = match content {
             Loaded::Not(state) => (self.head(None, cx), vec![state], None),
             Loaded::Service(service, copies) => {
+                name = service.spec.name.clone().into();
                 let mut body = vec![];
                 body.extend(self.conditions(&service, &copies, cx));
                 body.push(self.limits(&service, cx));
@@ -681,7 +683,7 @@ impl ServicePanel {
             .id("service-panel")
             .test_support()
             .role(Role::Complementary)
-            .aria_label(list_words::PANEL)
+            .aria_label(name)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {

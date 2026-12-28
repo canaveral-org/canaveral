@@ -96,6 +96,23 @@ pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
     area.flex_1().min_h_0().overflow_y_scrollbar().id(id)
 }
 
+/// Shows around `view` that the keyboard works in it. This is for one that
+/// draws what is in it by itself, where nothing may be selected yet.
+pub fn focus_frame(
+    view: impl IntoElement,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let shown = focus.is_focused(window) && window.last_input_was_keyboard();
+    let edge = if shown {
+        cx.theme().ring
+    } else {
+        gpui_kit::transparent_black()
+    };
+    div().size_full().border_1().border_color(edge).child(view)
+}
+
 /// The title of a screen.
 pub fn title(text: impl Into<SharedString>) -> impl IntoElement {
     let text = text.into();

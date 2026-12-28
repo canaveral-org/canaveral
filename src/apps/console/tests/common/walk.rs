@@ -370,12 +370,13 @@ pub fn problems(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String>
     problems
 }
 
-/// Everything wrong with the menu that `button` opened, which is open now.
-/// Leaves it closed.
+/// Everything wrong with the menu that `key` opened on `button`, which is open
+/// now. Leaves it closed.
 pub fn menu_problems(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     button: &Node,
+    key: &str,
 ) -> Vec<String> {
     let mut problems = Vec::new();
     let tree = Tree::read(cx, window);
@@ -412,18 +413,18 @@ pub fn menu_problems(
         }
     }
     // Each of these closes it and leads back to its button.
-    for key in ["tab", "shift-tab", "escape"] {
+    for close in ["tab", "shift-tab", "escape"] {
         if Tree::read(cx, window).menu().is_none() {
-            press(cx, window, "enter");
+            press(cx, window, key);
         }
-        press(cx, window, key);
+        press(cx, window, close);
         let tree = Tree::read(cx, window);
         if tree.menu().is_some() {
-            problems.push(format!("{key} does not close the menu"));
+            problems.push(format!("{close} does not close the menu"));
         }
         let back = tree.focused().map(|node| &node.name);
         if back != Some(&button.name) {
-            problems.push(format!("{key} leaves the focus on {back:?}"));
+            problems.push(format!("{close} leaves the focus on {back:?}"));
         }
     }
     problems
