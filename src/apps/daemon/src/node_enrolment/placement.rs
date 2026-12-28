@@ -553,7 +553,9 @@ impl Member {
                 Err(Failure::Api(code)) if definitive_report_refusal(code) => {
                     log_report_refusal(progress, code);
                     // Control is done with this permit, and it never ran.
-                    // Without this the executor would keep it for good.
+                    // Without this the executor would keep it for good. A host that
+                    // is being drained gets the same answer for a permit it still
+                    // holds; no container host can be drained yet.
                     if let (
                         Some(executor),
                         ErrorCode::PermanentReportAuthority,
@@ -561,6 +563,8 @@ impl Member {
                     ) = (executor, code, progress.result)
                     {
                         acknowledge_terminal(executor, progress)?;
+                        // Or a restart would hand the launch over again.
+                        self.forget_observation(progress.work)?;
                     }
                     self.after = None;
                     let permit = progress.work.permit.id;
@@ -1854,6 +1858,7 @@ mod tests {
         ] {
             let directory = tempfile::tempdir().unwrap();
             let mut member = Member::open(directory.path(), subject).unwrap();
+            member.retain_observation(&dispatch()).unwrap();
             let progress = RemoteProgress {
                 work: dispatch().work,
                 sequence: 2,
@@ -1872,6 +1877,12 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(executor.acknowledgements.load(Ordering::SeqCst), expected);
+            // After a restart, the executor hears only of what is not settled.
+            let observed = executor.observes.load(Ordering::SeqCst);
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            member.observe_detached(&executor).await.unwrap();
+            let again = executor.observes.load(Ordering::SeqCst) - observed;
+            assert_eq!(again, 1 - expected);
         }
     }
 
