@@ -34,6 +34,8 @@ pub enum CopyState {
     Blocked(PlacementBlockReason),
     /// It is no longer wanted, and is being removed.
     Removing,
+    /// The service was stopped, and this copy still runs.
+    Stopping,
     /// Nothing is reported of it.
     Unreported,
     /// A state this version does not know.
@@ -149,11 +151,36 @@ fn desired(service: &ServiceResource, replica: u64) -> Copy {
     }
 }
 
+/// How far a service is that someone stopped, and since when, in Unix
+/// seconds, where the API says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rest {
+    /// Copies still have to stop.
+    Stopping,
+    /// No copy runs.
+    Stopped(Option<u64>),
+}
+
+/// Whether someone stopped the service.
+pub fn rest(service: &ServiceResource) -> Option<Rest> {
+    if service.spec.workload.config.stopped != Some(true) {
+        return None;
+    }
+    let mut conditions = service.conditions.iter();
+    let stopped = conditions.find(|one| one.r#type == PermanentConditionType::Stopped);
+    Some(stopped.map_or(Rest::Stopping, |one| Rest::Stopped(one.since)))
+}
+
 /// The copies of a service: the ones it should have, in order, then the ones
 /// that a node still reports and that are being removed.
 pub fn copies(service: &ServiceResource) -> Vec<Copy> {
+    let rest = rest(service);
+    if let Some(Rest::Stopped(_)) = rest {
+        return Vec::new();
+    }
     let wanted = match service.state {
         PermanentState::Deleting => 0,
+        _ if rest.is_some() => 0,
         _ => service.spec.workload.config.replicas,
     };
     let mut leaving: Vec<_> = service
@@ -168,7 +195,11 @@ pub fn copies(service: &ServiceResource) -> Vec<Copy> {
         let report = newest(service, replica)?;
         (report.state != PermanentReplicaState::Stopped).then_some(Copy {
             replica,
-            state: CopyState::Removing,
+            state: match service.state {
+                PermanentState::Deleting => CopyState::Removing,
+                _ if rest.is_some() => CopyState::Stopping,
+                _ => CopyState::Removing,
+            },
             node: None,
             stopped: report.exits > 0,
             exits: report.exits,

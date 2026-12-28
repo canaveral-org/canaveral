@@ -12,6 +12,7 @@ pub(super) mod apps;
 pub(super) mod cluster;
 mod rejoin;
 mod replace_vm;
+pub(super) mod work_queue;
 pub use rejoin::{
     promote_rejoined_node, rejoin_node, RejoinCertificate, RejoinCleanup, RejoinRequest,
 };

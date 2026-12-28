@@ -18,9 +18,9 @@ use super::{
     geometry::{snap, Camera, End, Guide, Place, Rect, Route},
     menu::Subject,
     paint,
-    scene::{Node, Scene, Tip},
+    scene::{count, Item, Node, Scene, Tip},
     Action, BlockId, BlockPosition, Canvas, Command, ConnectionId, ConnectionState, Endpoint,
-    Refusal, RemovalDraftId, RemovalState, Side, Undone,
+    GroupId, Refusal, RemovalDraftId, RemovalState, Side, Undone,
 };
 use crate::{
     kit::{self, menu::Menu},
@@ -49,6 +49,8 @@ pub enum CanvasEvent {
     Removing(RemovalDraftId),
     /// A draft of a line, or of the removal of one, was taken back.
     Withdrawn,
+    /// A group was collapsed, or its blocks are shown again.
+    Folded { group: GroupId, collapsed: bool },
     /// The block may be changed, and was asked to.
     Change(BlockId),
     /// The block may be removed, and was asked to. It stays until it is
@@ -70,11 +72,11 @@ pub struct CanvasView {
     pub(super) camera: Camera,
     /// None follows the window.
     appearance: Option<Appearance>,
-    pub(super) selection: BTreeSet<BlockId>,
+    pub(super) selection: BTreeSet<Item>,
     /// The block the arrow keys go on from. It may be out of the selection.
-    pub(super) current: Option<BlockId>,
+    pub(super) current: Option<Item>,
     pub(super) selected_line: Option<ConnectionId>,
-    pub(super) hovered: Option<BlockId>,
+    pub(super) hovered: Option<Item>,
     pub(super) hovered_port: Option<Tip>,
     /// Why no line may start at the port under the pointer.
     pub(super) port_refusal: Option<Refusal>,
@@ -105,7 +107,7 @@ pub(super) enum Gesture {
     },
     /// The button is down on a block and has not moved yet.
     Press {
-        block: BlockId,
+        block: Item,
         at: Place,
         only: bool,
     },
@@ -113,7 +115,7 @@ pub(super) enum Gesture {
     Band {
         from: Place,
         to: Place,
-        kept: BTreeSet<BlockId>,
+        kept: BTreeSet<Item>,
     },
     Connect(Connect),
     /// A drag that is not allowed, until the button is up.
@@ -128,7 +130,7 @@ pub(super) struct Drag {
     /// Where the pointer took hold, on the canvas.
     pub start: Place,
     /// The block it took hold of, which is the one that settles.
-    pub block: BlockId,
+    pub block: Item,
     pub by: Place,
     pub guides: Vec<Guide>,
 }
@@ -239,9 +241,12 @@ impl CanvasView {
     /// Asks every provider again. Call this when a block looks different or
     /// an answer changed. It takes effect at once, also halfway a gesture.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let failed = self.scene.lines.iter().find_map(|line| {
-            let removal = line.removal.and_then(|id| self.canvas.removal_state(id));
-            match (self.canvas.connection_state(line.id), removal) {
+        // Also a line within a collapsed group, which has no other sign.
+        let lines = self.scene.lines.iter().map(|line| (line.id, line.removal));
+        let mut lines = lines.chain(self.scene.inner.iter().copied());
+        let failed = lines.find_map(|(id, removal)| {
+            let removal = removal.and_then(|id| self.canvas.removal_state(id));
+            match (self.canvas.connection_state(id), removal) {
                 (Some(ConnectionState::Failed(refusal)), _)
                 | (_, Some(RemovalState::Failed(refusal))) => Some(refusal.clone()),
                 _ => None,
@@ -254,11 +259,17 @@ impl CanvasView {
             _ => None,
         };
         let hovered_port = self.hovered_port.map(|tip| self.scene.endpoint(tip));
-        let before: Vec<_> = self.scene.nodes.iter().map(|node| node.id).collect();
+        let nodes = self.scene.nodes.iter();
+        let before: Vec<_> = nodes.map(|node| (node.id, node.blocks.clone())).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
-        let shown = |id: BlockId| self.scene.node(id).is_some();
-        if !before.into_iter().all(shown) {
-            // The last words may be about a block that is hidden now.
+        let shown = |id: Item| self.scene.node(id).is_some();
+        let all_shown = before.iter().all(|(id, blocks)| {
+            let mut blocks = blocks.iter();
+            shown(*id) && blocks.all(|&block| self.scene.node_for(block).is_some())
+        });
+        if !all_shown {
+            // The last words may be about a block that is hidden now, also
+            // about one in a group that is still there.
             self.spoken = SharedString::default();
         }
         self.selection.retain(|&id| shown(id));
@@ -307,9 +318,11 @@ impl CanvasView {
         cx.notify();
     }
 
-    /// Where a block is drawn in the window, to put something beside it.
+    /// Where a block is drawn in the window, to put something beside it. In a
+    /// collapsed group it is where the group is.
     pub fn block_bounds(&self, id: BlockId) -> Option<Bounds<Pixels>> {
-        let area = self.scene.node(id)?.area.moved(self.moved(id));
+        let node = self.scene.node_for(id)?;
+        let area = node.area.moved(self.moved(node.id));
         let origin = self.camera.to_view(point(area.x, area.y));
         let long = |length: f32| px(length * self.camera.zoom);
         Some(Bounds {
@@ -318,13 +331,23 @@ impl CanvasView {
         })
     }
 
+    /// The selected blocks, without those in a collapsed group.
     pub fn selection(&self) -> impl Iterator<Item = BlockId> + '_ {
-        self.selection.iter().copied()
+        self.selection.iter().filter_map(|item| match item {
+            Item::Block(id) => Some(*id),
+            Item::Group(_) => None,
+        })
     }
 
-    /// Selects one block and shows it, or selects none.
+    /// Selects one block and shows it, or selects none. For a block in a
+    /// collapsed group that is the group.
     pub fn select(&mut self, block: Option<BlockId>, cx: &mut Context<Self>) {
-        self.current = block.filter(|&id| self.scene.node(id).is_some());
+        let node = block.and_then(|id| self.scene.node_for(id));
+        self.select_item(node.map(|node| node.id), cx);
+    }
+
+    pub(super) fn select_item(&mut self, item: Option<Item>, cx: &mut Context<Self>) {
+        self.current = item;
         self.selection = self.current.into_iter().collect();
         self.selected_line = None;
         if let Some(node) = self.current.and_then(|id| self.scene.node(id)) {
@@ -337,7 +360,7 @@ impl CanvasView {
     }
 
     /// Adds a block to the selection or takes it out, and shows it.
-    pub(super) fn choose(&mut self, block: BlockId, chosen: bool, cx: &mut Context<Self>) {
+    pub(super) fn choose(&mut self, block: Item, chosen: bool, cx: &mut Context<Self>) {
         let Some(node) = self.scene.node(block) else {
             return;
         };
@@ -350,11 +373,8 @@ impl CanvasView {
         self.current = Some(block);
         self.selected_line = None;
         let state = if chosen { "" } else { "not selected, " };
-        let count = match self.selection.len() {
-            1 => "1 block selected".into(),
-            count => format!("{count} blocks selected"),
-        };
-        self.say(format!("{words}, {state}{count}"));
+        let selected = count(self.selected_blocks().count());
+        self.say(format!("{words}, {state}{selected} selected"));
         self.reveal(area, cx);
         cx.emit(CanvasEvent::Selected);
         cx.notify();
@@ -446,9 +466,56 @@ impl CanvasView {
 
     /// Whether every selected block may move.
     pub(super) fn may_move(&self) -> Result<(), Refusal> {
-        self.selection
-            .iter()
-            .try_for_each(|&id| self.canvas.action(id, Action::Move))
+        self.selected_blocks()
+            .try_for_each(|id| self.canvas.action(id, Action::Move))
+    }
+
+    /// Every block that is selected, also as a part of a group.
+    pub(super) fn selected_blocks(&self) -> impl Iterator<Item = BlockId> + '_ {
+        let nodes = self.selection.iter().filter_map(|&id| self.scene.node(id));
+        nodes.flat_map(|node| node.blocks.iter().copied())
+    }
+
+    /// Collapses a group or shows its blocks again, and selects the result.
+    pub(super) fn fold(&mut self, group: GroupId, collapsed: bool, cx: &mut Context<Self>) {
+        if let Err(refusal) = self.update(cx, |canvas| canvas.set_group_collapsed(group, collapsed))
+        {
+            self.refuse(refusal);
+            return;
+        }
+        let blocks: Vec<_> = self.canvas.group_members(group).collect();
+        let nodes = blocks.iter().filter_map(|&id| self.scene.node_for(id));
+        self.selection = nodes.clone().map(|node| node.id).collect();
+        self.current = self.selection.first().copied();
+        self.selected_line = None;
+        let area = nodes
+            .map(|node| node.area)
+            .reduce(|all, area| all.joined(&area));
+        let label = self
+            .canvas
+            .groups()
+            .find_map(|(id, label, _)| (id == group).then_some(label))
+            .unwrap_or_default();
+        let done = if collapsed { "collapsed" } else { "expanded" };
+        self.say(format!("{label} {done}, {}.", count(blocks.len())));
+        if let Some(area) = area {
+            self.reveal(area, cx);
+        }
+        cx.emit(CanvasEvent::Folded { group, collapsed });
+        cx.emit(CanvasEvent::Selected);
+        cx.notify();
+    }
+
+    /// Collapses the group of the current block, or expands this group.
+    pub(super) fn fold_with_keys(&mut self, cx: &mut Context<Self>) {
+        match self.current.or_else(|| self.only_selected()) {
+            Some(Item::Group(group)) => self.fold(group, false, cx),
+            Some(Item::Block(block)) => match self.canvas.group_of(block) {
+                Some(group) => self.fold(group, true, cx),
+                None => self.refuse(Refusal::new("This block is not in a group.")),
+            },
+            None => self.refuse(Refusal::new("Select a block of a group first.")),
+        }
     }
 
     /// Follows the pointer with the selected blocks.
@@ -477,9 +544,8 @@ impl CanvasView {
     /// Gives the selected blocks a new place, as one step to undo.
     pub(super) fn move_selection(&mut self, by: Place, cx: &mut Context<Self>) {
         let moves: Vec<_> = self
-            .selection
-            .iter()
-            .filter_map(|&id| {
+            .selected_blocks()
+            .filter_map(|id| {
                 let from = self.canvas.block_position(id)?;
                 let position = BlockPosition {
                     x: from.x + by.x,
@@ -521,7 +587,7 @@ impl CanvasView {
 
     /// Why no line may start at this port.
     pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
-        let block = self.scene.nodes[port.node].id;
+        let block = self.scene.dot(port).block;
         self.canvas.action(block, Action::ConnectFrom).err()
     }
 
@@ -643,7 +709,12 @@ impl CanvasView {
             .try_for_each(|action| self.canvas.action(id, action))
     }
 
-    pub(super) fn open(&mut self, id: BlockId, cx: &mut Context<Self>) {
+    /// Opens a block, or shows the blocks of a group.
+    pub(super) fn open(&mut self, id: Item, cx: &mut Context<Self>) {
+        let id = match id {
+            Item::Block(id) => id,
+            Item::Group(group) => return self.fold(group, false, cx),
+        };
         match self.asked(id, Action::Open) {
             Ok(()) => cx.emit(CanvasEvent::Open(id)),
             Err(refusal) => self.refuse(refusal),
