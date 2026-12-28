@@ -5216,6 +5216,7 @@ coverage:
           - canaveral-bin::cli::os::machine::tests::an_order_without_an_answer_does_not_claim_that_it_arrived
           - canaveral-bin::cli::os::reach::tests::a_key_is_saved_before_its_machine_is_known_and_opens_that_machine_only
           - canaveral-bin::cli::os::reach::tests::a_machine_that_keeps_its_data_keeps_its_name_and_the_key_before_stays
+          - canaveral-bin::cli::os::reach::tests::the_key_still_works_when_saving_the_next_one_stops_halfway
           - canaveral-bin::cli::os::reach::tests::what_a_machine_says_does_not_choose_another_file
   - capabilities:
       - command:ReplaceNodeEnrolmentKey
