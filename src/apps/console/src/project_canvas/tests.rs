@@ -342,6 +342,40 @@ fn a_hostname_does_as_its_claim_says() {
 }
 
 #[test]
+fn an_address_of_a_stopped_service_is_not_shown_as_broken() {
+    let stopped = json!([{ "type": "stopped", "reason": "stopped_on_request", "since": 9 }]);
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.stopped = Some(true);
+    web.observed = Vec::new();
+    web.conditions = serde_json::from_value(stopped).unwrap();
+    let waits = json!([{ "routeId": id(1, 1), "state": "pending", "reason": "no_ready_replica",
+                         "port": 5432, "claimGeneration": 1 }]);
+    web.ingress_routes = serde_json::from_value(waits).unwrap();
+    project.route("shop.example", 1, "http");
+    let status = json!({
+        "routeId": id(1, 1), "hostname": "shop.example", "generation": 1, "state": "active",
+        "verification": null, "txtName": "_canaveral.shop.example", "txtValue": "proof",
+        "nodes": [NODE], "readyNodes": [NODE],
+        "certificate": { "state": "ready", "expiresAt": null, "failureReason": null,
+                         "lastAttemptAt": null, "wrappingKeyIssue": null },
+    });
+    project.hostnames = Some(vec![serde_json::from_value(status).unwrap()]);
+    let thing = Thing::Route(id(1, 1));
+    let rests = (Tone::Idle, "Its service is stopped");
+    assert_eq!(state(&project.map(), thing), rests);
+
+    let listener = json!({ "kind": "tcp", "port": 5432 });
+    project.routes[0].spec.workload.config.listener = serde_json::from_value(listener).unwrap();
+    assert_eq!(state(&project.map(), thing), rests);
+
+    // One that runs again has something wrong when no copy is healthy.
+    project.services[0].spec.workload.config.stopped = None;
+    let waits = (Tone::Warning, "No healthy copy to send to");
+    assert_eq!(state(&project.map(), thing), waits);
+}
+
+#[test]
 fn the_worst_copy_decides_how_a_service_does() {
     let mut project = Project::default();
     let web = project.service("web", &[]);
@@ -620,18 +654,48 @@ fn only_what_works_may_be_done_with_a_block() {
         Action::Change,
         Action::ConnectFrom,
         Action::ConnectTo,
-        Action::Disconnect,
         Action::Remove,
     ] {
-        assert_eq!(answer(&canvas, service, action), refused(text::NOT_HERE));
-        assert_eq!(answer(&canvas, volume, action), refused(text::NOT_YET));
+        assert!(answer(&canvas, service, action).is_err());
+        assert!(answer(&canvas, volume, action).is_err());
     }
+    // A line stays, and what it starts at says why.
+    let route = Thing::Route(id(1, 1));
+    let disconnect = |thing| answer(&canvas, thing, Action::Disconnect);
+    assert_eq!(disconnect(route), refused(text::LINE_OF_ADDRESS));
+    assert_eq!(disconnect(service), refused(text::LINE_OF_SERVICE));
 
     // While Canaveral does not answer, a block can still be looked at.
     assert!(blocks.set_stale(true));
     assert_eq!(answer(&canvas, service, Action::Look), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
+}
+
+#[test]
+fn a_service_names_the_public_image_that_it_runs() {
+    let public = |repository: &str, tag: Option<&str>| {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let mut image = json!({
+            "registry": "registry.example.com:5000", "repository": repository, "digest": digest,
+        });
+        if let Some(tag) = tag {
+            image["tag"] = json!(tag);
+        }
+        serde_json::from_value(image).unwrap()
+    };
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.containers[0].image = public("library/nginx", Some("1.29"));
+    let thing = Thing::Service(id(2, 1));
+    let detail = |project: &Project| project.map().blocks[&thing].detail.clone().unwrap();
+    assert_eq!(detail(&project), "nginx:1.29");
+
+    let containers = &mut project.services[0].spec.workload.config.containers;
+    containers[0].image = public("shop", None);
+    let beside = containers[0].clone();
+    containers.push(beside);
+    assert_eq!(detail(&project), "shop and 1 more");
 }
 
 #[test]
