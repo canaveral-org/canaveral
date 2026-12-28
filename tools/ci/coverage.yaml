@@ -14418,6 +14418,15 @@ coverage:
           - canaverald-bin::node_enrolment::mesh::tests::internet_link_needs_a_worker_that_admits_it
           - canaverald-bin::node_enrolment::mesh::worker::tests::legacy_worker_keeps_forwarding_without_replicated_provenance
   - capabilities:
+      - feature:host-executor-opens-the-internet-link-only-for-a-service-that-asks
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::only_a_service_with_the_setting_gets_a_way_out
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_copy_that_asks_starts_only_beside_an_open_link
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::the_link_opens_for_the_first_that_asks_and_closes_after_the_last
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::the_daemon_hears_each_change_until_it_can_read_it
+  - capabilities:
       - feature:mesh-gate-admits-only-the-owned-internet-link
     checks:
       - job: core/mesh-control

@@ -310,8 +310,14 @@ impl Access {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Whether the link has to be open. Once nobody asks it closes, so the
+    /// next copy that asks waits until it is open again.
     fn asked(&self) -> bool {
-        self.shared().asking > 0
+        let mut shared = self.shared();
+        if shared.asking == 0 && shared.offered == Some(Internet::Open) {
+            shared.offered = Some(Internet::Ready);
+        }
+        shared.asking > 0
     }
 
     fn offer(&self, offered: Option<Internet>) {
@@ -498,8 +504,23 @@ mod tests {
         assert!(first.opened(OPENING).is_err());
         drop(first);
         assert!(access.asked());
+        access.offer(Some(Internet::Open));
         drop(second);
         assert!(!access.asked());
+        // The link is closing now, although the last check left it open.
+        assert!(access.ask().unwrap().opened(short).is_err());
+    }
+
+    #[test]
+    fn only_a_service_with_the_setting_gets_a_way_out() {
+        let (_, dispatch) = crate::node_enrolment::executor::tests::fixture();
+        let mut spec = dispatch.spec;
+        assert_eq!(egress(&spec), network::Egress::None);
+        let PermanentConfig::Service(service) = &mut spec.workload else {
+            panic!("a service");
+        };
+        service.internet_access = true;
+        assert_eq!(egress(&spec), network::Egress::Outbound);
     }
 
     #[test]
