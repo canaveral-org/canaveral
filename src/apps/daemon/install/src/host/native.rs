@@ -370,6 +370,54 @@ fn remove_contents(directory: &OwnedFd, mount: Mount, depth: usize) -> Result<()
     ))
 }
 
+/// Gives a tree another owner. A file with a second name outside the tree is
+/// refused unless it belongs to `known`: the name may have been made to get
+/// somebody else's file.
+fn own(
+    parent: &OwnedFd,
+    name: &CStr,
+    mount: Mount,
+    owner: (u32, u32),
+    known: u32,
+    depth: usize,
+) -> Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(Error::Invalid("managed directory tree is too deep"));
+    }
+    let owner_ids = (Some(Uid::from_raw(owner.0)), Some(Gid::from_raw(owner.1)));
+    match open_child(parent, name, mount)? {
+        Node::Directory(directory) => {
+            for entry in names(&directory)? {
+                own(&directory, &entry, mount, owner, known, depth + 1)?;
+            }
+            sys::fchown(&directory, owner_ids.0, owner_ids.1).map_err(errno)?;
+            sys::fsync(&directory).map_err(errno)
+        }
+        Node::Other => {
+            let stat = sys::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(errno)?;
+            if FileType::from_raw_mode(stat.st_mode as _) != FileType::RegularFile {
+                return sys::chownat(
+                    parent,
+                    name,
+                    owner_ids.0,
+                    owner_ids.1,
+                    AtFlags::SYMLINK_NOFOLLOW,
+                )
+                .map_err(errno);
+            }
+            let file = sys::openat(parent, name, open_flags(), Mode::empty()).map_err(errno)?;
+            let stat = sys::fstat(&file).map_err(errno)?;
+            if FileType::from_raw_mode(stat.st_mode as _) != FileType::RegularFile
+                || (stat.st_nlink > 1 && stat.st_uid != known && stat.st_uid != owner.0)
+            {
+                return Err(Error::Foreign(name.to_string_lossy().into_owned()));
+            }
+            sys::fchown(&file, owner_ids.0, owner_ids.1).map_err(errno)
+        }
+        Node::Missing => Ok(()),
+    }
+}
+
 fn preserve(target: &impl AsFd, stat: &sys::Stat) -> Result<()> {
     sys::fchown(
         target,
@@ -714,6 +762,32 @@ impl Host for NativeHost {
         let name = CString::new(leaf).map_err(|_| Error::Foreign(destination.into()))?;
         copy_directory(&tree, &to, &name, mount_of(&tree)?, service_uid, 0)?;
         sys::fsync(&to).map_err(errno)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<()> {
+        let (source, name) = self.required_parent(from)?;
+        let (target, leaf) = self.required_parent(to)?;
+        sys::renameat_with(&source, name, &target, leaf, sys::RenameFlags::NOREPLACE).map_err(
+            |error| match error {
+                Errno::XDEV => {
+                    Error::Invalid("data moves only within one file system, and it is on another")
+                }
+                Errno::EXIST => Error::Foreign(to.into()),
+                error => errno(error),
+            },
+        )?;
+        sys::fsync(&target).map_err(errno)?;
+        sys::fsync(&source).map_err(errno)
+    }
+
+    fn own_tree(&self, logical: &str, owner: (u32, u32)) -> Result<()> {
+        let (parent, leaf) = self.required_parent(logical)?;
+        let name = CString::new(leaf).map_err(|_| Error::Foreign(logical.into()))?;
+        let known = sys::statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(errno)?
+            .st_uid;
+        own(&parent, &name, mount_of(&parent)?, owner, known, 0)?;
+        sys::fsync(&parent).map_err(errno)
     }
 
     fn children(&self, logical: &str) -> Result<Vec<String>> {
@@ -1333,6 +1407,57 @@ mod tests {
         assert_eq!(host.read("/outside", 16).unwrap(), b"outside");
         host.copy_tree("/state", "/copied", host.owner.0).unwrap();
         assert_eq!(host.read("/copied/link", 16).unwrap(), b"outside");
+    }
+
+    #[test]
+    fn native_moves_replace_nothing_and_follow_no_links() {
+        let (_temp, host) = fixture();
+        for directory in ["/by-hand", "/by-hand/store", "/taken"] {
+            host.create_directory(directory).unwrap();
+        }
+        host.atomic_write("/by-hand/store/rows", b"rows", 0o600)
+            .unwrap();
+        // Following this link would fail, because nothing is there.
+        host.create_link("/by-hand/link", "/nothing/here").unwrap();
+        let file = |path| fs::metadata(host.path(path)).unwrap().ino();
+        let before = file("/by-hand/store/rows");
+        host.own_tree("/by-hand", host.owner).unwrap();
+        assert!(matches!(
+            host.rename("/by-hand", "/taken"),
+            Err(Error::Foreign(path)) if path == "/taken"
+        ));
+        host.rename("/by-hand", "/moved").unwrap();
+        assert_eq!(file("/moved/store/rows"), before);
+        assert!(host.entry("/by-hand").unwrap().is_none());
+        if !geteuid().is_root() {
+            assert!(host.own_tree("/moved", (0, 0)).is_err());
+        }
+    }
+
+    #[test]
+    fn a_second_name_of_somebody_elses_file_is_never_given_away() {
+        let (_temp, host) = fixture();
+        host.create_directory("/by-hand").unwrap();
+        host.atomic_write("/secret", b"secret", 0o600).unwrap();
+        fs::hard_link(host.path("/secret"), host.path("/by-hand/link")).unwrap();
+        // The file belongs to neither the earlier owner nor the next one.
+        let (parent, _) = host.required_parent("/by-hand").unwrap();
+        let own = |known| {
+            let other = (host.owner.0 + 1, host.owner.1);
+            let mount = mount_of(&parent).unwrap();
+            super::own(&parent, c"by-hand", mount, other, known, 0)
+        };
+        assert!(matches!(
+            own(host.owner.0 + 1),
+            Err(Error::Foreign(name)) if name == "link"
+        ));
+        assert_eq!(
+            fs::metadata(host.path("/secret")).unwrap().uid(),
+            host.owner.0
+        );
+        // The earlier owner's own files may have several names.
+        host.own_tree("/by-hand", host.owner).unwrap();
+        assert!(!matches!(own(host.owner.0), Err(Error::Foreign(_))));
     }
 
     #[test]

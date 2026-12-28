@@ -33,7 +33,10 @@ fn config(world: &World, shared_host: bool) -> IosConfig {
         idb: world.root.join("idb"),
         idb_companion: world.root.join("idb_companion"),
         environment: BTreeMap::from([
-            ("HOME".into(), "/Users/node".into()),
+            (
+                "HOME".into(),
+                world.root.join("home").to_string_lossy().into(),
+            ),
             ("IDB_COMPANION".into(), "other:10882".into()),
         ]),
         images: vec![IosImage {
@@ -647,12 +650,7 @@ fn a_lost_supervisor_is_settled_only_after_a_quiet_period() {
         observation["bootId"],
         lab.record(&mine, "launch.json")["bootId"]
     );
-    // A host restart makes earlier looks worthless.
-    lab.world.state().session = Uuid::new_v4().to_string();
-    lab.world.advance(1.0);
-    assert_eq!(lab.phase(&mine), Phase::Stopping);
-    lab.world.advance(5.0);
-    assert_eq!(lab.phase(&mine), Phase::Stopping);
+    lab.world.advance(2.0);
     assert!(!lab.world.state().recoveries.contains(&TreeProbe::Finish));
     assert_eq!(lab.phase(&mine), Phase::Stopped);
     assert_eq!(
@@ -661,6 +659,42 @@ fn a_lost_supervisor_is_settled_only_after_a_quiet_period() {
     );
     lab.remove(&mine).unwrap();
     assert_eq!(lab.world.boots(), 1);
+}
+
+#[test]
+fn a_restart_of_the_host_settles_a_stop_that_its_processes_cannot_prove() {
+    for with_receipt in [false, true] {
+        let lab = lab();
+        let (mine, lease) = leased();
+        lab.ready(&mine, grant(lease, 1, 240.0));
+        if with_receipt {
+            lab.world.advance(240.0);
+            patch(
+                &lab.file(&mine, "lease-stopped.json"),
+                "treeAbsent",
+                json!(false),
+            );
+        } else {
+            // Its number belongs to another program after the restart.
+            lab.world.kill_supervisor(mine.machine_id, true);
+        }
+        lab.world.state().tree = TreeState::Unknown;
+        lab.world.set_simulator_state(mine.machine_id, "Shutdown");
+        for _ in 0..5 {
+            assert_eq!(lab.phase(&mine), Phase::Stopping);
+            lab.world.advance(3.0);
+        }
+        lab.world.state().session = Uuid::new_v4().to_string();
+        lab.world.set_simulator_state(mine.machine_id, "Booted");
+        for _ in 0..5 {
+            assert_eq!(lab.phase(&mine), Phase::Stopping);
+            lab.world.advance(3.0);
+        }
+        lab.world.set_simulator_state(mine.machine_id, "Shutdown");
+        lab.settle(&mine);
+        lab.remove(&mine).unwrap();
+        assert_eq!(lab.world.boots(), 1);
+    }
 }
 
 #[test]
@@ -966,6 +1000,57 @@ fn a_removal_is_on_record_before_anything_is_deleted() {
     lab.remove(&mine).unwrap();
     assert!(!lab.file(&mine, "").exists());
     assert_eq!(lab.world.calls(" delete "), 1);
+}
+
+#[test]
+fn a_removal_takes_what_macos_kept_about_its_simulator() {
+    for resumed in [false, true] {
+        let (mine, lab) = lab_stopped();
+        assert_eq!(lab.phase(&mine), Phase::Stopped);
+        let udid = lab.record(&mine, "simulator.json")["udid"].clone();
+        let udid = udid.as_str().unwrap();
+        let other = Uuid::new_v4().to_string().to_uppercase();
+        let library = lab.world.root.join("home/Library/Logs");
+        let logs = |udid: &str| library.join("CoreSimulator").join(udid);
+        let report = |name: &str, from: &str| {
+            let path = library.join("DiagnosticReports").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let body = json!({"procPath": "/Volumes/VOLUME/*/Hello.app/Hello",
+                "coalitionName": from});
+            fs::write(&path, format!("{{\"app_name\":\"Hello\"}}\n{body:#}")).unwrap();
+            path
+        };
+        let simulator = |udid: &str| format!("com.apple.CoreSimulator.SimDevice.{udid}");
+        for udid in [udid, &other] {
+            fs::create_dir_all(logs(udid).join("asl")).unwrap();
+            fs::write(logs(udid).join("system.log"), "a line of an app").unwrap();
+        }
+        let own = [
+            report("Hello-1.ips", &simulator(udid)),
+            report("Retired/Hello-2.ips", &simulator(udid)),
+        ];
+        let others = [
+            report("Hello-3.ips", &simulator(&other)),
+            // An app of the Mac that only mentions the simulator.
+            report("Hello-4.ips", &format!("studio.example.{udid}")),
+            report("Hello-5.txt", &simulator(udid)),
+            logs(&other).join("system.log"),
+            // One that nobody may read does not hold up the removal.
+            report("Hello-6.ips", &simulator(&other)),
+        ];
+        let nobody = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+        fs::set_permissions(others.last().unwrap(), nobody).unwrap();
+        if resumed {
+            lab.world.state().delete = Tool::Uncertain;
+            assert_eq!(code(lab.remove(&mine)), Code::RemovalIncomplete);
+            assert_eq!(lab.simulators(&mine), 0);
+            assert!(own[0].exists());
+        }
+        lab.remove(&mine).unwrap();
+        assert!(!logs(udid).exists());
+        assert!(own.iter().all(|path| !path.exists()));
+        assert!(others.iter().all(|path| path.exists()));
+    }
 }
 
 #[test]
