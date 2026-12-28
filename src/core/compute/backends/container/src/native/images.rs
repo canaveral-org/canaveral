@@ -9,6 +9,11 @@ use uuid::Uuid;
 
 /// The label on a layer with the digest of its files.
 const FILES: &str = "canaveral.files";
+/// How the engine numbers the kinds of a snapshot. A view cannot be written
+/// to, the files of a container are active, and a layer is committed.
+const READ_ONLY: i32 = 1;
+const ACTIVE: i32 = 2;
+const COMMITTED: i32 = 3;
 /// Starts the name of a view that only asks where layers are.
 const VIEW: &str = "canaveral-layers-";
 
@@ -29,7 +34,7 @@ impl Shared {
 /// a moment and holds nothing that runs. The engine collects one that a crash
 /// left behind.
 pub(super) fn is_view(root: Uuid, snapshot: &w::Snapshot) -> bool {
-    snapshot.kind == 1
+    snapshot.kind == READ_ONLY
         && snapshot.name.starts_with(VIEW)
         && snapshot.labels.get(ROOT) == Some(&root.to_string())
 }
@@ -124,14 +129,18 @@ impl Store for Images<'_> {
                 )
                 .await?,
         )?;
-        Ok(snapshots
+        let snapshots = snapshots.into_iter().flat_map(|batch| batch.infos);
+        let (layers, others): (Vec<_>, Vec<_>) =
+            snapshots.partition(|snapshot| snapshot.kind == COMMITTED);
+        let writable = others.into_iter().filter(|other| other.kind == ACTIVE);
+        let used: BTreeSet<_> = writable.map(|other| other.parent).collect();
+        Ok(layers
             .into_iter()
-            .flat_map(|batch| batch.infos)
-            .filter(|snapshot| snapshot.kind == 3)
             .map(|mut snapshot| {
                 let layer = Layer {
                     parent: snapshot.parent,
                     files: snapshot.labels.remove(FILES),
+                    used: used.contains(&snapshot.name),
                 };
                 (snapshot.name, layer)
             })

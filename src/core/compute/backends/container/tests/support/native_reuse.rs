@@ -92,6 +92,16 @@ impl Fixture<'_> {
         );
     }
 
+    /// Leaves 8 MiB on the engine's disk.
+    fn fill(&self) -> PathBuf {
+        let path = self.root.join("root/filler");
+        let file = fs::File::create(&path).unwrap();
+        let disk = rustix::fs::fstatvfs(&file).unwrap();
+        let bytes = disk.f_bavail * disk.f_frsize - (8 << 20);
+        rustix::fs::fallocate(&file, rustix::fs::FallocateFlags::empty(), 0, bytes).unwrap();
+        path
+    }
+
     /// Every unpacked copy of the image's one file.
     fn unpacked(&self) -> Vec<PathBuf> {
         let snapshots = "root/io.containerd.snapshotter.v1.overlayfs/snapshots";
@@ -133,14 +143,42 @@ pub fn run(
         fixture.find(&runtime, other, &pin),
         LocalImage::Absent
     ));
+
+    // As the version before this one left it, no layer says what its files
+    // should be. The container needs them, so they stay. The image under its
+    // new name is unpacked once, and create, which comes second, needs no room.
+    for snapshot in ctr(root, &["snapshots", "list"]).lines() {
+        let words: Vec<_> = snapshot.split_whitespace().collect();
+        if let [name, .., "Committed"] = words[..] {
+            ctr(root, &["snapshots", "label", name, "canaveral.files="]);
+        }
+    }
+    let (pin, fetched) = native_registry::pinned(root, project);
+    let images = [fetched];
+    let preparer = runtime.image_preparer(fixture.request(1, 1).execution);
+    let preparer = preparer.unwrap();
+    preparer.prepare(&images).unwrap();
+    let filler = fixture.fill();
+    preparer.prepare(&images).unwrap();
+    fs::remove_file(filler).unwrap();
+    assert!(matches!(
+        fixture.find(&runtime, project, &pin),
+        LocalImage::Absent
+    ));
+    fixture.running(&mut runtime, 2);
     fixture.end(&mut runtime, 2);
+    // Without that container the layer is replaced, and used again from then.
+    let [image] = images;
+    fixture.start(&mut runtime, 3, image);
+    fixture.end(&mut runtime, 3);
+    fixture.ready(&runtime, &pin);
 
     // Another run of the program reads the files again.
     drop(runtime);
     let mut runtime = open();
     let image = fixture.ready(&runtime, &pin);
-    fixture.start(&mut runtime, 3, image);
-    fixture.end(&mut runtime, 3);
+    fixture.start(&mut runtime, 4, image);
+    fixture.end(&mut runtime, 4);
     let views = ctr(root, &["snapshots", "list"]);
     assert!(!views.contains("canaveral-layers-"), "{views}");
 
@@ -159,14 +197,14 @@ pub fn run(
     // Fetched again from a registry on another port, so by another name and
     // with the same layer: the damaged copy is replaced, not used again.
     let (again, fetched) = native_registry::pinned(root, project);
-    fixture.start(&mut runtime, 4, fetched);
+    fixture.start(&mut runtime, 5, fetched);
     let [file] = fixture.unpacked().try_into().unwrap();
     assert_eq!(fs::read(&file).unwrap(), sound);
     assert!(matches!(
         fixture.find(&runtime, project, &pin),
         LocalImage::Absent
     ));
-    fixture.end(&mut runtime, 4);
+    fixture.end(&mut runtime, 5);
     fs::write(root.join(PIN), serde_json::to_vec(&again).unwrap()).unwrap();
     println!("{CASE} passed");
 }
@@ -188,12 +226,12 @@ pub fn after_reboot(
     let pin: ResolvedImage = serde_json::from_slice(&fs::read(root.join(PIN)).unwrap()).unwrap();
     let mut runtime = open();
     let image = fixture.ready(&runtime, &pin);
-    fixture.start(&mut runtime, 5, image);
-    fixture.end(&mut runtime, 5);
+    fixture.start(&mut runtime, 6, image);
+    fixture.end(&mut runtime, 6);
 
     // Removing the image gives its room back, layers and documents alike.
     let name = pin.image_digest().unwrap();
-    let prune = fixture.request(5, 5);
+    let prune = fixture.request(5, 6);
     assert_eq!(
         runtime.prune_cached_image(prune, name, floors).unwrap(),
         Outcome::CachePruned
