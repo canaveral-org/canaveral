@@ -343,6 +343,7 @@ fn contract_lint() {
                             | "manageRoute"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "startVolumeMove"
                     ),
                 "{id}"
             );
