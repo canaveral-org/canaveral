@@ -4083,14 +4083,31 @@ mod tests {
         VolumeWriter,
     }
 
-    #[tokio::test]
-    async fn enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report() {
-        remote_placement_fixture(PlacementCase::LocalVolume).await;
+    /// The calls of a volume case nest deeper than the 2 MiB of a test thread.
+    fn volume_case(case: PlacementCase) {
+        let run = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(remote_placement_fixture(case));
+        };
+        std::thread::Builder::new()
+            .stack_size(4 << 20)
+            .spawn(run)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
-    #[tokio::test]
-    async fn enrolled_writer_blocks_launch_until_attachment_and_release_until_stop() {
-        remote_placement_fixture(PlacementCase::VolumeWriter).await;
+    #[test]
+    fn enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report() {
+        volume_case(PlacementCase::LocalVolume);
+    }
+
+    #[test]
+    fn enrolled_writer_blocks_launch_until_attachment_and_release_until_stop() {
+        volume_case(PlacementCase::VolumeWriter);
     }
 
     async fn remote_placement_fixture(case: PlacementCase) {
