@@ -19094,6 +19094,7 @@ coverage:
           - project_canvas::adding::a_planned_service_is_changed_and_taken_back
           - project_canvas::adding::a_lost_answer_never_makes_a_planned_service_twice
           - project_canvas::adding::a_planned_service_is_over_once_the_project_has_it
+          - project_canvas::adding::a_made_service_keeps_its_spot_when_an_older_reading_comes
           - project_canvas::adding::the_coming_block_is_brought_into_sight_beside_the_form
           - project_canvas::adding::a_service_that_is_gone_right_after_it_was_made_leaves_no_block
           - project_canvas::adding::the_first_service_of_a_project_has_the_canvas_to_itself

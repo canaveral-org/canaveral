@@ -285,7 +285,6 @@ async fn a_planned_service_waits_with_the_other_changes(cx: &mut TestAppContext)
             shop.answer(&fixture);
             answer.send(FakeResponse::new(201, service));
         } else {
-            shop.answer(&fixture);
             answer.send(FakeResponse::problem(403, "forbidden"));
         }
     }
@@ -414,11 +413,38 @@ async fn a_service_that_is_gone_right_after_it_was_made_leaves_no_block(cx: &mut
     // The project is read again, and someone was faster.
     shop.answer(&fixture);
     apply(cx, window);
-    for _ in 0..2 {
-        settle(cx);
-        spoken(cx, window);
-    }
+    settle(cx);
+    // That reading may be from before it was made. The next one is not.
+    assert_eq!(positions(cx, &screen).len(), 4);
+    shop.answer(&fixture);
+    reload(cx, &screen);
     assert_eq!(positions(cx, &screen).len(), 3);
+}
+
+/// Another service was made at the same moment, and the project was read for
+/// that one first.
+#[gpui_kit::test]
+async fn a_made_service_keeps_its_spot_when_an_older_reading_comes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    plan(cx, &fixture, window, &screen, "blog");
+    move_down(cx, window, &screen);
+    let shown = positions(cx, &screen);
+    add(cx, window);
+    let answer = fixture.api.reply_later("createService");
+    apply(cx, window);
+    let request = asked(&fixture, 1).remove(0);
+    shop.answer(&fixture);
+    let service = shop.take_in(&request);
+    answer.send(FakeResponse::new(201, service));
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("not applied yet."), "{tree}");
+    assert_eq!(positions(cx, &screen), shown);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    assert_eq!(positions(cx, &screen), shown);
 }
 
 #[gpui_kit::test]

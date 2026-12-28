@@ -19,7 +19,6 @@ use canaveral_console::{
     model::{
         palette::{Appearance, Contrast},
         route::Route,
-        text::new_service as words,
     },
     screens::Navigate,
     service_panel::{self, ServicePanel},
@@ -64,7 +63,7 @@ pub enum Step {
     Click(String),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
-    /// Creates the service of the form beside the canvas.
+    /// Applies the changes in the review, which make one service.
     Create,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
@@ -410,7 +409,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         if let Some(answer) = created {
             cx.run_until_parked();
             shop.create(&fixture, answer);
-            // The form leaves when it is drawn again, and then all is read.
+            // The dialog leaves when it is drawn again, and then all is read.
             for _ in 0..2 {
                 settle(&mut cx);
                 cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
@@ -564,7 +563,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         Step::RightClick(x, y) => {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
-        Step::Create => take(&Step::Click(words::CREATE.into()), window, cx),
+        Step::Create => take(&Step::Click("Apply".into()), window, cx),
         Step::Click(name) => {
             let target = window
                 .elements()

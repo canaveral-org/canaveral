@@ -25,8 +25,18 @@ enum Stage {
     Sending,
     /// It is a draft again, and this is why.
     Failed(String),
-    /// The project was not read since.
-    Made,
+    /// The project does not show it yet.
+    Made {
+        /// It was read once without it. That may have begun before the service
+        /// was made.
+        missed: bool,
+    },
+}
+
+impl Stage {
+    fn is_made(&self) -> bool {
+        matches!(self, Self::Made { .. })
+    }
 }
 
 struct Planned {
@@ -77,7 +87,7 @@ impl Adding {
 
     /// The services that wait with the other changes, or are on their way.
     pub fn added(&self) -> impl Iterator<Item = Id> + '_ {
-        let waits = |planned: &Planned| planned.added && planned.stage != Stage::Made;
+        let waits = |planned: &Planned| planned.added && !planned.stage.is_made();
         let planned = self.planned.iter();
         planned.filter_map(move |(id, planned)| waits(planned).then_some(*id))
     }
@@ -154,7 +164,7 @@ impl Adding {
     pub fn follow(&mut self, cx: &App) -> bool {
         let mut changed = false;
         for planned in self.planned.values_mut() {
-            if planned.stage == Stage::Made {
+            if planned.stage.is_made() {
                 continue;
             }
             let block = planned.form.read(cx).block(cx);
@@ -198,7 +208,7 @@ impl Adding {
 
     /// The service was made, and its block waits for the project to have it.
     pub fn made(&mut self, id: Id, cx: &mut App) {
-        self.turn(id, Stage::Made, cx);
+        self.turn(id, Stage::Made { missed: false }, cx);
         if let Some(planned) = self.planned.get_mut(&id) {
             planned.block.draft = false;
             planned.block.state = Some(words::just_made());
@@ -207,7 +217,7 @@ impl Adding {
 
     fn turn(&mut self, id: Id, stage: Stage, cx: &mut App) {
         if let Some(planned) = self.planned.get_mut(&id) {
-            let locked = matches!(stage, Stage::Sending | Stage::Made);
+            let locked = stage == Stage::Sending || stage.is_made();
             let form = &planned.form;
             form.update(cx, |form, cx| form.set_sending(locked, cx));
             planned.stage = stage;
@@ -215,14 +225,20 @@ impl Adding {
     }
 
     /// The project was read, and has these services. Answers which of them were
-    /// planned here. One that was made and is not there was removed right away.
+    /// planned here. One that was made and is not there the second time was
+    /// removed right away.
     pub fn read(&mut self, services: impl IntoIterator<Item = Id>) -> Vec<Id> {
         let mut there: Vec<_> = services.into_iter().collect();
         there.retain(|id| self.has(*id));
-        let gone = |one: &Planned| one.stage == Stage::Made;
-        let gone = self.planned.iter().filter(|(_, one)| gone(one));
-        let gone: Vec<_> = gone.map(|(id, _)| *id).collect();
-        for id in there.iter().copied().chain(gone) {
+        let mut over = there.clone();
+        for (id, planned) in &mut self.planned {
+            match &mut planned.stage {
+                Stage::Made { missed: true } => over.push(*id),
+                Stage::Made { missed } => *missed = true,
+                _ => {}
+            }
+        }
+        for id in over {
             self.remove(id);
         }
         there
