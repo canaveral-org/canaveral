@@ -224,10 +224,15 @@ impl ProjectCanvas {
         self.known.as_ref().map(|(things, _)| things)
     }
 
-    /// Whether what is here is of the person who is signed in.
-    pub(super) fn is_theirs(&self, cx: &App) -> bool {
-        let me = self.session.read(cx).state().me();
-        me.is_some_and(|me| Some(me.account.id) == self.account)
+    /// Whose this canvas is, unless they are not signed in any more. The same
+    /// person goes on after a lost connection.
+    pub(super) fn owner(&self, cx: &App) -> Option<Id> {
+        let session = self.session.read(cx);
+        let here = match session.state().me() {
+            Some(me) => Some(me.account.id) == self.account,
+            None => session.is_reconnecting(),
+        };
+        self.account.filter(|_| here)
     }
 
     /// Whether what is known may be old.

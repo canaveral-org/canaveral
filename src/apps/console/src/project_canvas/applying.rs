@@ -155,11 +155,14 @@ impl ProjectCanvas {
     /// project has.
     fn find_changes(&mut self, cx: &App) {
         let known = self.known_things().is_some() && !self.is_lost();
-        if self.waiting.kept.is_some() || !known || !self.is_theirs(cx) {
+        let Some(account) = self.owner(cx).filter(|_| known) else {
+            return;
+        };
+        if self.waiting.kept.is_some() {
             return;
         }
         let (_, project) = self.project_place();
-        let kept = Session::global(cx).read(cx).last_drafts(project);
+        let kept = Session::global(cx).read(cx).last_drafts(account, project);
         self.waiting
             .changes
             .read(kept.as_deref().unwrap_or_default());
@@ -168,15 +171,15 @@ impl ProjectCanvas {
 
     /// Keeps the changes on this computer until they are applied or taken back.
     pub(super) fn keep_changes(&mut self, cx: &App) {
-        if !self.is_theirs(cx) {
+        let Some(account) = self.owner(cx) else {
             return;
-        }
+        };
         let written = self.waiting.changes.written();
         let kept = &mut self.waiting.kept;
         if kept.as_ref().is_some_and(|kept| *kept != written) {
             let (_, project) = self.project_place();
             let session = Session::global(cx).read(cx);
-            session.keep_drafts(project, written.as_deref());
+            session.keep_drafts(account, project, written.as_deref());
             self.waiting.kept = Some(written);
         }
     }

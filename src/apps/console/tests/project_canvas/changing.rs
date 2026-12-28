@@ -212,6 +212,29 @@ async fn a_draft_waits_until_the_project_opens_again(cx: &mut TestAppContext) {
     assert!(!drawing.says(cx).contains(WAITS));
 }
 
+/// What is taken back while nothing can be reached is gone at the next start,
+/// even when the connection does not come back before.
+#[gpui_kit::test]
+async fn a_draft_taken_back_without_a_connection_does_not_come_back(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, _| session.follow_places());
+    });
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    let profile = drawing.fixture.folder().join("profiles/default");
+    let file = profile.join(format!("console-drafts-{ADA}-{PROJECT}"));
+    assert!(file.exists());
+
+    drawing.fixture.api.disconnect("getMe");
+    ask_who(cx);
+    assert!(drawing.says(cx).contains(WAITS), "it waits all the same");
+    assert!(file.exists());
+    click(cx, drawing.window, "take-back");
+    assert!(!drawing.says(cx).contains(WAITS));
+    assert!(!file.exists());
+}
+
 /// Two people can use one profile, one after the other.
 #[gpui_kit::test]
 async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {
