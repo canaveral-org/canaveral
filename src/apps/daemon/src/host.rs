@@ -262,13 +262,13 @@ impl NodeIdentity {
 pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, ErrorCode> {
     let path = directory.to_owned();
     tokio::task::spawn_blocking(move || NodeInventory {
-        features: probes
-            .then(|| {
-                let mut features = configured_executor_features();
-                features.extend(crate::software::feature_names(NodeSoftware::DAEMON));
-                features
-            })
-            .unwrap_or_default(),
+        features: if probes {
+            let mut features = configured_executor_features();
+            features.extend(crate::software::feature_names(NodeSoftware::DAEMON));
+            features
+        } else {
+            Default::default()
+        },
         ..probe(&path, probes)
     })
     .await
