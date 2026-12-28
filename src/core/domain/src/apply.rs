@@ -894,7 +894,8 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings | Self::ServiceHistory => true,
+            | Self::VmSettings
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -906,7 +907,8 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings | Self::ServiceHistory => true,
+            | Self::VmSettings
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -921,7 +923,8 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings | Self::ServiceHistory => true,
+            | Self::VmSettings
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -934,7 +937,10 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings | Self::ServiceHistory => true,
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -949,7 +955,8 @@ impl CommandRules {
             Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings | Self::ServiceHistory => true,
+            | Self::VmSettings
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -970,9 +977,16 @@ impl CommandRules {
     /// Whether an edit keeps the settings that it replaces.
     fn service_history(self) -> bool {
         match self {
-            Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild
-            | Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects | Self::ServiceClients
-            | Self::ServiceSecrets | Self::VmSettings => false,
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
             Self::ServiceHistory => true,
         }
     }
@@ -1002,7 +1016,8 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings | Self::ServiceHistory => ProjectRules::AdminsBuild,
+            | Self::VmSettings
+            | Self::ServiceHistory => ProjectRules::AdminsBuild,
         }
     }
 }

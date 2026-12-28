@@ -2913,8 +2913,7 @@ pub(super) fn prepare_under(
                 };
                 // Going back always starts new copies: the images can differ
                 // where the settings do not.
-                let count_only = restored.is_none()
-                    && running(&value.spec) == running(&spec);
+                let count_only = restored.is_none() && running(&value.spec) == running(&spec);
                 if kind == PermanentKind::Service && rules.service_history() {
                     let change = (!count_only)
                         .then(|| container::history::change(reader, identity, proposed_at))
