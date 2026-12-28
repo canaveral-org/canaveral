@@ -13157,12 +13157,14 @@ impl Validate for VolumeSnapshotResult {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSnapshotSource {
+    pub database: bool,
     pub id: Id,
     pub name: VolumeName,
 }
 
 impl Validate for VolumeSnapshotSource {
     fn validate(&self) -> Result<(), Invalid> {
+        self.database.validate().map_err(|e| e.within("database"))?;
         self.id.validate().map_err(|e| e.within("id"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         Ok(())
