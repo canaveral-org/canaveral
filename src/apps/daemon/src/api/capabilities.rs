@@ -30,10 +30,12 @@ use std::{
 use tokio::time::{timeout, timeout_at, Instant};
 use uuid::Uuid;
 
+const MAX_CAPABILITY_SOCKETS_PER_ORGANISATION: usize = 16;
+const MAX_CAPABILITY_NETWORK_SOCKETS_PER_ORGANISATION: usize = 64;
 /// Sockets for files, commands, terminals and the display.
 const CALL_SOCKETS: SocketLimits = SocketLimits {
     total: 32,
-    organisation: 16,
+    organisation: MAX_CAPABILITY_SOCKETS_PER_ORGANISATION,
     lease: 4,
 };
 /// Sockets that each carry one TCP connection. They have places of their own,
@@ -41,7 +43,7 @@ const CALL_SOCKETS: SocketLimits = SocketLimits {
 /// agent has 16 streams for a target, and four of them stay free.
 const NETWORK_SOCKETS: SocketLimits = SocketLimits {
     total: 128,
-    organisation: 64,
+    organisation: MAX_CAPABILITY_NETWORK_SOCKETS_PER_ORGANISATION,
     lease: 12,
 };
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(300);
