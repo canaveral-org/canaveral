@@ -101,11 +101,7 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
         ok(json!({ "items": [], "nextCursor": null, "watchCursor": "s" })),
     );
     visit(cx, window, &shell, Route::Services);
-    click(
-        cx,
-        window,
-        "project-9b000000-0000-4000-8000-000000000002".to_owned(),
-    );
+    common::choose(cx, window, "project-choice", "Example Docs");
     expect(&spoken(cx, window), &[words::EMPTY, words::EMPTY_THEN]);
 }
 

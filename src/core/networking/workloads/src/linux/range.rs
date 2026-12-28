@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 #[derive(Clone, Copy)]
-struct Prefix {
-    address: Ipv4Addr,
-    length: u8,
+pub(crate) struct Prefix {
+    pub(crate) address: Ipv4Addr,
+    pub(crate) length: u8,
 }
 
 impl Prefix {
-    fn parse(value: &str) -> Result<Self, Error> {
+    pub(crate) fn parse(value: &str) -> Result<Self, Error> {
         let (address, length) = value.split_once('/').unwrap_or((value, "32"));
         Ok(Self {
             address: address.parse().map_err(|_| Error::Engine)?,
@@ -18,7 +18,7 @@ impl Prefix {
         })
     }
 
-    fn overlaps(self, other: Self) -> Result<bool, Error> {
+    pub(crate) fn overlaps(self, other: Self) -> Result<bool, Error> {
         if self.length > 32 || other.length > 32 {
             return Err(Error::Engine);
         }
