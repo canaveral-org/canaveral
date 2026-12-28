@@ -391,6 +391,18 @@ fn samples() -> Golden {
             object: remote_service,
             replica: 0,
         }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Cover { home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Vacate { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Retire { slot: 31 },
+        }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
             node: remote_node,
@@ -1226,6 +1238,7 @@ fn samples() -> Golden {
                 },
             ],
             stopped: false,
+            internet_access: false,
         }),
     };
     let route_spec = PermanentSpec {
@@ -2163,7 +2176,8 @@ fn command_roundtrip() {
                 matches!(
                     action["step"].as_str(),
                     Some(
-                        "release"
+                        "move"
+                            | "release"
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"

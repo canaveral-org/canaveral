@@ -1011,6 +1011,79 @@
         ],
         "type": "object"
       },
+      "AppCrash": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "crash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "crash",
+          "app",
+          "at"
+        ],
+        "type": "object"
+      },
+      "AppCrashPage": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "Null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AppCrash"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "cursor",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "AppCrashRead": {
+        "additionalProperties": false,
+        "description": "Read a part of a crash report, which is JSON text without anything about the machine that ran the device.",
+        "properties": {
+          "crash": {
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum bytes to return, up to the advertised chunk_bytes.",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "$ref": "#/components/schemas/CapabilityOffset"
+          }
+        },
+        "required": [
+          "crash",
+          "offset",
+          "limit"
+        ],
+        "type": "object"
+      },
       "AppId": {
         "additionalProperties": false,
         "properties": {
@@ -1036,6 +1109,19 @@
         ],
         "type": "object"
       },
+      "AppLink": {
+        "additionalProperties": false,
+        "properties": {
+          "link": {
+            "description": "A web address or a link of an installed app, with its scheme.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link"
+        ],
+        "type": "object"
+      },
       "AppList": {
         "additionalProperties": false,
         "properties": {
@@ -1048,6 +1134,94 @@
         },
         "required": [
           "limit"
+        ],
+        "type": "object"
+      },
+      "AppLog": {
+        "additionalProperties": false,
+        "description": "Read what an app wrote to the system's log, from the oldest line to the newest. Without a cursor, the newest lines are read.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/CapabilityPageCursor"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/CapabilityPageLimit"
+          }
+        },
+        "required": [
+          "app",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "AppLogLine": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "level",
+          "text"
+        ],
+        "type": "object"
+      },
+      "AppLogPage": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "Reads the lines that come after these. Null before the first line.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AppLogLine"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Lines between the cursor and the first line here that no longer fit.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "cursor",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "AppMessage": {
+        "additionalProperties": false,
+        "description": "Deliver a push message to an app, as Apple's service would.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "payload": {
+            "description": "The message as JSON text with an aps object.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "payload"
         ],
         "type": "object"
       },
@@ -1518,6 +1692,19 @@
               {
                 "properties": {
                   "arguments": {
+                    "$ref": "#/components/schemas/DisplayRecordingChange"
+                  },
+                  "operation": {
+                    "const": "display.record"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
                     "$ref": "#/components/schemas/InputPointer"
                   },
                   "operation": {
@@ -1618,6 +1805,71 @@
                 "required": [
                   "arguments"
                 ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppId"
+                  },
+                  "operation": {
+                    "const": "apps.remove"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppLink"
+                  },
+                  "operation": {
+                    "const": "apps.open"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppMessage"
+                  },
+                  "operation": {
+                    "const": "apps.notify"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/DevicePress"
+                  },
+                  "operation": {
+                    "const": "device.press"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/DeviceSetting"
+                  },
+                  "operation": {
+                    "const": "device.set"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
               }
             ]
           }
@@ -1652,6 +1904,7 @@
           "display.open",
           "display.frames",
           "display.close",
+          "display.record",
           "input.pointer",
           "input.keys",
           "input.text",
@@ -1663,13 +1916,22 @@
           "apps.launch",
           "apps.terminate",
           "apps.list",
+          "apps.remove",
+          "apps.open",
+          "apps.notify",
+          "apps.log",
+          "apps.crashes",
+          "apps.crash",
           "network.tunnel",
           "network.forward",
           "lifecycle.start",
           "lifecycle.stop",
           "lifecycle.restart",
           "lifecycle.snapshot",
-          "lifecycle.restore"
+          "lifecycle.restore",
+          "device.controls",
+          "device.press",
+          "device.set"
         ],
         "type": "string"
       },
@@ -1835,6 +2097,19 @@
               {
                 "properties": {
                   "arguments": {
+                    "$ref": "#/components/schemas/DisplayRecordingRead"
+                  },
+                  "operation": {
+                    "const": "display.record"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
                     "$ref": "#/components/schemas/AccessibilityTree"
                   },
                   "operation": {
@@ -1865,6 +2140,45 @@
                   },
                   "operation": {
                     "const": "apps.list"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppLog"
+                  },
+                  "operation": {
+                    "const": "apps.log"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppList"
+                  },
+                  "operation": {
+                    "const": "apps.crashes"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppCrashRead"
+                  },
+                  "operation": {
+                    "const": "apps.crash"
                   }
                 },
                 "required": [
@@ -1956,6 +2270,19 @@
                   },
                   "operation": {
                     "const": "lifecycle.restore"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/CapabilityEmpty"
+                  },
+                  "operation": {
+                    "const": "device.controls"
                   }
                 },
                 "required": [
@@ -2833,6 +3160,215 @@
         ],
         "type": "object"
       },
+      "DeviceAppearance": {
+        "additionalProperties": false,
+        "properties": {
+          "setting": {
+            "const": "appearance"
+          },
+          "value": {
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "value"
+        ],
+        "type": "object"
+      },
+      "DeviceButton": {
+        "enum": [
+          "home",
+          "lock",
+          "siri",
+          "volume_up",
+          "volume_down"
+        ],
+        "type": "string"
+      },
+      "DeviceControls": {
+        "additionalProperties": false,
+        "description": "What this device has. Anything else returns capability_unsupported.",
+        "properties": {
+          "buttons": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceButton"
+            },
+            "type": "array"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/DevicePermission"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "enum": [
+                "rotation",
+                "appearance",
+                "language",
+                "location",
+                "permission"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "buttons",
+          "settings",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "DeviceLanguage": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "setting": {
+            "const": "language"
+          }
+        },
+        "required": [
+          "setting",
+          "language"
+        ],
+        "type": "object"
+      },
+      "DeviceLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "latitude": {
+            "maximum": 90,
+            "minimum": -90,
+            "type": "number"
+          },
+          "longitude": {
+            "maximum": 180,
+            "minimum": -180,
+            "type": "number"
+          },
+          "setting": {
+            "const": "location"
+          }
+        },
+        "required": [
+          "setting",
+          "latitude",
+          "longitude"
+        ],
+        "type": "object"
+      },
+      "DevicePermission": {
+        "enum": [
+          "camera",
+          "contacts",
+          "location",
+          "microphone",
+          "notifications",
+          "photos"
+        ],
+        "type": "string"
+      },
+      "DevicePermit": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "app": {
+            "type": "string"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/DevicePermission"
+          },
+          "setting": {
+            "const": "permission"
+          }
+        },
+        "required": [
+          "setting",
+          "app",
+          "permission",
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "DevicePress": {
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "$ref": "#/components/schemas/DeviceButton"
+          },
+          "hold_ms": {
+            "description": "How long to hold it. The adapter limits this.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "button",
+          "hold_ms"
+        ],
+        "type": "object"
+      },
+      "DeviceRotation": {
+        "additionalProperties": false,
+        "properties": {
+          "setting": {
+            "const": "rotation"
+          },
+          "value": {
+            "enum": [
+              "portrait",
+              "portrait_upside_down",
+              "landscape_left",
+              "landscape_right"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "value"
+        ],
+        "type": "object"
+      },
+      "DeviceSetting": {
+        "description": "Set up the device for a test. A language counts for apps that are opened after it, as a\nBCP 47 tag such as nl and a region such as NL.\n",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DeviceRotation"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceAppearance"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceLanguage"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceLocation"
+          },
+          {
+            "$ref": "#/components/schemas/DevicePermit"
+          }
+        ]
+      },
       "DisplayControl": {
         "oneOf": [
           {
@@ -3031,6 +3567,95 @@
         "required": [
           "max_width",
           "max_height"
+        ],
+        "type": "object"
+      },
+      "DisplayRecordingChange": {
+        "description": "Start a recording of the screen, or stop it. A device keeps one, until the next starts.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "const": "start"
+              }
+            },
+            "required": [
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "recording": {
+                "$ref": "#/components/schemas/CapabilityHandle"
+              },
+              "step": {
+                "const": "stop"
+              }
+            },
+            "required": [
+              "step",
+              "recording"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DisplayRecordingId": {
+        "additionalProperties": false,
+        "properties": {
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          }
+        },
+        "required": [
+          "recording"
+        ],
+        "type": "object"
+      },
+      "DisplayRecordingRead": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum bytes to return, up to the advertised chunk_bytes.",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "$ref": "#/components/schemas/CapabilityOffset"
+          },
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          },
+          "step": {
+            "const": "read"
+          }
+        },
+        "required": [
+          "step",
+          "recording",
+          "offset",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "DisplayRecordingReady": {
+        "additionalProperties": false,
+        "description": "A finished recording, as an MP4 file with H.264 video.",
+        "properties": {
+          "manifest": {
+            "$ref": "#/components/schemas/TransferManifest"
+          },
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          }
+        },
+        "required": [
+          "recording",
+          "manifest"
         ],
         "type": "object"
       },
@@ -8258,6 +8883,10 @@
             "minItems": 1,
             "type": "array"
           },
+          "internetAccess": {
+            "description": "While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.",
+            "type": "boolean"
+          },
           "replicas": {
             "description": "Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.",
             "maximum": 32,
@@ -8461,7 +9090,7 @@
         "type": "object"
       },
       "PlacementBlockReason": {
-        "description": "Why no host can take a service replica.",
+        "description": "Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.",
         "enum": [
           "no_eligible_host",
           "tenancy_not_dedicated",
@@ -8474,6 +9103,7 @@
           "host_not_enrolled",
           "host_outdated",
           "mesh_admission_missing",
+          "internet_access_unavailable",
           "project_network_pool_exhausted",
           "project_host_slices_exhausted",
           "project_host_addresses_exhausted",
@@ -15509,7 +16139,7 @@
         }
       ],
       "put": {
-        "description": "Sets the node's placement drain flag. A draining node takes no new\nplacements, and control moves its cluster VMs to other nodes. The\nnode's fence is never changed here. In phase 1 only an active,\nunfenced node whose single role is the VM host role can be drained:\nany other role set returns no_role, a fenced node returns node_fenced\nand a removed node returns node_not_active. A changed incarnation\nreturns stale_incarnation. Setting the current value returns the node\nunchanged. A replicated installation refuses the command with\nunavailable until control commits VM dispatch support.\n",
+        "description": "Sets the node's placement drain flag. A draining node takes no new\nplacements, and control moves what it runs to other nodes. Cluster\nVMs stop and start elsewhere. A service copy that serves first gets an\nextra copy on another node and stops once that one is ready; without\nroom elsewhere it stays and the drain waits. A service with volumes\nstops last, waits for the node with reason host_draining, and starts\nagain once the node is undrained. Published routes stay on the node.\nThe node's fence is never changed here. A node without a host role\nreturns no_role, a fenced node returns node_fenced and a removed node\nreturns node_not_active. A changed incarnation returns\nstale_incarnation. Setting the current value returns the node\nunchanged. An installation with protected VMs answers unavailable for\na VM host until every control node can move those VMs.\n",
         "operationId": "setNodePlacement",
         "parameters": [
           {
@@ -20218,6 +20848,7 @@
                 "display.open",
                 "display.frames",
                 "display.close",
+                "display.record",
                 "input.pointer",
                 "input.keys",
                 "input.text",
@@ -20229,13 +20860,22 @@
                 "apps.launch",
                 "apps.terminate",
                 "apps.list",
+                "apps.remove",
+                "apps.open",
+                "apps.notify",
+                "apps.log",
+                "apps.crashes",
+                "apps.crash",
                 "network.tunnel",
                 "network.forward",
                 "lifecycle.start",
                 "lifecycle.stop",
                 "lifecycle.restart",
                 "lifecycle.snapshot",
-                "lifecycle.restore"
+                "lifecycle.restore",
+                "device.controls",
+                "device.press",
+                "device.set"
               ],
               "type": "string"
             }
@@ -20343,6 +20983,12 @@
           "accessibility.tree": {
             "$ref": "#/components/schemas/AccessibilityPage"
           },
+          "apps.crash": {
+            "$ref": "#/components/schemas/CapabilityByteRange"
+          },
+          "apps.crashes": {
+            "$ref": "#/components/schemas/AppCrashPage"
+          },
           "apps.install": {
             "$ref": "#/components/schemas/AppId"
           },
@@ -20351,6 +20997,18 @@
           },
           "apps.list": {
             "$ref": "#/components/schemas/AppPage"
+          },
+          "apps.log": {
+            "$ref": "#/components/schemas/AppLogPage"
+          },
+          "apps.notify": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "apps.open": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "apps.remove": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
           },
           "apps.terminate": {
             "$ref": "#/components/schemas/CapabilityEmpty"
@@ -20364,6 +21022,15 @@
           "commands.run": {
             "$ref": "#/components/schemas/CommandId"
           },
+          "device.controls": {
+            "$ref": "#/components/schemas/DeviceControls"
+          },
+          "device.press": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "device.set": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
           "display.close": {
             "$ref": "#/components/schemas/CapabilityEmpty"
           },
@@ -20372,6 +21039,19 @@
           },
           "display.open": {
             "$ref": "#/components/schemas/DisplayViewId"
+          },
+          "display.record": {
+            "steps": {
+              "read": {
+                "$ref": "#/components/schemas/CapabilityByteRange"
+              },
+              "start": {
+                "$ref": "#/components/schemas/DisplayRecordingId"
+              },
+              "stop": {
+                "$ref": "#/components/schemas/DisplayRecordingReady"
+              }
+            }
           },
           "files.delete": {
             "$ref": "#/components/schemas/CapabilityEmpty"
@@ -20480,7 +21160,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capability-stream": {
       "get": {
-        "description": "Negotiate canaveral.capability.v1. Send one CapabilityCall JSON text frame at a time\nand wait for its CapabilityFrame response before sending another. Use the last\nacknowledged cursor when reconnecting on the same channel. A disconnected in-flight\nmutation may have completed. Retry it with its original channel and mutation number.\nOnly text requests refresh the five-minute idle deadline. The daemon accepts at most\nfour sockets per lease and 32 in total. Remote targets are refused before upgrading.\nServer-initiated ends send a problem frame and then Close. Code 4400 means correct the\nrequest or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop\nusing the ended or revoked credential. Code 4412 means rediscover the channel before\nsending new work. Code 1013 means retry with backoff.\nFor TCP negotiate canaveral.network.v1 and send one NetworkOpen frame within five\nseconds. network.tunnel dials a guest port and network.forward opens a guest listener.\nBoth are pinned to 127.0.0.1. Open a new WebSocket with accept and its opaque ticket to\nattach an incoming connection. The listener can reject the ticket. An open event\nconfirms readiness. Binary frames contain between 1 and 32768 bytes and must fit\nwithin available send credit. A half_close event ends only its sender's direction.\nA clean close follows delivery to both local sockets. Close on a listener invalidates\nits tickets and waits for the guest to close the listener and its connections.\nClose on a data stream cancels it. Problem frames precede abnormal closes, including\ncancellation and channel loss. Tickets are single use and scoped to their live lease and channel.\nNetwork shares the same socket admission and live lease checks. Network streams\nhave no Operation-Id, resume cursor, or replay.\nFor Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame\nwithin five seconds. Wait for open and grant 4194304 bytes to receive one current\nimage. Buffer the binary chunks after frame and present the PNG only after frame_end\nand successful verification of the bytes and SHA-256 manifest. Resize precedes\nthe first image with new dimensions. Send close to end the subscription. Send\ndisplay.close on the capability PUT route to release the view.\n",
+        "description": "Negotiate canaveral.capability.v1. Send one CapabilityCall JSON text frame at a time\nand wait for its CapabilityFrame response before sending another. Use the last\nacknowledged cursor when reconnecting on the same channel. A disconnected in-flight\nmutation may have completed. Retry it with its original channel and mutation number.\nOnly text requests refresh the five-minute idle deadline. The daemon accepts at most\nfour sockets per lease, 16 per organisation and 32 in total. Remote targets are\nrefused before upgrading.\nServer-initiated ends send a problem frame and then Close. Code 4400 means correct the\nrequest or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop\nusing the ended or revoked credential. Code 4412 means rediscover the channel before\nsending new work. Code 1013 means retry with backoff.\nFor TCP negotiate canaveral.network.v1 and send one NetworkOpen frame within five\nseconds. network.tunnel dials a guest port and network.forward opens a guest listener.\nBoth are pinned to 127.0.0.1. Open a new WebSocket with accept and its opaque ticket to\nattach an incoming connection. The listener can reject the ticket. An open event\nconfirms readiness. Binary frames contain between 1 and 32768 bytes and must fit\nwithin available send credit. A half_close event ends only its sender's direction.\nA clean close follows delivery to both local sockets. Close on a listener invalidates\nits tickets and waits for the guest to close the listener and its connections.\nClose on a data stream cancels it. Problem frames precede abnormal closes, including\ncancellation and channel loss. Tickets are single use and scoped to their live lease and channel.\nNetwork has the same live lease checks and socket limits of its own: twelve sockets\nper lease, 32 per organisation and 128 in total. Network streams have no\nOperation-Id, resume cursor, or replay.\nFor Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame\nwithin five seconds. Wait for open and grant 4194304 bytes to receive one current\nimage. Buffer the binary chunks after frame and present the PNG only after frame_end\nand successful verification of the bytes and SHA-256 manifest. Resize precedes\nthe first image with new dimensions. Send close to end the subscription. Send\ndisplay.close on the capability PUT route to release the view.\n",
         "operationId": "streamCapabilities",
         "parameters": [
           {
@@ -25326,6 +26006,123 @@
           }
         }
       ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "post": {
+        "description": "Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. A caller that has not enough changes left for both steps is refused with receipt_quota_exceeded before the service is stopped. If a restart fails halfway, the service stays stopped. If it was cut off, the same request with the same operation ID finishes it. If the start itself was refused, start the service with an ordinary change.",
+        "operationId": "restartService",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermanentWriteReceipt"
+                }
+              }
+            },
+            "description": "The restart is recorded. The new copies start when the old ones have ended.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Replace every copy of a service",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::EditPermanent"
+      }
     },
     "/organisations/{organisationId}/projects/{projectId}/system-images": {
       "get": {

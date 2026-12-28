@@ -9,6 +9,7 @@
 
 #[cfg(target_os = "linux")]
 mod boundary;
+pub mod direct;
 mod hub;
 
 #[cfg(target_os = "linux")]

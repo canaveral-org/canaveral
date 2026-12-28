@@ -309,3 +309,42 @@ fn a_full_disk_never_costs_the_newest_when_the_other_is_in_use() {
     f.fails(502, VolumeSnapshotFailure::NoRoom);
     assert!(!f.leaving(old) && !f.leaving(new));
 }
+
+#[test]
+fn a_lack_of_anything_but_disk_costs_no_snapshot() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    f.schedule(volume, Some((24, 7)));
+    let mut all = Vec::new();
+    for number in 500..503 {
+        all.push(f.made(number, volume));
+        f.wait(DAY);
+    }
+    let mut host = fixture_node(&f.tx, HOST);
+    host.cluster.budgets.permanent.cpu_millicores = 0;
+    put_node(&mut f.tx, host);
+    assert_eq!(f.start(510, volume, HOST), Applied::Empty);
+    let problem = f.plan(volume).problem.unwrap();
+    assert_eq!(problem.reason, VolumeSnapshotFailure::NoRoom);
+    assert!(!problem.made_room);
+    assert!(all.iter().all(|one| !f.leaving(*one)));
+}
+
+#[test]
+fn a_change_of_the_schedule_does_not_allow_another_loss() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    f.schedule(volume, Some((24, 7)));
+    let mut all = Vec::new();
+    for number in 500..504 {
+        all.push(f.made(number, volume));
+        f.wait(DAY);
+    }
+    f.start(510, volume, HOST);
+    f.fails(510, VolumeSnapshotFailure::NoRoom);
+    assert!(f.leaving(all[0]));
+    f.schedule(volume, Some((12, 6)));
+    assert!(f.plan(volume).problem.unwrap().made_room);
+    f.wait(HOUR);
+    assert_eq!(f.start(511, volume, HOST), Applied::Empty);
+    f.fails(511, VolumeSnapshotFailure::NoRoom);
+    assert!(all[1..].iter().all(|one| !f.leaving(*one)));
+}

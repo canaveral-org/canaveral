@@ -1725,7 +1725,8 @@ components:
         madeRoom:
           type: boolean
           description: >-
-            The schedule removed its oldest snapshot to make room. It does that at most once until a new one is ready.
+            The schedule removed its oldest snapshot to make room. It does that at most once until a new one
+            is ready or the schedule is stopped.
     VolumeSnapshotSchedule:
       type: object
       description: >-
