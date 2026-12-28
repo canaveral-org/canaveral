@@ -89,7 +89,7 @@ subcommands, and that the daemon serves no static assets.
   work when necessary. Draft pushes run fast checks under `ci-draft`. Ready
   PRs add a CLI build when Foundation is affected. Each queue candidate
   needs its own build, integrity and security results. Ordinary tests run
-  locally. The source coverage check validates the map without running tests.
+  locally or in a shared test round. The source coverage check validates the map without running tests.
 - Title, body and ordinary label edits skip builds. The draft gate
   reports `ci-unchanged`. The ready gate carries forward the existing result
   for the same head and base. A base change triggers fresh checks. Adding
