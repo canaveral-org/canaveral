@@ -1143,8 +1143,7 @@ async fn run(case: Case) {
         _ => VOLUME_BYTES,
     };
     let volume = (managed && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
-    let secret =
-        (managed && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
+    let secret = (managed && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {

@@ -941,10 +941,9 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients
-            | Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::SecretFiles => true,
+            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings | Self::SecretFiles => {
+                true
+            }
         }
     }
 

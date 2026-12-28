@@ -93,11 +93,12 @@ pub use canaveral_domain_storage::{
     database_object, default_volume_name, secret_object, volume_consumer_id,
     volume_detach_proof_id, volume_engine_id, volume_object, Database, DatabaseEngine,
     DatabaseSpec, Model, ModelCopy, ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec,
-    SealedSecret, SealedServiceSecret, Secret, SecretDeliveries, SecretsKeyId, ServiceSecrets, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
-    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
-    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES,
-    MAX_MODEL_NODES, MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
+    SealedSecret, SealedServiceSecret, Secret, SecretDeliveries, SecretsKeyId, ServiceSecrets,
+    Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
+    VolumeEngineState, VolumeEvent, VolumeExposure, VolumeObservation, VolumeOperation,
+    VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport, VolumeRequirements,
+    VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_PROJECT_SECRETS,
+    MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
