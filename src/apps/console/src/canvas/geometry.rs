@@ -413,6 +413,20 @@ fn turned(end: End) -> End {
     }
 }
 
+/// The values that were measured one after another, each with the place of its
+/// first in the whole.
+pub(super) fn runs(values: &[f32]) -> impl Iterator<Item = (usize, &[f32])> {
+    let mut start = 0;
+    values
+        .split(|value| !value.is_finite())
+        .map(move |run| {
+            let first = start;
+            start += run.len() + 1;
+            (first, run)
+        })
+        .filter(|(_, run)| !run.is_empty())
+}
+
 /// A line that shows what a moved block is in line with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Guide(pub Place, pub Place);

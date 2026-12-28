@@ -2,7 +2,16 @@
 //! one that names GPUI Kit's component library, so the library can be changed
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
+pub mod card;
+mod colors;
+pub mod hue;
+pub mod machine;
+pub mod mark;
+pub mod meter;
+mod paint;
+pub mod ring;
 pub mod theme;
+pub mod tile;
 
 use std::rc::Rc;
 
@@ -29,6 +38,8 @@ use gpui_kit::{
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use gpui_kit::component::IconName as Icon;
+
+pub use colors::colors;
 
 /// Prepares the component library and its theme.
 pub fn init(cx: &mut App) {
