@@ -30,6 +30,8 @@ pub mod queue;
 pub mod routes;
 #[path = "../../compute/model/text/services.rs"]
 pub mod services;
+#[path = "../../access/model/text/start.rs"]
+pub mod start;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
 
@@ -70,11 +72,11 @@ pub const SIGNING_IN: &str = "Signing in…";
 pub const SIGN_OUT: &str = "Sign out";
 pub const SIGNING_OUT: &str = "Signing out…";
 
-pub const PROFILES_SECTION: &str = "Profiles";
+pub const PROFILES_SECTION: &str = "Clusters on this computer";
 pub const PROFILE_NAME: &str = "Profile name";
 pub const ADDRESS: &str = "Address";
-pub const CA_CERTIFICATE_FILE: &str = "Certificate authority file (https only)";
-pub const ADD_PROFILE: &str = "Add a profile";
+pub const CA_CERTIFICATE_FILE: &str = "Certificate authority file (empty for a public certificate)";
+pub const ADD_PROFILE: &str = "Add an address by hand";
 pub const SAVE_PROFILE: &str = "Save profile";
 pub const CLOSE: &str = "Close";
 pub const TECHNICAL: &str = "Technical details";
@@ -85,7 +87,7 @@ pub const NO_READING: &str = "No reading";
 pub const CANCEL: &str = "Cancel";
 pub const REMOVE: &str = "Remove";
 pub const USE: &str = "Use";
-pub const NO_PROFILES: &str = "No profile is saved yet.";
+pub const NO_PROFILES: &str = "No cluster is saved yet.";
 
 pub const SETUP_SECTION: &str = "Set up an account";
 pub const SETUP_INTRO: &str = "Use the setup credential that the operator gave you. It works once.";
@@ -231,7 +233,7 @@ pub fn new_account(account_id: &str) -> Vec<String> {
 /// A profile in the list, as it is read out: its name, its address and
 /// whether it is signed in or in use.
 pub fn profile_row(row: &ProfileRow) -> String {
-    let mut text = format!("{}, {}", row.name, row.address);
+    let mut text = format!("{}, {}", row.title(), row.address);
     if row.signed_in {
         text.push_str(", signed in");
     }
@@ -250,24 +252,26 @@ pub fn profile_detail(row: &ProfileRow) -> String {
     }
 }
 
-/// The name of the button that switches to a profile.
-pub fn use_profile(name: &str) -> String {
-    format!("Use profile {name}")
+/// The name of the button that switches to a saved cluster.
+pub fn use_profile(title: &str) -> String {
+    format!("Use {title}")
 }
 
-/// The name of the button that removes a profile.
-pub fn remove_profile(name: &str) -> String {
-    format!("Remove profile {name}")
+/// The name of the button that removes a saved cluster.
+pub fn remove_profile(title: &str) -> String {
+    format!("Remove {title} from this computer")
 }
 
 /// The question before a profile is removed, one paragraph each.
 pub fn confirm_removal(row: &ProfileRow) -> Vec<String> {
-    let mut text = vec![format!("Remove the profile {}?", row.name)];
-    text.push(if row.signed_in {
-        "The Console signs its session out first, as canaveral logout does.".into()
-    } else {
-        "It has no session.".into()
-    });
+    let mut text = vec![
+        format!("Remove {} from this computer?", row.title()),
+        "The cluster itself keeps running, with everything in it. You can connect to it again."
+            .into(),
+    ];
+    if row.signed_in {
+        text.push("The Console signs you out first, as canaveral logout does.".into());
+    }
     text
 }
 

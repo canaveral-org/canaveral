@@ -52,6 +52,8 @@ pub mod secret_dialog;
 pub mod service;
 #[path = "../compute/screens/services.rs"]
 pub mod services;
+#[path = "../access/screens/start.rs"]
+pub mod start;
 #[path = "../compute/screens/vm.rs"]
 pub mod vm;
 #[path = "../compute/screens/vms.rs"]

@@ -113,7 +113,7 @@ impl Profile {
     }
 
     /// Whether the link leads to where this profile already goes.
-    fn agrees_with(&self, link: &ConnectionLink) -> bool {
+    pub fn agrees_with(&self, link: &ConnectionLink) -> bool {
         link.addresses().contains(&self.origin)
             && link.trusts_the_same(self.ca_certificate.as_deref())
     }

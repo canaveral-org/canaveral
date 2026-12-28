@@ -71,6 +71,7 @@ const OUTSIDE_THE_API: &[&str] = &[
     "Error",
     "ErrorCode",
     "InvalidResponseError",
+    "LinkError",
     "Problem",
     // A credential to show once, which wipes its memory when it is dropped:
     // src/access/screens/secret_dialog.rs holds one only while its dialog is open.

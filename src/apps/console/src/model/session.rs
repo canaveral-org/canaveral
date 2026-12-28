@@ -74,10 +74,43 @@ impl Attempt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileRow {
     pub name: String,
+    /// The person's own name for the cluster.
+    pub cluster_name: Option<String>,
     /// The installation's address.
     pub address: String,
     /// Whether the profile holds a session for its address.
     pub signed_in: bool,
     /// Whether the Console uses it now.
     pub current: bool,
+}
+
+impl ProfileRow {
+    /// What the person calls the cluster, or else the profile's name.
+    pub fn title(&self) -> &str {
+        self.cluster_name.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// What a pasted link leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkReview {
+    /// The cluster's own name.
+    pub name: String,
+    /// The address that works from here.
+    pub address: String,
+    pub kind: LinkKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    New,
+    /// It is saved already and the link changes nothing.
+    Saved {
+        title: String,
+    },
+    /// It is saved already, with another address or certificate.
+    Moved {
+        title: String,
+        from: String,
+    },
 }

@@ -54,12 +54,14 @@ async fn the_profiles_are_listed_with_their_sessions(cx: &mut TestAppContext) {
     let expected = [
         ProfileRow {
             name: "default".into(),
+            cluster_name: None,
             address: local.to_string(),
             signed_in: false,
             current: true,
         },
         ProfileRow {
             name: "work".into(),
+            cluster_name: None,
             address: work.to_string(),
             signed_in: true,
             current: false,
@@ -142,12 +144,6 @@ async fn adding_a_profile_checks_it_saves_it_and_switches_to_it(cx: &mut TestApp
         (
             "lab",
             "https://canaveral.example",
-            "",
-            errors::PROFILE_CA_REQUIRED,
-        ),
-        (
-            "lab",
-            "https://canaveral.example",
             missing.to_str().unwrap(),
             errors::PROFILE_CA_UNREADABLE,
         ),
@@ -211,7 +207,7 @@ async fn removing_a_signed_in_profile_signs_it_out_first(cx: &mut TestAppContext
     let index = index_of(cx, "work");
     click(cx, window, ("remove", index));
     // Nothing happens before the person confirms.
-    assert!(spoken(cx, window).contains("Remove the profile work?"));
+    assert!(spoken(cx, window).contains("Remove work from this computer?"));
     assert!(fixture.api.requests().is_empty());
 
     fixture

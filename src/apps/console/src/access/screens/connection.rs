@@ -2,8 +2,8 @@
 //! the profiles and setting up an account.
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -15,10 +15,13 @@ use crate::{
         session::{Attempt, ProfileRow},
         text,
     },
+    screens::start::{Page, StartView},
 };
 
 pub struct ConnectionScreen {
     session: Entity<Session>,
+    /// The choice of a first or another cluster.
+    start: Entity<StartView>,
     account_id: Field,
     password: Field,
     profile_name: Field,
@@ -73,8 +76,11 @@ impl ConnectionScreen {
             subscriptions
                 .push(field.on_submit(window, cx, |this, window, cx| this.set_up(window, cx)));
         }
+        let start = cx.new(|cx| StartView::new(window, cx));
+        subscriptions.push(cx.observe(&start, |_, _, cx| cx.notify()));
         Self {
             session,
+            start,
             account_id,
             password,
             profile_name,
@@ -90,6 +96,11 @@ impl ConnectionScreen {
             removing: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The pasted link, and the person's own name for its cluster.
+    pub fn link_fields(&self, cx: &App) -> [Field; 2] {
+        self.start.read(cx).fields()
     }
 
     /// The account ID and password of the sign-in form.
@@ -231,7 +242,7 @@ impl ConnectionScreen {
                             kit::action(
                                 "confirm-remove",
                                 text::REMOVE,
-                                Some(text::remove_profile(&row.name)),
+                                Some(text::remove_profile(row.title())),
                                 !sending,
                                 cx.listener(move |this, _, _, cx| {
                                     this.removing = None;
@@ -308,6 +319,7 @@ impl ConnectionScreen {
             .gap_3()
             .child(list)
             .children(confirm)
+            .child(self.start.clone())
             .child(add);
         kit::section("profiles", text::PROFILES_SECTION, content, cx).into_any_element()
     }
@@ -326,7 +338,7 @@ impl ConnectionScreen {
                 kit::action(
                     ("use", index),
                     text::USE,
-                    Some(text::use_profile(&row.name)),
+                    Some(text::use_profile(row.title())),
                     !sending,
                     cx.listener(move |this, _, _, cx| {
                         this.removing = None;
@@ -342,7 +354,7 @@ impl ConnectionScreen {
             kit::action(
                 ("remove", index),
                 text::REMOVE,
-                Some(text::remove_profile(&row.name)),
+                Some(text::remove_profile(row.title())),
                 !sending,
                 cx.listener(move |this, _, _, cx| {
                     this.removing = Some(name.clone());
@@ -352,12 +364,60 @@ impl ConnectionScreen {
             .into_any_element(),
         );
         ListRow {
-            main: row.name.clone(),
+            main: row.title().to_owned(),
             beside: text::profile_detail(row),
             name: text::profile_row(row),
             current: row.current,
             actions,
         }
+    }
+
+    /// Making a link to the cluster in use.
+    fn invite(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
+        let content = match self.session.read(cx).made_link() {
+            None => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(kit::paragraphs(
+                    "invite-intro",
+                    text::start::invite_intro(),
+                    cx,
+                ))
+                .child(kit::action(
+                    "make-link",
+                    if sending {
+                        text::start::MAKING_LINK
+                    } else {
+                        text::start::MAKE_LINK
+                    },
+                    None,
+                    !sending,
+                    cx.listener(|this, _, _, cx| {
+                        this.session.update(cx, |session, cx| session.make_link(cx));
+                    }),
+                )),
+            Some(link) => {
+                let link = link.to_owned();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(kit::paragraphs("made-link", text::start::made_link(), cx))
+                    .child(kit::announcement(
+                        "made-link-said",
+                        text::start::made_link().join(" "),
+                    ))
+                    .child(kit::action(
+                        "copy-link",
+                        text::start::COPY_LINK,
+                        None,
+                        true,
+                        move |_, _, cx| kit::copy(&link, cx),
+                    ))
+            }
+        };
+        kit::section("invite", text::start::INVITE_SECTION, content, cx).into_any_element()
     }
 
     fn setup_form(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -426,10 +486,23 @@ impl Render for ConnectionScreen {
         let problem = self.problem(cx);
         let signed_in = state.me().is_some();
         let can_sign_in = state.can_sign_in();
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        let problem = problem.map(|wording| {
+            div()
+                .child(kit::paragraphs(
+                    "problem",
+                    text::wording_paragraphs(&wording),
+                    cx,
+                ))
+                .child(kit::announcement("problem-said", wording.what.to_string()))
+        });
+        let screen = div().flex().flex_col().gap_6();
+        // Nothing is saved or set: the person first says which cluster.
+        if self.session.read(cx).needs_a_cluster()
+            && self.start.read(cx).page() != Page::ThisComputer
+        {
+            return screen.children(problem).child(self.start.clone());
+        }
+        screen
             .child(kit::paragraphs("connection", paragraphs, cx))
             .when_some(new_account, |this, account_id| {
                 this.child(kit::paragraphs(
@@ -438,14 +511,7 @@ impl Render for ConnectionScreen {
                     cx,
                 ))
             })
-            .when_some(problem, |this, wording| {
-                this.child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-said", wording.what.to_string()))
-            })
+            .children(problem)
             .when(signed_in, |this| {
                 this.child(kit::action(
                     "sign-out",
@@ -474,6 +540,7 @@ impl Render for ConnectionScreen {
                     }),
                 ))
             })
+            .when(signed_in, |this| this.child(self.invite(sending, cx)))
             .when(uses_profiles, |this| this.child(self.profiles(sending, cx)))
             .when(can_sign_in, |this| this.child(self.setup_form(sending, cx)))
     }

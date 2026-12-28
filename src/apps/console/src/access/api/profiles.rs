@@ -33,10 +33,11 @@ pub(super) fn rows(profiles: &ProfileStore, current: Option<&ProfileName>) -> Ve
                 .is_ok(),
             current: Some(&profile.name) == current,
             name: profile.name.as_str().to_owned(),
+            cluster_name: profile.cluster_name.clone(),
             address: profile.origin.to_string(),
         })
         .collect();
-    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    rows.sort_by(|a, b| a.title().cmp(b.title()));
     rows
 }
 
@@ -53,16 +54,22 @@ impl Session {
         self.switch(&profiles, &name, cx);
     }
 
-    fn switch(&mut self, profiles: &ProfileStore, name: &ProfileName, cx: &mut Context<Self>) {
+    pub(super) fn switch(
+        &mut self,
+        profiles: &ProfileStore,
+        name: &ProfileName,
+        cx: &mut Context<Self>,
+    ) {
         self.connection = self.connection.switch_to(profiles, name);
         self.attempt = Attempt::Idle;
         self.new_account = None;
+        self.made_link = None;
         self.connect(cx);
     }
 
     /// Saves a new profile without a session, then switches to it so that the
     /// person can sign in. `ca_certificate` is the path of the certificate
-    /// authority, which an https address needs.
+    /// authority, or empty when a public one signed the cluster's certificate.
     pub fn add_profile(
         &mut self,
         name: String,
@@ -181,11 +188,9 @@ fn new_profile(
     let invalid = || errors::config(ConfigError::InvalidOrigin);
     let url: Url = address.trim().parse().map_err(|_| invalid())?;
     let origin = ApiOrigin::new(url).map_err(errors::config)?;
-    let ca_certificate = if origin.is_https() {
-        let path = ca_certificate.trim();
-        if path.is_empty() {
-            return Err(errors::PROFILE_CA_REQUIRED);
-        }
+    let path = ca_certificate.trim();
+    // Without a file the cluster has a certificate of a public authority.
+    let ca_certificate = if origin.is_https() && !path.is_empty() {
         let pem =
             read_ca_certificate(Path::new(path)).map_err(|_| errors::PROFILE_CA_UNREADABLE)?;
         // Building a client checks the certificate; it sends nothing.

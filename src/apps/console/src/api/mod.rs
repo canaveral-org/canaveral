@@ -9,6 +9,8 @@ mod databases;
 mod ephemeral;
 #[path = "../networking/api/ingress.rs"]
 mod ingress;
+#[path = "../access/api/links.rs"]
+mod links;
 pub mod live;
 #[path = "../cluster/api/map.rs"]
 mod map;
@@ -385,6 +387,10 @@ pub struct Session {
     /// The account that the person set up in this run, until they sign out or
     /// switch profiles.
     new_account: Option<Id>,
+    /// A pasted link, until the person decides about it.
+    reviewing: Option<links::Reviewing>,
+    /// The link that the person made for someone else.
+    made_link: Option<String>,
     connecting: Option<Task<()>>,
     /// Looks for changes by other programs while profiles are in use.
     /// Dropping the session ends it.
@@ -416,6 +422,8 @@ pub fn init(connection: Connection, cx: &mut App) {
             attempt: Attempt::Idle,
             working: None,
             new_account: None,
+            reviewing: None,
+            made_link: None,
             connecting: None,
             poll: None,
         };
@@ -439,6 +447,14 @@ impl Session {
     /// recorded it.
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// The person's name for the cluster in use, if they gave it one.
+    pub fn cluster_name(&self) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|row| row.current)
+            .and_then(|row| row.cluster_name.as_deref())
     }
 
     /// The name of the profile in use, once it is known. `None` for a lone
