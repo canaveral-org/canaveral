@@ -7608,8 +7608,10 @@ async fn volume_http_names_and_managers() {
     let unnamed = send(Method::PUT, path(6040), spec(json!({})), None).await;
     unnamed.assert_status(201);
     let unnamed = unnamed.json();
-    let short = &id(6040).simple().to_string()[20..];
-    assert_eq!(unnamed["spec"]["name"], format!("volume-{short}"));
+    assert_eq!(
+        unnamed["spec"]["name"],
+        format!("volume-{}", id(6040).simple())
+    );
     assert_eq!(unnamed["managedBy"], json!({"kind":"direct"}));
     assert_eq!(unnamed["drift"], Value::Null);
     assert_eq!(unnamed["usage"], Value::Null);
