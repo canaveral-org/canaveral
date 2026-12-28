@@ -191,6 +191,7 @@ impl Machine {
                     status,
                     refusal,
                     named,
+                    version,
                     led,
                     ..
                 } => Failure::Uncertain {
@@ -199,6 +200,7 @@ impl Machine {
                     status,
                     refusal,
                     named,
+                    version,
                     led,
                 },
                 failure => failure,
@@ -215,6 +217,7 @@ impl Machine {
                 status: None,
                 refusal: None,
                 named: None,
+                version: None,
                 led: Default::default(),
             }),
         }
