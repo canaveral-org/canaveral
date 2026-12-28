@@ -28,6 +28,20 @@ test_bins=$(
 sudo install -d -m 0700 -- "$fixture/service-mounts"
 sudo mount --bind "$fixture/service-mounts" "$fixture/service-mounts"
 sudo mount --make-private "$fixture/service-mounts"
+# An upgrade stops the engine and starts the new one while containers run. A
+# case asks for that with a file, and waits until the file is gone.
+restart_engine_on_request() {
+  while grep -qx "$1" <<<"$(jobs -pr)"; do
+    if sudo test -e "$fixture/restart-engine"; then
+      sudo -n kill -TERM "$engine"
+      wait "$engine" || true
+      start_container_engine
+      sudo rm -- "$fixture/restart-engine"
+    fi
+    sleep 0.2
+  done
+  wait "$1"
+}
 for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
@@ -56,7 +70,8 @@ do
       sysctl -qw net.bridge.bridge-nf-call-iptables=0
     fi
     exec "$1" --exact "$2" --ignored --nocapture
-  ' fixture "$test_bin" "$case_name"
+  ' fixture "$test_bin" "$case_name" &
+  restart_engine_on_request "$!"
   check_container_fixture_cleanup
 done
 

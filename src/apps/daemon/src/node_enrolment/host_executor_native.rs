@@ -623,6 +623,19 @@ impl RestartedHost<'_> {
         .unwrap_or_else(|_| panic!("{what}: {:?}", self.last.map(|last| last.result)));
     }
 
+    /// The fixture's script owns containerd, and restarts it when asked.
+    async fn restart_engine(&self) {
+        let asked = self.root.join("restart-engine");
+        std::fs::write(&asked, b"").unwrap();
+        tokio::time::timeout(Duration::from_secs(40), async {
+            while asked.exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("containerd did not start again");
+    }
+
     /// The service answers its health check, by a result later than `than`.
     fn healthy(&self, than: u64) -> bool {
         self.last.is_some_and(|last| {
@@ -663,11 +676,15 @@ impl RestartedHost<'_> {
         assert!(before.runs[0].lines[0].text.starts_with("count "));
 
         // Twice, so that a container taken over is one that can be.
-        for _ in 0..2 {
+        // An upgrade also stops and starts containerd in between.
+        for upgrade in [false, true] {
             let (due, sample) = (renewed_deadline(self.queue).unwrap(), self.sample());
             executor.0.kill().unwrap();
             executor.0.wait().unwrap();
             let gone = std::time::Instant::now();
+            if upgrade {
+                self.restart_engine().await;
+            }
             let begun;
             (executor, begun) = self.start();
             self.until("the lease was not renewed", pass, |host| {
