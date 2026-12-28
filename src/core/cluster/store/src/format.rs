@@ -2,9 +2,19 @@
 //!
 //! Schema 65 gates volume names, managers, reported usage and growing a volume
 //! in use. An earlier reader cannot decode those log entries or name rows, and
-//! would drop the new fields of a volume. Schema 60 gates project role changes
-//! and their durable history. Keep the store, snapshot and peer gates together
-//! so the replicas cannot disagree.
+//! would drop the new fields of a volume.
+//!
+//! Schema 62 gates stopped services. An earlier reader would drop the field on
+//! a typed create, reject it on a raw edit and place the service again.
+//!
+//! Schema 61 gates service images named by digest, service environment
+//! variables and the features a node reports. An earlier reader would refuse
+//! the image, and lose the variables and features, so its rows would differ.
+//!
+//! Schema 60 gates project role changes and their durable history.
+//!
+//! The store, snapshot and peer gates advance together so older replicas
+//! cannot apply a different rule to the same entry.
 //!
 //! From schema 58 on, a command's log entry names the project rule it was
 //! proposed under. An entry without one is from before and keeps the earlier
@@ -29,6 +39,23 @@ pub(crate) mod before_volume_names {
 }
 
 #[cfg(test)]
+pub(crate) mod before_service_stop {
+    pub(crate) const SCHEMA_VERSION: u32 = 61;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/37";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/37-vm-dispatch";
+}
+
+/// Older formats, to prove that they are still refused or migrated.
+#[cfg(test)]
+pub(crate) mod before_service_inputs {
+    pub(crate) const SCHEMA_VERSION: u32 = 60;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP48";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/36";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/36-vm-dispatch";
+}
+
+#[cfg(test)]
 pub(crate) mod before_admins_build {
     pub(crate) const SCHEMA_VERSION: u32 = 59;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP47";
@@ -39,6 +66,7 @@ pub(crate) mod before_admins_build {
 #[cfg(test)]
 pub(crate) mod before_volume_destinations {
     pub(crate) const SCHEMA_VERSION: u32 = 58;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP46";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/34";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/34-vm-dispatch";
 }

@@ -3420,6 +3420,23 @@ impl Validate for EnrolmentProblem {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvironmentVariable {
+    pub name: String,
+    pub value: String,
+}
+
+impl Validate for EnvironmentVariable {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(128), Check::Pattern("^[A-Za-z_][A-Za-z0-9_]*$")])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.value, "value", &[Check::MaxLength(4096)])?;
+        self.value.validate().map_err(|e| e.within("value"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EphemeralCapacity {
     pub count: u64,
     pub resources: ResourceAmounts,
@@ -4250,6 +4267,16 @@ pub enum ErrorCode {
     UpgradeRequired,
     #[serde(rename = "precondition_required")]
     PreconditionRequired,
+    #[serde(rename = "image_name_invalid")]
+    ImageNameInvalid,
+    #[serde(rename = "image_not_found")]
+    ImageNotFound,
+    #[serde(rename = "image_access_denied")]
+    ImageAccessDenied,
+    #[serde(rename = "image_unsupported")]
+    ImageUnsupported,
+    #[serde(rename = "image_registry_unavailable")]
+    ImageRegistryUnavailable,
     #[serde(rename = "receipt_quota_exceeded")]
     ReceiptQuotaExceeded,
     #[serde(rename = "rate_limited")]
@@ -4381,7 +4408,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -4479,6 +4506,11 @@ impl ErrorCode {
             Self::UnsupportedMediaType => "unsupported_media_type",
             Self::UpgradeRequired => "upgrade_required",
             Self::PreconditionRequired => "precondition_required",
+            Self::ImageNameInvalid => "image_name_invalid",
+            Self::ImageNotFound => "image_not_found",
+            Self::ImageAccessDenied => "image_access_denied",
+            Self::ImageUnsupported => "image_unsupported",
+            Self::ImageRegistryUnavailable => "image_registry_unavailable",
             Self::ReceiptQuotaExceeded => "receipt_quota_exceeded",
             Self::RateLimited => "rate_limited",
             Self::CertificateChangeForbidden => "certificate_change_forbidden",
@@ -5437,6 +5469,136 @@ impl Validate for Id {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageLookup {
+    pub image: RegistryImageRef,
+    pub platforms: Vec<ImagePlatform>,
+}
+
+impl Validate for ImageLookup {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.image.validate().map_err(|e| e.within("image"))?;
+        validate::field(&self.platforms, "platforms", &[Check::MinItems(1), Check::MaxItems(2)])?;
+        self.platforms.validate().map_err(|e| e.within("platforms"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImagePlatform {
+    pub architecture: ImagePlatformArchitecture,
+    pub args: Vec<String>,
+    pub available: bool,
+    pub command: Vec<String>,
+    pub download_bytes: u64,
+    pub ports: Vec<u64>,
+    pub problems: Vec<ImageProblem>,
+}
+
+impl Validate for ImagePlatform {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.architecture.validate().map_err(|e| e.within("architecture"))?;
+        self.args.validate().map_err(|e| e.within("args"))?;
+        self.available.validate().map_err(|e| e.within("available"))?;
+        self.command.validate().map_err(|e| e.within("command"))?;
+        validate::field(&self.download_bytes, "downloadBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.download_bytes.validate().map_err(|e| e.within("downloadBytes"))?;
+        validate::field(&self.ports, "ports", &[Check::MaxItems(32), Check::Items(&[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(65535))])])?;
+        self.ports.validate().map_err(|e| e.within("ports"))?;
+        self.problems.validate().map_err(|e| e.within("problems"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ImagePlatformArchitecture {
+    #[serde(rename = "aarch64")]
+    Aarch64,
+    #[serde(rename = "x86_64")]
+    X8664,
+}
+
+impl ImagePlatformArchitecture {
+    pub const ALL: &'static [Self] = &[Self::Aarch64, Self::X8664];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Aarch64 => "aarch64",
+            Self::X8664 => "x86_64",
+        }
+    }
+}
+
+impl Validate for ImagePlatformArchitecture {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageProblem {
+    pub blocking: bool,
+    pub code: ImageProblemCode,
+    pub detail: String,
+}
+
+impl Validate for ImageProblem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.blocking.validate().map_err(|e| e.within("blocking"))?;
+        self.code.validate().map_err(|e| e.within("code"))?;
+        self.detail.validate().map_err(|e| e.within("detail"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ImageProblemCode {
+    #[serde(rename = "runs_as_root")]
+    RunsAsRoot,
+    #[serde(rename = "privileged_port")]
+    PrivilegedPort,
+    #[serde(rename = "working_directory")]
+    WorkingDirectory,
+    #[serde(rename = "image_volumes")]
+    ImageVolumes,
+    #[serde(rename = "health_check")]
+    HealthCheck,
+    #[serde(rename = "start_command")]
+    StartCommand,
+    #[serde(rename = "environment")]
+    Environment,
+    #[serde(rename = "too_large")]
+    TooLarge,
+}
+
+impl ImageProblemCode {
+    pub const ALL: &'static [Self] = &[Self::RunsAsRoot, Self::PrivilegedPort, Self::WorkingDirectory, Self::ImageVolumes, Self::HealthCheck, Self::StartCommand, Self::Environment, Self::TooLarge];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RunsAsRoot => "runs_as_root",
+            Self::PrivilegedPort => "privileged_port",
+            Self::WorkingDirectory => "working_directory",
+            Self::ImageVolumes => "image_volumes",
+            Self::HealthCheck => "health_check",
+            Self::StartCommand => "start_command",
+            Self::Environment => "environment",
+            Self::TooLarge => "too_large",
+        }
+    }
+}
+
+impl Validate for ImageProblemCode {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageRef {
     pub id: Id,
 }
@@ -6129,6 +6291,144 @@ impl Validate for Me {
     fn validate(&self) -> Result<(), Invalid> {
         self.account.validate().map_err(|e| e.within("account"))?;
         self.memberships.validate().map_err(|e| e.within("memberships"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MetricsPoints {
+    pub cpu_millicores: Vec<Option<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<Vec<Option<u64>>>,
+    pub memory_bytes: Vec<Option<u64>>,
+    pub network_receive_bytes_per_second: Vec<Option<u64>>,
+    pub network_send_bytes_per_second: Vec<Option<u64>>,
+    pub start: Timestamp,
+    pub step_seconds: u64,
+}
+
+impl Validate for MetricsPoints {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.disk_bytes, "diskBytes", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.disk_bytes.validate().map_err(|e| e.within("diskBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        validate::field(&self.network_receive_bytes_per_second, "networkReceiveBytesPerSecond", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.network_receive_bytes_per_second.validate().map_err(|e| e.within("networkReceiveBytesPerSecond"))?;
+        validate::field(&self.network_send_bytes_per_second, "networkSendBytesPerSecond", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.network_send_bytes_per_second.validate().map_err(|e| e.within("networkSendBytesPerSecond"))?;
+        self.start.validate().map_err(|e| e.within("start"))?;
+        validate::field(&self.step_seconds, "stepSeconds", &[Check::Minimum(Num::Int(10)), Check::Maximum(Num::Int(60))])?;
+        self.step_seconds.validate().map_err(|e| e.within("stepSeconds"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MetricsReason {
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "not_measured")]
+    NotMeasured,
+    #[serde(rename = "unsupported_platform")]
+    UnsupportedPlatform,
+    #[serde(rename = "unreachable")]
+    Unreachable,
+    #[serde(rename = "not_received")]
+    NotReceived,
+    #[serde(rename = "not_running")]
+    NotRunning,
+    #[serde(rename = "wrong_clock")]
+    WrongClock,
+    #[serde(rename = "not_placed")]
+    NotPlaced,
+}
+
+impl MetricsReason {
+    pub const ALL: &'static [Self] = &[Self::Starting, Self::NotMeasured, Self::UnsupportedPlatform, Self::Unreachable, Self::NotReceived, Self::NotRunning, Self::WrongClock, Self::NotPlaced];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::NotMeasured => "not_measured",
+            Self::UnsupportedPlatform => "unsupported_platform",
+            Self::Unreachable => "unreachable",
+            Self::NotReceived => "not_received",
+            Self::NotRunning => "not_running",
+            Self::WrongClock => "wrong_clock",
+            Self::NotPlaced => "not_placed",
+        }
+    }
+}
+
+impl Validate for MetricsReason {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MetricsSample {
+    pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millicores: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_receive_bytes_per_second: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_send_bytes_per_second: Option<u64>,
+}
+
+impl Validate for MetricsSample {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.at.validate().map_err(|e| e.within("at"))?;
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.disk_bytes, "diskBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.disk_bytes.validate().map_err(|e| e.within("diskBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        validate::field(&self.network_receive_bytes_per_second, "networkReceiveBytesPerSecond", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.network_receive_bytes_per_second.validate().map_err(|e| e.within("networkReceiveBytesPerSecond"))?;
+        validate::field(&self.network_send_bytes_per_second, "networkSendBytesPerSecond", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.network_send_bytes_per_second.validate().map_err(|e| e.within("networkSendBytesPerSecond"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MetricsState {
+    #[serde(rename = "current")]
+    Current,
+    #[serde(rename = "outdated")]
+    Outdated,
+    #[serde(rename = "none")]
+    None,
+}
+
+impl MetricsState {
+    pub const ALL: &'static [Self] = &[Self::Current, Self::Outdated, Self::None];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Outdated => "outdated",
+            Self::None => "none",
+        }
+    }
+}
+
+impl Validate for MetricsState {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -6867,6 +7167,8 @@ pub struct NodeInventory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<NodeInventoryDisk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_memory_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<NodeInventoryHealth>,
@@ -6886,6 +7188,8 @@ impl Validate for NodeInventory {
     fn validate(&self) -> Result<(), Invalid> {
         self.architecture.validate().map_err(|e| e.within("architecture"))?;
         self.disk.validate().map_err(|e| e.within("disk"))?;
+        validate::field(&self.features, "features", &[Check::MaxItems(32), Check::UniqueItems, Check::Items(&[Check::MinLength(1), Check::MaxLength(64), Check::Pattern("^[a-z0-9_]+$")])])?;
+        self.features.validate().map_err(|e| e.within("features"))?;
         validate::field(&self.gpu_memory_bytes, "gpuMemoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.gpu_memory_bytes.validate().map_err(|e| e.within("gpuMemoryBytes"))?;
         self.health.validate().map_err(|e| e.within("health"))?;
@@ -6982,6 +7286,71 @@ impl Validate for NodeInventoryVirtualisation {
         self.nested.validate().map_err(|e| e.within("nested"))?;
         self.windows_uefi.validate().map_err(|e| e.within("windowsUefi"))?;
         self.windows_vtpm.validate().map_err(|e| e.within("windowsVtpm"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeMetrics {
+    pub capacity: NodeMetricsCapacity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<MetricsSample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub node_id: Id,
+    pub now: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<MetricsPoints>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MetricsReason>,
+    pub state: MetricsState,
+}
+
+impl Validate for NodeMetrics {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.capacity.validate().map_err(|e| e.within("capacity"))?;
+        self.latest.validate().map_err(|e| e.within("latest"))?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.now.validate().map_err(|e| e.within("now"))?;
+        self.points.validate().map_err(|e| e.within("points"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeMetricsCapacity {
+    pub cpu_millicores: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
+    pub memory_bytes: u64,
+}
+
+impl Validate for NodeMetricsCapacity {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.disk_bytes, "diskBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.disk_bytes.validate().map_err(|e| e.within("diskBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeMetricsList {
+    pub nodes: Vec<NodeMetrics>,
+}
+
+impl Validate for NodeMetricsList {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.nodes.validate().map_err(|e| e.within("nodes"))?;
         Ok(())
     }
 }
@@ -7479,6 +7848,8 @@ pub struct PermanentCondition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Timestamp>,
     pub r#type: PermanentConditionType,
 }
 
@@ -7487,6 +7858,7 @@ impl Validate for PermanentCondition {
         self.choices.validate().map_err(|e| e.within("choices"))?;
         self.message.validate().map_err(|e| e.within("message"))?;
         self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.since.validate().map_err(|e| e.within("since"))?;
         self.r#type.validate().map_err(|e| e.within("type"))?;
         Ok(())
     }
@@ -7516,12 +7888,16 @@ pub enum PermanentConditionType {
     DeletionPending,
     #[serde(rename = "scaling_down")]
     ScalingDown,
+    #[serde(rename = "stopping")]
+    Stopping,
+    #[serde(rename = "stopped")]
+    Stopped,
     #[serde(rename = "placement_blocked")]
     PlacementBlocked,
 }
 
 impl PermanentConditionType {
-    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::PlacementBlocked];
+    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::Stopping, Self::Stopped, Self::PlacementBlocked];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -7537,6 +7913,8 @@ impl PermanentConditionType {
             Self::ManagementDrift => "management_drift",
             Self::DeletionPending => "deletion_pending",
             Self::ScalingDown => "scaling_down",
+            Self::Stopping => "stopping",
+            Self::Stopped => "stopped",
             Self::PlacementBlocked => "placement_blocked",
         }
     }
@@ -7555,9 +7933,11 @@ pub struct PermanentContainer {
     pub args: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Vec<EnvironmentVariable>>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
     pub health_check: Option<Option<PermanentHealthCheck>>,
-    pub image: ImageRef,
+    pub image: ServiceImage,
     pub name: String,
     pub ports: Vec<PermanentServicePort>,
     pub resources: PermanentResourceAmounts,
@@ -7572,6 +7952,8 @@ impl Validate for PermanentContainer {
         self.args.validate().map_err(|e| e.within("args"))?;
         validate::field(&self.command, "command", &[Check::MinItems(1), Check::MaxItems(64), Check::Items(&[Check::MaxLength(4096)])])?;
         self.command.validate().map_err(|e| e.within("command"))?;
+        validate::field(&self.environment, "environment", &[Check::MinItems(0), Check::MaxItems(64)])?;
+        self.environment.validate().map_err(|e| e.within("environment"))?;
         self.health_check.validate().map_err(|e| e.within("healthCheck"))?;
         self.image.validate().map_err(|e| e.within("image"))?;
         validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")])?;
@@ -8113,6 +8495,8 @@ pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     pub containers: Vec<PermanentContainer>,
     pub replicas: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
 }
 
 impl Validate for PermanentServiceConfig {
@@ -8122,6 +8506,7 @@ impl Validate for PermanentServiceConfig {
         self.containers.validate().map_err(|e| e.within("containers"))?;
         validate::field(&self.replicas, "replicas", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(32))])?;
         self.replicas.validate().map_err(|e| e.within("replicas"))?;
+        self.stopped.validate().map_err(|e| e.within("stopped"))?;
         Ok(())
     }
 }
@@ -8441,6 +8826,8 @@ pub enum PlacementBlockReason {
     HostDraining,
     #[serde(rename = "host_not_enrolled")]
     HostNotEnrolled,
+    #[serde(rename = "host_outdated")]
+    HostOutdated,
     #[serde(rename = "mesh_admission_missing")]
     MeshAdmissionMissing,
     #[serde(rename = "project_network_pool_exhausted")]
@@ -8470,7 +8857,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::MeshAdmissionMissing, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable];
+    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -8484,6 +8871,7 @@ impl PlacementBlockReason {
             Self::HostFenced => "host_fenced",
             Self::HostDraining => "host_draining",
             Self::HostNotEnrolled => "host_not_enrolled",
+            Self::HostOutdated => "host_outdated",
             Self::MeshAdmissionMissing => "mesh_admission_missing",
             Self::ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
@@ -9317,6 +9705,30 @@ impl Validate for RecoveryPublicKey {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegistryImageRef {
+    pub digest: String,
+    pub registry: String,
+    pub repository: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+impl Validate for RegistryImageRef {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.digest, "digest", &[Check::Pattern("^sha256:[0-9a-f]{64}$")])?;
+        self.digest.validate().map_err(|e| e.within("digest"))?;
+        validate::field(&self.registry, "registry", &[Check::MinLength(3), Check::MaxLength(253)])?;
+        self.registry.validate().map_err(|e| e.within("registry"))?;
+        validate::field(&self.repository, "repository", &[Check::MinLength(1), Check::MaxLength(253)])?;
+        self.repository.validate().map_err(|e| e.within("repository"))?;
+        validate::field(&self.tag, "tag", &[Check::MinLength(1), Check::MaxLength(128), Check::Pattern("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")])?;
+        self.tag.validate().map_err(|e| e.within("tag"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum RemotePlacementStep {
@@ -9553,6 +9965,73 @@ impl Validate for SecretRef {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceCopyMetrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<MetricsSample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<MetricsPoints>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MetricsReason>,
+    pub replica: u64,
+    pub state: MetricsState,
+}
+
+impl Validate for ServiceCopyMetrics {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.latest.validate().map_err(|e| e.within("latest"))?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.points.validate().map_err(|e| e.within("points"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        validate::field(&self.replica, "replica", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(31))])?;
+        self.replica.validate().map_err(|e| e.within("replica"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ServiceImage {
+    RegistryImageRef(RegistryImageRef),
+    ImageRef(ImageRef),
+}
+
+impl<'de> Deserialize<'de> for ServiceImage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<RegistryImageRef>(&value) {
+            if valid {
+                return Ok(Self::RegistryImageRef(variant));
+            }
+            fallback.get_or_insert(Self::RegistryImageRef(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<ImageRef>(&value) {
+            if valid {
+                return Ok(Self::ImageRef(variant));
+            }
+            fallback.get_or_insert(Self::ImageRef(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of ServiceImage"))
+    }
+}
+
+impl Validate for ServiceImage {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::RegistryImageRef(value) => value.validate(),
+            Self::ImageRef(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServiceMemberOutput {
     pub member: String,
     pub stderr: ServiceStreamTail,
@@ -9565,6 +10044,22 @@ impl Validate for ServiceMemberOutput {
         self.member.validate().map_err(|e| e.within("member"))?;
         self.stderr.validate().map_err(|e| e.within("stderr"))?;
         self.stdout.validate().map_err(|e| e.within("stdout"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceMetrics {
+    pub copies: Vec<ServiceCopyMetrics>,
+    pub now: Timestamp,
+}
+
+impl Validate for ServiceMetrics {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.copies, "copies", &[Check::MaxItems(32)])?;
+        self.copies.validate().map_err(|e| e.within("copies"))?;
+        self.now.validate().map_err(|e| e.within("now"))?;
         Ok(())
     }
 }

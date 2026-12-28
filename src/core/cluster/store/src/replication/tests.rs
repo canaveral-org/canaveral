@@ -3488,6 +3488,7 @@ fn report(actor: canaveral_domain::Actor, node: canaveral_domain::NodeActor, at:
             node_id: node.node_id,
             incarnation: node.incarnation,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,
@@ -4388,6 +4389,21 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::AdminsBuild,
         ),
+        (
+            serde_json::json!({"service_inputs": {"command": bare}}),
+            None,
+            CommandRules::ServiceInputs,
+        ),
+        (
+            serde_json::json!({"service_inputs": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceInputs,
+        ),
+        (
+            serde_json::json!({"service_stop": {"command": bare}}),
+            None,
+            CommandRules::ServiceStop,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4410,7 +4426,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::AdminsBuild, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceStop, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4418,6 +4434,8 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"later_rule": {"command": bare}}),
         serde_json::json!({"owners_build": {"command": bare, "later": true}}),
         serde_json::json!({"admins_build": {"command": bare, "later": true}}),
+        serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
+        serde_json::json!({"service_stop": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -4612,6 +4630,7 @@ async fn write_inventory(
                 node_id,
                 incarnation: node.incarnation,
                 inventory: NodeInventory {
+                    features: Default::default(),
                     platform: HostPlatform::Linux,
                     architecture: "aarch64".into(),
                     logical_cpus: 1,
@@ -7083,6 +7102,29 @@ async fn committed_endpoint_update_supplies_the_leader_api_address() {
 
 impl Group {
     async fn stage_test_learner(&mut self, leader: usize) -> usize {
+        let (index, admitted) = self.admit_test_learner(leader).await;
+        if self.identities.len() > 2 {
+            // The test starts from an admitted learner with the preceding roster.
+            // Install that known image before scheduling voter promotion and failure.
+            let store = self.node(leader);
+            let vote = store
+                .raft
+                .with_raft_state(|state| *state.vote_ref())
+                .await
+                .unwrap();
+            let image = snapshot::build(&store.database).await.unwrap();
+            self.node(index)
+                .raft
+                .install_full_snapshot(vote, image)
+                .await
+                .unwrap();
+        }
+        self.applied(index, admitted.index).await;
+        index
+    }
+
+    /// Open an empty learner and admit it. It then replays the leader's log.
+    async fn admit_test_learner(&mut self, leader: usize) -> (usize, LogPosition) {
         let index = self.identities.len();
         self.identities.push(PeerIdentity {
             node_id: Uuid::from_u128(100 + index as u128),
@@ -7124,23 +7166,7 @@ impl Group {
             "seed {}: learner {index} admission committed at {}",
             self.seed, receipt.position.index
         );
-        if self.identities.len() > 2 {
-            // The test starts from an admitted learner with the preceding roster.
-            // Install that known image before scheduling voter promotion and failure.
-            let vote = store
-                .raft
-                .with_raft_state(|state| *state.vote_ref())
-                .await
-                .unwrap();
-            let image = snapshot::build(&store.database).await.unwrap();
-            self.node(index)
-                .raft
-                .install_full_snapshot(vote, image)
-                .await
-                .unwrap();
-        }
-        self.applied(index, receipt.position.index).await;
-        index
+        (index, receipt.position)
     }
 }
 

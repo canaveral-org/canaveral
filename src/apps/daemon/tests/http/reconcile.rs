@@ -331,6 +331,7 @@ async fn seed_local(
             installation_name: "Canaveral".into(),
             node_name: "fixture".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 2,
