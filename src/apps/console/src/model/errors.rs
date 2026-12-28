@@ -686,6 +686,46 @@ pub fn describe_service_use(error: &Error) -> Wording {
     }
 }
 
+/// The API answers the same for a service that is gone as for a request that a
+/// cluster from before restarts does not know.
+pub const NO_RESTART: Wording = w(
+    "The service is gone, or this cluster can't restart one in one step yet.",
+    "Close this to see whether it is still there. If it is, update the cluster, or stop the service and start it again.",
+);
+
+/// A restart ends in a running service or says why it does not.
+pub const RESTART_NOT_RUNNING: Wording = w(
+    "The service is stopped or being removed.",
+    "Close this to see how it is now.",
+);
+
+/// A restart is a stop and a start, and other changes can come before either.
+pub const RESTART_MOVED: Wording = w(
+    "The service kept changing, so the restart did not finish.",
+    "Close this to see whether it is stopped. If it is, start it again.",
+);
+
+/// Whether a refused restart says that the service is not as it is shown.
+pub fn restart_found_other(error: &Error) -> bool {
+    matches!(
+        error.code(),
+        Some(ErrorCode::NotFound | ErrorCode::PermanentBusy)
+    )
+}
+
+/// The text for a failed restart of a service.
+pub fn describe_restart(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound) => NO_RESTART,
+        Some(ErrorCode::PermanentBusy) => RESTART_NOT_RUNNING,
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => {
+            RESTART_MOVED
+        }
+        _ => describe_service_change(error),
+    }
+}
+
 /// The text for a failed read of what the containers of a service wrote.
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {
@@ -1287,6 +1327,22 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         VolumeDetachHeld => w(
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
+        ),
+        VolumeSnapshotInProgress => w(
+            "A snapshot of the volume is being made.",
+            "Wait until it is ready, then try again.",
+        ),
+        VolumeSnapshotNotReady => w(
+            "The snapshot is not complete.",
+            "Choose a snapshot that is ready.",
+        ),
+        VolumeSnapshotInUse => w(
+            "Volumes are still being filled from this snapshot.",
+            "Wait until they are ready, then try again.",
+        ),
+        VolumeSnapshotUnsupported => w(
+            "The volume's node cannot make snapshots.",
+            "Update Canaveral on that node first.",
         ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",
