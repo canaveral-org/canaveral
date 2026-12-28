@@ -90,8 +90,11 @@ async fn an_operator_is_offered_the_cluster(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
     fixture.answer_projects();
-    fixture.answer_nodes();
     let (window, shell) = launch(cx, fixture.connection()).await;
+    // The map reads the organisations for itself.
+    fixture.answer_nodes();
+    let organisations = FakeResponse::new(200, common::organisations());
+    fixture.api.reply("listOrganisations", organisations);
     press(cx, window, &["secondary-2"]);
     settle(cx);
     assert_eq!(route(cx, &shell), Route::Nodes);
