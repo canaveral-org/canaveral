@@ -52,7 +52,8 @@ pub(super) struct Serve {
     /// aarch64 or x86_64. Needed only when machines of both have the model.
     #[arg(long)]
     arch: Option<String>,
-    /// Memory in MiB. Without it, the model's size and room to work.
+    /// Memory in MiB. Without it, the size of the file it starts with and room to
+    /// work.
     #[arg(long)]
     memory: Option<u32>,
     /// CPU in thousandths of a core. More answers faster.
@@ -154,7 +155,7 @@ impl Serve {
                     "image": {"registry": registry, "repository": repository, "digest": digest},
                     "resources": {
                         "cpuMillicores": self.cpu,
-                        "memoryBytes": self.memory.map_or_else(|| memory(model), |mib| u64::from(mib) << 20),
+                        "memoryBytes": self.memory.map_or_else(|| memory(model, file), |mib| u64::from(mib) << 20),
                         "diskBytes": 0,
                         "gpuMemoryBytes": 0,
                     },
@@ -218,24 +219,35 @@ fn first_file<'a>(model: &'a ModelSpec, chosen: Option<&str>) -> Result<&'a str,
     }
 }
 
-/// Whether the name ends in `-00002-of-00005.gguf`, or a later part.
-fn later_part(path: &str) -> bool {
+/// Splits `NAME-00002-of-00005.gguf` into its name, its part and their number.
+fn split(path: &str) -> Option<(&str, u32, u32)> {
     let number = |text: &str| {
         (text.len() == 5)
             .then(|| text.parse::<u32>().ok())
             .flatten()
     };
-    let mut words = path.trim_end_matches(".gguf").rsplitn(4, '-');
-    let (total, of, part) = (words.next(), words.next(), words.next());
-    of == Some("of")
-        && total.and_then(number).is_some()
-        && part.and_then(number).is_some_and(|part| part > 1)
+    let mut words = path.strip_suffix(".gguf")?.rsplitn(4, '-');
+    let (total, of, part) = (words.next()?, words.next()?, words.next()?);
+    let name = words.next().unwrap_or_default();
+    (of == "of").then_some((name, number(part)?, number(total)?))
 }
 
-/// The weights, a quarter more for what the engine keeps per conversation,
-/// and 1 GiB for the engine itself.
-fn memory(model: &ModelSpec) -> u64 {
-    let weights: u64 = model.files.iter().map(|file| file.size_bytes).sum();
+fn later_part(path: &str) -> bool {
+    split(path).is_some_and(|(_, part, _)| part > 1)
+}
+
+/// The weights that the engine loads with this first file, a quarter more for
+/// what it keeps per conversation, and 1 GiB for the engine itself.
+fn memory(model: &ModelSpec, first: &str) -> u64 {
+    let whole = |path| split(path).map(|(name, _, total)| (name, total));
+    let loaded =
+        |path: &str| path == first || (whole(path).is_some() && whole(path) == whole(first));
+    let weights: u64 = model
+        .files
+        .iter()
+        .filter(|file| loaded(&file.path))
+        .map(|file| file.size_bytes)
+        .sum();
     let bytes = weights + weights / 4 + GIB;
     bytes.next_multiple_of(1 << 20)
 }
@@ -382,6 +394,21 @@ mod tests {
             Some("b.gguf")
         );
         assert_eq!(first(&["model.safetensors"], None), None);
+    }
+
+    #[test]
+    fn memory_counts_the_file_it_starts_with_and_its_later_parts() {
+        let files = [
+            "q4/a-00001-of-00002.gguf",
+            "q4/a-00002-of-00002.gguf",
+            "q8/a-00001-of-00002.gguf",
+            "b.gguf",
+            "README.md",
+        ];
+        let model: ModelResource = serde_json::from_value(model(&files)).unwrap();
+        // Every file of the fixture is 400 MiB.
+        assert_eq!(memory(&model.spec, files[0]) >> 20, 800 + 200 + 1024);
+        assert_eq!(memory(&model.spec, "b.gguf") >> 20, 400 + 100 + 1024);
     }
 
     #[test]
