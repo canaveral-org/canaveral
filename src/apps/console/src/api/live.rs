@@ -621,16 +621,29 @@ decode!(
     VolumeResource
 );
 
-/// A service of a project, by its ID, its name and its volumes. A service whose
+/// A service of a project, by its ID, its name, its ports and its volumes. A service whose
 /// spec this version cannot read in full is still one that a database can be
 /// connected to, so the rest of it is not decoded.
 impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
+        let stopped = value.pointer("/spec/workload/config/stopped");
+        let stopped = stopped.and_then(Value::as_bool);
         let containers = value.pointer("/spec/workload/config/containers");
-        let containers = containers.and_then(Value::as_array).into_iter().flatten();
+        let containers = containers.and_then(Value::as_array);
+        let ports = containers.and_then(|containers| {
+            let mut ports = Vec::new();
+            for container in containers {
+                for port in container.get("ports")?.as_array()? {
+                    ports.push(port.get("name")?.as_str()?.to_owned());
+                }
+            }
+            Some(ports)
+        });
         let volumes = containers
+            .into_iter()
+            .flatten()
             .filter_map(|container| container.get("volumes")?.as_array())
             .flatten()
             .filter_map(|used| {
@@ -647,6 +660,8 @@ impl Decode for ServiceName {
             id,
             name,
             leaving: false,
+            stopped: stopped == Some(true),
+            ports,
             volumes,
         })
     }

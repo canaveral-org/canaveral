@@ -4778,6 +4778,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_second_restore_moves_on_from_the_first
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_host_that_used_later_permits_accepts_the_restored_ones
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_restore_lets_go_of_a_replica_that_control_had_just_settled
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_restored_linux_vm_starts_again_beside_its_disk
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_restored_linux_vm_that_was_turned_off_stays_off
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_restored_lease_ends_although_its_node_saw_it_renewed
           - canaveral_store::backup::tests::a_restored_node_continues_past_everything_the_lost_one_did
           - canaveral_store::backup::tests::an_image_holds_applied_state_only
@@ -8648,6 +8650,7 @@ coverage:
           - cluster_map::a_failed_read_of_what_apps_use_can_be_repeated
           - cluster_map::a_ring_on_its_way_already_says_the_new_number
           - canaveral_console::kit::gauge::tests::a_ring_moves_from_where_it_was_to_where_it_is
+          - canaveral_console::kit::gauge::tests::a_ring_that_is_still_on_its_way_goes_on_from_there
           - canaveral_console::kit::gauge::tests::a_ring_does_not_move_out_of_what_was_not_known
           - cluster_map::a_machine_that_was_out_of_sight_does_not_show_old_numbers
           - cluster_map::the_last_hour_of_a_machine_ends_where_it_went_silent
@@ -8662,6 +8665,7 @@ coverage:
           - cluster_map::an_app_lights_up_on_every_machine_that_has_it
           - cluster_map::an_app_in_the_panel_lights_up_under_the_keyboard
           - cluster_map::the_arrow_keys_go_from_machine_to_machine
+          - cluster_map::a_row_of_cards_does_not_break_early_with_larger_text
           - cluster_map::an_app_that_was_opened_is_not_lit_up_any_more
           - cluster_map::an_app_that_is_gone_does_not_stay_lit_up
           - cluster_map::a_tile_that_goes_from_under_the_pointer_is_not_lit_up
@@ -8965,6 +8969,10 @@ coverage:
       - job: core/console
         tests:
           - routes::the_routes_of_a_project_are_listed
+          - routes::a_route_whose_service_is_gone_says_so_and_one_unread_too
+          - routes::a_route_to_a_port_that_its_service_lacks_says_so
+          - routes::an_answer_that_cannot_be_read_leaves_the_other_routes_alone
+          - routes::another_project_ends_the_questions_about_the_routes_of_the_last
           - routes::a_route_with_all_its_connections_is_full
           - routes::an_https_route_shows_its_claim_and_the_proof_it_needs
           - routes::a_hostname_is_claimed_verified_and_withdrawn
@@ -9797,11 +9805,11 @@ coverage:
     checks:
       - job: core/capability-agent
         tests:
-          - contracts::stream_roles_and_reply_shapes_cover_all_nine_capabilities
+          - contracts::stream_roles_and_reply_shapes_cover_all_ten_capabilities
           - protocol::guest_notifications_cannot_choose_identifiers_or_cross_purposes
       - job: core/capability-windows
         tests:
-          - contracts::stream_roles_and_reply_shapes_cover_all_nine_capabilities
+          - contracts::stream_roles_and_reply_shapes_cover_all_ten_capabilities
           - protocol::guest_notifications_cannot_choose_identifiers_or_cross_purposes
   - capabilities:
       - feature:agent-stream-isolated-expiry
@@ -10021,9 +10029,55 @@ coverage:
           - canaveral_mobile_control::tests::a_gesture_is_one_finger_with_its_own_times
           - canaveral_mobile_control::tests::text_and_keys_are_those_of_a_us_keyboard
           - canaveral_mobile_control::tests::elements_are_found_by_name_and_pressed_where_they_are
+          - canaveral_mobile_control::tests::a_very_long_text_on_the_screen_is_cut
           - canaveral_mobile_control::tests::an_app_is_uploaded_in_parts_and_installed
           - canaveral_mobile_control::tests::only_an_installed_app_is_opened_and_closed
           - canaveral_mobile_control::tests::a_companion_that_cannot_or_is_gone_gives_a_clear_answer
+  - capabilities:
+      - feature:ios-simulator-setup
+      - capability-operation:display.record
+      - capability-operation:apps.remove
+      - capability-operation:apps.open
+      - capability-operation:apps.notify
+      - capability-operation:apps.log
+      - capability-operation:apps.crashes
+      - capability-operation:apps.crash
+      - capability-operation:device.controls
+      - capability-operation:device.press
+      - capability-operation:device.set
+      - mcp-tool:display_record_start
+      - mcp-tool:display_record_stop
+      - mcp-tool:apps_remove
+      - mcp-tool:apps_open
+      - mcp-tool:apps_notify
+      - mcp-tool:apps_log
+      - mcp-tool:apps_crashes
+      - mcp-tool:apps_crash
+      - mcp-tool:device_controls
+      - mcp-tool:device_press
+      - mcp-tool:device_rotation
+      - mcp-tool:device_appearance
+      - mcp-tool:device_language
+      - mcp-tool:device_location
+      - mcp-tool:device_permission
+    checks:
+      - job: core/capability-agent
+        tests:
+          - contracts::operation_and_error_goldens
+      - job: core/foundation
+        tests:
+          - http::capability_routes::simulator::an_agent_sets_up_its_simulator_and_reads_what_an_app_left_behind
+          - canaveral-bin::cli::mcp::video::tests::a_video_is_whole_or_absent_and_replaces_nothing
+      - job: core/mobile-native
+        tests:
+          - canaveral_mobile_control::tests::a_device_has_only_the_buttons_that_it_names
+          - canaveral_mobile_control::tests::a_press_that_is_cut_off_is_let_go_with_its_channel
+          - canaveral_mobile_control::tests::a_test_sets_the_device_up
+          - canaveral_mobile_control::tests::links_messages_and_removals_reach_only_what_is_there
+          - canaveral_mobile_control::tests::a_log_goes_on_where_it_was_read_last
+          - canaveral_mobile_control::tests::a_crash_report_is_the_borrowers_own_and_tells_nothing_about_the_mac
+          - canaveral_mobile_control::tests::a_recording_is_read_after_it_was_stopped
+          - canaveral_mobile_control::tests::a_recording_ends_when_nobody_can_stop_it_any_more
   - capabilities:
       - feature:ios-simulator-line-from-its-mac
     checks:
@@ -16261,6 +16315,23 @@ coverage:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit
   - capabilities:
+      - feature:host-executor-containers-outlive-a-restart
+      - container-operation:Runtime.resume_stop_watchdog
+      - container-operation:Runtime.discard_output_left
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::native::output::tests::a_later_process_goes_on_reading_a_member
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::a_later_process_finds_a_live_attachment_with_its_newest_deadline
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::takeover::tests::a_container_goes_on_only_when_every_record_agrees
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_goes_on_when_its_executor_restarts
+  - capabilities:
       - container-keeper-call:Open
       - container-keeper-call:Register
       - container-keeper-call:Renew
@@ -18879,6 +18950,7 @@ coverage:
           - canaveral_console::canvas::tests::find::a_line_drawn_with_the_keys_needs_no_room_for_the_map
           - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
           - canaveral_console::canvas::tests::groups::a_line_starts_at_the_block_of_a_group_that_allows_it
+          - canaveral_console::canvas::tests::groups::a_line_from_a_group_passes_a_full_port_and_names_its_block
           - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
           - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden
           - canaveral_console::canvas::tests::groups::a_failed_block_stays_in_its_collapsed_group
@@ -18921,6 +18993,7 @@ coverage:
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_block_that_does_not_offer_it
           - canaveral_console::canvas::tests::view::a_line_starts_only_at_a_port_that_its_provider_accepts
+          - canaveral_console::canvas::tests::view::no_line_starts_at_a_full_port
           - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 

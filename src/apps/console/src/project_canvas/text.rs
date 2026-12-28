@@ -31,7 +31,7 @@ pub const SERVICE: &str = "Service";
 pub const VM: &str = "Virtual machine";
 pub const VOLUME: &str = "Volume";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
-pub const SERVICE_GONE: &str = "Its service no longer exists";
+pub use crate::model::text::routes::SERVICE_GONE;
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
 /// Why the next service waits for the last one.
@@ -56,9 +56,7 @@ pub fn tcp_port(port: u64) -> String {
     format!("TCP port {port}")
 }
 
-pub fn environment(port: u64) -> String {
-    format!("Something on loan, port {port}")
-}
+pub use crate::model::text::routes::on_loan as environment;
 
 /// Who changes a thing, unless people do it directly.
 pub fn manager(manager: &PermanentManager) -> Option<&'static str> {
