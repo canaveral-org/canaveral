@@ -456,7 +456,7 @@ paths:
       operationId: createVolume
       x-domain-binding: "Mutation::CreateVolume"
       summary: Create volume
-      description: Without a name the volume is called volume- and the end of its ID. A stack assertion requires a project owner.
+      description: Without a name the volume is called volume- and its ID. A stack assertion requires a project owner.
       x-authorization:
         - action: write_volume
           actors: [project_admin, permanent_key]

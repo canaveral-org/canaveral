@@ -163,13 +163,12 @@ impl<'de> Deserialize<'de> for Volume {
 }
 
 const DEFAULT_NAME: &str = "volume-";
-const SHORT_ID: usize = 12;
+const ID_LENGTH: usize = 32;
 
-/// The name of a volume that was not given one: the end of its ID, which is
-/// random in every kind of ID that clients make.
+/// The name of a volume that was not given one. The whole ID, because a part
+/// of it can be the same for the IDs that one machine makes.
 pub fn default_volume_name(id: Uuid) -> String {
-    let id = id.simple().to_string();
-    format!("{DEFAULT_NAME}{}", &id[id.len() - SHORT_ID..])
+    format!("{DEFAULT_NAME}{}", id.simple())
 }
 
 /// Whether `name` has the form of a default name of another volume. Volumes
@@ -177,7 +176,7 @@ pub fn default_volume_name(id: Uuid) -> String {
 pub fn reserved_volume_name(name: &str, id: Uuid) -> bool {
     name != default_volume_name(id)
         && name.strip_prefix(DEFAULT_NAME).is_some_and(|rest| {
-            rest.len() == SHORT_ID
+            rest.len() == ID_LENGTH
                 && rest
                     .bytes()
                     .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))

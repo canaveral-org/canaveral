@@ -9,7 +9,7 @@
 use super::{body, input::Decoded, Binding, Endpoint, Ids, Read, State};
 use crate::{diagnostics, ApiResult};
 use axum::{extract::Request, http::Method, response::IntoResponse, Json};
-use canaveral_api::{OperationId, VolumeCreate, VolumeEdit, VolumeManagementPut};
+use canaveral_api::OperationId;
 use canaveral_domain::*;
 use canaveral_image_cache::models::hub::{Listing, LookupError, ModelName};
 use uuid::Uuid;
@@ -65,6 +65,20 @@ struct ModelPut {
 }
 
 input!(ModelNodes { nodes: Vec<Uuid> });
+input!(VolumeCreate {
+    name: Option<String>,
+    size_bytes: u64,
+    placement: VolumePlacement,
+    manager: Option<PermanentManager>
+});
+input!(VolumeEdit {
+    name: Option<String>,
+    size_bytes: Option<u64>,
+    manager: Option<PermanentManager>
+});
+input!(VolumeManagementPut {
+    manager: PermanentManager
+});
 input!(VolumeRecoveryInput {
     copy_id: Uuid,
     epoch: u64
