@@ -2281,6 +2281,15 @@ coverage:
           - exchanges::project_admin_and_member_commands_send_public_wire_roles
           - exchanges::member_history_reads_role_changes_and_passes_paging_options
   - capabilities:
+      - feature:vm-screen-client
+    checks:
+      - job: core/sdk
+        tests:
+          - canaveral_sdk::vm_screen::tests::a_picture_is_the_same_however_its_bytes_arrive
+          - canaveral_sdk::vm_screen::tests::a_copy_may_overlap_and_a_new_size_starts_black
+          - canaveral_sdk::vm_screen::tests::what_a_machine_must_not_send_ends_the_screen
+          - canaveral_sdk::vm_screen::tests::a_person_sees_the_screen_and_types_until_it_ends
+  - capabilities:
       - cli:vm
       - cli:vm ssh
       - cli:vm copy

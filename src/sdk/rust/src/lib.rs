@@ -34,6 +34,9 @@ mod stream;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod transport;
+#[cfg(feature = "vm-screen")]
+#[path = "networking/vm_screen.rs"]
+mod vm_screen;
 mod watch;
 
 pub use capability::{
@@ -69,4 +72,6 @@ pub use secret::Secret;
 pub use stream::EventStream;
 pub use url::Url;
 pub use uuid::Uuid;
+#[cfg(feature = "vm-screen")]
+pub use vm_screen::{ScreenInput, ScreenPicture, VmScreen};
 pub use watch::{WatchEvent, WatchKind, WatchMessage, WatchScope, WatchSubject};
