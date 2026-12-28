@@ -424,14 +424,12 @@ impl Lane {
     }
 
     /// Match the checkpoint used for admission to the pinned voter keys.
-    pub(super) fn permits_placement(&self, roster: &Roster, binding: LeaseBinding) -> bool {
+    pub(super) fn permits_placement(&self, roster: &Roster) -> bool {
         if self.feature == OrdinaryRenewal::LeaseAware {
-            return roster.voter_sets.len() == 1
-                && (roster.keys.len() == 1 || binding == LeaseBinding::Vm);
+            return roster.voter_sets.len() == 1;
         }
         if let Some(fixed) = &self.fixed_roster {
             return fixed.unchanged().is_ok()
-                && (roster.keys.len() == 1 || binding == LeaseBinding::Vm)
                 && fixed.digest
                     == Some(roster.configuration_digest(LeaseDuration(LEASE_DURATION_NS)));
         }

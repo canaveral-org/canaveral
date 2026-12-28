@@ -41,6 +41,11 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetNodeSystem, Endpoint::NodeSystem),
     (OperationId::RestartNode, Endpoint::RestartNode),
     (OperationId::UpdateNodeSystem, Endpoint::UpdateNodeSystem),
+    (
+        OperationId::SetNodeUpdateSettings,
+        Endpoint::NodeUpdateSettings,
+    ),
+    (OperationId::GoBackNodeSystem, Endpoint::GoBackNodeSystem),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
     (OperationId::GetNode, Endpoint::Node),
     (OperationId::EditNode, Endpoint::Node),
@@ -67,6 +72,8 @@ pub(super) const HIDES_UNAUTHENTICATED: &[Endpoint] = &[
     Endpoint::NodeSystem,
     Endpoint::RestartNode,
     Endpoint::UpdateNodeSystem,
+    Endpoint::NodeUpdateSettings,
+    Endpoint::GoBackNodeSystem,
     Endpoint::JoinMaterial,
     Endpoint::NodeDefaults,
     Endpoint::JoinTokens,
@@ -90,6 +97,8 @@ pub(super) const SPECIAL: &[Endpoint] = &[
     Endpoint::ControlMembership,
     Endpoint::RestartNode,
     Endpoint::UpdateNodeSystem,
+    Endpoint::NodeUpdateSettings,
+    Endpoint::GoBackNodeSystem,
 ];
 
 /// Cluster's PUT endpoints that replace part of an existing resource and

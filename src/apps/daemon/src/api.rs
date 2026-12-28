@@ -224,6 +224,8 @@ enum Endpoint {
     NodeSystem,
     RestartNode,
     UpdateNodeSystem,
+    NodeUpdateSettings,
+    GoBackNodeSystem,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -810,7 +812,13 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::ControlMembership) {
         cluster::require_membership_operator(&state, credentials.actor).await?;
     }
-    let machine = matches!(endpoint, Endpoint::RestartNode | Endpoint::UpdateNodeSystem);
+    let machine = matches!(
+        endpoint,
+        Endpoint::RestartNode
+            | Endpoint::UpdateNodeSystem
+            | Endpoint::NodeUpdateSettings
+            | Endpoint::GoBackNodeSystem
+    );
     if machine {
         crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
             .await?;
