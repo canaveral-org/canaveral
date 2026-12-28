@@ -52,6 +52,17 @@ impl Error {
         }
     }
 
+    /// What was wrong with the server's certificate, if that ended the
+    /// request. Nothing was sent then, also not a mutation: one that an
+    /// earlier attempt may have made is an [`Error::UncertainMutation`], and
+    /// its cause holds the problem of the latest attempt.
+    pub fn certificate_problem(&self) -> Option<CertificateProblem> {
+        match self {
+            Self::Transport(error) => error.certificate,
+            _ => None,
+        }
+    }
+
     /// The HTTP status of the latest response, if there was one.
     pub fn status(&self) -> Option<u16> {
         match self {
@@ -202,22 +213,45 @@ impl From<InvalidResponseError> for Error {
     }
 }
 
+/// Why a server's certificate was refused. Nothing was sent to the server.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CertificateProblem {
+    /// No trusted authority signed it.
+    Untrusted,
+    /// It is for another address.
+    OtherAddress,
+    /// It has expired or is not valid yet.
+    OutOfDate,
+}
+
 /// The connection failed or timed out.
 #[derive(Clone, Debug)]
 pub struct TransportError {
+    certificate: Option<CertificateProblem>,
     source: Option<Arc<dyn std::error::Error + Send + Sync>>,
 }
 
 impl TransportError {
     pub(crate) fn new(source: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self {
+            certificate: None,
             source: Some(Arc::new(source)),
+        }
+    }
+
+    pub(crate) fn with_certificate_problem(self, certificate: Option<CertificateProblem>) -> Self {
+        Self {
+            certificate,
+            ..self
         }
     }
 
     /// The connection ended early.
     pub(crate) fn ended() -> Self {
-        Self { source: None }
+        Self {
+            certificate: None,
+            source: None,
+        }
     }
 }
 

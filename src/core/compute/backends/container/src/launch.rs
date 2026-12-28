@@ -16,7 +16,7 @@ use uuid::Uuid;
 pub enum LaunchRefusal {
     /// Attached volume delivery is incomplete, or a member requests secrets or GPU memory.
     AttachedInputs,
-    /// The image a member names is not among the pulled images.
+    /// The image a member names is not among the pulled images, by its key.
     ImageMissing(Uuid),
     /// The pulled image's process configuration is refused.
     ImageProcess(ImageProcessRefusal),
@@ -26,7 +26,7 @@ pub enum LaunchRefusal {
     InvalidMember,
 }
 
-/// The replica for `service` from its pulled `images`, keyed by image ID.
+/// The replica for `service` from its pulled `images`, keyed by [`canaveral_domain::ServiceImage::key`].
 /// Members are checked in order and the first refusal is returned, so a
 /// caller can pull a missing image and translate again.
 pub fn replica_spec(
@@ -73,12 +73,12 @@ pub fn replica_spec_with_volumes(
             })
             .collect::<Result<Vec<_>, _>>()?;
         let image = images
-            .get(&member.image.id)
-            .ok_or(LaunchRefusal::ImageMissing(member.image.id))?;
+            .get(&member.image.key())
+            .ok_or(LaunchRefusal::ImageMissing(member.image.key()))?;
         let launch = match image.checked_process() {
             Ok(process) => Ok(Cow::Borrowed(process)),
             Err(ImageProcessRefusal::Volumes) if !volumes.is_empty() => {
-                image.process_for_mounts(&volumes, None).map(Cow::Owned)
+                image.process_for_mounts(&volumes).map(Cow::Owned)
             }
             Err(refusal) => Err(refusal),
         }
@@ -86,8 +86,24 @@ pub fn replica_spec_with_volumes(
         // The Kubernetes override rule over the verified image config. The merged vector
         // is checked again with the rule the control API applies.
         let command = member.launch_arguments(&launch.entrypoint, &launch.cmd);
-        if !canaveral_domain::process_arguments_valid(&command) {
+        if !canaveral_domain::start_arguments_valid(&command) {
             return Err(LaunchRefusal::ProcessInvalid);
+        }
+        let mut environment = launch.environment.clone();
+        environment.extend(
+            member
+                .environment
+                .iter()
+                .flatten()
+                .map(|variable| (variable.name.clone(), variable.value.clone())),
+        );
+        if command
+            .first()
+            .is_some_and(|program| !program.contains('/'))
+        {
+            environment
+                .entry("PATH".into())
+                .or_insert_with(|| crate::spec::DEFAULT_PATH.into());
         }
         containers.push(ContainerSpec {
             name: member
@@ -97,7 +113,8 @@ pub fn replica_spec_with_volumes(
                 .map_err(|_| LaunchRefusal::InvalidMember)?,
             image: image.image_digest().clone(),
             command,
-            environment: launch.environment.clone(),
+            working_directory: launch.working_directory.clone(),
+            environment,
             limits: Limits {
                 cpu_millis: member
                     .resources
@@ -139,7 +156,7 @@ mod tests {
     fn member(name: &str) -> ServiceContainer {
         ServiceContainer {
             name: name.into(),
-            image: ImageRef { id: IMAGE },
+            image: ImageRef { id: IMAGE }.into(),
             resources: Resources {
                 cpu_millicores: 250,
                 memory_bytes: 64 << 20,
@@ -155,6 +172,7 @@ mod tests {
             secrets: Vec::new(),
             command: None,
             args: Some(vec!["--port".into(), "8080".into()]),
+            environment: None,
         }
     }
 
@@ -163,6 +181,7 @@ mod tests {
             architecture: "x86_64".into(),
             containers,
             replicas: 1,
+            stopped: false,
         }
     }
 
@@ -182,6 +201,7 @@ mod tests {
             entrypoint: vec!["/bin/server".into()],
             cmd: vec!["--default".into()],
             environment: BTreeMap::from([("MODE".into(), "production".into())]),
+            working_directory: None,
         }
     }
 
@@ -212,6 +232,88 @@ mod tests {
             }]
         );
         assert!(container.volumes.is_empty() && container.secrets.is_empty());
+    }
+
+    /// A container finds a program without a path along `PATH`. The host
+    /// adds one only then, so containers that already run stay the same.
+    #[test]
+    fn a_program_without_a_path_starts_in_the_image_directory() {
+        let launch = |program: &str, path: Option<&str>| {
+            let mut process = process();
+            process.entrypoint = vec![program.into()];
+            process.working_directory = Some("/srv/app".into());
+            if let Some(path) = path {
+                process.environment.insert("PATH".into(), path.into());
+            }
+            let spec = replica_spec(&service(vec![member("web")]), &images(Ok(process)), 64);
+            let mut spec = spec.unwrap();
+            assert!(spec.validate());
+            spec.containers.remove(0)
+        };
+        let bare = launch("server", None);
+        assert_eq!(bare.command[0], "server");
+        assert_eq!(bare.working_directory.as_deref(), Some("/srv/app"));
+        assert_eq!(bare.environment["PATH"], crate::spec::DEFAULT_PATH);
+        assert_eq!(launch("server", Some("/opt")).environment["PATH"], "/opt");
+        for program in ["/bin/server", "./server"] {
+            assert!(!launch(program, None).environment.contains_key("PATH"));
+        }
+        // Arguments of the service take the place of the image's `Cmd`.
+        let mut shell = process();
+        (shell.entrypoint, shell.cmd) = (Vec::new(), vec!["/bin/sh".into()]);
+        let mut web = member("web");
+        (web.command, web.args) = (None, Some(vec!["sleep".into(), "100".into()]));
+        let spec = replica_spec(&service(vec![web]), &images(Ok(shell)), 64).unwrap();
+        assert_eq!(spec.containers[0].command, ["sleep", "100"]);
+        assert_eq!(
+            spec.containers[0].environment["PATH"],
+            crate::spec::DEFAULT_PATH
+        );
+    }
+
+    /// The service's own value wins over the image's, and the image keeps
+    /// every variable the service does not name.
+    #[test]
+    fn a_service_variable_replaces_the_image_variable_of_the_same_name() {
+        let mut member = member("web");
+        member.environment = Some(
+            [("MODE", "staging"), ("GREETING", "hello")]
+                .map(|(name, value)| canaveral_domain::EnvironmentVariable {
+                    name: name.into(),
+                    value: value.into(),
+                })
+                .into(),
+        );
+        let mut process = process();
+        process.environment.insert("PATH".into(), "/bin".into());
+        let replica = replica_spec(&service(vec![member]), &images(Ok(process)), 64).unwrap();
+        assert_eq!(
+            replica.containers[0].environment,
+            [("GREETING", "hello"), ("MODE", "staging"), ("PATH", "/bin")]
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .into()
+        );
+    }
+
+    #[test]
+    fn a_registry_image_launches_from_the_pull_under_its_key() {
+        let image = canaveral_domain::ServiceImage::Registry(canaveral_domain::RegistryImageRef {
+            registry: "registry.example".into(),
+            repository: "acme/app".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+            tag: None,
+        });
+        let mut member = member("web");
+        member.image = image.clone();
+        let service = service(vec![member]);
+        let mut pulled = images(Ok(process()));
+        assert_eq!(
+            replica_spec(&service, &pulled, 64).err(),
+            Some(LaunchRefusal::ImageMissing(image.key()))
+        );
+        let only = pulled.remove(&IMAGE).unwrap();
+        pulled.insert(image.key(), only);
+        assert!(replica_spec(&service, &pulled, 64).is_ok());
     }
 
     #[test]

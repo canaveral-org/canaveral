@@ -34,6 +34,11 @@ use crate::{
     },
 };
 
+#[path = "../project_canvas/api/read.rs"]
+mod project_canvas;
+
+pub use project_canvas::{project_things, ProjectThings};
+
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
 
@@ -93,6 +98,15 @@ mod tests {
     }
 }
 
+/// Whether a screen drew the data since its last answer. See
+/// [`Live::while_seen`].
+#[derive(Default)]
+struct Sight {
+    seen: bool,
+    /// The next read is held back until a screen draws the data.
+    held: bool,
+}
+
 /// One piece of data that a screen shows, and where its read stands.
 pub struct Live<T> {
     session: Entity<Session>,
@@ -101,11 +115,14 @@ pub struct Live<T> {
     /// The words for a failed read.
     describe: fn(&Error) -> Wording,
     state: LiveState<T>,
+    /// See [`Live::refused`].
+    refused: bool,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
     epoch: Option<u64>,
     /// The pending read or the wait before the next one.
     reading: Option<Task<()>>,
     refresh: Refresh,
+    sight: Option<Sight>,
     _session: Subscription,
 }
 
@@ -121,9 +138,11 @@ impl<T: Send + 'static> Live<T> {
             is_empty,
             describe: errors::describe,
             state: LiveState::SignedOut,
+            refused: false,
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
+            sight: None,
             _session: observing,
         };
         this.session_changed(cx);
@@ -155,8 +174,34 @@ impl<T: Send + 'static> Live<T> {
         self
     }
 
+    /// Refreshes only while a screen draws the data, for a read that costs many
+    /// requests. That screen calls [`Live::seen`] each time it is drawn. An
+    /// answer that nobody saw is the last one until then.
+    pub(super) fn while_seen(mut self) -> Self {
+        self.sight = Some(Sight::default());
+        self
+    }
+
+    /// Says that the data is on screen now, and does a read that was held back.
+    /// The answer from before is gone then: it may be hours old.
+    pub fn seen(&mut self, cx: &mut Context<Self>) {
+        if let Some(sight) = &mut self.sight {
+            sight.seen = true;
+            if std::mem::take(&mut sight.held) {
+                self.read(true, cx);
+            }
+        }
+    }
+
     pub fn state(&self) -> &LiveState<T> {
         &self.state
+    }
+
+    /// Whether the last answer was that this person may not read it, or that it
+    /// does not exist. What was read before is then no longer theirs to see. A
+    /// read that failed in another way says nothing about that.
+    pub fn refused(&self) -> bool {
+        self.refused
     }
 
     /// Reads again, for Try again or after a change. Nothing happens while
@@ -173,6 +218,7 @@ impl<T: Send + 'static> Live<T> {
             return;
         }
         self.epoch = epoch;
+        self.refused = false;
         self.refresh = Refresh::default();
         if epoch.is_some() {
             self.read(true, cx);
@@ -190,6 +236,9 @@ impl<T: Send + 'static> Live<T> {
         };
         let client = session.client.as_ref().expect("a signed-in client");
         let answer = bridge::run(cx, (self.read)(client));
+        if let Some(sight) = &mut self.sight {
+            sight.held = false;
+        }
         if foreground {
             self.state = LiveState::Loading;
             cx.notify();
@@ -207,6 +256,11 @@ impl<T: Send + 'static> Live<T> {
                     return None;
                 }
                 let delay = this.refresh.next(&answer);
+                if let Some(sight) = &mut this.sight {
+                    sight.seen = false;
+                }
+                let status = answer.as_ref().err().and_then(Error::status);
+                this.refused = matches!(status, Some(403 | 404));
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
@@ -218,8 +272,9 @@ impl<T: Send + 'static> Live<T> {
                 return;
             };
             cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |this, cx| {
-                this.read(false, cx);
+            let _ = this.update(cx, |this, cx| match &mut this.sight {
+                Some(sight) if !sight.seen => sight.held = true,
+                _ => this.read(false, cx),
             });
         }));
     }
@@ -507,6 +562,7 @@ decode!(
     EphemeralPlacement,
     EphemeralPolicy,
     EphemeralQueue,
+    HostnameStatus,
     IngressStatus,
     DatabaseResource,
     VolumeResource

@@ -36,11 +36,48 @@ pub(super) struct Cut<A> {
     pub(super) done: bool,
 }
 
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ArmedDeadline {
     pub(super) boot: Uuid,
     pub(super) due: Instant,
+}
+
+/// The deadline of the last lease renewal. It replaces the one in the cut,
+/// which holds the deadline of the start.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RenewedDeadline {
+    generation: Uuid,
+    armed: Option<ArmedDeadline>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Queue {
+    /// Keeps a renewed deadline for a restarted executor. A lease is renewed
+    /// every few seconds and its deadline only counts in this boot, so it is
+    /// not flushed to the disk.
+    pub(super) fn save_renewed_deadline(
+        &self,
+        intent: &Intent,
+        armed: Option<ArmedDeadline>,
+    ) -> Result<(), Failure> {
+        let generation = intent.generation;
+        self.save_live(
+            intent.dispatch.work,
+            "armed",
+            &RenewedDeadline { generation, armed },
+        )
+    }
+
+    pub(super) fn renewed_deadline(&self, intent: &Intent) -> Option<Option<ArmedDeadline>> {
+        self.load_live::<RenewedDeadline>(intent.dispatch.work, "armed")
+            .ok()
+            .flatten()
+            .filter(|renewed| renewed.generation == intent.generation)
+            .map(|renewed| renewed.armed)
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]

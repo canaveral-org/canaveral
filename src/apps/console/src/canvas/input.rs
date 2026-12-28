@@ -5,9 +5,11 @@
 //! | Scroll, or drag an empty spot | Move around |
 //! | Pinch, or scroll with Command or Control | Zoom around the pointer |
 //! | Click, with Shift for more than one | Select |
+//! | Double click | Open the block, or show the blocks of a group |
 //! | Drag with Shift | Select an area |
 //! | Drag a block, with Command or Control to not snap | Move |
 //! | Drag from a port, or click it and then another | Draw a line |
+//! | Right click, or click with Control on a Mac | Open the menu |
 //!
 //! | Key | |
 //! | -- | -- |
@@ -19,10 +21,12 @@
 //! | then arrows, and Shift for ports that do not fit | Choose where to |
 //! | Enter | Connect, or open the block |
 //! | L | Select the next line of the block |
-//! | Delete | Take back a draft line |
+//! | Delete | Take back a draft line, or propose to remove a line |
+//! | G | Collapse the group of the block, or show its blocks again |
+//! | M, or Shift with F10 | Open the menu of what is selected |
 //! | Escape | Stop, or select nothing |
 //! | F, and Command or Control with 0, + and - | Show all, 100%, zoom |
-//! | Command or Control with A and Z | Select all, undo a move |
+//! | Command or Control with A and Z | Select all, undo |
 
 use gpui_kit::{
     point, Context, KeyDownEvent, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -31,9 +35,9 @@ use gpui_kit::{
 
 use super::{
     geometry::{Place, Rect, GRID},
-    scene::Tip,
+    scene::{count, Item, Tip},
     view::{CanvasEvent, CanvasView, Drag, Gesture},
-    BlockId, ConnectionState, Refusal,
+    ConnectionState, Refusal,
 };
 
 /// How far a pressed pointer moves before it is a drag.
@@ -63,6 +67,11 @@ impl CanvasView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.menu.is_some() {
+            // This press only closes it.
+            self.close_menu(window, cx);
+            return;
+        }
         window.focus(&self.focus, cx);
         self.notice = None;
         cx.notify();
@@ -140,6 +149,22 @@ impl CanvasView {
             };
             cx.notify();
         }
+    }
+
+    pub(super) fn on_right_press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.notice = None;
+        window.focus(&self.focus, cx);
+        // Otherwise GPUI does the same after the menu has taken the focus.
+        window.prevent_default();
+        if self.may_open_menu() {
+            self.open_menu_at(self.local(event.position), window, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn on_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -271,6 +296,9 @@ impl CanvasView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.menu.is_some() {
+            return;
+        }
         let by: Place = match event.delta {
             ScrollDelta::Pixels(by) => point(by.x.into(), by.y.into()),
             ScrollDelta::Lines(by) => point(by.x * LINE, by.y * LINE),
@@ -286,11 +314,23 @@ impl CanvasView {
     }
 
     pub(super) fn on_pinch(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() {
+            return;
+        }
         let zoom = self.camera.zoom * (1. + event.delta).max(0.1);
         self.look(self.camera.zoomed(zoom, self.local(event.position)), cx);
     }
 
-    pub(super) fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The menu has the keys.
+        if self.menu.is_some() {
+            return;
+        }
         let Modifiers { alt, shift, .. } = event.keystroke.modifiers;
         let command = command(&event.keystroke.modifiers);
         let key = event.keystroke.key.as_str();
@@ -337,12 +377,11 @@ impl CanvasView {
                     self.open(id, cx);
                 }
             }
-            ("a", _) if command => {
-                self.selection = self.scene.nodes.iter().map(|node| node.id).collect();
-                self.selected_line = None;
-                self.say(format!("{} blocks selected.", self.selection.len()));
-                cx.emit(CanvasEvent::Selected);
-            }
+            ("a", _) if command => self.select_all(cx),
+            ("g", _) if !command && !connecting => self.fold_with_keys(cx),
+            ("m", _) if !command && !connecting => self.open_menu_with_keys(window, cx),
+            ("f10", _) if shift && !connecting => self.open_menu_with_keys(window, cx),
+            ("menu", _) if !connecting => self.open_menu_with_keys(window, cx),
             ("z", _) if command && !shift => self.undo(cx),
             ("=" | "+", _) if command => self.zoom_to(self.camera.zoom * 1.25, cx),
             ("-", _) if command => self.zoom_to(self.camera.zoom / 1.25, cx),
@@ -350,7 +389,7 @@ impl CanvasView {
             ("f", _) if !command => self.fit(cx),
             ("c", _) if !command => self.start_with_keys(cx),
             ("l", _) if !command => self.next_line(cx),
-            ("backspace" | "delete", _) => self.discard_line(cx),
+            ("backspace" | "delete", _) => self.remove_selected_line(cx),
             _ => {
                 self.notice = notice;
                 return;
@@ -360,7 +399,15 @@ impl CanvasView {
         cx.stop_propagation();
     }
 
-    pub(super) fn only_selected(&self) -> Option<BlockId> {
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selection = self.scene.nodes.iter().map(|node| node.id).collect();
+        self.selected_line = None;
+        let selected = count(self.selected_blocks().count());
+        self.say(format!("{selected} selected."));
+        cx.emit(CanvasEvent::Selected);
+    }
+
+    pub(super) fn only_selected(&self) -> Option<Item> {
         (self.selection.len() == 1).then(|| *self.selection.first().expect("one block"))
     }
 
@@ -400,14 +447,14 @@ impl CanvasView {
             .min_by(|a, b| a.1.total_cmp(&b.1));
         match next {
             Some((id, _)) if extend => self.choose(id, true, cx),
-            Some((id, _)) => self.select(Some(id), cx),
+            Some((id, _)) => self.select_item(Some(id), cx),
             None => {}
         }
     }
 
     /// Starts a line at the first port of the selected block, or moves on to
     /// its next one.
-    fn start_with_keys(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_with_keys(&mut self, cx: &mut Context<Self>) {
         let from = match &self.gesture {
             Gesture::Connect(connect) => {
                 let count = self.scene.nodes[connect.from.node].dots.len();
@@ -515,9 +562,11 @@ impl CanvasView {
             .find(|line| line.id == id)
             .expect("chosen from the lines");
         let name = |tip: Tip| self.scene.nodes[tip.node].visual.label.clone();
-        let state = match line.state {
-            ConnectionState::Draft => ", draft",
-            ConnectionState::Busy => ", being changed",
+        let state = match (&line.drawn, line.removal) {
+            (ConnectionState::Draft, None) => ", draft",
+            (ConnectionState::Draft, Some(_)) => ", to be removed",
+            (ConnectionState::Busy, None) => ", being changed",
+            (ConnectionState::Busy, Some(_)) => ", being removed",
             _ => "",
         };
         let words = format!(
@@ -531,14 +580,9 @@ impl CanvasView {
         cx.emit(CanvasEvent::Selected);
     }
 
-    /// Takes back the selected line, which only works for a draft.
-    fn discard_line(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_line else {
-            return;
-        };
-        match self.update(cx, |canvas| canvas.discard_connection(id)) {
-            Ok(()) => cx.emit(CanvasEvent::Selected),
-            Err(refusal) => self.refuse(refusal),
+    fn remove_selected_line(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected_line {
+            self.remove_line(id, cx);
         }
     }
 }

@@ -131,7 +131,7 @@ impl ProjectsScreen {
                         .iter()
                         .map(|project| {
                             let navigate = navigate.clone();
-                            let route = Route::Project(organisation, project.id);
+                            let route = Route::ProjectCanvas(organisation, project.id);
                             ListRow {
                                 main: project.name.clone(),
                                 beside: words::row_detail(project),

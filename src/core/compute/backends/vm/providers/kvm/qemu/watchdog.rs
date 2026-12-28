@@ -427,6 +427,7 @@ fn watch(dir: &Path, generation: Uuid, base: File) -> io::Result<()> {
         dir.join(QMP_SOCKET),
         dir.join(WATCH_SOCKET),
         dir.join(AGENT_SOCKET),
+        dir.join(super::SCREEN_SOCKET),
     ] {
         remove_socket(&path)?;
     }
@@ -528,6 +529,17 @@ fn watch(dir: &Path, generation: Uuid, base: File) -> io::Result<()> {
         process::configure_namespace_init(&mut command);
     } else {
         process::configure_child(&mut command);
+    }
+    if let crate::Network::Namespace(link) = &owner.spec.network {
+        process::enter_network(&mut command, &link.namespace).map_err(|error| {
+            record_failure(
+                dir,
+                generation,
+                ErrorCode::CannotLaunchWatchdog,
+                "cannot open the network namespace",
+                error,
+            )
+        })?;
     }
     let mut child = process::spawn_with_base(&mut command, Some(base), false).map_err(|error| {
         if error.raw_os_error() == Some(process::CLOSE_RANGE_FAILURE) {

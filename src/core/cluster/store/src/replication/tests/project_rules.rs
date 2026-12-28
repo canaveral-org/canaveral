@@ -110,7 +110,7 @@ async fn upgraded_voters_agree_on_earlier_entries_and_never_adopt_an_uncommitted
         let path = group.path(index);
         assert!(!logged(&path, 820).unwrap().contains("owners_build"));
         assert!(logged(&path, 821).is_none(), "seed {seed}: voter {index}");
-        assert!(logged(&path, 822).unwrap().contains("admins_build"));
+        assert!(logged(&path, 822).unwrap().contains("service_stop"));
     }
 }
 

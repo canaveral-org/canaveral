@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
-    Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
+    HostnameStatus, Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
     PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, VolumePlacement,
     VolumeResource, VolumeState,
 };
@@ -40,6 +40,9 @@ pub struct Answers<'a> {
     pub services: &'a [ServiceResource],
     pub volumes: &'a [VolumeResource],
     pub routes: &'a [RouteResource],
+    /// The claims of the hostnames that the routes listen on, once they are
+    /// read. A route whose claim is not here has none.
+    pub hostnames: Option<&'a [HostnameStatus]>,
     /// The nodes, for their names. Only an operator may list them.
     pub nodes: &'a [Node],
 }
@@ -55,6 +58,20 @@ pub struct Map {
     /// room for it. A service has a panel that reads it by itself.
     pub facts: BTreeMap<Thing, Vec<Fact>>,
     pub lines: BTreeSet<Line>,
+}
+
+/// The block of a service that is not made yet: what it will be called, the
+/// image once one is known, and how many copies it will have.
+pub fn service_draft(name: &str, image: Option<String>, copies: usize) -> BlockVisual {
+    BlockVisual {
+        label: name.into(),
+        detail: Some(image.unwrap_or_else(|| text::SERVICE.into())),
+        state: Some(text::not_made(copies)),
+        // None of them runs.
+        copies: vec![Tone::Idle; copies],
+        draft: true,
+        ..Default::default()
+    }
 }
 
 impl Map {
@@ -163,10 +180,7 @@ impl Map {
         let mut rows = Vec::new();
         let mut facts = vec![(text::AUDIENCE, text::audience(&config.audience))];
         let mut gone = None;
-        // Only a TCP port is published. For a hostname the API always answers
-        // that it is not, while its claim says how it really does.
-        let tcp = matches!(config.listener, PermanentRouteConfigListener::Tcp(_));
-        let mut status = reported(route.id, route.ingress_routes.as_deref());
+        let mut published: Option<&[IngressStatus]> = None;
         match &config.backend {
             PermanentRouteConfigBackend::Service(backend) => {
                 let mut services = answers.services.iter();
@@ -178,8 +192,8 @@ impl Map {
                             from: thing,
                             to: Thing::Service(service.id),
                         });
-                        status = status
-                            .or_else(|| reported(route.id, service.ingress_routes.as_deref()));
+                        // A service without published ports answers without a list.
+                        published = Some(service.ingress_routes.as_deref().unwrap_or_default());
                     }
                     Some(service) => {
                         gone = Some(text::port_gone(&service.spec.name, &backend.port));
@@ -199,7 +213,15 @@ impl Map {
                 tone: Tone::Danger,
                 text,
             }),
-            _ => status.filter(|_| tcp).map(text::route_state),
+            // Only a TCP port is published. How a hostname does is in its claim.
+            _ => match &config.listener {
+                PermanentRouteConfigListener::Tcp(_) => published.map(|published| {
+                    text::port_state(published.iter().find(|status| status.route_id == route.id))
+                }),
+                PermanentRouteConfigListener::Https(_) => answers.hostnames.map(|claims| {
+                    text::hostname_state(claims.iter().find(|claim| claim.route_id == route.id))
+                }),
+            },
         };
         self.blocks.insert(
             thing,
@@ -236,10 +258,6 @@ fn has_port(service: &ServiceResource, name: &str) -> bool {
         .iter()
         .flat_map(|container| &container.ports)
         .any(|port| port.name == name)
-}
-
-fn reported(route: Id, statuses: Option<&[IngressStatus]>) -> Option<&IngressStatus> {
-    statuses?.iter().find(|status| status.route_id == route)
 }
 
 fn managed(manager: &PermanentManager, facts: &mut Vec<Fact>) {

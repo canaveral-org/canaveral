@@ -53,7 +53,9 @@
 mod geometry;
 mod graph;
 mod input;
+mod menu;
 mod paint;
+mod picture;
 mod provider;
 mod scene;
 mod view;
@@ -61,11 +63,13 @@ mod view;
 pub use crate::model::palette::Rgb;
 pub use graph::{
     BlockPosition, BlockView, Canvas, Connection, ConnectionId, ConnectionState, Endpoint,
-    RemovalDraftId, RemovalState, RemovalSubmissionId, SubmissionId,
+    RemovalDraftId, RemovalState, RemovalSubmissionId, SubmissionId, Undone,
 };
+pub use picture::picture;
 pub use provider::{
-    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest,
-    Direction, Port, PortType, Provider, Refusal, RegistrationError, Registry, Side, Tone, Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, Command,
+    ConnectionRequest, Direction, Port, PortType, Provider, Refusal, RegistrationError, Registry,
+    Side, Tone, Zoom,
 };
 pub use view::{CanvasEvent, CanvasView};
 

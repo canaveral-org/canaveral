@@ -463,6 +463,9 @@ fn report_inventory(
     {
         return Err(ErrorCode::ArchitectureMismatch.into());
     }
+    if !inventory.features_valid() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
     let capacity_changed = node.inventory.capacity() != inventory.capacity();
     node.inventory = inventory.clone();
     if capacity_changed {

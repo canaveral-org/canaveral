@@ -186,6 +186,11 @@ pub enum QueryKind {
         limit: u16,
     },
     Get(Subject),
+    /// The architectures of the hosts that take this project's services, for
+    /// a caller who may create one.
+    ServiceArchitectures {
+        project: ProjectScope,
+    },
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
     List {
@@ -271,6 +276,8 @@ pub enum QueryKind {
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
+    WorkQueue,
+    ProjectWorkQueue(crate::ProjectScope),
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -370,6 +377,7 @@ pub enum View {
         observed_at: Timestamp,
     },
     SharedWebListeners(crate::SharedWebListeners),
+    ServiceArchitectures(std::collections::BTreeSet<String>),
     ServicePlacement {
         images_pinned: bool,
         registry_allowed: bool,
@@ -441,6 +449,7 @@ pub enum View {
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
     Placement(crate::PlacementExplanation),
+    WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {
@@ -467,6 +476,17 @@ pub enum View {
 pub struct Me {
     pub account: crate::Account,
     pub memberships: Vec<crate::OrganisationMember>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password_change: Option<PasswordChange>,
+}
+
+/// The last change of an account's password. Only its own person can make one,
+/// so the session names the device it came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasswordChange {
+    pub changed_at: Timestamp,
+    pub session_id: Uuid,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -778,6 +798,7 @@ mod tests {
                 installation_name: "Test installation".into(),
                 node_name: "Test node".into(),
                 inventory: NodeInventory {
+                    features: Default::default(),
                     platform: HostPlatform::Linux,
                     architecture: "aarch64".into(),
                     logical_cpus: 1,

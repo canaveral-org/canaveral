@@ -8,7 +8,7 @@
 
 use canaveral_sdk::{
     setup_account_id,
-    stored::{Profile, ProfileName, ProfileStore, SessionStore},
+    stored::{ProfileName, ProfileStore, SessionStore},
     types::{
         BearerSession, Id, SessionCreated, SessionPut, SessionPutDelivery, SetupRedeem,
         SetupRedeemNewAccount,
@@ -179,12 +179,7 @@ async fn sign_in(
                 .is_https()
                 .then_some(signing.ca_certificate)
                 .flatten();
-            profiles.save(&Profile {
-                name,
-                origin: origin.clone(),
-                account: Some(account_id),
-                ca_certificate,
-            })?;
+            return profiles.signed_in(&name, &origin, account_id, ca_certificate, &token);
         }
         signing.store.save(&origin, &token)
     })
@@ -230,7 +225,8 @@ fn setup_failed(error: &Error, account_id: Id) -> Wording {
         error,
         Error::Transport(_) | Error::UncertainMutation(_) | Error::Closed { .. }
     ) || error.code() == Some(&ErrorCode::Unavailable);
-    if lost {
+    // Nothing is sent to a server whose certificate is refused.
+    if lost && error.certificate_problem().is_none() {
         errors::setup_uncertain(&account_id.to_string())
     } else {
         errors::describe(error)

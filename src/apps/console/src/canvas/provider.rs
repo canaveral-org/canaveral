@@ -62,7 +62,20 @@ pub enum Action {
     Change,
     ConnectFrom,
     ConnectTo,
+    /// Remove a line of this block. Both of its ends are asked.
+    Disconnect,
+    /// Remove the block itself.
     Remove,
+}
+
+/// An entry of a menu that the engine only passes on when it is chosen.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Command {
+    /// What the application knows it by.
+    pub name: &'static str,
+    pub label: String,
+    /// A refusal shows the entry with its reason, but it cannot be chosen.
+    pub answer: Result<(), Refusal>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -181,6 +194,12 @@ pub trait Provider {
     /// be checked by the authority that applies it.
     fn action(&self, _block: BlockId, _action: Action) -> Option<Result<(), Refusal>> {
         None
+    }
+
+    /// What else can be done with this block, for its menu. An action that is
+    /// offered is in the menu already.
+    fn commands(&self, _block: BlockId) -> Vec<Command> {
+        Vec::new()
     }
 
     fn connection(

@@ -2,15 +2,17 @@
 //! The screen first offers the organisations and their projects, then lists
 //! the services of the project chosen with how their copies do.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    div, AnyElement, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{live, Kind, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, ListRow, MainAction},
     model::{
         errors,
         route::Route,
@@ -72,6 +74,21 @@ impl ServicesScreen {
     /// The dialog that creates a service, while it is open.
     pub fn dialog(&self) -> Option<Entity<ChangeDialog>> {
         self.dialog.as_ref()?.upgrade()
+    }
+
+    /// "New service", once a project is chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        let screen = this.read(cx);
+        let (organisation, project) = screen.chosen.as_ref()?.key;
+        let navigate = screen.navigate.clone();
+        Some(MainAction {
+            id: "new-service",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                navigate(Route::NewService(organisation, project), window, cx);
+            }),
+        })
     }
 
     /// Opens the dialog that creates a service from JSON.

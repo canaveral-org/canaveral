@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { ROOT } from './package.mjs';
@@ -75,10 +75,32 @@ test('signing calls security, codesign, ditto and notarytool in order', { skip }
   const notary = made.find(call => tool(call) === 'xcrun');
   assert.deepEqual(words(notary).slice(0, 2), ['notarytool', 'submit']);
   assert.ok(notary.includes('--wait') && notary.includes(`--key-id ${SECRETS.NOTARY_KEY_ID}`) && notary.includes(`--issuer ${SECRETS.NOTARY_ISSUER}`), notary);
+  assert.ok(!signing.includes('--entitlements'), signing);
   assert.ok(!made.some(call => call.includes('stapler')), 'bare binaries are never stapled');
   assert.match(made.at(-1), /delete-keychain .*signing\.keychain-db$/);
   // No secret reaches the output.
   for (const value of Object.values(SECRETS)) assert.ok(!stdout.includes(value) && !stderr.includes(value), value);
+});
+
+test('an app is signed with its entitlements and stapled after Apple accepts it', { skip }, async t => {
+  const { sign, calls, reachedReal, binaries } = fixture(t);
+  const app = join(dirname(binaries[0]), 'Example.app');
+  mkdirSync(join(app, 'Contents'), { recursive: true });
+  await sign({ args: [app] });
+  const made = calls();
+  const signing = made.find(call => tool(call) === 'codesign' && call.includes('--sign'));
+  assert.match(signing, /--options runtime --timestamp --entitlements \S.*\/tools\/build\/console-app\/entitlements\.plist --keychain /);
+  assert.ok(signing.endsWith(` ${app}`), signing);
+  assert.deepEqual(made.filter(call => tool(call) === 'xcrun').map(call => words(call).slice(0, 2).join(' ')), ['notarytool submit', 'stapler staple', 'stapler validate']);
+  assert.equal(reachedReal(), '');
+  // The bare binaries never get the app's entitlements.
+  await assert.rejects(sign({ args: [app, binaries[0]] }), /separate runs/);
+
+  const refused = fixture(t, { notaryStatus: 'Invalid' });
+  const other = join(dirname(refused.binaries[0]), 'Example.app');
+  mkdirSync(other);
+  await assert.rejects(refused.sign({ args: [other] }), /not Accepted/);
+  assert.ok(!refused.calls().some(call => call.includes('stapler')));
 });
 
 test('a missing variable fails before any tool is called', { skip }, async t => {

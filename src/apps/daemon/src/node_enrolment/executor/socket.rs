@@ -90,7 +90,28 @@ impl Served {
         let listener = UnixListener::bind(&self.socket)?;
         std::os::unix::fs::chown(&self.socket, None, Some(self.group))?;
         std::fs::set_permissions(&self.socket, std::fs::Permissions::from_mode(0o660))?;
+        // Running containers need this executor more than new ones need the
+        // file. Without it the daemon reports no features.
+        if let Err(error) = self.publish_features(parent) {
+            tracing::warn!(condition = "host_executor_features_unpublished", %error,
+                "executor could not tell its daemon which features it has");
+        }
         Ok(listener)
+    }
+
+    /// Tell the daemon which spec features this executor carries out. The
+    /// file gets the socket's time, which ties it to this run: an older
+    /// executor leaves the file, but opens a socket with another time.
+    fn publish_features(&self, directory: &Path) -> std::io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(&mut file, &SERVICE_FEATURES)?;
+        let opened = std::fs::symlink_metadata(&self.socket)?.modified()?;
+        file.as_file().set_modified(opened)?;
+        std::os::unix::fs::fchown(file.as_file(), None, Some(self.group))?;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o640))?;
+        file.persist(directory.join(canaverald::EXECUTOR_FEATURES_FILE))?;
+        Ok(())
     }
 
     /// Answer the daemon until the returned door is dropped.
