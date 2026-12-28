@@ -4121,3 +4121,97 @@ async fn recovery_key_lifecycle_keeps_private_keys_on_the_operator_machine() {
     }
     assert!(scanned > 0);
 }
+
+/// The list of allowed hosts names none that exists, so no request leaves this
+/// machine, and the refusal is what comes back.
+#[tokio::test]
+async fn a_joined_machine_reports_and_removes_its_models() {
+    let (control, member) = (WorkingDirectory::new(), WorkingDirectory::new());
+    let mut daemon = Daemon::from_child(
+        Daemon::command(&control, 0)
+            .args(["--enrolment-bind", "127.0.0.1:0"])
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    daemon.login(&control).await;
+    let node = join_replication_fixture(&daemon, &control, &member).await;
+    std::fs::write(
+        &member.config,
+        br#"{"installed_join":true,"control":false,"model_download_hosts":["files.example.invalid"]}"#,
+    )
+    .unwrap();
+    member.stage_managed_join().await;
+
+    let session: Value = serde_json::from_slice(&std::fs::read(&control.session).unwrap()).unwrap();
+    let token = session["token"].as_str().unwrap();
+    let client = Client::new();
+    let model = format!("{}/api/v1/models/{}", daemon.origin(), Uuid::new_v4());
+    let call = |method: Method| {
+        client
+            .request(method, &model)
+            .bearer_auth(token)
+            .header("Idempotency-Key", Uuid::new_v4().to_string())
+    };
+    let added = call(Method::PUT)
+        .json(&json!({
+            "repository": "example/tiny",
+            "revision": "0".repeat(40),
+            "license": null,
+            "files": [{"path": "tiny.gguf", "sizeBytes": 5, "sha256": "a".repeat(64)}],
+            "nodes": [node],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        added.status().is_success(),
+        "{}",
+        added.text().await.unwrap()
+    );
+
+    let mut child = member.managed_serve().spawn().unwrap();
+    let shown = timeout(TIMEOUT, async {
+        loop {
+            let shown: Value = call(Method::GET)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if shown["copies"][0]["progress"]["status"] == "refused" {
+                return shown;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the machine did not report its copy");
+    assert_eq!(shown["copies"][0]["nodeId"], node.as_str());
+    assert_eq!(shown["copies"][0]["progress"]["reason"], "host_not_allowed");
+
+    let version = shown["version"].as_u64().unwrap();
+    let removed = call(Method::DELETE)
+        .header("If-Match", format!("\"{version}\""))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        removed.status().is_success(),
+        "{}",
+        removed.text().await.unwrap()
+    );
+    // A machine asks again when it starts.
+    child.kill().await.unwrap();
+    let mut child = member.managed_serve().spawn().unwrap();
+    timeout(TIMEOUT, async {
+        while call(Method::GET).send().await.unwrap().status() != reqwest::StatusCode::NOT_FOUND {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the machine did not remove its copy");
+    child.kill().await.unwrap();
+    daemon.stop("-TERM").await;
+}

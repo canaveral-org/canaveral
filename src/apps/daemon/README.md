@@ -90,6 +90,8 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
 | `acme_accept_terms` | Enables certificate orders (`false`) |
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
+| `model_download_hosts` | Hosts AI model files may come from (`huggingface.co`). `.example.com` stands for every name under it |
+| `model_download_bytes_per_second` | 50000000 |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
 | `max_connections_per_prefix` | 64 per IPv4 /24 or IPv6 /64, loopback exempt |

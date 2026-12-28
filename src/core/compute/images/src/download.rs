@@ -76,7 +76,7 @@ impl Checksum {
         }
     }
 
-    fn file_name(self) -> String {
+    pub(crate) fn file_name(self) -> String {
         format!("{}.part", self.to_string().replace(':', "-"))
     }
 }

@@ -12252,6 +12252,24 @@ coverage:
           - canaveral_domain::apply::cluster_tests::model_tests::invalid_declarations_are_refused
           - canaveral_store::snapshot::models_and_their_copies_survive_restart_and_snapshot
   - capabilities:
+      - feature:model-files-on-a-node
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::models::shelf::tests::two_models_share_a_file_until_the_last_one_goes
+          - canaveral_image_cache::models::shelf::tests::a_held_model_stays_through_a_restart
+          - canaveral_image_cache::models::shelf::tests::a_model_appears_only_when_all_of_it_is_checked
+          - canaveral_image_cache::models::shelf::tests::a_model_that_does_not_fit_is_refused_before_any_request
+          - canaveral_image_cache::models::shelf::tests::a_sweep_clears_what_a_stop_left_and_unwanted_parts
+      - job: core/foundation
+        tests:
+          - durable::a_joined_machine_reports_and_removes_its_models
+          - canaverald-bin::node_enrolment::models::tests::a_machine_downloads_reports_and_deletes_what_operators_say
+          - canaverald-bin::node_enrolment::models::tests::a_removal_stops_the_download_and_a_failure_waits_before_the_next_try
+          - canaverald-bin::node_enrolment::models::tests::a_machine_sees_all_of_its_models_and_only_those
+          - canaverald-bin::node_enrolment::models::tests::a_page_of_the_largest_models_fits_in_one_reply
+          - canaverald-bin::node_enrolment::models::tests::only_exact_hosts_or_names_under_a_domain_can_be_allowed
+  - capabilities:
       - feature:model-publisher-listing
     checks:
       - job: core/storage-image

@@ -7,8 +7,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
 
-/// The only hosts a model may come from. This is not a setting: a longer list
-/// is a decision for the owner of the project.
+/// The publisher, and the only host that models come from unless the settings of a
+/// node name more. A longer default is a decision for the owner of the project.
 pub const ALLOWED_HOSTS: &[&str] = &["huggingface.co"];
 pub const MAX_LISTED_FILES: usize = 512;
 
