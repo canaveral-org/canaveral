@@ -1,0 +1,539 @@
+//! The changes that wait on a canvas: they are drawn there, listed in words
+//! before anything happens, and sent as one edit for each service.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use canaveral_sdk::{
+    types::{Id, ServiceResource},
+    Error,
+};
+use gpui_kit::{
+    div, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+};
+
+use super::{
+    attach,
+    changes::{self, Change, Changes, Ends, Folder},
+    map::{Map, Thing},
+    provider::{self, ProjectBlocks},
+    screen::ProjectCanvas,
+    text as words,
+};
+use crate::{
+    api::{self, MutationId, MutationState, Mutations},
+    canvas::{Canvas, ConnectionId, Refusal},
+    kit,
+    model::{
+        errors::{self, Wording},
+        text::volume_use::FOLLOWS,
+        volume_use::{self, Around, Offer},
+    },
+};
+
+/// What waits to be applied, and what is on its way.
+#[derive(Default)]
+pub struct Waiting {
+    changes: Changes,
+    /// The edit of each service that was sent.
+    sent: BTreeMap<Id, MutationId>,
+    /// The version that an edit gave a service, until the project was read
+    /// again and has it.
+    landed: BTreeMap<Id, u64>,
+    /// Why changes were dropped that are not possible any more.
+    dropped: Vec<String>,
+}
+
+impl ProjectCanvas {
+    /// Changes what is on the canvas, once it is drawn.
+    fn on_blocks<R>(
+        &self,
+        cx: &mut App,
+        change: impl FnOnce(&ProjectBlocks, &mut Canvas) -> R,
+    ) -> Option<R> {
+        let (blocks, view) = self.blocks()?;
+        Some(view.update(cx, |view, cx| {
+            view.update(cx, |canvas| change(blocks, canvas))
+        }))
+    }
+
+    fn service_of(&self, service: Id) -> Option<&ServiceResource> {
+        let services = &self.known_things()?.services;
+        services.iter().find(|known| known.id == service)
+    }
+
+    /// Someone drew a line, which is a change once its folder is known.
+    pub(super) fn drafted(
+        &mut self,
+        line: ConnectionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ends = self.on_blocks(cx, |blocks, canvas| blocks.drafted(line, canvas));
+        let Some(ends) = ends.flatten() else {
+            return;
+        };
+        if let Some(why) = self.misplaced(ends.0, [ends.1]) {
+            let why = words::no_line(&self.service_name(ends.0), &why);
+            if !self.waiting.dropped.contains(&why) {
+                self.waiting.dropped.push(why);
+            }
+            self.withdraw(ends, cx);
+            return;
+        }
+        let Some(service) = self.service_of(ends.0) else {
+            self.withdraw(ends, cx);
+            return;
+        };
+        let canvas = cx.weak_entity();
+        let done = move |folder, cx: &mut App| {
+            let _ = canvas.update(cx, |canvas, cx| match folder {
+                Some(folder) => {
+                    canvas.waiting.changes.add(ends, Change::Attach(folder));
+
+                    cx.notify();
+                }
+                None => canvas.withdraw(ends, cx),
+            });
+        };
+        attach::open(service, &self.waiting.changes, done, window, cx);
+    }
+
+    /// Someone took a line away, or took a change back on the canvas.
+    pub(super) fn redrawn(&mut self, cx: &mut Context<Self>) {
+        let drawn = self.on_blocks(cx, |blocks, canvas| {
+            (blocks.changed(canvas), blocks.removed(canvas))
+        });
+        let Some((changed, removed)) = drawn else {
+            return;
+        };
+        let changes = &mut self.waiting.changes;
+        changes.keep(&changed);
+        for line in removed {
+            if !changes.has(line) {
+                changes.add(line, Change::Detach);
+            }
+        }
+        cx.notify();
+    }
+
+    fn withdraw(&mut self, line: Ends, cx: &mut Context<Self>) {
+        self.waiting.changes.remove(line);
+        self.on_blocks(cx, |blocks, canvas| blocks.withdraw(line, canvas));
+        cx.notify();
+    }
+
+    /// Takes every change back that is not on its way.
+    fn withdraw_all(&mut self, cx: &mut Context<Self>) {
+        self.waiting.dropped.clear();
+        for service in self.waiting.changes.services() {
+            if self.waiting.sent.contains_key(&service) {
+                continue;
+            }
+            for line in self.waiting.changes.lines(service) {
+                self.withdraw(line, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Makes the canvas and the changes agree after the project was read: what
+    /// is as it was wanted is no change any more, and the rest is drawn.
+    pub(super) fn draw_changes(&mut self, map: &Map, cx: &mut Context<Self>) {
+        let mut over: Vec<_> = Vec::new();
+        let mut applied = false;
+        for (service, landed) in self.waiting.landed.clone() {
+            let version = self.service_of(service).map(|service| service.version);
+            if version.is_none_or(|version| version >= landed) {
+                self.waiting.landed.remove(&service);
+                over.extend(self.waiting.changes.applied(service));
+                applied = true;
+            }
+        }
+        let mut changes = std::mem::take(&mut self.waiting.changes);
+        let wanted = changes.all();
+        let mut impossible = Vec::new();
+        for (line, change) in &wanted {
+            let ends = provider::line(*line);
+            let attach = matches!(change, Change::Attach(_));
+            if map.lines.contains(&ends) == attach {
+                changes.remove(*line);
+                over.push(*line);
+            } else if !self.waiting.sent.contains_key(&line.0) {
+                // Someone else may have changed what it needs meanwhile.
+                let answers = [ends.from, ends.to].map(|end| match attach {
+                    true => map.joins.get(&end)?.as_ref().err(),
+                    false => map.fixed.get(&end),
+                });
+                let answers = answers.into_iter().flatten().map(Refusal::new);
+                let folder = self.bad_folder(line.0, change, &changes);
+                if let Some(why) = answers.chain(folder).next() {
+                    changes.remove(*line);
+                    over.push(*line);
+                    impossible.push((*line, why));
+                }
+            }
+        }
+        let lost = self.is_lost();
+        let refused = self.on_blocks(cx, |blocks, canvas| {
+            for line in over {
+                blocks.withdraw(line, canvas);
+            }
+            let mut refused = Vec::new();
+            let drawn = blocks.changed(canvas);
+            for (line, change) in wanted {
+                // While nothing answers, nothing can be asked either.
+                if lost || drawn.contains(&line) || !changes.has(line) {
+                    continue;
+                }
+                if let Err(why) = blocks.draft(line, &change, canvas) {
+                    refused.push((line, why));
+                }
+            }
+            refused
+        });
+        self.waiting.changes = changes;
+        let drawn = self.on_blocks(cx, |blocks, canvas| blocks.changed(canvas));
+        self.waiting.changes.shown(&drawn.unwrap_or_default());
+        if applied && self.waiting.changes.is_empty() {
+            kit::announce(words::APPLIED, cx);
+        }
+        for (line, why) in impossible.into_iter().chain(refused.into_iter().flatten()) {
+            self.waiting.changes.remove(line);
+            let name = self.service_name(line.0);
+            self.waiting
+                .dropped
+                .push(words::dropped(&name, &why.reason));
+        }
+    }
+
+    /// Why the folder of a change cannot be had any more.
+    fn bad_folder(&self, service: Id, change: &Change, changes: &Changes) -> Option<Refusal> {
+        let Change::Attach(folder) = change else {
+            return None;
+        };
+        let fits = changes::fits(self.service_of(service)?, folder, changes);
+        fits.err().map(|why| Refusal::new(words::bad_folder(why)))
+    }
+
+    /// Why a service would never start again with these volumes beside those
+    /// that already wait for it: all have to be on one machine that can run it.
+    fn misplaced(&self, id: Id, more: impl IntoIterator<Item = Id>) -> Option<String> {
+        let (things, service) = (self.known_things()?, self.service_of(id)?);
+        let changes = self.waiting.changes.of(id).into_iter();
+        let attached = changes.filter(|(_, change)| matches!(change, Change::Attach(_)));
+        let volumes: BTreeSet<_> = attached.map(|(volume, _)| volume).chain(more).collect();
+        let around = Around {
+            volumes: &things.volumes,
+            services: &things.services,
+            vms: &things.vms,
+            nodes: self.nodes(),
+        };
+        let mut machines = BTreeSet::new();
+        for volume in volumes {
+            match around.check(service, volume) {
+                Ok(volume) => machines.extend(volume_use::machine(volume)),
+                Err(why) if why == errors::VOLUME_ELSEWHERE && self.nodes_unread() => {
+                    return Some(errors::MACHINES_UNREAD.what.into());
+                }
+                Err(why) => return Some(why.what.into()),
+            }
+        }
+        (machines.len() > 1).then(|| words::TWO_MACHINES.into())
+    }
+
+    /// Whether a service goes to another machine for its first volume.
+    fn follows(&self, service: &ServiceResource) -> bool {
+        let volumes = self.known_things().map(|things| &things.volumes);
+        let changes = self.waiting.changes.of(service.id);
+        let gets = |id: Id| {
+            let mut changes = changes.iter();
+            changes.any(|(volume, change)| *volume == id && matches!(change, Change::Attach(_)))
+        };
+        let volumes = volumes.into_iter().flatten().filter(|one| gets(one.id));
+        let offers: Vec<_> = volumes.map(Offer::of).collect();
+        volume_use::moves(service, &offers)
+    }
+
+    fn service_name(&self, service: Id) -> String {
+        let service = self.service_of(service);
+        service.map_or_else(|| words::SERVICE.into(), |known| known.spec.name.clone())
+    }
+
+    /// Sends the changes, one edit for each service.
+    fn apply(&mut self, cx: &mut Context<Self>) {
+        if self.is_lost() {
+            return;
+        }
+        self.waiting.dropped.clear();
+        for service in self.waiting.changes.services() {
+            let on_its_way = self.waiting.sent.contains_key(&service)
+                || self.waiting.landed.contains_key(&service);
+            if on_its_way {
+                continue;
+            }
+            match self.send_service(service, cx) {
+                Ok(id) => {
+                    self.waiting.sent.insert(service, id);
+                    self.waiting.changes.send(service);
+                }
+                Err(why) => {
+                    let why = words::not_applied(&self.service_name(service), &why);
+                    self.failed(service, &why, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn send_service(&mut self, service: Id, cx: &mut Context<Self>) -> Result<MutationId, Wording> {
+        let gone = || words::refused(&Refusal::new(words::NOTHING_TO_CHANGE));
+        let version = self.service_of(service).ok_or_else(gone)?.version;
+        let things = self.known_things().ok_or_else(gone)?;
+        let spec = things.specs.get(&service).ok_or_else(gone)?.clone();
+        // One that was taken back may have made room for another.
+        let waiting = &self.waiting.changes;
+        for (_, change) in waiting.of(service) {
+            if let Some(why) = self.bad_folder(service, change, waiting) {
+                return Err(words::refused(&why));
+            }
+        }
+        if let Some(why) = self.misplaced(service, []) {
+            return Err(words::refused(&Refusal::new(why)));
+        }
+        let handed = self.on_blocks(cx, |blocks, canvas| blocks.submit(service, canvas));
+        handed
+            .unwrap_or(Ok(()))
+            .map_err(|why| words::refused(&why))?;
+        let changes = self.waiting.changes.of(service).into_iter();
+        let changes: Vec<_> = changes
+            .map(|(volume, change)| match change {
+                Change::Attach(folder) => {
+                    let Folder { container, path } = folder.clone();
+                    (volume, Some((container, path)))
+                }
+                Change::Detach => (volume, None),
+            })
+            .collect();
+        let things = self.things().downgrade();
+        let reload = move |cx: &mut App| {
+            let _ = things.update(cx, |things, cx| things.reload(cx));
+        };
+        let (organisation, project) = self.project_place();
+        let place = (organisation, project, service);
+        api::change_volumes(place, version, &spec, &changes, reload, cx)
+    }
+
+    /// The edit of a service did not happen as far as anyone knows, so its
+    /// lines are drafts again.
+    fn failed(&mut self, service: Id, why: &str, cx: &mut Context<Self>) {
+        let lines = self.waiting.changes.fail(service, why);
+        self.on_blocks(cx, |blocks, canvas| {
+            for line in lines {
+                blocks.withdraw(line, canvas);
+            }
+        });
+        self.draw(cx);
+    }
+
+    /// Follows the edits that are on their way.
+    pub(super) fn settle_changes(&mut self, cx: &mut Context<Self>) {
+        let mutations = Mutations::global(cx);
+        let mut unknown = false;
+        for (service, id) in self.waiting.sent.clone() {
+            let outcome = match mutations.read(cx).state(id) {
+                Some(MutationState::Sending) => continue,
+                Some(MutationState::Failed(Error::UncertainMutation(_))) => {
+                    unknown = true;
+                    Err(words::maybe_applied(&self.service_name(service)))
+                }
+                Some(MutationState::Failed(error)) => {
+                    let why = errors::describe_service_change(error);
+                    Err(words::not_applied(&self.service_name(service), &why))
+                }
+                // An answer without a version counts as soon as it is read.
+                Some(MutationState::Done(answer)) => Ok(answer["version"].as_u64().unwrap_or(0)),
+                None => Ok(0),
+            };
+            self.waiting.sent.remove(&service);
+            mutations.update(cx, |mutations, _| mutations.forget(id));
+            match outcome {
+                Ok(version) => {
+                    self.waiting.landed.insert(service, version);
+                }
+                Err(why) => self.failed(service, &why, cx),
+            }
+            cx.notify();
+        }
+        if unknown {
+            // What was made after all shows then, and does not wait any more.
+            self.things()
+                .clone()
+                .update(cx, |things, cx| things.reload(cx));
+        }
+    }
+
+    /// Said below the canvas while changes wait.
+    pub(super) fn changes_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let waiting = &self.waiting;
+        let count = waiting.changes.len();
+        if count == 0 && waiting.dropped.is_empty() {
+            return None;
+        }
+        let sending = waiting.changes.is_sending();
+        let mut texts = Vec::new();
+        if count > 0 {
+            texts.push(if sending {
+                words::APPLYING.into()
+            } else {
+                words::waiting(count)
+            });
+        }
+        for service in waiting.changes.services() {
+            if let Some(why) = waiting.changes.failure(service) {
+                texts.push(why.into());
+            }
+        }
+        texts.extend(waiting.dropped.iter().cloned());
+        let canvas = cx.entity();
+        let review = move |window: &mut Window, cx: &mut App| {
+            let review = cx.new(|cx| Review::new(&canvas, window, cx));
+            kit::open_dialog(words::REVIEW, review.into(), true, window, cx);
+        };
+        let ready = count > 0 && !sending;
+        let back = match count {
+            0 => words::OK,
+            _ => words::TAKE_BACK,
+        };
+        let bar = div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap_4()
+            .px_6()
+            .py_4()
+            // Said by itself, so it goes when it is not true any more.
+            .child(kit::announcement("changes-said", texts.join(" ")))
+            .child(kit::note("changes", texts, cx))
+            .children((count > 0).then(|| {
+                let review = move |_: &_, window: &mut Window, cx: &mut App| review(window, cx);
+                kit::main_action("review", words::REVIEW, ready, review)
+            }))
+            .child(kit::action(
+                "take-back",
+                back,
+                None,
+                !sending,
+                cx.listener(|canvas, _, _, cx| canvas.withdraw_all(cx)),
+            ));
+        Some(bar.into_any_element())
+    }
+
+    /// What happens to each service, in words.
+    fn plan(&self) -> Vec<(String, Vec<String>)> {
+        let map = self.map();
+        let label = |volume| {
+            let block = map.blocks.get(&Thing::Volume(volume));
+            block.map_or_else(|| words::VOLUME.into(), |block| block.label.clone())
+        };
+        let changes = &self.waiting.changes;
+        let services = changes.services().into_iter();
+        services
+            .map(|id| {
+                let service = self.service_of(id);
+                let config = service.map(|service| &service.spec.workload.config);
+                let several = config.is_some_and(|config| config.containers.len() > 1);
+                let mut texts: Vec<_> = changes
+                    .of(id)
+                    .into_iter()
+                    .map(|(volume, change)| match change {
+                        Change::Attach(folder) => {
+                            let inside = several.then_some(folder.container.as_str());
+                            words::attaches(&label(volume), &folder.path, inside)
+                        }
+                        Change::Detach => words::detaches(&label(volume)),
+                    })
+                    .collect();
+                let stopped = config.is_some_and(|config| config.stopped == Some(true));
+                texts.push(if stopped {
+                    words::STAYS_STOPPED.into()
+                } else {
+                    words::RESTARTS.into()
+                });
+                if service.is_some_and(|service| self.follows(service)) {
+                    texts.push(FOLLOWS.into());
+                }
+                (self.service_name(id), texts)
+            })
+            .collect()
+    }
+}
+
+/// The dialog that lists the changes and applies them.
+struct Review {
+    canvas: WeakEntity<ProjectCanvas>,
+    applied: bool,
+    _observing: Subscription,
+}
+
+impl Review {
+    fn new(canvas: &Entity<ProjectCanvas>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            canvas: canvas.downgrade(),
+            applied: false,
+            _observing: cx.observe_in(canvas, window, |review, canvas, window, cx| {
+                // Everything was taken back, so nothing is left to read here.
+                if !review.applied && canvas.read(cx).waiting.changes.is_empty() {
+                    review.applied = true;
+                    kit::close_dialog(window, cx);
+                }
+                cx.notify();
+            }),
+        }
+    }
+
+    /// The canvas shows how it goes on.
+    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.applied, true) {
+            return;
+        }
+        kit::close_dialog(window, cx);
+        let _ = self.canvas.update(cx, |canvas, cx| canvas.apply(cx));
+    }
+}
+
+impl Render for Review {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let canvas = self.canvas.upgrade();
+        let (plan, lost) = canvas.map_or_else(Default::default, |canvas| {
+            let canvas = canvas.read(cx);
+            (canvas.plan(), canvas.is_lost())
+        });
+        let services = plan.into_iter().enumerate().map(|(index, (name, texts))| {
+            let texts: Vec<_> = std::iter::once(name).chain(texts).collect();
+            let texts = kit::paragraphs("changes", texts, cx);
+            div().id(("service", index)).child(texts)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(services)
+            .children(lost.then(|| kit::note("lost", vec![words::STALE.into()], cx)))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(kit::main_action(
+                        "apply",
+                        words::APPLY,
+                        !lost && !self.applied,
+                        cx.listener(|review, _, window, cx| review.apply(window, cx)),
+                    ))
+                    .child(kit::button("not-yet", words::NOT_YET, |_, window, cx| {
+                        kit::close_dialog(window, cx);
+                    })),
+            )
+    }
+}
