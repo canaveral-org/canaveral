@@ -255,11 +255,12 @@ impl Evidence {
         if self.sent.is_some_and(|previous| sent <= previous) {
             return;
         }
-        // A refusal, rate limit or other reply is control answering. A failure
-        // in transit keeps the cut-off page, and so does a control that has
-        // just started: without a clock it says nothing about any replica.
+        // A refusal, rate limit or other reply is control answering. Only a
+        // failure in transit keeps the cut-off page. A control that starts
+        // again and has no clock yet says nothing about any replica, so its
+        // reply does not end that.
         let starting = matches!(error, Failure::Api(ErrorCode::ServiceClockUnavailable));
-        self.cut_off = in_transit(error) || starting;
+        self.cut_off = in_transit(error) || (starting && self.cut_off);
         self.lapse = Lapse::ReadFailed;
         if !consumer_refused(error)
             && !matches!(
@@ -958,6 +959,16 @@ mod tests {
             ask(&evidence, 11_600),
             (Some((vec![3], vec![remote])), Ok(()))
         );
+
+        // Without a cut before it, the same reply withdraws the name.
+        let mut answering = Evidence::default();
+        answering.set(shared(10, 1, true), time(0), time(1));
+        answering.set(shared(11, 2, true), time(700), time(701));
+        answering.failed(
+            time(1_400),
+            &Failure::Api(ErrorCode::ServiceClockUnavailable),
+        );
+        assert_eq!(ask(&answering, 1_500), (None, Err(Lapse::ReadFailed)));
 
         // What the first page says still governs at once.
         let mut withdrawn = returned();
