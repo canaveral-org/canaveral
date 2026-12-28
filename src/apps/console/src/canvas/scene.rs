@@ -9,9 +9,9 @@ use gpui_kit::point;
 use super::{
     geometry::{End, Place, Rect, Route, GRID},
     paint::Texts,
-    BlockColor, BlockId, BlockRow, BlockState, BlockView, BlockVisual, Canvas, ConnectionId,
-    ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, Port, RemovalDraftId, RemovalState,
-    Side, Tone, Zoom,
+    BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockView, BlockVisual, Canvas,
+    ConnectionId, ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, Port, RemovalDraftId,
+    RemovalState, Side, Tone, Zoom,
 };
 
 /// The measures of a block, in canvas units.
@@ -184,6 +184,30 @@ impl Scene {
     }
 }
 
+fn height(visual: &BlockVisual) -> f32 {
+    let rows: f32 = visual.rows.iter().map(row_height).sum();
+    HEAD + if rows > 0. { rows + PAD } else { 0. } + if visual.state.is_some() { FOOT } else { 0. }
+}
+
+/// A block that is on no canvas, for a picture of it.
+pub(super) fn alone(kind: &BlockKind, visual: BlockVisual) -> Node {
+    Node {
+        id: BlockId(0),
+        icon: kind.icon,
+        color: Some(kind.color),
+        area: Rect {
+            x: 0.,
+            y: 0.,
+            width: WIDTH,
+            height: height(&visual),
+        },
+        overview: visual.label.clone(),
+        visual,
+        dots: Vec::new(),
+        texts: OnceCell::new(),
+    }
+}
+
 fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> Option<Node> {
     let position = canvas.block_position(id)?;
     // Asked before the ports: a provider that fails here loses them.
@@ -210,14 +234,11 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
             (trouble(kind.clone(), Tone::Danger, refusal.reason), kind)
         }
     };
-    let rows: f32 = visual.rows.iter().map(row_height).sum();
     let area = Rect {
         x: position.x,
         y: position.y,
         width: WIDTH,
-        height: HEAD
-            + if rows > 0. { rows + PAD } else { 0. }
-            + if visual.state.is_some() { FOOT } else { 0. },
+        height: height(&visual),
     };
     let ports = canvas.ports(id).unwrap_or_default();
     let texts = before

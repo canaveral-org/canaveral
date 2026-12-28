@@ -3,15 +3,17 @@
 //! the contract.
 
 use canaveral_sdk::types::{
-    EnvironmentVariable, ImageLookup, ImagePlatform, ImageProblem, ImageProblemCode,
-    RegistryImageRef,
+    EnvironmentVariable, HostRoleV1, ImageLookup, ImagePlatform, ImageProblem, ImageProblemCode,
+    Node, NodeState, RegistryImageRef,
 };
 
 use super::{
     errors::{self, Wording},
     format,
-    service_forms::{self, label, number, ports, CheckEntry, MAX_NAME, MAX_PORTS},
+    service_forms::{label, number, CheckEntry, MAX_COPIES, MAX_NAME},
 };
+
+pub use super::service_forms::MAX_PORTS;
 
 /// The most variables of one container, and the most bytes of a name, of a
 /// value and of all of them together.
@@ -22,14 +24,107 @@ const MAX_VARIABLES_TOTAL: usize = 16384;
 /// The most parts of a command.
 const MAX_COMMAND: usize = 64;
 
+/// A port's name and number.
+pub type Port = (String, u64);
+
 /// What the form holds when an image has been found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Start {
     pub name: String,
-    pub copies: String,
-    pub cpu: String,
-    pub memory: String,
-    pub ports: String,
+    pub ports: Vec<Port>,
+}
+
+/// The parts of the form, in the order in which they are checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Name,
+    Size,
+    Ports,
+    Command,
+    Variables,
+}
+
+/// How much each copy gets: one of a few steps, or what the person typed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Size {
+    #[default]
+    Small,
+    Medium,
+    Large,
+    Own,
+}
+
+impl Size {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::Own];
+
+    /// The CPUs and the memory of a step, as a person would type them.
+    pub fn amounts(self) -> Option<[&'static str; 2]> {
+        match self {
+            Self::Small => Some(["0.25", "256 MB"]),
+            Self::Medium => Some(["1", "1 GB"]),
+            Self::Large => Some(["2", "4 GB"]),
+            Self::Own => None,
+        }
+    }
+
+    /// The same in thousandths of a CPU and in bytes.
+    pub fn exact(self) -> Option<(u64, u64)> {
+        let [cpu, memory] = self.amounts()?;
+        Some((millicores(cpu)?, memory_bytes(memory)?))
+    }
+}
+
+/// The machines of one kind that can take a service.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Machines {
+    pub count: usize,
+    /// What each has set aside for services, in thousandths of a CPU and in
+    /// bytes. One where nothing was set aside is not here.
+    rooms: Vec<(u64, u64)>,
+}
+
+impl Machines {
+    pub fn of(nodes: &[Node], architecture: &str) -> Self {
+        let takes = |node: &&Node| {
+            let (cluster, placement) = (&node.cluster, &node.cluster.placement);
+            node.inventory.architecture == architecture
+                && cluster.state == NodeState::Active
+                && cluster.roles.host.contains(&HostRoleV1::Container)
+                && !placement.draining
+                && !placement.fenced
+        };
+        let nodes: Vec<_> = nodes.iter().filter(takes).collect();
+        let rooms = nodes.iter().map(|node| {
+            let room = &node.cluster.budgets.permanent;
+            (room.cpu_millicores, room.memory_bytes)
+        });
+        Self {
+            count: nodes.len(),
+            rooms: rooms.filter(|(cpu, memory)| cpu.min(memory) > &0).collect(),
+        }
+    }
+
+    /// The room of the largest machine: the one with the most memory.
+    pub fn largest(&self) -> Option<(u64, u64)> {
+        let rooms = self.rooms.iter().copied();
+        rooms.max_by_key(|(cpu, memory)| (*memory, *cpu))
+    }
+
+    /// Whether a copy of this size fits on a machine that has nothing else.
+    /// It does as far as anyone knows when nothing is known of a machine.
+    pub fn fit(&self, (cpu, memory): (u64, u64)) -> bool {
+        let mut rooms = self.rooms.iter();
+        self.rooms.is_empty() || rooms.any(|room| cpu <= room.0 && memory <= room.1)
+    }
+}
+
+/// One copy more or less, within what the contract takes.
+pub fn step(copies: u64, more: bool) -> Option<u64> {
+    let copies = match more {
+        true => copies.checked_add(1),
+        false => copies.checked_sub(1),
+    };
+    copies.filter(|copies| (1..=MAX_COPIES).contains(copies))
 }
 
 /// A name for a service of `repository`: its last part, as far as the
@@ -50,46 +145,68 @@ fn name_of(repository: &str) -> String {
     }
 }
 
+/// A name for `port` that none of the `known` ones has.
+fn port_name(port: u64, known: &[Port]) -> String {
+    let usual = match port {
+        80 | 3000 | 5000 | 8000 | 8080 => Some("http"),
+        443 | 8443 => Some("https"),
+        _ => None,
+    };
+    usual
+        .filter(|usual| known.iter().all(|(name, _)| name != usual))
+        .map_or_else(|| format!("port-{port}"), Into::into)
+}
+
 /// The ports an image names, each with a name of its own.
-fn ports_of(platform: &ImagePlatform) -> String {
-    let mut names: Vec<String> = Vec::new();
-    let ports = platform.ports.iter().take(MAX_PORTS).map(|port| {
-        let name = match port {
-            80 | 3000 | 5000 | 8000 | 8080 => "http",
-            443 | 8443 => "https",
-            _ => "",
-        };
-        let name = match name {
-            "" => format!("port-{port}"),
-            name if names.iter().any(|taken| taken == name) => format!("port-{port}"),
-            name => name.into(),
-        };
-        names.push(name.clone());
-        format!("{name} {port}")
-    });
-    ports.collect::<Vec<_>>().join(", ")
+fn ports_of(platform: &ImagePlatform) -> Vec<Port> {
+    let mut ports: Vec<Port> = Vec::new();
+    for port in &platform.ports {
+        if ports.len() < MAX_PORTS && ports.iter().all(|(_, known)| known != port) {
+            ports.push((port_name(*port, &ports), *port));
+        }
+    }
+    ports
+}
+
+/// A port that a person adds to the `known` ones. Without a name it gets one.
+pub fn port(name: &str, port: &str, known: &[Port]) -> Result<Port, Wording> {
+    let port = number(port)
+        .filter(|port| (1..=u64::from(u16::MAX)).contains(port))
+        .filter(|_| known.len() < MAX_PORTS)
+        .ok_or(errors::PORT_NOT_ADDED)?;
+    let name = match name.trim() {
+        "" => port_name(port, known),
+        name if label(name) => name.into(),
+        _ => return Err(errors::PORT_NOT_ADDED),
+    };
+    match known
+        .iter()
+        .any(|(taken, at)| *taken == name || *at == port)
+    {
+        true => Err(errors::PORTS_TWICE),
+        false => Ok((name, port)),
+    }
 }
 
 /// What the form starts with for `platform` of the image that was found.
 pub fn start(found: &ImageLookup, platform: &ImagePlatform) -> Start {
     Start {
         name: name_of(&found.image.repository),
-        copies: "1".into(),
-        cpu: "0.25".into(),
-        memory: "256 MiB".into(),
         ports: ports_of(platform),
     }
 }
 
-/// The versions of the image to choose from: those that a machine can run
-/// now, or every one when none can. The first is chosen.
-pub fn offered(found: &ImageLookup) -> Vec<&ImagePlatform> {
-    let available: Vec<_> = found.platforms.iter().filter(|one| one.available).collect();
-    if available.is_empty() {
-        found.platforms.iter().collect()
-    } else {
-        available
-    }
+/// The version of the image that is chosen first: one that a machine can run
+/// now, if there is one.
+pub fn first(found: &ImageLookup) -> usize {
+    let mut platforms = found.platforms.iter();
+    platforms.position(|one| one.available).unwrap_or(0)
+}
+
+/// Whether a version of the image can be chosen: a machine can run it now, or
+/// no machine can run any, and the service waits for one.
+pub fn can_choose(found: &ImageLookup, platform: &ImagePlatform) -> bool {
+    platform.available || found.platforms.iter().all(|one| !one.available)
 }
 
 /// What stops this version of the image from starting, unless the form can
@@ -99,14 +216,60 @@ pub fn blocking(platform: &ImagePlatform) -> Vec<&ImageProblem> {
     platform.problems.iter().filter(stops).collect()
 }
 
+/// Whether an image can run as the form stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Ready,
+    /// No machine that is there now can run it.
+    Waits,
+    /// It needs a command first.
+    NeedsCommand,
+    /// It starts, and then something may go wrong.
+    Doubtful,
+    /// Nothing in the form helps.
+    Blocked,
+}
+
+/// Whether this version of the image can run as the form stands, and the
+/// problems that are left: first what stops it. `command` and `check` say
+/// whether the form has one, which solves what the image lacks.
+pub fn verdict(
+    platform: &ImagePlatform,
+    command: bool,
+    check: bool,
+) -> (Verdict, Vec<&ImageProblem>) {
+    let solved = |one: &ImageProblem| match one.code {
+        ImageProblemCode::StartCommand => command,
+        ImageProblemCode::HealthCheck => check && !one.blocking,
+        _ => false,
+    };
+    let mut left: Vec<_> = platform
+        .problems
+        .iter()
+        .filter(|one| !solved(one))
+        .collect();
+    left.sort_by_key(|one| !one.blocking);
+    let verdict = if !blocking(platform).is_empty() {
+        Verdict::Blocked
+    } else if left.iter().any(|one| one.blocking) {
+        Verdict::NeedsCommand
+    } else if !left.is_empty() {
+        Verdict::Doubtful
+    } else if !platform.available {
+        Verdict::Waits
+    } else {
+        Verdict::Ready
+    };
+    (verdict, left)
+}
+
 /// What the form holds.
 pub struct ServiceForm<'a> {
     pub name: &'a str,
-    pub copies: &'a str,
+    pub copies: u64,
     pub cpu: &'a str,
     pub memory: &'a str,
-    /// As the form of a container takes them.
-    pub ports: &'a str,
+    pub ports: &'a [Port],
     /// Whether the first port is checked.
     pub check: bool,
     pub command: &'a str,
@@ -144,6 +307,19 @@ fn millicores(text: &str) -> Option<u64> {
     (1..=format::MAX_AMOUNT)
         .contains(&millicores)
         .then_some(millicores)
+}
+
+/// Memory that a person typed, such as "256 MB". The form says MB and GB as a
+/// machine does, for what the units with an "i" say too.
+fn memory_bytes(text: &str) -> Option<u64> {
+    let text = text.trim().to_ascii_uppercase();
+    let known = ["MB", "GB", "TB"].into_iter().find_map(|unit| {
+        let number = text.strip_suffix(unit)?;
+        format::parse_bytes(&format!("{number}{}IB", &unit[..1]))
+    });
+    known
+        .or_else(|| format::parse_bytes(&text))
+        .filter(|bytes| *bytes > 0)
 }
 
 /// A command that a person typed: the program and what it gets, separated by
@@ -211,48 +387,38 @@ fn variables(rows: &[(String, String)]) -> Result<Vec<EnvironmentVariable>, Word
     Ok(variables)
 }
 
-/// Checks the form for `platform` of the image that was found.
+/// Checks the form for `platform` of the image that was found. What cannot be
+/// sent is said with the part of the form that it is in.
 pub fn service(
     form: &ServiceForm<'_>,
     found: &ImageLookup,
     platform: &ImagePlatform,
-) -> Result<ServiceEntry, Wording> {
+) -> Result<ServiceEntry, (Part, Wording)> {
     let name = form.name.trim();
     if !label(name) {
-        return Err(errors::SERVICE_NAME_INVALID);
+        return Err((Part::Name, errors::SERVICE_NAME_INVALID));
     }
-    let copies = number(form.copies)
-        .filter(|copies| (1..=service_forms::MAX_COPIES).contains(copies))
-        .ok_or(errors::COPIES_INVALID)?;
-    let cpu_millicores = millicores(form.cpu).ok_or(errors::CPUS_INVALID)?;
-    let memory_bytes = format::parse_bytes(form.memory)
-        .filter(|bytes| *bytes > 0)
-        .ok_or(errors::MEMORY_INVALID)?;
-    let ports = ports(form.ports)?;
-    for (index, (name, port)) in ports.iter().enumerate() {
-        let before = &ports[..index];
-        if before.iter().any(|(known, at)| known == name || at == port) {
-            return Err(errors::PORTS_TWICE);
-        }
-    }
-    let command = command(form.command)?;
+    let cpu_millicores = millicores(form.cpu).ok_or((Part::Size, errors::CPUS_INVALID))?;
+    let memory_bytes = memory_bytes(form.memory).ok_or((Part::Size, errors::MEMORY_INVALID))?;
+    let command = command(form.command).map_err(|wording| (Part::Command, wording))?;
     let starts = |one: &ImageProblem| one.blocking && one.code == ImageProblemCode::StartCommand;
     if command.is_none() && platform.problems.iter().any(starts) {
-        return Err(errors::COMMAND_MISSING);
+        return Err((Part::Command, errors::COMMAND_MISSING));
     }
-    let first = ports.first().filter(|_| form.check);
+    let variables = variables(form.variables).map_err(|wording| (Part::Variables, wording))?;
+    let first = form.ports.first().filter(|_| form.check);
     let check = first.map(|(port, _)| CheckEntry::usual(port));
     Ok(ServiceEntry {
         name: name.into(),
         image: found.image.clone(),
         architecture: platform.architecture.as_str().into(),
-        copies,
+        copies: form.copies,
         cpu_millicores,
         memory_bytes,
         check,
-        ports,
+        ports: form.ports.to_vec(),
         command,
-        variables: variables(form.variables)?,
+        variables,
     })
 }
 
@@ -289,10 +455,9 @@ mod tests {
         );
         let start = start(&web, &web.platforms[0]);
         assert_eq!(start.name, "nginx");
-        assert_eq!(
-            start.ports,
-            "http 80, https 443, port-8080 8080, port-6379 6379"
-        );
+        let ports = start.ports.iter().map(|(name, _)| name.as_str());
+        let ports: Vec<_> = ports.collect();
+        assert_eq!(ports, ["http", "https", "port-8080", "port-6379"]);
         // What it fills in can be sent as it is.
         let form = form(&start.name, &start.ports, "", &[]);
         assert_eq!(
@@ -305,33 +470,99 @@ mod tests {
     }
 
     #[test]
-    fn only_versions_that_a_machine_can_run_are_offered() {
+    fn a_version_that_no_machine_can_run_is_not_chosen() {
         let both = |x86: bool, arm: bool| {
             let platforms = json!([
                 platform("x86_64", x86, &[], json!([])),
                 platform("aarch64", arm, &[], json!([])),
             ]);
             let found = found("a", platforms);
-            offered(&found)
-                .iter()
-                .map(|one| one.architecture.as_str().to_owned())
-                .collect::<Vec<_>>()
+            let can = |index: usize| can_choose(&found, &found.platforms[index]);
+            (first(&found), [can(0), can(1)])
         };
-        assert_eq!(both(true, true), ["x86_64", "aarch64"]);
-        assert_eq!(both(false, true), ["aarch64"]);
+        assert_eq!(both(true, true), (0, [true, true]));
+        assert_eq!(both(true, false), (0, [true, false]));
+        assert_eq!(both(false, true), (1, [false, true]));
         // The service then waits for a machine.
-        assert_eq!(both(false, false), ["x86_64", "aarch64"]);
+        assert_eq!(both(false, false), (0, [true, true]));
+    }
+
+    #[test]
+    fn a_size_is_held_against_the_machines_that_can_take_it() {
+        let node = |architecture: &str, cpu: u64, memory: u64| {
+            let amounts = |cpu: u64, memory: u64| {
+                json!({ "cpuMillicores": cpu, "memoryBytes": memory, "diskBytes": 0,
+                        "gpuMemoryBytes": 0 })
+            };
+            let id = "0000000a-0000-4000-8000-000000000001";
+            json!({
+                "id": id, "name": "one", "createdAt": 1, "version": 1,
+                "inventory": { "architecture": architecture, "platform": "linux",
+                               "logicalCpus": 64, "memoryBytes": 1_u64 << 38, "reportedAt": 1 },
+                "cluster": {
+                    "budgets": { "permanent": amounts(cpu, memory), "ephemeral": amounts(0, 0),
+                                 "headroom": amounts(0, 0) },
+                    "controlCa": null,
+                    "identity": { "certificateFingerprint": null, "endpoints": [],
+                                  "meshPublicKey": "key", "revision": 1 },
+                    "incarnation": 1, "joinedAt": 1, "ledgerRevision": 1, "overCommitted": false,
+                    "placement": { "draining": false, "fenced": false }, "reservationLimit": 1,
+                    "roles": { "control": false, "host": ["container"] }, "state": "active",
+                    "tenancy": { "kind": "shared" }, "updatedAt": 1,
+                },
+            })
+        };
+        let mut full = node("x86_64", 64_000, 64 << 30);
+        full["cluster"]["placement"]["draining"] = json!(true);
+        let mut other = node("x86_64", 64_000, 64 << 30);
+        other["cluster"]["roles"]["host"] = json!(["vm"]);
+        let nodes = json!([
+            node("x86_64", 8_000, 2 << 30),
+            node("x86_64", 1_000, 8 << 30),
+            node("x86_64", 0, 0),
+            node("aarch64", 32_000, 32 << 30),
+            full,
+            other,
+        ]);
+        let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
+        let machines = Machines::of(&nodes, "x86_64");
+        assert_eq!(machines.count, 3);
+        assert_eq!(machines.largest(), Some((1_000, 8 << 30)));
+        // Both amounts have to fit on the same machine.
+        assert!(machines.fit((8_000, 2 << 30)));
+        assert!(machines.fit((1_000, 8 << 30)));
+        assert!(!machines.fit((2_000, 4 << 30)));
+        // Nothing is known of a machine without a budget, nor of none.
+        let unknown = Machines::of(&nodes[2..3], "x86_64");
+        assert_eq!((unknown.count, unknown.largest()), (1, None));
+        assert!(unknown.fit((2_000, 4 << 30)) && Machines::default().fit((1, 1)));
+    }
+
+    #[test]
+    fn memory_is_read_in_the_units_that_the_form_says() {
+        for (text, bytes) in [
+            ("256 MB", 256 << 20),
+            ("256 MiB", 256 << 20),
+            ("1.5gb", 1536 << 20),
+            (" 4 GiB ", 4 << 30),
+            ("1048576", 1 << 20),
+        ] {
+            assert_eq!(memory_bytes(text), Some(bytes), "{text}");
+        }
+        for text in ["", "MB", "0 GB", "4 G", "1,5 GB"] {
+            assert_eq!(memory_bytes(text), None, "{text}");
+        }
     }
 
     fn form<'a>(
         name: &'a str,
-        ports: &'a str,
+        ports: &'a [Port],
         command: &'a str,
         variables: &'a [(String, String)],
     ) -> ServiceForm<'a> {
         ServiceForm {
             name,
-            copies: "2",
+            copies: 2,
             cpu: "0.5",
             memory: "128 MiB",
             ports,
@@ -345,7 +576,8 @@ mod tests {
     fn a_new_service_is_checked_before_it_is_sent() {
         let web = found("web", json!([platform("aarch64", true, &[], json!([]))]));
         let read = |form: &ServiceForm<'_>| service(form, &web, &web.platforms[0]);
-        let entry = read(&form(" web ", "http 8080, admin 9000", "", &[])).unwrap();
+        let ports = [("http".to_owned(), 8080), ("admin".to_owned(), 9000)];
+        let entry = read(&form(" web ", &ports, "", &[])).unwrap();
         assert_eq!(
             (entry.name.as_str(), entry.architecture.as_str()),
             ("web", "aarch64")
@@ -354,30 +586,92 @@ mod tests {
         assert_eq!(entry.check.unwrap().port, "http");
         assert_eq!(entry.command, None);
         // Without a port there is nothing to check.
-        assert_eq!(read(&form("web", "", "", &[])).unwrap().check, None);
+        assert_eq!(read(&form("web", &[], "", &[])).unwrap().check, None);
 
         for name in ["", "My web", "-web", "web_1"] {
             assert_eq!(
-                read(&form(name, "", "", &[])),
-                Err(errors::SERVICE_NAME_INVALID)
+                read(&form(name, &[], "", &[])),
+                Err((Part::Name, errors::SERVICE_NAME_INVALID))
             );
         }
-        for ports in ["a 1, a 2", "a 1, b 1"] {
-            assert_eq!(read(&form("web", ports, "", &[])), Err(errors::PORTS_TWICE));
-        }
-        let mut wrong = form("web", "", "", &[]);
-        wrong.copies = "0";
-        assert_eq!(read(&wrong), Err(errors::COPIES_INVALID));
-        let mut wrong = form("web", "", "", &[]);
+        let mut wrong = form("web", &[], "", &[]);
         wrong.memory = "0";
-        assert_eq!(read(&wrong), Err(errors::MEMORY_INVALID));
+        assert_eq!(read(&wrong), Err((Part::Size, errors::MEMORY_INVALID)));
+        let variables = [("A B".to_owned(), String::new())];
+        assert_eq!(
+            read(&form("web", &[], "", &variables)),
+            Err((Part::Variables, errors::variable_name("A B")))
+        );
         for cpu in ["", "0", "0.0001", "1.", ".5", "-1", "1,5"] {
-            let mut wrong = form("web", "", "", &[]);
+            let mut wrong = form("web", &[], "", &[]);
             wrong.cpu = cpu;
-            assert_eq!(read(&wrong), Err(errors::CPUS_INVALID), "{cpu}");
+            let refused = Err((Part::Size, errors::CPUS_INVALID));
+            assert_eq!(read(&wrong), refused, "{cpu}");
         }
         assert_eq!(millicores("1.5"), Some(1500));
         assert_eq!(millicores("0.001"), Some(1));
+    }
+
+    #[test]
+    fn a_size_is_a_step_that_can_be_sent_and_copies_stay_in_bounds() {
+        for size in Size::ALL {
+            let Some([cpu, memory]) = size.amounts() else {
+                assert_eq!(size, Size::Own);
+                continue;
+            };
+            assert!(millicores(cpu).is_some(), "{size:?}");
+            assert!(memory_bytes(memory).is_some(), "{size:?}");
+            assert!(size.exact().is_some(), "{size:?}");
+        }
+        assert_eq!((step(1, true), step(2, false)), (Some(2), Some(1)));
+        assert_eq!((step(1, false), step(MAX_COPIES, true)), (None, None));
+    }
+
+    #[test]
+    fn a_port_is_added_beside_the_ones_that_are_there() {
+        let known = [("http".to_owned(), 8080)];
+        assert_eq!(
+            port(" admin ", " 9000 ", &known),
+            Ok(("admin".into(), 9000))
+        );
+        // Without a name it gets one that is free.
+        assert_eq!(port("", "3000", &[]), Ok(("http".into(), 3000)));
+        assert_eq!(port("", "3000", &known), Ok(("port-3000".into(), 3000)));
+        for (name, number) in [("http", "1"), ("other", "8080")] {
+            assert_eq!(port(name, number, &known), Err(errors::PORTS_TWICE));
+        }
+        for (name, number) in [("a", ""), ("a", "0"), ("a", "65536"), ("A b", "1")] {
+            assert_eq!(port(name, number, &known), Err(errors::PORT_NOT_ADDED));
+        }
+        let full: Vec<_> = (1..=8).map(|one| (format!("p{one}"), one)).collect();
+        assert_eq!(port("", "9000", &full), Err(errors::PORT_NOT_ADDED));
+    }
+
+    #[test]
+    fn an_image_is_judged_by_the_problems_that_the_form_leaves() {
+        let judge = |available, problems, command, check| {
+            let found = found("a", json!([platform("x86_64", available, &[], problems)]));
+            let (verdict, left) = verdict(&found.platforms[0], command, check);
+            (verdict, left.len())
+        };
+        assert_eq!(judge(true, json!([]), false, false), (Verdict::Ready, 0));
+        assert_eq!(judge(false, json!([]), false, false), (Verdict::Waits, 0));
+        let root = || problem("runs_as_root", false);
+        assert_eq!(judge(true, root(), true, true), (Verdict::Doubtful, 1));
+        let bare = || problem("start_command", true);
+        assert_eq!(judge(true, bare(), false, true), (Verdict::NeedsCommand, 1));
+        assert_eq!(judge(true, bare(), true, true), (Verdict::Ready, 0));
+        // A health check of the service stands in for the image's own.
+        let health = |blocking| problem("health_check", blocking);
+        assert_eq!(
+            judge(true, health(false), false, false),
+            (Verdict::Doubtful, 1)
+        );
+        assert_eq!(judge(true, health(false), false, true), (Verdict::Ready, 0));
+        assert_eq!(
+            judge(true, health(true), false, true),
+            (Verdict::Blocked, 1)
+        );
     }
 
     #[test]
@@ -407,10 +701,10 @@ mod tests {
         let bare_platform = &bare.platforms[0];
         assert!(blocking(bare_platform).is_empty());
         assert_eq!(
-            service(&form("a", "", "", &[]), &bare, bare_platform),
-            Err(errors::COMMAND_MISSING)
+            service(&form("a", &[], "", &[]), &bare, bare_platform),
+            Err((Part::Command, errors::COMMAND_MISSING))
         );
-        assert!(service(&form("a", "", "/bin/app", &[]), &bare, bare_platform).is_ok());
+        assert!(service(&form("a", &[], "/bin/app", &[]), &bare, bare_platform).is_ok());
         for (code, blocks, count) in [("later_code", true, 1), ("runs_as_root", false, 0)] {
             let other = found(
                 "a",

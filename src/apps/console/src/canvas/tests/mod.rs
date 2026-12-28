@@ -1,6 +1,7 @@
 mod counter;
 mod geometry;
 mod menu;
+mod picture;
 mod readout;
 mod removal;
 mod view;
