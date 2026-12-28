@@ -55,6 +55,8 @@ pub fn concerns(map: &ClusterMap, work: &Work) -> Vec<Concern> {
             concern.id,
         )
     });
+    // A list that changes while it is read can have the same thing twice.
+    found.dedup_by_key(|concern| concern.id);
     found
 }
 
@@ -165,27 +167,41 @@ pub fn amounts(map: &ClusterMap, work: &Work) -> String {
     .join(" · ")
 }
 
-/// How full all machines are together, from those that are measured: the
-/// processor and the memory, each from 0 to 1. Without a measurement of each
-/// machine that runs apps it is not known, because the rest would look free. One
-/// that only runs the cluster may never be measured, and is then left out.
-pub fn fullness(map: &ClusterMap) -> (Option<f32>, Option<f32>) {
+/// How full the machines are together.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fullness {
+    /// Each from 0 to 1, or none where nothing is measured.
+    pub processor: Option<f32>,
+    pub memory: Option<f32>,
+    /// How many machines this is of, and how many it could be of.
+    pub measured: usize,
+    pub machines: usize,
+}
+
+/// How full the machines are that are measured. One that is away is left out,
+/// because its numbers are old, and so is one that only runs the cluster and is
+/// not measured. Any other without a measurement counts as missing.
+pub fn fullness(map: &ClusterMap) -> Fullness {
+    let is_measured =
+        |machine: &&Machine| machine.processor.used.is_some() && machine.memory.used.is_some();
+    let here = map.machines.iter();
+    let here = here.filter(|machine| !machine.condition.is_gone());
+    let counts = |machine: &&Machine| !machine.only_control || is_measured(machine);
+    let here: Vec<_> = here.filter(counts).collect();
+    let measured: Vec<_> = here.iter().copied().filter(is_measured).collect();
     let sum = |pick: fn(&Machine) -> Gauge| {
-        let machines = map.machines.iter();
-        let mut machines = machines.filter(|machine| {
-            let left_out = machine.only_control && pick(machine).used.is_none();
-            !machine.condition.is_gone() && !left_out
+        let used = measured.iter().filter_map(|machine| pick(machine).used);
+        let (part, whole) = used.fold((0_f64, 0_f64), |(part, whole), used| {
+            (part + used.part as f64, whole + used.whole as f64)
         });
-        let (part, whole) = machines.try_fold((0_u64, 0_u64), |(part, whole), machine| {
-            let used = pick(machine).used?;
-            Some((part.checked_add(used.part)?, whole.checked_add(used.whole)?))
-        })?;
-        (whole > 0).then(|| (part as f64 / whole as f64) as f32)
+        (whole > 0.).then(|| (part / whole) as f32)
     };
-    (
-        sum(|machine| machine.processor),
-        sum(|machine| machine.memory),
-    )
+    Fullness {
+        processor: sum(|machine| machine.processor),
+        memory: sum(|machine| machine.memory),
+        measured: measured.len(),
+        machines: here.len(),
+    }
 }
 
 /// The projects to show, the last one first and then as they are listed.
@@ -204,7 +220,7 @@ mod tests {
     use super::*;
     use crate::model::map::{
         tests::{api, draw, node, on, volume, ONE, TWO},
-        Share,
+        Condition, Share,
     };
 
     const DATA: &str = "7a000000-0000-4000-8000-000000000001";
@@ -227,6 +243,9 @@ mod tests {
     #[test]
     fn what_needs_a_look_says_what_it_is_and_opens() {
         let (map, work) = trouble();
+        let mut twice = work.clone();
+        twice.services.extend(work.services.clone());
+        assert_eq!(concerns(&map, &twice).len(), 3);
         let concerns = concerns(&map, &work);
         let said: Vec<_> = concerns
             .iter()
@@ -262,12 +281,12 @@ mod tests {
         assert_eq!(says(&[], &nothing), (Tone::Idle, text::NOTHING.into()));
         let healthy = (Tone::Active, "Everything is healthy".into());
         assert_eq!(says(&nodes, &nothing), healthy);
-        // Its copy has not said how it is.
+        // Its copy has not said yet that it runs.
         let work = Work {
             services: vec![api(vec![on(TWO)], vec![], json!([]))],
             ..Work::default()
         };
-        assert_eq!(says(&nodes, &work).0, Tone::Idle);
+        assert_eq!(says(&nodes, &work).0, Tone::Busy);
     }
 
     #[test]
@@ -282,19 +301,27 @@ mod tests {
     }
 
     #[test]
-    fn all_machines_are_as_full_as_those_that_are_measured_say() {
+    fn the_rings_say_of_how_many_machines_they_are() {
         let nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_100)];
         let mut map = draw(&nodes, None, 1_100);
-        assert_eq!(fullness(&map), (None, None));
+        let says = |map: &ClusterMap| {
+            let full = fullness(map);
+            (full.processor, full.memory, full.measured, full.machines)
+        };
+        assert_eq!(says(&map), (None, None, 0, 2));
         map.machines[0].processor.used = Share::new(1_000, 4_000);
         map.machines[0].memory.used = Share::new(1, 4);
-        // The other one may be full.
-        assert_eq!(fullness(&map), (None, None));
-        map.machines[1].processor.used = Share::new(3_000, 4_000);
-        assert_eq!(fullness(&map), (Some(0.5), None));
-        // It runs no apps, so it is not one of those that fill up.
+        assert_eq!(says(&map), (Some(0.25), Some(0.25), 1, 2));
+        // It runs no apps, so nothing is missing.
         map.machines[1].only_control = true;
-        assert_eq!(fullness(&map), (Some(0.5), Some(0.25)));
+        assert_eq!(says(&map), (Some(0.25), Some(0.25), 1, 1));
+        // A bigger machine weighs more.
+        map.machines[1].processor.used = Share::new(9_000, 12_000);
+        map.machines[1].memory.used = Share::new(0, 4);
+        assert_eq!(says(&map), (Some(0.625), Some(0.125), 2, 2));
+        // What a machine used before it went away says nothing about now.
+        map.machines[1].condition = Condition::Away(100);
+        assert_eq!(says(&map), (Some(0.25), Some(0.25), 1, 1));
     }
 
     #[test]

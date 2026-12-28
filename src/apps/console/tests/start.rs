@@ -100,6 +100,7 @@ async fn an_operator_is_offered_the_cluster(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
     fixture.answer_home();
+    fixture.answer_machines();
     let (window, shell) = launch(cx, fixture.connection()).await;
     // The map reads the organisations for itself.
     fixture.answer_nodes();

@@ -362,7 +362,12 @@ mod tests {
         assert_eq!(entrances(Some(&me(true, true))), main);
         assert_eq!(
             entrances(Some(&member)),
-            [Route::Projects, Route::Databases, Route::Account]
+            [
+                Route::Home,
+                Route::Projects,
+                Route::Databases,
+                Route::Account
+            ]
         );
     }
 

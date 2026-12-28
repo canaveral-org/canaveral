@@ -1,6 +1,7 @@
 //! What Home says.
 
-use crate::model::look::Tone;
+use super::model::Fullness;
+use crate::model::{look::Tone, text::map};
 
 pub const LOADING: &str = "Looking at everything that runs…";
 /// Nothing runs that this person can see.
@@ -38,7 +39,28 @@ pub fn more(count: usize) -> String {
     }
 }
 
+/// Beside the rings, unless they are of every machine.
+pub fn measured(full: &Fullness) -> Option<String> {
+    (full.measured > 0 && full.measured < full.machines).then(|| {
+        format!(
+            "Of the {} of {} that are measured",
+            full.measured, full.machines
+        )
+    })
+}
+
 /// The card of the machines, for a screen reader.
-pub fn open_cluster(machines: &[String]) -> String {
-    format!("Open the cluster. {}", machines.join(". "))
+pub fn open_cluster(full: &Fullness, machines: &[String]) -> String {
+    let percent = |name: &str, share: Option<f32>| {
+        share.map(|share| format!("{name} {:.0}% in use together", share * 100.))
+    };
+    let together = [
+        percent(map::PROCESSOR, full.processor),
+        percent(map::MEMORY, full.memory),
+        measured(full),
+    ];
+    let mut parts = vec!["Open the cluster".to_owned()];
+    parts.extend(together.into_iter().flatten());
+    parts.extend(machines.iter().cloned());
+    parts.join(". ")
 }

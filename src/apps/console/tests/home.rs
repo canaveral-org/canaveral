@@ -66,7 +66,7 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
 async fn the_machines_and_the_projects_open_from_home(cx: &mut TestAppContext) {
     let fixture = cluster();
     let (window, shell) = at_home(cx, &fixture).await;
-    fixture.answer_every_read(2);
+    fixture.answer_every_read(12);
     click(cx, window, "open-cluster");
     assert_eq!(route(cx, &shell), Route::Nodes);
     visit(cx, window, &shell, Route::Home);

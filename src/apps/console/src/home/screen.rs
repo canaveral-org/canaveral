@@ -147,9 +147,8 @@ impl HomeScreen {
         let concerns = model::concerns(map, work);
         let (tone, says) = model::headline(map, &concerns);
         let amounts = model::amounts(map, work);
+        let said = format!("{says}. {amounts}");
         let headline = div()
-            .id("headline")
-            .test_support()
             .flex()
             .flex_col()
             .gap_1()
@@ -174,7 +173,7 @@ impl HomeScreen {
             .flex()
             .flex_col()
             .gap_8()
-            .child(headline)
+            .child(kit::spoken("headline", said, headline))
             .when(!concerns.is_empty(), |this| {
                 this.child(self.concerns(&concerns, cx))
             })
@@ -194,7 +193,7 @@ impl HomeScreen {
             .gap_3()
             .child(kit::cards("concerns", words::CONCERNS, cards))
             .when(more > 0, |this| {
-                this.child(kit::quiet(words::more(more), cx))
+                this.child(kit::card_text("more-concerns", words::more(more), cx))
             });
         kit::wide_section("needs-a-look", words::CONCERNS, content, cx)
     }
@@ -215,7 +214,7 @@ impl HomeScreen {
 
     /// The machines in small, and how full they are together.
     fn cluster(&self, map: &ClusterMap, cx: &App) -> impl IntoElement {
-        let (processor, memory) = model::fullness(map);
+        let full = model::fullness(map);
         let rings = div()
             .flex()
             .flex_none()
@@ -223,17 +222,24 @@ impl HomeScreen {
             .child(kit::ring(
                 "all-processors",
                 map_words::PROCESSOR,
-                processor,
+                full.processor,
                 hue::processor(cx),
                 cx,
             ))
             .child(kit::ring(
                 "all-memory",
                 map_words::MEMORY,
-                memory,
+                full.memory,
                 hue::memory(cx),
                 cx,
             ));
+        let rings = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_2()
+            .child(rings)
+            .children(words::measured(&full).map(|words| kit::quiet(words, cx)));
         let machines = map.machines.iter().map(|it| machine(it, cx));
         let machines = div()
             .flex()
@@ -254,7 +260,7 @@ impl HomeScreen {
         let names: Vec<_> = map.machines.iter().map(map_words::machine_name).collect();
         let card = kit::card(
             "open-cluster",
-            words::open_cluster(&names),
+            words::open_cluster(&full, &names),
             Some(self.open(Route::Nodes)),
             vec![inside],
         );

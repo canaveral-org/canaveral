@@ -8084,7 +8084,7 @@ coverage:
           - canaveral_console::home::model::tests::what_needs_a_look_says_what_it_is_and_opens
           - canaveral_console::home::model::tests::the_headline_claims_no_more_than_is_known
           - canaveral_console::home::model::tests::what_is_hidden_is_counted_under_the_headline
-          - canaveral_console::home::model::tests::all_machines_are_as_full_as_those_that_are_measured_say
+          - canaveral_console::home::model::tests::the_rings_say_of_how_many_machines_they_are
           - canaveral_console::home::model::tests::the_last_project_comes_first
           - start::a_new_account_stays_where_its_id_is_shown
           - start::the_project_that_was_open_last_opens_again

@@ -169,8 +169,8 @@ async fn the_side_bar_works_from_the_keyboard(cx: &mut TestAppContext) {
         press(window, cx, &["down", "space"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
         press(window, cx, &["home", "up", "enter"]);
-        assert_eq!(shell.read(cx).route(), Route::Projects);
-        assert_eq!(focus(window), "Projects", "the focus stays in place");
+        assert_eq!(shell.read(cx).route(), Route::Home);
+        assert_eq!(focus(window), "Home", "the focus stays in place");
         press(window, cx, &["end"]);
         assert_eq!(focus(window), "Account");
     })
