@@ -349,12 +349,25 @@ fn a_connection_from_the_app_is_real_without_asking_and_can_go_again() {
     // A reply for a line that is gone changes nothing.
     counter.rule_override.replace(None);
     let spare = endpoint(READOUT, readout::MULTIPLE_INPUT);
-    let busy = canvas.draft_connection(start, spare).unwrap();
+    let busy = canvas
+        .draft_connection(start.clone(), spare.clone())
+        .unwrap();
     canvas.submit_connection(busy).unwrap();
+    assert!(canvas
+        .observe_connection(start.clone(), spare.clone())
+        .is_err());
     canvas.forget_connection(busy).unwrap();
     let submission = counter.submissions.borrow()[0].0;
     assert!(canvas.finish_connection(submission, Ok(())).is_err());
     assert_eq!(canvas.visible_connections().count(), 1);
+
+    // Someone else made the line that is still a draft here.
+    let draft = canvas
+        .draft_connection(start.clone(), spare.clone())
+        .unwrap();
+    let real = canvas.observe_connection(spare, start).unwrap();
+    assert_eq!(canvas.connection_state(draft), None);
+    assert_eq!(canvas.connection_state(real), Some(&ConnectionState::Real));
 }
 
 #[test]
