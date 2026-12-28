@@ -83,7 +83,6 @@ pub(crate) mod before_settings {
 
 #[cfg(test)]
 pub(crate) mod before_priority_levels {
-    pub(crate) const SCHEMA_VERSION: u32 = 73;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP61";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/49";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/49-vm-dispatch";
