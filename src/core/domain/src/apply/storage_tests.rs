@@ -1,5 +1,6 @@
 use super::*;
 use crate::apply::storage::keys::testing as storage_keys;
+use crate::persistence::check_snapshot_row;
 
 #[path = "storage_tests/growth.rs"]
 mod growth;
@@ -54,10 +55,18 @@ impl Volumes {
 
     fn send(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
         self.sequence += 1;
-        run(
+        let applied = run(
             &mut self.tx,
             command(actor, self.sequence, version, mutation),
-        )
+        );
+        // A member that catches up gets these rows, and refuses all of them
+        // for one that it does not know.
+        for (key, row) in self.tx.rows() {
+            if let Err(problem) = check_snapshot_row(key, row, id(90)) {
+                panic!("{problem}: {key:?}");
+            }
+        }
+        applied
     }
 
     fn create(&mut self, id: u128, size_bytes: u64) -> (Object, Applied) {

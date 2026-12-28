@@ -294,6 +294,11 @@ fn a_volume_that_is_not_filled_yet_cannot_grow_or_be_used() {
     known(&mut f, true);
 
     f.begin(restored, VolumeOperation::Provision);
+    // It asks for the same work again, after it went back to older software.
+    known(&mut f, false);
+    assert_eq!(f.begin(restored, VolumeOperation::Provision), not_ready);
+    known(&mut f, true);
+    f.begin(restored, VolumeOperation::Provision);
     f.complete(restored, VolumeEvent::Provisioned { size_bytes: 4096 });
     assert!(matches!(larger(&mut f), Applied::Resource(_)));
     assert_eq!(f.volume(restored).spec.size_bytes, 8192);
@@ -467,6 +472,31 @@ fn a_preview_says_that_the_project_has_no_room() {
     assert_eq!(f.ask(volume).block, Some(VolumeSnapshotBlock::OverQuota));
     let refusal = refused(ErrorCode::VolumeQuota);
     assert_eq!(f.take(500, volume).1, refusal);
+}
+
+#[test]
+fn a_copy_of_the_state_holds_only_whole_snapshot_rows() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let (snapshot, _) = f.take(500, volume);
+    let value = f.snapshot(snapshot);
+    let row = |project, number, value: &VolumeSnapshot| {
+        let live = Collection::LiveVolumeSnapshots { project };
+        let key = RecordKey::Subject(Subject::Object(obj(live, number)));
+        let row = Record::Resource(Resource::VolumeSnapshot(Box::new(value.clone())));
+        check_snapshot_row(&key, &row, id(90)).is_ok()
+    };
+    assert!(row(f.project, value.id, &value));
+    assert!(!row(f.project, id(501), &value));
+    let other = ProjectScope {
+        project_id: id(132),
+        ..f.project
+    };
+    assert!(!row(other, value.id, &value));
+    let key = RecordKey::Subject(Subject::Object(obj(
+        Collection::LiveVolumeSnapshots { project: f.project },
+        value.id,
+    )));
+    assert!(check_snapshot_row(&key, &Record::Tombstone, id(90)).is_err());
 }
 
 #[test]

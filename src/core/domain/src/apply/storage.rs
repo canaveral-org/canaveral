@@ -1377,6 +1377,12 @@ pub(super) fn prepare(
                     if matches!(operation, VolumeOperation::Attach { .. }) {
                         attach_authority(reader, &copy)?;
                     }
+                    // The software of the node can be older than it was.
+                    if dispatch.restore.is_some()
+                        && !snapshots::fits_source(reader, &value, &live_copy_node(reader, copy)?)?
+                    {
+                        return Err(ErrorCode::VolumeNotReady.into());
+                    }
                     return Ok(Plan::new(Applied::VolumeDispatch(dispatch)));
                 }
                 return Err(ErrorCode::VolumeNotReady.into());

@@ -219,7 +219,9 @@ pub fn check_snapshot_row(
         }
         (
             RecordKey::Subject(Subject::Object(Object {
-                collection: Collection::VolumeSnapshots { project },
+                collection:
+                    Collection::VolumeSnapshots { project }
+                    | Collection::LiveVolumeSnapshots { project },
                 id,
             })),
             Record::Resource(Resource::VolumeSnapshot(snapshot)),
@@ -238,7 +240,8 @@ pub fn check_snapshot_row(
         ) => {}
         (
             RecordKey::Subject(Subject::Object(Object {
-                collection: Collection::VolumeSnapshots { .. },
+                collection:
+                    Collection::VolumeSnapshots { .. } | Collection::LiveVolumeSnapshots { .. },
                 ..
             })),
             _,
