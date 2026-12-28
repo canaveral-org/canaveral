@@ -278,8 +278,6 @@ pub enum ErrorCode {
     RoleHasReservations,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
-    /// `services_need_one_control_node`
-    ServicesNeedOneControlNode,
     /// `shared_web_listener_in_use`
     SharedWebListenerInUse,
     /// `shared_web_listener_required`
@@ -465,7 +463,6 @@ impl ErrorCode {
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
         Self::ServiceClockUnavailable,
-        Self::ServicesNeedOneControlNode,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
@@ -627,7 +624,6 @@ impl ErrorCode {
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
-            Self::ServicesNeedOneControlNode => "services_need_one_control_node",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
@@ -792,7 +788,6 @@ impl From<&str> for ErrorCode {
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
-            "services_need_one_control_node" => Self::ServicesNeedOneControlNode,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,

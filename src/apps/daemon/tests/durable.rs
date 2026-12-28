@@ -1955,7 +1955,9 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     };
     let refused = |(status, body): (u16, Value)| {
         assert_eq!(status, 409, "{body}");
-        assert_eq!(body["code"], "services_need_one_control_node", "{body}");
+        assert_eq!(body["code"], "parent_not_empty", "{body}");
+        let detail = body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("Container services"), "{body}");
     };
 
     let organisation = Uuid::new_v4();

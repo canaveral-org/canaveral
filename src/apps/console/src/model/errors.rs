@@ -796,10 +796,6 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The replacement control key is not active yet.",
             "Activate the key, then try again.",
         ),
-        ServicesNeedOneControlNode => w(
-            "Container services run with one control node only.",
-            "Remove the container services before you add or replace a control node.",
-        ),
         LastControlNode => w(
             "An installation needs at least one control node.",
             "Make another node a control node first.",

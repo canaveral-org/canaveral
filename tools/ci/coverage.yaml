@@ -14071,7 +14071,6 @@ coverage:
           - contract_lint::resource_event_and_problem_samples_match_the_contract
   - capabilities:
       - feature:services-hold-back-another-control-node
-      - error:services_need_one_control_node
       - membership-op:knows_membership_operation
     checks:
       - job: core/foundation

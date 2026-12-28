@@ -301,6 +301,8 @@ pub(crate) async fn membership<S: Store>(
                 }
                 *state.archive_failure.lock().expect("archive failure lock") = Some(failure);
                 ApiError(refusal.code).with_detail(detail)
+            } else if let Some(detail) = refusal.detail {
+                ApiError(refusal.code).with_detail(detail.to_owned())
             } else {
                 ApiError(refusal.code).into_response()
             };

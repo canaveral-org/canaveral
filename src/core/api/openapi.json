@@ -386,7 +386,6 @@
                         "cancelled",
                         "control_checkpoint_required",
                         "control_leaf_key_inactive",
-                        "services_need_one_control_node",
                         "ingress_already_published",
                         "ingress_port_taken",
                         "ingress_route_limit",
@@ -3549,7 +3548,6 @@
           "control_membership_required",
           "control_checkpoint_required",
           "control_leaf_key_inactive",
-          "services_need_one_control_node",
           "already_exists",
           "first_owner_setup_complete",
           "parent_not_empty",
@@ -9999,7 +9997,7 @@
     },
     "/installation/control-membership": {
       "put": {
-        "description": "Reuse Operation-Id for every phase and retry of a change. Apply resumes against the pending joint revision when present. If a checkpoint is required, submit an archive request for the position shown by getControlSet and retry apply. A follower returns control_leader_required with the committed leader address in Canaveral-Leader. While any container service exists, adding a control node beside a single one or replacing that one returns services_need_one_control_node.",
+        "description": "Reuse Operation-Id for every phase and retry of a change. Apply resumes against the pending joint revision when present. If a checkpoint is required, submit an archive request for the position shown by getControlSet and retry apply. A follower returns control_leader_required with the committed leader address in Canaveral-Leader.",
         "operationId": "manageControlMembership",
         "parameters": [
           {
