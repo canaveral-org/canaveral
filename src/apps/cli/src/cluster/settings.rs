@@ -119,11 +119,29 @@ impl Change {
             None => list["version"].as_u64().ok_or(Failure::Network)?,
         };
         let known_version = self.version.is_some();
-        match self.level.change(api, version, body(setting)?).await {
+        let body = body(setting)?;
+        let limits = [&body["limits"], &setting["limits"]]
+            .into_iter()
+            .find(|limits| limits.is_object())
+            .cloned();
+        match self.level.change(api, version, body).await {
             Err(Failure::Api(refusal)) if refusal.code.as_str().starts_with("setting_") => {
+                let outside = refusal.code.as_str() == "setting_outside_limits";
+                let allowed = match limits.filter(|_| outside) {
+                    Some(limits) => {
+                        let end = |end: &str| limits[end].as_u64().or(setting[end].as_u64());
+                        let [low, high] = ["minimum", "maximum"].map(end);
+                        format!(
+                            "{} to {}, the limits of the cluster",
+                            low.unwrap_or_default(),
+                            high.unwrap_or_default()
+                        )
+                    }
+                    None => setting["allowed"].as_str().unwrap_or_default().to_owned(),
+                };
                 Err(Failure::Setting {
                     refusal,
-                    allowed: setting["allowed"].as_str().unwrap_or_default().into(),
+                    allowed: allowed.into(),
                 })
             }
             // Repeating with the ID alone would read a newer version.
@@ -163,7 +181,13 @@ impl Settings {
                             body["value"] = parse(setting, value)?;
                         }
                         if minimum.is_some() || maximum.is_some() {
-                            body["limits"] = json!({"minimum": minimum, "maximum": maximum});
+                            // The API takes both ends together, so the one
+                            // that was left out keeps what the cluster has.
+                            let kept = |end: &str| setting["limits"][end].as_u64();
+                            body["limits"] = json!({
+                                "minimum": minimum.or_else(|| kept("minimum")),
+                                "maximum": maximum.or_else(|| kept("maximum")),
+                            });
                         }
                         Ok(body)
                     })

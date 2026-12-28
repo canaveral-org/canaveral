@@ -548,7 +548,9 @@ impl Setting {
         }
     }
 
-    /// The smallest and largest number in use with the cluster's limits.
+    /// The smallest and largest number in use with the cluster's limits. When
+    /// a later version narrows the range of the setting, each limit moves to
+    /// the nearest number that is still in it, so the other one keeps holding.
     fn bounds(&self, cluster: &SettingChoices) -> Option<(u64, u64)> {
         let Kind::Integer {
             minimum, maximum, ..
@@ -559,12 +561,10 @@ impl Setting {
         let limits = cluster
             .get(self)
             .and_then(|choice| choice.limits)
-            .filter(|limits| self.check_limits(*limits).is_ok())
             .unwrap_or_default();
-        Some((
-            limits.minimum.unwrap_or(minimum),
-            limits.maximum.unwrap_or(maximum),
-        ))
+        let within = |limit: u64| limit.clamp(minimum, maximum);
+        let low = limits.minimum.map_or(minimum, within);
+        Some((low, limits.maximum.map_or(maximum, within).max(low)))
     }
 
     fn allowed(&self, bounds: Option<(u64, u64)>) -> String {
@@ -812,10 +812,28 @@ mod tests {
         let limits = chosen(setting, None, Some((2, 7)));
         assert_eq!(use_(&limits, &project), (json!(7), "project", true));
         assert_eq!(use_(&limits, &none), (json!(7), "default", true));
-        // A value or limits outside the range of this version do not count.
+        // A value outside the range of this version does not count, and
+        // limits outside it end where the range does.
         let broken = chosen(setting, Some(0), Some((0, 9_999)));
         assert_eq!(use_(&broken, &project), (json!(60), "project", false));
         assert_eq!(use_(&broken, &none), (json!(14), "default", false));
+        // A version with a narrower range keeps the limit that still fits.
+        let narrower = Setting {
+            kind: Kind::Integer {
+                default: 14,
+                minimum: 3,
+                maximum: 365,
+            },
+            key: setting.key,
+            name: setting.name,
+            explanation: setting.explanation,
+            unit: setting.unit,
+            scope: setting.scope,
+            takes_effect: setting.takes_effect,
+        };
+        assert_eq!(narrower.bounds(&limits), Some((3, 7)));
+        let (value, _, limited) = narrower.in_use(&limits, Some(("project", &project)));
+        assert_eq!((value.api_value(), limited), (json!(7), true));
     }
 
     #[test]

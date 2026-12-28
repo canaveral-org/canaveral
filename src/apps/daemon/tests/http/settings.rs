@@ -74,6 +74,38 @@ async fn settings_are_listed_changed_reset_and_recorded() {
     )
     .await
     .code(ErrorCode::SettingLevel);
+    // The same rule holds for the join defaults under their own address: a
+    // reserve that does not fit would read back as our zero defaults.
+    let zero = Resources {
+        cpu_millicores: 0,
+        memory_bytes: 0,
+        disk_bytes: 0,
+        gpu_memory_bytes: 0,
+    };
+    let budgets = NodeBudgets {
+        failover_reserve: Some(Resources {
+            cpu_millicores: 1,
+            ..zero
+        }),
+        ..NodeBudgets::default()
+    };
+    let roles = json!({"control": false, "host": []});
+    patch(
+        "/installation/node-defaults".into(),
+        operator,
+        json!({"roles": roles, "budgets": budgets}),
+        1,
+    )
+    .await
+    .code(ErrorCode::InvalidFailoverReserve);
+    patch(
+        cluster.clone(),
+        operator,
+        json!({"key": "machine_join.budgets", "value": budgets}),
+        1,
+    )
+    .await
+    .code(ErrorCode::InvalidFailoverReserve);
 
     let limits = json!({"key": RETENTION, "value": 20, "limits": {"minimum": 2, "maximum": 30}});
     patch(cluster.clone(), operator, limits, 1)
