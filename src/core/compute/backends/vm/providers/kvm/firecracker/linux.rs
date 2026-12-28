@@ -231,7 +231,9 @@ fn handshake(mut stream: UnixStream, deadline: Instant) -> io::Result<UnixStream
             .ok_or(io::Error::from(io::ErrorKind::TimedOut))
     };
     stream.set_write_timeout(Some(remaining()?))?;
-    writeln!(stream, "CONNECT {AGENT_PORT}")?;
+    // Firecracker closes a connection when its first read has only a part of
+    // this line.
+    stream.write_all(format!("CONNECT {AGENT_PORT}\n").as_bytes())?;
     let mut line = Vec::new();
     for _ in 0..32 {
         stream.set_read_timeout(Some(remaining()?))?;
@@ -252,4 +254,28 @@ fn handshake(mut stream: UnixStream, deadline: Instant) -> io::Result<UnixStream
         line.push(byte[0]);
     }
     Err(io::ErrorKind::InvalidData.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::net::{socketpair, AddressFamily, SocketFlags, SocketType};
+
+    #[test]
+    fn the_connect_line_is_one_write() {
+        // This socket keeps the bounds of each write.
+        let (ours, theirs) = socketpair(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        let mut theirs = UnixStream::from(theirs);
+        let deadline = Instant::now() + Duration::from_millis(50);
+        assert!(handshake(ours.into(), deadline).is_err(), "nobody answered");
+        let mut line = [0; 32];
+        let length = theirs.read(&mut line).unwrap();
+        assert_eq!(&line[..length], b"CONNECT 1024\n");
+    }
 }
