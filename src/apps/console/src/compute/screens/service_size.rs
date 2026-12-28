@@ -98,7 +98,7 @@ impl Render for SizeForm {
             width: CARD,
         };
         // The same surface as in the form of a new service.
-        kit::card::card(cx)
+        kit::card::surface(cx)
             .flex()
             .flex_col()
             .gap_4()

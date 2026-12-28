@@ -23,7 +23,7 @@ daemon-integration = []
 gpui-kit = "~1.0"
 # The only way to the API. It brings the HTTP and WebSocket libraries, so the
 # Console names none itself. See tests/boundaries.rs.
-canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials"] }
+canaveral-sdk = { path = "../../sdk/rust", features = ["local-port", "stored-credentials"] }
 serde_json = "1"
 # Checks the signature and the digest of an update. The SDK's TLS uses it too.
 ring = "0.17"
