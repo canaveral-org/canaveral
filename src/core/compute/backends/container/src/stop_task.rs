@@ -80,6 +80,26 @@ pub(crate) async fn stop(
     }
 }
 
+/// Whether the first process of a container does anything with SIGTERM, from
+/// its `/proc` status and `wchan`. The kernel drops the signal for a first
+/// process that neither catches it nor blocks it to wait for it, so waiting
+/// for that one is lost time. While a process waits in `sigwait`, as small
+/// init programs do, its status shows the signal as not blocked, and only
+/// `wchan` tells. An unreadable status counts as yes.
+pub(crate) fn acts_on_term(status: &str, wchan: &str) -> bool {
+    const TERM: u64 = 1 << (15 - 1);
+    let mask = |name: &str| {
+        let line = status.lines().find_map(|line| line.strip_prefix(name))?;
+        u64::from_str_radix(line.trim(), 16).ok()
+    };
+    match (mask("SigBlk:"), mask("SigCgt:")) {
+        (Some(blocked), Some(caught)) => {
+            (blocked | caught) & TERM != 0 || wchan.contains("sigtimedwait")
+        }
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +139,25 @@ mod tests {
         .await
         .unwrap();
         assert!(deleted.get());
+    }
+
+    #[test]
+    fn only_a_first_process_that_catches_or_awaits_term_acts_on_it() {
+        let status = |blocked: &str, ignored: &str, caught: &str| {
+            format!("Name:\tinit\nSigBlk:\t{blocked}\nSigIgn:\t{ignored}\nSigCgt:\t{caught}\n")
+        };
+        let (none, term, others) = ("0000000000000000", "0000000000004000", "ffffffffffffbfff");
+        let acts_on_term = |status: &str| super::acts_on_term(status, "do_epoll_wait");
+        assert!(acts_on_term(&status(none, none, term)));
+        assert!(acts_on_term(&status(term, none, none)));
+        assert!(!acts_on_term(&status(none, none, none)));
+        assert!(!acts_on_term(&status(none, term, none)));
+        assert!(!acts_on_term(&status(others, none, others)));
+        for wchan in ["do_sigtimedwait", "do_sigtimedwait.isra.0"] {
+            assert!(super::acts_on_term(&status(none, none, none), wchan));
+        }
+        assert!(acts_on_term(""));
+        assert!(acts_on_term(&status(none, none, "unreadable")));
     }
 
     #[tokio::test(start_paused = true)]

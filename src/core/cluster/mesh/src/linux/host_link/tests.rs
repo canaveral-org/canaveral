@@ -371,3 +371,24 @@ fn host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued()
     assert!(remove().unwrap());
     assert!(!remove().unwrap());
 }
+
+#[test]
+#[ignore = "requires root, network namespaces and br_netfilter"]
+fn a_bridge_filter_that_another_program_turned_on_goes_off_again() {
+    use crate::linux::{prepare_namespace, remove_namespace, restore_bridge_filter};
+    const FILTER: &str = "/proc/sys/net/bridge/bridge-nf-call-iptables";
+    let name = format!("bridge-{}", std::process::id());
+    let path = namespace(&name);
+    std::fs::create_dir_all("/run/netns").unwrap();
+    must("modprobe br_netfilter");
+    let host = std::fs::read_to_string(FILTER).unwrap();
+    assert!(prepare_namespace(&path).unwrap());
+    let inside = || in_namespace(&name, || std::fs::read_to_string(FILTER).unwrap());
+    assert_eq!(inside().trim(), "0");
+    // What loading the module later does in every namespace, for Docker.
+    in_namespace(&name, || std::fs::write(FILTER, "1").unwrap());
+    let restored = [(); 2].map(|()| restore_bridge_filter(&path).unwrap());
+    assert_eq!((inside().trim(), restored), ("0", [true, false]));
+    assert_eq!(std::fs::read_to_string(FILTER).unwrap(), host);
+    assert!(remove_namespace(&path).unwrap());
+}

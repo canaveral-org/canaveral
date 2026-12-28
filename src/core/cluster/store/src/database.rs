@@ -1494,10 +1494,13 @@ fn migrate(
             // Format 64 gates the records of AI models.
             // Format 65 gates the places of blocks on a project canvas.
             // Format 66 gates hostname backend access and route redirects.
-            // Format 67 gates volume names, managers and usage.
-            // Format 68 gates the report of a full node.
+            // Format 67 gates service ports open to clients.
+            // Format 68 gates project secrets.
+            // Format 69 gates stopped VMs and their SSH keys.
+            // Format 70 gates volume names, managers and usage.
+            // Format 71 gates the report of a full node.
             // None of them changes the SQLite tables.
-            56..=68 => {
+            56..=71 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

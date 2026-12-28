@@ -256,7 +256,8 @@ fn assignment_hold(
                 request_id,
                 generation,
             },
-            Mutation::AdmitEphemeral { expected, .. },
+            Mutation::AdmitEphemeral { expected, .. }
+            | Mutation::AdmitOfferedEphemeral { expected, .. },
         ) => {
             expected.project == *project
                 && expected.request_id == *request_id

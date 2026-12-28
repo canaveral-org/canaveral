@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{errors, live::LiveState, route::Route, text, text::projects as words},
     screens::{change_dialog::Stage, project::ProjectScreen},
@@ -10,8 +12,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, ADA,
-    GRACE_IN_PROJECT, LAB, LIN, PROJECT,
+    click, dialog_open, open, operations, press, retype, settle, shop::Shop, spoken, visit,
+    Fixture, ADA, GRACE_IN_PROJECT, LAB, LIN, PROJECT,
 };
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -27,6 +29,7 @@ async fn on_projects(
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
     (window, shell)
 }
@@ -103,9 +106,8 @@ async fn an_organisation_is_chosen_and_its_projects_are_listed(cx: &mut TestAppC
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Organisation, Example Lab""#,
-        "Example Website, Created 15 December 2025",
-        "Example Docs, Created 16 December 2025",
-        "Open project Example Website",
+        "Open project Example Website, Nothing in it yet",
+        "Open project Example Docs, Nothing in it yet",
         // Ada Example owns Example Lab, so she may create a project in it.
         words::NEW,
     ] {
@@ -130,6 +132,194 @@ async fn an_organisation_is_chosen_and_its_projects_are_listed(cx: &mut TestAppC
     assert!(tree.contains(words::EMPTY), "{tree}");
     // Ada Example is only a member of Example Works.
     assert!(!tree.contains(words::NEW), "{tree}");
+}
+
+fn page(items: &[Value]) -> FakeResponse {
+    let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
+    FakeResponse::new(200, page)
+}
+
+/// Nobody moved a block of the next project that is read.
+fn answer_places(fixture: &Fixture) {
+    let places = FakeResponse::new(200, json!({ "places": [] }));
+    fixture.api.reply("getProjectCanvas", places);
+}
+
+#[gpui_kit::test]
+async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    let mut shop = Shop::new(12);
+    shop.vm("builder", "ready", None);
+    fixture.api.reply("listRoutes", page(&shop.routes));
+    fixture.api.reply("listServices", page(&shop.services));
+    fixture.api.reply("listVms", page(&shop.vms));
+    fixture.api.reply("listVolumes", page(&shop.volumes));
+    answer_places(&fixture);
+    // Ada Example may use the other project, but not look into it.
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::problem(403, "forbidden"));
+    visit(cx, window, &shell, Route::Projects);
+    settle(cx);
+    let tree = spoken(cx, window);
+    let shop = "Open project Example Website, mailer: Keeps stopping, and 1 more, 6 of 7 healthy, 7 services, 1 virtual machine, 2 volumes, 3 addresses";
+    let docs = format!("Open project Example Docs, {}", words::NOT_ADMIN);
+    for expected in [shop, &docs] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    assert_eq!(count(&fixture, "listVolumes"), 1);
+    assert_eq!(count(&fixture, "getProjectCanvas"), 1);
+}
+
+#[gpui_kit::test]
+async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::problem(500, "internal"));
+    for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
+        fixture.api.reply(list, page(&[]));
+    }
+    visit(cx, window, &shell, Route::Projects);
+    settle(cx);
+    let tree = spoken(cx, window);
+    let unread = format!("Open project Example Website, {}", words::NOT_READ);
+    // The other one is read all the same.
+    for expected in [&unread, "Open project Example Docs, Nothing in it yet"] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    let aloud = common::said_aloud(cx, window);
+    let once = "Could not read what is in 1 project";
+    assert!(aloud.iter().any(|said| said == once), "{aloud:?}");
+    // The project itself opens all the same.
+    fixture.answer_project();
+    fixture.answer_empty_projects();
+    click(cx, window, format!("open-{PROJECT}"));
+    let canvas = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    assert_eq!(route(cx, &shell), canvas);
+}
+
+/// The picture would not be of the canvas that opens. A cluster from before
+/// places keeps none, so there it is right without.
+#[gpui_kit::test]
+async fn a_card_without_the_places_of_its_blocks_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    let shop = Shop::new(1);
+    for (status, code) in [(500, "internal"), (404, "not_found")] {
+        fixture.api.reply("listRoutes", page(&shop.routes));
+        fixture.api.reply("listServices", page(&shop.services));
+        fixture.api.reply("listVms", page(&shop.vms));
+        fixture.api.reply("listVolumes", page(&shop.volumes));
+        let answer = FakeResponse::problem(status, code);
+        fixture.api.reply("getProjectCanvas", answer);
+    }
+    visit(cx, window, &shell, Route::Projects);
+    settle(cx);
+    let tree = spoken(cx, window);
+    let unread = format!("Open project Example Website, {}", words::NOT_READ);
+    let docs = "Open project Example Docs, Service healthy, 1 service";
+    for expected in [unread.as_str(), docs] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+}
+
+/// A card must not go on saying that all is well once nobody can tell.
+#[gpui_kit::test]
+async fn a_card_says_when_what_it_shows_is_old(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let web = Shop::new(1).services[0].clone();
+    let look = |fixture: &Fixture, website: FakeResponse| {
+        let is_read = website.status == 200;
+        fixture.api.reply("listRoutes", website);
+        if is_read {
+            fixture
+                .api
+                .reply("listServices", page(std::slice::from_ref(&web)));
+            fixture.api.reply("listVms", page(&[]));
+            fixture.api.reply("listVolumes", page(&[]));
+            answer_places(fixture);
+        }
+        // Example Docs, which has nothing to put anywhere.
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
+            fixture.api.reply(list, page(&[]));
+        }
+    };
+    let wait = |cx: &mut TestAppContext| {
+        fixture.answer_me();
+        fixture.answer_projects();
+        cx.executor().advance_clock(Duration::from_secs(16));
+        settle(cx);
+        spoken(cx, window)
+    };
+    let healthy = "Open project Example Website, Service healthy, 1 service";
+    let old = format!("Open project Example Website, {}, 1 service", words::OLD);
+    let docs = "Open project Example Docs, Nothing in it yet";
+
+    fixture.answer_projects();
+    look(&fixture, page(&[]));
+    visit(cx, window, &shell, Route::Projects);
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains(healthy), "{tree}");
+
+    // One that fails says so, and does not keep the other from being read.
+    look(&fixture, FakeResponse::problem(500, "internal"));
+    let tree = wait(cx);
+    assert!(tree.contains(&old) && tree.contains(docs), "{tree}");
+    look(&fixture, page(&[]));
+    let tree = wait(cx);
+    assert!(tree.contains(healthy), "{tree}");
+
+    // Nothing answers, so all of them are old.
+    fixture.api.disconnect("listRoutes");
+    let tree = wait(cx);
+    let docs = format!("Open project Example Docs, {}", words::OLD);
+    assert!(tree.contains(&old) && tree.contains(&docs), "{tree}");
+}
+
+/// Every project has a card, but not more than a dozen are looked into.
+#[gpui_kit::test]
+async fn only_the_first_projects_are_looked_into(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let projects: Vec<_> = (1..=14)
+        .map(|number| {
+            let mut project = common::project();
+            project["id"] = json!(format!("9b000000-0000-4000-8000-{number:012}"));
+            project["name"] = json!(format!("Example {number}"));
+            project
+        })
+        .collect();
+    fixture.api.reply("listProjects", page(&projects));
+    for _ in 0..6 {
+        fixture.answer_empty_projects();
+    }
+    visit(cx, window, &shell, Route::Projects);
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Open project Example 12, Nothing in it yet"));
+    assert!(
+        tree.contains(r#""label": "Open project Example 13""#),
+        "{tree}"
+    );
+    assert_eq!(count(&fixture, "listVolumes"), 12);
 }
 
 #[gpui_kit::test]
@@ -171,6 +361,7 @@ async fn an_owner_creates_a_project(cx: &mut TestAppContext) {
         .api
         .reply("createProject", FakeResponse::new(201, created));
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     click(cx, window, "submit");
     let create = request(&fixture, "createProject");
     assert_eq!(create.body["name"], "Example Shop");
@@ -206,10 +397,12 @@ async fn a_project_opens_and_back_and_forward_work(cx: &mut TestAppContext) {
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    fixture.answer_empty_projects();
     cx.update_window(window, |_, window, cx| {
         shell.update(cx, |shell, cx| shell.go_back(window, cx));
     })
     .unwrap();
+    settle(cx);
     assert_eq!(route(cx, &shell), Route::Projects);
     cx.update_window(window, |_, window, cx| {
         shell.update(cx, |shell, cx| shell.go_forward(window, cx));
@@ -217,7 +410,9 @@ async fn a_project_opens_and_back_and_forward_work(cx: &mut TestAppContext) {
     .unwrap();
     settle(cx);
     assert_eq!(route(cx, &shell), website());
-    // Both screens are kept, so neither reads again.
+    // Both screens are kept, so neither reads again. The cards look into the
+    // two projects again, which they stop while another screen shows.
+    assert_eq!(count(&fixture, "listRoutes"), 4);
     assert_eq!(count(&fixture, "getProject"), 1);
     assert_eq!(count(&fixture, "listProjects"), 1);
 }
@@ -240,6 +435,7 @@ async fn a_project_renamed_meanwhile_is_read_again(cx: &mut TestAppContext) {
         .api
         .reply("getProject", FakeResponse::new(200, common::project()));
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     click(cx, window, "submit");
     let edit = request(&fixture, "editProject");
     assert_eq!(edit.body, json!({ "name": "Example Site" }));
@@ -252,12 +448,44 @@ async fn a_project_renamed_meanwhile_is_read_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_project_that_is_not_empty_is_not_deleted(cx: &mut TestAppContext) {
+async fn enter_twice_on_delete_deletes_nothing(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, shell) = on_website(cx, &fixture).await;
     click(cx, window, "delete-project");
-    assert!(spoken(cx, window).contains(words::DELETE_INTRO));
+    assert!(dialog_open(cx, window));
+    // The first Enter opened the dialog. The second one is on Cancel.
+    press(cx, window, &["enter"]);
+    assert!(!dialog_open(cx, window));
+    assert_eq!(count(&fixture, "deleteProject"), 0);
+
+    // With the keyboard it is one step from Cancel to the deletion.
+    click(cx, window, "delete-project");
+    fixture.api.reply(
+        "deleteProject",
+        FakeResponse::problem(409, "parent_not_empty"),
+    );
+    press(cx, window, &["shift-tab", "enter"]);
+    assert_eq!(count(&fixture, "deleteProject"), 1);
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(errors::PROJECT_NOT_EMPTY))
+    );
+}
+
+#[gpui_kit::test]
+async fn a_project_that_is_not_empty_is_not_deleted(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = on_website(cx, &fixture).await;
+    assert_eq!(common::screen_title(cx, window), "Example Website");
+    // The screen carries the project's name, and so does the dialog.
+    let named = |tree: &str| tree.matches(r#": "Example Website""#).count();
+    let before = named(&spoken(cx, window));
+    click(cx, window, "delete-project");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::DELETE_INTRO));
+    assert_eq!(named(&tree), before + 1, "{tree}");
     fixture.api.reply(
         "deleteProject",
         FakeResponse::problem(409, "parent_not_empty"),
@@ -280,6 +508,7 @@ async fn a_project_that_is_not_empty_is_not_deleted(cx: &mut TestAppContext) {
         .api
         .reply("getProject", FakeResponse::problem(404, "not_found"));
     fixture.answer_projects();
+    fixture.answer_empty_projects();
     click(cx, window, "submit");
     assert!(!dialog_open(cx, window));
     assert_eq!(route(cx, &shell), Route::Projects);
@@ -609,11 +838,13 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     fixture.answer_project();
     let empty = json!({ "items": [], "nextCursor": null, "watchCursor": "v" });
     // A project opens on its canvas, which reads all that is in it.
-    for operation in ["listRoutes", "listServices", "listVolumes"] {
+    for operation in ["listRoutes", "listServices", "listVms", "listVolumes"] {
         fixture
             .api
             .reply(operation, FakeResponse::new(200, empty.clone()));
     }
+    let places = FakeResponse::new(200, json!({ "places": [] }));
+    fixture.api.reply("getProjectCanvas", places);
     click(cx, window, format!("open-{DOCS}"));
     for (route, operation) in [
         (Route::VirtualMachines, "listVms"),
@@ -625,6 +856,9 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
         fixture
             .api
             .reply("listHostnameClaims", FakeResponse::new(200, empty.clone()));
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, empty.clone()));
         visit(cx, window, &shell, route);
         assert!(request(&fixture, operation).path.contains(DOCS));
         assert!(spoken(cx, window).contains("Project, Example Docs"));
@@ -649,8 +883,50 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     visit(cx, window, &shell, Route::VirtualMachines);
     common::choose(cx, window, "project-choice", "Example Website");
     assert!(spoken(cx, window).contains("Project, Example Website"));
+    // The cards read both projects again, and then the canvas reads one.
+    fixture.answer_empty_projects();
+    fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
     click(cx, window, format!("open-{DOCS}"));
     visit(cx, window, &shell, Route::VirtualMachines);
     assert!(spoken(cx, window).contains("Project, Example Docs"));
+}
+
+#[gpui_kit::test]
+async fn someone_with_access_is_not_offered_it_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    // The installation offers Grace Example too, who has access.
+    let mut candidates = common::grant_candidates();
+    let mut grace = candidates["items"][0].clone();
+    grace["membershipId"] = json!(common::GRACE);
+    grace["displayName"] = json!("Grace Example");
+    candidates["items"].as_array_mut().unwrap().push(grace);
+    fixture
+        .api
+        .reply("listGrantCandidates", FakeResponse::new(200, candidates));
+    let (window, _) = on_website(cx, &fixture).await;
+    let named = |tree: &str| tree.matches(r#""label": "Grace Example""#).count();
+    let before = named(&spoken(cx, window));
+    click(cx, window, "grant-access");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(r#""label": "Lin Example""#), "{tree}");
+    assert_eq!(named(&tree), before, "{tree}");
+}
+
+#[gpui_kit::test]
+async fn with_access_for_everyone_nobody_is_offered(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let mut candidates = common::grant_candidates();
+    let grace = &mut candidates["items"][0];
+    grace["membershipId"] = json!(common::GRACE);
+    grace["displayName"] = json!("Grace Example");
+    fixture
+        .api
+        .reply("listGrantCandidates", FakeResponse::new(200, candidates));
+    let (window, _) = on_website(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::CANDIDATES_EMPTY), "{tree}");
+    assert!(!tree.contains(words::GRANT), "{tree}");
 }

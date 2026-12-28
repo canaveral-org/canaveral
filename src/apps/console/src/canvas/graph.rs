@@ -72,6 +72,12 @@ pub struct Endpoint {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ConnectionId(u64);
 
+impl ConnectionId {
+    pub(super) fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// Only the submitting provider is handed the identifier used to resolve
 /// a busy connection. All canvases allocate from the same ID space.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -414,6 +420,19 @@ impl Canvas {
         let block = self.block(id).ok()?;
         let provider = self.provider(block).ok()?;
         block.call(|| provider.action(id, action)).ok()?
+    }
+
+    /// Whether a line can start at this port of a block, or None without an
+    /// answer. Only ports of one type can be joined, so that is the type its
+    /// provider is asked about.
+    pub(super) fn starts_at(&self, id: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
+        // Its refusal is about the whole block, and is told apart from this.
+        let _ = self.offered(id, Action::ConnectFrom)?;
+        let block = self.block(id).ok()?;
+        let provider = self.provider(block).ok()?;
+        block
+            .call(|| provider.connection(id, port, port.kind))
+            .unwrap_or_else(|refusal| Some(Err(refusal)))
     }
 
     /// What its provider adds to the menu of a block.

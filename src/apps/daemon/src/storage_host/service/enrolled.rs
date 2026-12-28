@@ -40,6 +40,8 @@ struct Measured {
     due: Option<Instant>,
     /// What control has per volume, for which attachment, and since when.
     told: BTreeMap<Uuid, (Version, VolumeUsage, Instant)>,
+    /// When a report about a volume was last sent, also one that was refused.
+    sent: BTreeMap<Uuid, Instant>,
 }
 
 impl Measured {
@@ -47,8 +49,18 @@ impl Measured {
     /// use keeps changing does not hide the others.
     fn in_turn(&self, volumes: impl Iterator<Item = Uuid>) -> Vec<Uuid> {
         let mut volumes: Vec<_> = volumes.collect();
-        volumes.sort_by_key(|volume| self.told.get(volume).map(|(_, _, at)| *at));
+        volumes.sort_by_key(|volume| self.sent.get(volume).copied());
         volumes
+    }
+
+    fn answered(&mut self, report: &UsageReport, accepted: bool, now: Instant) {
+        self.sent.insert(report.volume, now);
+        if accepted {
+            let told = (report.epoch, report.usage, now);
+            self.told.insert(report.volume, told);
+        } else {
+            self.due = Some(now + MEASURE_EVERY);
+        }
     }
 
     fn wants(&self, volume: Uuid, epoch: Version, usage: &VolumeUsage, now: Instant) -> bool {
@@ -99,6 +111,7 @@ impl ServiceWriters {
         }
         let slots = self.slots.lock().ok()?;
         measured.told.retain(|volume, _| slots.contains_key(volume));
+        measured.sent.retain(|volume, _| slots.contains_key(volume));
         let turns = measured.in_turn(slots.keys().copied());
         let news = turns.into_iter().find_map(|volume| {
             let writer = slots.get(&volume)?.writer.as_ref()?;
@@ -122,14 +135,8 @@ impl ServiceWriters {
 
     /// A control on an earlier version refuses the report. Ask again later.
     pub(crate) fn measured(&self, report: UsageReport, accepted: bool, now: Instant) {
-        let Ok(mut measured) = self.usage.lock() else {
-            return;
-        };
-        if accepted {
-            let told = (report.epoch, report.usage, now);
-            measured.told.insert(report.volume, told);
-        } else {
-            measured.due = Some(now + MEASURE_EVERY);
+        if let Ok(mut measured) = self.usage.lock() {
+            measured.answered(&report, accepted, now);
         }
     }
 
@@ -204,6 +211,20 @@ impl ServiceWriters {
             }) {
                 slots.remove(&key);
             }
+            // A control node restored from a backup attaches a later writer
+            // without knowing this one. The runtime refuses to drop the pins
+            // of an execution that is still there.
+            if let Some(lapsed) = slots.get_mut(&key).filter(|slot| slot.lapsed(job, work)) {
+                let mut runtime = runtime.lock().map_err(|_| HELD)?;
+                unpin(&mut runtime, lapsed.work).map_err(|_| ErrorCode::VolumeWriterBusy)?;
+                if let Some(writer) = &mut lapsed.writer {
+                    writer
+                        .holder
+                        .let_go()
+                        .map_err(|fault| self.hold(job.object.id, VolumeHold::Fault(fault)))?;
+                }
+                slots.remove(&key);
+            }
             slots.entry(key).or_insert(fresh)
         };
         if slot.work != work {
@@ -216,8 +237,14 @@ impl ServiceWriters {
         } else {
             ServiceVolumeAction::Prepare(&self.mount)
         };
-        if let Err(reason) = slot.apply_writer(driver, job, action, before_release) {
+        if let Err(mut reason) = slot.apply_writer(driver, job, action, before_release) {
             let full = growing && reason == VolumeHold::Fault(VolumeFault::Full);
+            // The next sweep attaches once the disk lock is free.
+            if !releasing && !growing && reason == VolumeHold::Fault(VolumeFault::Busy) {
+                if let Err(fault) = driver.release_left_writer(work, job, &self.mount) {
+                    reason = VolumeHold::Fault(fault);
+                }
+            }
             let held = self.hold(job.object.id, reason);
             return if full {
                 Ok(receipt.without_room())
@@ -286,7 +313,7 @@ impl ServiceWriters {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_news, Measured, VolumeUsage, MEASURE_EVERY};
+    use super::{is_news, Measured, UsageReport, VolumeUsage, MEASURE_EVERY};
     use std::time::{Duration, Instant};
     use uuid::Uuid;
 
@@ -298,6 +325,15 @@ mod tests {
         }
     }
 
+    fn report(volume: Uuid, used_bytes: u64) -> UsageReport {
+        UsageReport {
+            volume,
+            copy: Uuid::nil(),
+            epoch: 1,
+            usage: used(used_bytes),
+        }
+    }
+
     #[test]
     fn a_volume_that_keeps_changing_does_not_hide_the_others() {
         let [busy, quiet] = [1, 2].map(Uuid::from_u128);
@@ -305,7 +341,7 @@ mod tests {
         let mut measured = Measured::default();
         assert_eq!(measured.in_turn([busy, quiet].into_iter()), [busy, quiet]);
         assert!(measured.wants(busy, 1, &used(500), start));
-        measured.told.insert(busy, (1, used(500), start));
+        measured.answered(&report(busy, 500), true, start);
         assert_eq!(measured.in_turn([busy, quiet].into_iter()), [quiet, busy]);
         // It is reported again after a while, or at once for a new attachment.
         let soon = start + MEASURE_EVERY - Duration::from_secs(1);
@@ -314,8 +350,13 @@ mod tests {
         let later = start + MEASURE_EVERY;
         assert!(measured.wants(busy, 1, &used(9_500), later));
         assert!(!measured.wants(busy, 1, &used(501), later));
-        measured.told.insert(quiet, (1, used(500), soon));
+        measured.answered(&report(quiet, 500), true, soon);
         assert_eq!(measured.in_turn([busy, quiet].into_iter()), [busy, quiet]);
+        // One whose report is refused, because it is being detached, waits its
+        // turn as well.
+        measured.answered(&report(busy, 9_500), false, later);
+        assert_eq!(measured.in_turn([busy, quiet].into_iter()), [quiet, busy]);
+        assert!(measured.wants(busy, 1, &used(9_500), later));
     }
 
     #[test]

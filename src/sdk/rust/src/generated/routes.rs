@@ -438,6 +438,106 @@ pub(crate) const SET_SHARED_WEB_LISTENERS: Route = Route {
     body: true,
 };
 
+/// `getNodeSystem`: `GET /nodes/{nodeId}/system`
+pub(crate) const GET_NODE_SYSTEM: Route = Route {
+    operation_id: "getNodeSystem",
+    method: "GET",
+    path: "/nodes/{nodeId}/system",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `goBackNodeSystem`: `POST /nodes/{nodeId}/system/go-back`
+pub(crate) const GO_BACK_NODE_SYSTEM: Route = Route {
+    operation_id: "goBackNodeSystem",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/go-back",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `getNodeHardware`: `GET /nodes/{nodeId}/system/hardware`
+pub(crate) const GET_NODE_HARDWARE: Route = Route {
+    operation_id: "getNodeHardware",
+    method: "GET",
+    path: "/nodes/{nodeId}/system/hardware",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `readNodeLog`: `GET /nodes/{nodeId}/system/log`
+pub(crate) const READ_NODE_LOG: Route = Route {
+    operation_id: "readNodeLog",
+    method: "GET",
+    path: "/nodes/{nodeId}/system/log",
+    query: &["service", "lines"],
+    versioned: false,
+    body: false,
+};
+
+/// `restartNode`: `POST /nodes/{nodeId}/system/restart`
+pub(crate) const RESTART_NODE: Route = Route {
+    operation_id: "restartNode",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/restart",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `restartNodeService`: `POST /nodes/{nodeId}/system/restart-service`
+pub(crate) const RESTART_NODE_SERVICE: Route = Route {
+    operation_id: "restartNodeService",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/restart-service",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `listNodeServices`: `GET /nodes/{nodeId}/system/services`
+pub(crate) const LIST_NODE_SERVICES: Route = Route {
+    operation_id: "listNodeServices",
+    method: "GET",
+    path: "/nodes/{nodeId}/system/services",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `shutDownNode`: `POST /nodes/{nodeId}/system/shut-down`
+pub(crate) const SHUT_DOWN_NODE: Route = Route {
+    operation_id: "shutDownNode",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/shut-down",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `updateNodeSystem`: `POST /nodes/{nodeId}/system/update`
+pub(crate) const UPDATE_NODE_SYSTEM: Route = Route {
+    operation_id: "updateNodeSystem",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/update",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `setNodeUpdateSettings`: `PUT /nodes/{nodeId}/system/update-settings`
+pub(crate) const SET_NODE_UPDATE_SETTINGS: Route = Route {
+    operation_id: "setNodeUpdateSettings",
+    method: "PUT",
+    path: "/nodes/{nodeId}/system/update-settings",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `getNodeUsage`: `GET /nodes/{nodeId}/usage`
 pub(crate) const GET_NODE_USAGE: Route = Route {
     operation_id: "getNodeUsage",
@@ -746,6 +846,16 @@ pub(crate) const BIND_DATABASE: Route = Route {
     query: &[],
     versioned: true,
     body: true,
+};
+
+/// `listEphemeralChoices`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
+pub(crate) const LIST_EPHEMERAL_CHOICES: Route = Route {
+    operation_id: "listEphemeralChoices",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-choices",
+    query: &[],
+    versioned: false,
+    body: false,
 };
 
 /// `getProjectEphemeralPolicy`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
@@ -1158,6 +1268,56 @@ pub(crate) const WITHDRAW_INGRESS: Route = Route {
     body: false,
 };
 
+/// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
+pub(crate) const LIST_SECRETS: Route = Route {
+    operation_id: "listSecrets",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getSecret`: `GET /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const GET_SECRET: Route = Route {
+    operation_id: "getSecret",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `createSecret`: `PUT /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const CREATE_SECRET: Route = Route {
+    operation_id: "createSecret",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `replaceSecret`: `PATCH /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const REPLACE_SECRET: Route = Route {
+    operation_id: "replaceSecret",
+    method: "PATCH",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `deleteSecret`: `DELETE /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const DELETE_SECRET: Route = Route {
+    operation_id: "deleteSecret",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listServices`: `GET /organisations/{organisationId}/projects/{projectId}/services`
 pub(crate) const LIST_SERVICES: Route = Route {
     operation_id: "listServices",
@@ -1208,6 +1368,16 @@ pub(crate) const DELETE_SERVICE: Route = Route {
     body: false,
 };
 
+/// `getServiceLogs`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs`
+pub(crate) const GET_SERVICE_LOGS: Route = Route {
+    operation_id: "getServiceLogs",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs",
+    query: &["replica", "cursor"],
+    versioned: false,
+    body: false,
+};
+
 /// `manageService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management`
 pub(crate) const MANAGE_SERVICE: Route = Route {
     operation_id: "manageService",
@@ -1224,6 +1394,26 @@ pub(crate) const GET_SERVICE_METRICS: Route = Route {
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics",
     query: &["step", "since"],
+    versioned: false,
+    body: false,
+};
+
+/// `connectService`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect`
+pub(crate) const CONNECT_SERVICE: Route = Route {
+    operation_id: "connectService",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
+pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
+    operation_id: "listSystemImages",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/system-images",
+    query: &[],
     versioned: false,
     body: false,
 };
@@ -1503,6 +1693,16 @@ pub(crate) const ROUTES: &[Route] = &[
     SET_NODE_PLACEMENT,
     GET_SHARED_WEB_LISTENERS,
     SET_SHARED_WEB_LISTENERS,
+    GET_NODE_SYSTEM,
+    GO_BACK_NODE_SYSTEM,
+    GET_NODE_HARDWARE,
+    READ_NODE_LOG,
+    RESTART_NODE,
+    RESTART_NODE_SERVICE,
+    LIST_NODE_SERVICES,
+    SHUT_DOWN_NODE,
+    UPDATE_NODE_SYSTEM,
+    SET_NODE_UPDATE_SETTINGS,
     GET_NODE_USAGE,
     GET_OPEN_API,
     LIST_OPERATORS,
@@ -1534,6 +1734,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_DATABASE,
     CREATE_DATABASE,
     BIND_DATABASE,
+    LIST_EPHEMERAL_CHOICES,
     GET_PROJECT_EPHEMERAL_POLICY,
     SET_PROJECT_EPHEMERAL_POLICY,
     LIST_EPHEMERAL,
@@ -1575,13 +1776,21 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_INGRESS_PUBLICATION,
     PUBLISH_INGRESS,
     WITHDRAW_INGRESS,
+    LIST_SECRETS,
+    GET_SECRET,
+    CREATE_SECRET,
+    REPLACE_SECRET,
+    DELETE_SECRET,
     LIST_SERVICES,
     GET_SERVICE,
     CREATE_SERVICE,
     EDIT_SERVICE,
     DELETE_SERVICE,
+    GET_SERVICE_LOGS,
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
+    CONNECT_SERVICE,
+    LIST_SYSTEM_IMAGES,
     LIST_VMS,
     GET_VM,
     CREATE_VM,

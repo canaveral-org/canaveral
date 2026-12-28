@@ -9,11 +9,8 @@ use crate::model::{
     errors::{self, Wording},
     look::{self, Tone},
     text::volumes as words,
+    volume_use::{self, GB, LARGEST},
 };
-
-/// The largest volume that the API takes.
-const LARGEST: u64 = 1 << 40;
-const GB: u64 = 1 << 30;
 
 /// How much room is left in a volume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,23 +95,9 @@ pub fn larger(volume: &VolumeResource) -> u64 {
 
 /// Reads the new size of a volume, in GB, that a person typed.
 pub fn growth(text: &str, volume: &VolumeResource) -> Result<u64, Wording> {
-    let text = text.trim();
-    let number = match text
-        .len()
-        .checked_sub(2)
-        .and_then(|at| text.split_at_checked(at))
-    {
-        Some((number, unit)) if unit.eq_ignore_ascii_case("GB") => number.trim_end(),
-        _ => text,
-    };
-    let bytes = number.parse::<u64>().ok();
-    let bytes = bytes.and_then(|number| number.checked_mul(GB));
-    let bytes = bytes.filter(|bytes| (GB..=LARGEST).contains(bytes));
-    let bytes = bytes.ok_or(errors::GROWTH_INVALID)?;
+    let bytes = volume_use::size(text).map_err(|_| errors::GROWTH_INVALID)?;
     if bytes <= volume.spec.size_bytes {
-        return Err(errors::growth_too_small(&words::plain_size(
-            volume.spec.size_bytes,
-        )));
+        return Err(errors::growth_too_small(&words::size(volume)));
     }
     Ok(bytes)
 }
@@ -176,7 +159,7 @@ pub fn volume_rows(
                 name: name(volume, &folders),
                 size: words::size(volume),
                 tone,
-                state: state.into(),
+                state,
                 services,
                 attached: volume.observed.as_ref().is_some_and(|seen| seen.attached),
                 node: node.map(|node| node.name.clone()),
@@ -237,7 +220,7 @@ mod tests {
         assert_eq!(row(unnamed, Some(&services)).name, "/var/lib/uploads");
         let row = row(json!({}), Some(&services));
         assert_eq!(row.name, "uploads");
-        assert_eq!(row.size, "10 GiB");
+        assert_eq!(row.size, "10 GB");
         assert_eq!(row.services, Some(vec!["web".into(), "worker".into()]));
         assert_eq!((row.tone, row.state.as_str()), (Tone::Active, "In use"));
         // The name of its node is not known, so none is made up.
@@ -257,6 +240,15 @@ mod tests {
         assert_eq!(
             state(json!({ "conditions": ["growth_pending", "unavailable"] })),
             (Tone::Danger, "Not available".into())
+        );
+        // One that this Console does not know counts least.
+        assert_eq!(
+            state(json!({ "conditions": ["moved_away"] })),
+            (Tone::Idle, "Other state (moved_away)".into())
+        );
+        assert_eq!(
+            state(json!({ "conditions": ["moved_away", "growth_pending"] })),
+            (Tone::Busy, "Growing".into())
         );
         assert_eq!(
             state(json!({ "conditions": ["nearly_full", "management_drift"] })),

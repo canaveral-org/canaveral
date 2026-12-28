@@ -300,6 +300,60 @@
     "name": "environment_list"
   },
   {
+    "description": "List the iPhone and iPad simulators that Macs lend to this project.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "simulator_list"
+  },
+  {
+    "description": "Request a new iPhone or iPad simulator on a Mac. Wait for it with environment_wait and give it back with environment_release; its apps and data go away then or when its time is up.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "description": "iPhone, iPad or a device from simulator_list. Default: iPhone.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ios": {
+          "description": "iOS version, such as 27 or 27.3. Default: the newest there is.",
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "minutes": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "operationId",
+        "minutes"
+      ],
+      "type": "object"
+    },
+    "name": "simulator_borrow"
+  },
+  {
     "description": "Discover the lease channel, advertised operations and limits.",
     "inputSchema": {
       "additionalProperties": false,
@@ -1009,6 +1063,443 @@
       "type": "object"
     },
     "name": "input_text"
+  },
+  {
+    "description": "Move fingers over a touch screen in the pixels of display_screenshot. One point is a tap; more points are a swipe, each at its time.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "time_ms": {
+                "maximum": 10000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "touch": {
+                "maximum": 9,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 1280,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 1024,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "touch",
+              "x",
+              "y",
+              "time_ms"
+            ],
+            "type": "object"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "points"
+      ],
+      "type": "object"
+    },
+    "name": "input_gestures"
+  },
+  {
+    "description": "Read the buttons, texts and other elements on the screen.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "cursor": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "name": "accessibility_tree"
+  },
+  {
+    "description": "Find elements on the screen by a part of their name or by their role.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "cursor": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "selector": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "selector",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "name": "accessibility_query"
+  },
+  {
+    "description": "Press an element that accessibility_tree or accessibility_query returned. After the screen has changed, read it again.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "press"
+          ],
+          "type": "string"
+        },
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "node": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "node",
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "accessibility_act"
+  },
+  {
+    "description": "Install an app built for the iOS simulator. Reserves this mutation and the ones before nextMutation in the answer.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "file": {
+          "description": "Absolute path on this computer of a .app directory, an .ipa, or a .app in a zip or tar.gz.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "file"
+      ],
+      "type": "object"
+    },
+    "name": "apps_install"
+  },
+  {
+    "description": "List the installed apps.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "cursor": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "name": "apps_list"
+  },
+  {
+    "description": "Open an app.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "app"
+      ],
+      "type": "object"
+    },
+    "name": "apps_launch"
+  },
+  {
+    "description": "Close an app.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "app"
+      ],
+      "type": "object"
+    },
+    "name": "apps_terminate"
   },
   {
     "description": "Start the target.",

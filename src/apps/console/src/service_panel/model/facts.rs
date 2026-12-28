@@ -1,104 +1,18 @@
-//! What the panel of a service shows, told from what the API answered: how
-//! the service does in one word, its copies by the node they are on, where it
-//! is reached and how its volumes do.
+//! What the panel of a service shows, told from what the API answered: its
+//! copies by the node they are on, where it is reached and its volumes.
 
 use canaveral_sdk::types::{
     Id, PermanentRouteConfigAudience, PermanentRouteConfigBackend, PermanentRouteConfigListener,
-    PermanentState, RouteResource, ServiceResource, VolumeCondition, VolumeResource, VolumeState,
+    PermanentState, RouteResource, ServiceResource, VolumeResource,
 };
 
 use crate::model::{
     ingress::Open,
-    services::{self, Copy, CopyState, Rest},
+    look::Tone,
+    services::{Copy, CopyState},
+    text::volumes as words,
     volumes::{given_name, room, Room},
 };
-
-/// How something does. A tone always comes with a word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Active,
-    Busy,
-    Idle,
-    Warning,
-    Danger,
-}
-
-pub fn tone(state: &CopyState) -> Tone {
-    match state {
-        CopyState::Healthy => Tone::Active,
-        CopyState::Starting
-        | CopyState::Waiting
-        | CopyState::Replacing
-        | CopyState::Removing
-        | CopyState::Stopping => Tone::Busy,
-        CopyState::Unreported | CopyState::Other(_) => Tone::Idle,
-        CopyState::Unhealthy | CopyState::Uncertain | CopyState::Blocked(_) => Tone::Warning,
-        CopyState::Broken | CopyState::Stopped => Tone::Danger,
-    }
-}
-
-/// How bad a copy is next to the others.
-fn rank(state: &CopyState) -> u8 {
-    match state {
-        CopyState::Healthy | CopyState::Removing | CopyState::Stopping => 0,
-        CopyState::Unreported | CopyState::Other(_) => 1,
-        CopyState::Starting | CopyState::Waiting | CopyState::Replacing => 2,
-        CopyState::Unhealthy => 3,
-        CopyState::Uncertain => 4,
-        CopyState::Blocked(_) => 5,
-        CopyState::Stopped => 6,
-        CopyState::Broken => 7,
-    }
-}
-
-/// How a whole service does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Glance {
-    /// It is being removed.
-    Removing,
-    /// Someone stopped it.
-    Rest(Rest),
-    /// Every copy does as this one does, or none does well and this one is
-    /// the worst.
-    All(CopyState),
-    /// Some copies are healthy, and this is the worst of the others.
-    Partly(CopyState),
-}
-
-impl Glance {
-    pub fn of(service: &ServiceResource, copies: &[Copy]) -> Self {
-        if service.state == PermanentState::Deleting {
-            return Self::Removing;
-        }
-        if let Some(rest) = services::rest(service) {
-            return Self::Rest(rest);
-        }
-        let wanted = copies
-            .iter()
-            .map(|copy| &copy.state)
-            .filter(|state| **state != CopyState::Removing);
-        let worst = wanted.clone().max_by_key(|state| rank(state));
-        let worst = worst.cloned().unwrap_or(CopyState::Unreported);
-        if worst != CopyState::Healthy && wanted.clone().any(|state| *state == CopyState::Healthy) {
-            Self::Partly(worst)
-        } else {
-            Self::All(worst)
-        }
-    }
-
-    pub fn tone(&self) -> Tone {
-        match self {
-            Self::Removing | Self::Rest(Rest::Stopping) => Tone::Busy,
-            Self::Rest(Rest::Stopped(_)) => Tone::Idle,
-            Self::All(state) => tone(state),
-            // It still answers.
-            Self::Partly(state) => match tone(state) {
-                Tone::Danger => Tone::Warning,
-                tone => tone,
-            },
-        }
-    }
-}
 
 /// Where copies are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,73 +169,8 @@ pub fn addresses(
     addresses
 }
 
-/// How a volume does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VolumeHealth {
-    InUse,
-    Unattached,
-    /// Its node has not made it ready, or has not said so.
-    Preparing,
-    Growing,
-    Removing,
-    /// Less than a tenth of it is free.
-    NearlyFull,
-    /// Hardly anything of it is free.
-    Full,
-    /// Its machine has no room for it, or for its new size.
-    MachineFull,
-    /// A node may still hold an older copy of it.
-    Held,
-    Unavailable,
-    /// The project has no such volume.
-    Gone,
-}
-
-impl VolumeHealth {
-    pub fn tone(self) -> Tone {
-        match self {
-            Self::InUse => Tone::Active,
-            Self::Unattached => Tone::Idle,
-            Self::Preparing | Self::Growing | Self::Removing => Tone::Busy,
-            Self::NearlyFull | Self::MachineFull | Self::Held => Tone::Warning,
-            Self::Full | Self::Unavailable | Self::Gone => Tone::Danger,
-        }
-    }
-
-    fn of(volume: &VolumeResource) -> Self {
-        use VolumeCondition::*;
-        let has = |conditions: &[VolumeCondition]| {
-            volume.conditions.iter().any(|one| conditions.contains(one))
-        };
-        let full = room(volume) == Some(Room::Hardly);
-        if volume.state == VolumeState::Deleting || has(&[DeletionPending]) {
-            Self::Removing
-        } else if has(&[Unavailable, EngineRefused]) {
-            Self::Unavailable
-        } else if has(&[DetachUnconfirmed, StaleCopy]) {
-            Self::Held
-        } else if full && has(&[NodeFull]) {
-            // Nothing makes it larger, so it stays full.
-            Self::Full
-        } else if has(&[NodeFull]) {
-            Self::MachineFull
-        } else if has(&[AllocationPending, ProvisionPending, AttachmentPending]) {
-            Self::Preparing
-        } else if has(&[GrowthPending]) {
-            Self::Growing
-        } else if full {
-            Self::Full
-        } else if has(&[NearlyFull]) {
-            Self::NearlyFull
-        } else {
-            match &volume.observed {
-                Some(seen) if seen.attached => Self::InUse,
-                Some(_) => Self::Unattached,
-                None => Self::Preparing,
-            }
-        }
-    }
-}
+/// What is said of a volume that the project does not have.
+pub const GONE: &str = "No longer exists";
 
 /// A volume that a service uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,7 +183,7 @@ pub struct Volume {
     /// Whether it has little room left, whatever else happens to it.
     pub filling: bool,
     /// Its size and how it does, once the volumes are read.
-    pub known: Option<(Option<u64>, VolumeHealth)>,
+    pub known: Option<(Option<u64>, Tone, String)>,
 }
 
 /// The volumes of a service. `read` is every volume of its project.
@@ -351,8 +200,11 @@ pub fn volumes(service: &ServiceResource, read: Option<&[VolumeResource]>) -> Ve
                 .flatten()
                 .is_some_and(|volume| room(volume).is_some_and(|room| room != Room::Enough)),
             known: volume.map(|volume| match volume {
-                Some(volume) => (Some(volume.spec.size_bytes), VolumeHealth::of(volume)),
-                None => (None, VolumeHealth::Gone),
+                Some(volume) => {
+                    let (tone, state) = words::state(volume, Some(true));
+                    (Some(volume.spec.size_bytes), tone, state)
+                }
+                None => (None, Tone::Danger, GONE.into()),
             }),
         }
     })
@@ -366,7 +218,7 @@ pub fn filling(volumes: &[Volume]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use canaveral_sdk::types::{PlacementBlockReason, VolumeUsage};
+    use canaveral_sdk::types::{PlacementBlockReason, VolumeCondition, VolumeUsage};
     use serde_json::{json, Value};
 
     use super::*;
@@ -382,6 +234,7 @@ mod tests {
             restarts: 0,
             exits: 0,
             stopped: false,
+            silent_since: None,
         }
     }
 
@@ -414,46 +267,6 @@ mod tests {
                     "backend": { "kind": "service", "serviceId": service, "port": "http" } } } },
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn a_service_does_as_its_worst_copy_unless_another_is_healthy() {
-        let desired = service("web", "desired");
-        let of = |states: &[CopyState]| {
-            let copies = states.iter().cloned().enumerate();
-            let copies: Vec<_> = copies
-                .map(|(replica, state)| copy(replica as u64, state, None))
-                .collect();
-            Glance::of(&desired, &copies)
-        };
-        let healthy = of(&[CopyState::Healthy, CopyState::Removing]);
-        assert_eq!(healthy, Glance::All(CopyState::Healthy));
-        assert_eq!(healthy.tone(), Tone::Active);
-        let broken = of(&[CopyState::Starting, CopyState::Broken]);
-        assert_eq!(broken, Glance::All(CopyState::Broken));
-        assert_eq!(broken.tone(), Tone::Danger);
-        // One copy still answers, so not all is lost.
-        let partly = of(&[CopyState::Broken, CopyState::Healthy]);
-        assert_eq!(partly, Glance::Partly(CopyState::Broken));
-        assert_eq!(partly.tone(), Tone::Warning);
-        let growing = of(&[CopyState::Healthy, CopyState::Starting]);
-        assert_eq!(growing.tone(), Tone::Busy);
-        // Nothing is known, so nothing is claimed.
-        assert_eq!(of(&[]).tone(), Tone::Idle);
-        let leaving = Glance::of(&service("web", "deleting"), &[]);
-        assert_eq!(leaving, Glance::Removing);
-
-        // One that someone stopped is not broken, and has no copy to go by.
-        let mut stopped = service("web", "desired");
-        stopped.spec.workload.config.stopped = Some(true);
-        let stopping = Glance::of(&stopped, &[]);
-        assert_eq!(stopping, Glance::Rest(Rest::Stopping));
-        assert_eq!(stopping.tone(), Tone::Busy);
-        let condition = json!({ "type": "stopped", "reason": "stopped_on_request", "since": 9 });
-        stopped.conditions = vec![serde_json::from_value(condition).unwrap()];
-        let stopped = Glance::of(&stopped, &[]);
-        assert_eq!(stopped, Glance::Rest(Rest::Stopped(Some(9))));
-        assert_eq!(stopped.tone(), Tone::Idle);
     }
 
     #[test]
@@ -568,12 +381,12 @@ mod tests {
     }
 
     #[test]
-    fn a_volume_does_as_the_worst_that_is_said_of_it() {
-        let volume = |state: &str, conditions: &[&str], attached: Option<bool>| {
+    fn a_volume_does_as_the_list_of_volumes_says() {
+        let volume = |conditions: &[&str], attached: Option<bool>| {
             let observed = attached
                 .map(|attached| json!({ "attached": attached, "copyId": ONE, "sizeBytes": null }));
             serde_json::from_value::<VolumeResource>(json!({
-                "id": ONE, "version": 1, "generation": 1, "state": state,
+                "id": ONE, "version": 1, "generation": 1, "state": "desired",
                 "conditions": conditions, "observed": observed,
                 "project": { "organisationId": ONE, "projectId": ONE },
                 "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
@@ -581,55 +394,47 @@ mod tests {
             }))
             .unwrap()
         };
-        let health = |state: &str, conditions: &[&str], attached| {
-            VolumeHealth::of(&volume(state, conditions, attached))
+        let service = service("web", "desired");
+        assert!(volumes(&service, None)
+            .iter()
+            .all(|one| one.known.is_none()));
+        let of = |conditions: &[&str], attached| {
+            let read = [volume(conditions, attached)];
+            let [first, second] = &volumes(&service, Some(&read))[..] else {
+                panic!("two volumes")
+            };
+            assert_eq!(first.folder.as_deref(), Some("/data"));
+            assert_eq!(second.known, Some((None, Tone::Danger, GONE.into())));
+            let (size, tone, state) = first.known.clone().unwrap();
+            assert_eq!(size, Some(1024));
+            (tone, state)
         };
-        use VolumeHealth::*;
-        assert_eq!(health("desired", &[], Some(true)), InUse);
-        assert_eq!(health("desired", &[], Some(false)), Unattached);
-        assert_eq!(health("desired", &[], None), Preparing);
-        assert_eq!(health("desired", &["growth_pending"], Some(true)), Growing);
-        let both = ["attachment_pending", "detach_unconfirmed"];
-        assert_eq!(health("desired", &both, Some(false)), Held);
-        assert_eq!(health("desired", &["unavailable"], Some(true)), Unavailable);
-        assert_eq!(health("deleting", &["unavailable"], None), Removing);
-        let waiting = ["provision_pending", "node_full"];
-        assert_eq!(health("desired", &waiting, None), MachineFull);
-        let mut full = volume("desired", &["nearly_full"], Some(true));
-        assert_eq!(VolumeHealth::of(&full), NearlyFull);
+        assert_eq!(of(&[], Some(true)), (Tone::Active, "In use".into()));
+        assert_eq!(of(&[], None), (Tone::Idle, "Not reported yet".into()));
+        // Never healthy while the cluster says something this Console does not know.
+        let (tone, state) = of(&["later"], Some(true));
+        assert_eq!((tone, state.as_str()), (Tone::Idle, "Other state (later)"));
+        let (held, old) = (
+            of(&["detach_unconfirmed"], Some(false)),
+            of(&["stale_copy"], None),
+        );
+        assert_eq!((held.0, old.0), (Tone::Warning, Tone::Warning));
+        assert_ne!(held.1, old.1);
+
+        // One that fills up is said first, whatever else happens to it.
+        let mut full = volume(&["nearly_full"], Some(true));
+        let fills = |volume: &VolumeResource| {
+            let read = [volume.clone()];
+            filling(&volumes(&service, Some(&read)))
+        };
+        assert!(!fills(&full));
         full.usage = Some(VolumeUsage {
             total_bytes: 1000,
             used_bytes: 950,
             available_bytes: 9,
         });
-        assert_eq!(VolumeHealth::of(&full), Full);
-
-        let service = service("web", "desired");
-        assert!(volumes(&service, None)
-            .iter()
-            .all(|one| one.known.is_none()));
-        let read = [volume("desired", &[], Some(true))];
-        let known: Vec<_> = volumes(&service, Some(&read))
-            .into_iter()
-            .map(|volume| (volume.folder, volume.known))
-            .collect();
-        assert_eq!(
-            known,
-            [
-                (Some("/data".into()), Some((Some(1024), InUse))),
-                (None, Some((None, Gone))),
-            ]
-        );
-        assert!(!filling(&volumes(&service, Some(&read))));
-        assert!(filling(&volumes(&service, Some(&[full.clone()]))));
-        // It stays full while its machine has no room to make it larger.
-        full.conditions.push(VolumeCondition::NodeFull);
-        assert_eq!(VolumeHealth::of(&full), Full);
+        assert!(fills(&full));
         full.conditions.push(VolumeCondition::GrowthPending);
-        assert_eq!(VolumeHealth::of(&full), Full);
-        full.conditions
-            .retain(|one| *one != VolumeCondition::NodeFull);
-        assert_eq!(VolumeHealth::of(&full), Growing);
-        assert!(filling(&volumes(&service, Some(&[full]))));
+        assert!(fills(&full));
     }
 }
