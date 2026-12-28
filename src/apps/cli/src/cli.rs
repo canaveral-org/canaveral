@@ -178,6 +178,15 @@ enum Operation {
     Placement(installation::Placement),
     /// Count the waiting ephemeral requests of the installation.
     Queue,
+    /// Show what runs, what waits and why, and what would make room.
+    ///
+    /// Without a project this shows the whole cluster, for operators.
+    Work {
+        #[arg(long, requires = "project")]
+        organisation: Option<Uuid>,
+        #[arg(long, requires = "organisation")]
+        project: Option<Uuid>,
+    },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
         #[arg(long)]
@@ -221,7 +230,7 @@ enum Operation {
         #[command(subcommand)]
         command: resources::Project,
     },
-    /// Look up AI models for this installation.
+    /// Manage the AI models of this installation.
     Model {
         #[command(subcommand)]
         command: model::Command,
@@ -315,6 +324,8 @@ pub struct Refusal {
     pub title: String,
     /// JSON Pointer to the invalid field.
     pub field: Option<String>,
+    /// What the API explained beside the code.
+    pub detail: Option<String>,
 }
 
 impl Refusal {
@@ -324,6 +335,7 @@ impl Refusal {
             status,
             title: title.to_owned(),
             field: None,
+            detail: None,
         }
     }
 
@@ -345,6 +357,9 @@ impl Refusal {
         });
         if let Some(field) = &self.field {
             problem["field"] = json!(field);
+        }
+        if let Some(detail) = &self.detail {
+            problem["detail"] = json!(detail);
         }
         problem
     }
@@ -382,7 +397,11 @@ fn decode_known<T: serde::de::DeserializeOwned + serde::Serialize>(value: &Value
 
 impl fmt::Display for Refusal {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} ({})", self.title, self.code)
+        write!(out, "{} ({})", self.title, self.code)?;
+        match &self.detail {
+            Some(detail) => write!(out, ": {detail}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -592,6 +611,7 @@ fn refusal(error: &Error) -> Option<Refusal> {
             .clone()
             .unwrap_or_else(|| code.to_string()),
         field: reply.problem.field.clone(),
+        detail: reply.problem.detail.clone(),
         code,
     })
 }
@@ -930,6 +950,14 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
+        Operation::Work {
+            organisation: Some(organisation),
+            project: Some(project),
+        } => {
+            api.send(client.get_project_work_queue(organisation, project))
+                .await?
+        }
+        Operation::Work { .. } => api.send(client.get_work_queue()).await?,
         Operation::Environment {
             organisation,
             project,
