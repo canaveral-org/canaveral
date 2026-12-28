@@ -2370,6 +2370,7 @@ coverage:
           - connect::connect_reaches_the_open_port_until_access_ends
           - connect::connect_says_which_service_or_port_it_needs
           - connect::connect_works_with_a_key_that_may_only_connect
+          - connect::connect_takes_the_names_of_the_organisation_and_the_project
       - job: core/sdk
         tests:
           - local_port::bytes_and_ends_pass_between_a_local_program_and_the_service
