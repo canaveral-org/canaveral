@@ -310,9 +310,13 @@ pub fn check_snapshot_row(
             Record::SecretDeliveries(nodes),
         ) if !id.is_nil()
             && !nodes.is_empty()
-            && nodes
-                .iter()
-                .all(|(node, revision)| !node.is_nil() && *revision > 0) => {}
+            && nodes.iter().all(|(node, received)| {
+                !node.is_nil()
+                    && !received.is_empty()
+                    && received
+                        .iter()
+                        .all(|(incarnation, revision)| *incarnation > 0 && *revision > 0)
+            }) => {}
         (RecordKey::SecretCount(_), Record::SecretCount(count))
             if (1..=crate::MAX_PROJECT_SECRETS).contains(count) => {}
         (RecordKey::SecretsKey, Record::SecretsKey(_)) => {}

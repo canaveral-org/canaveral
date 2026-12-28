@@ -257,7 +257,7 @@ pub(in crate::apply) fn authorise_references(
     Ok(())
 }
 
-fn deliveries(reader: &impl Reader, object: Object) -> StorageResult<BTreeMap<Uuid, Version>> {
+fn deliveries(reader: &impl Reader, object: Object) -> StorageResult<SecretDeliveries> {
     Ok(view(reader)
         .get(&DeliveriesKey(object))?
         .flatten()
@@ -317,13 +317,16 @@ pub(in crate::apply) fn record_delivery(
     reader: &impl Reader,
     project: ProjectScope,
     service: &ServiceSpec,
-    node: Uuid,
+    node: NodeActor,
 ) -> Decision<()> {
     for id in service_references(service) {
         let object = secret_object(project, id);
         let version = current(reader, project, id)?.version;
         let mut nodes = deliveries(reader, object)?;
-        if nodes.insert(node, version) != Some(version) {
+        let received = nodes.entry(node.node_id).or_default();
+        if received.insert(node.incarnation, version) != Some(version) {
+            // A value that was replaced says nothing about this one.
+            received.retain(|_, received| *received == version);
             stage(plan, DeliveriesKey(object), Some(nodes));
         }
     }
@@ -338,7 +341,7 @@ pub(in crate::apply) fn recorded_delivery(
     project: ProjectScope,
     service: &ServiceSpec,
     container: u16,
-    node: Uuid,
+    node: NodeActor,
 ) -> Decision<ServiceSecrets> {
     let container = service
         .containers
@@ -352,7 +355,9 @@ pub(in crate::apply) fn recorded_delivery(
     for id in service_references(service) {
         let secret = current(reader, project, id)?;
         let object = secret_object(project, id);
-        if deliveries(reader, object)?.get(&node) != Some(&secret.version) {
+        let nodes = deliveries(reader, object)?;
+        let received = nodes.get(&node.node_id);
+        if received.and_then(|received| received.get(&node.incarnation)) != Some(&secret.version) {
             return Err(ErrorCode::PermanentReportStale.into());
         }
         delivery.revisions.insert(id, secret.version);

@@ -17889,6 +17889,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::only_the_host_of_a_start_that_has_not_run_gets_its_secrets
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::what_a_host_received_outlives_the_service_until_the_secret_goes
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::a_snapshot_keeps_what_a_host_received
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::a_machine_that_joins_again_does_not_hide_what_the_old_one_received
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::an_entry_logged_before_secrets_were_delivered_keeps_its_placement
       - job: core/container
         tests:
