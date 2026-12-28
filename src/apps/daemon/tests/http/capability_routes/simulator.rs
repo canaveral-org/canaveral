@@ -260,7 +260,7 @@ async fn an_agent_controls_the_simulator_that_another_mac_lends_it() {
     // The API runs on a node that does not hold the lease.
     let connector = Arc::new(CarriedConnector {
         targets: Arc::clone(&targets),
-        others: Arc::new(canaverald::RefusingConnector),
+        others: Arc::new(canaveral_domain_access::RefusingConnector),
     });
     let changes = ChangeSignal::default();
     let server = start(f.s.clone(), id(6299), connector, changes).await;
