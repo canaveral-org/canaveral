@@ -266,6 +266,7 @@ impl<'a> Machine<'a> {
             grant_revision: running.observed_revision,
             grant_replicated: running.observed_replicated,
             needs_operator: None,
+            internet_link: None,
         }
     }
 
@@ -1206,6 +1207,71 @@ fn project_prefix_projection_is_versioned_and_binds_the_exact_incarnation() {
     assert!(candidate.for_request(subject, nonce).is_err());
 }
 
+/// The executor makes the internet link only beside a worker whose gate admits
+/// it, removes it beside one that closes the mesh over it, and does neither
+/// while no worker answers.
+#[test]
+fn internet_link_needs_a_worker_that_admits_it() {
+    let runtime = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let time = Cell::new(Duration::from_secs(100));
+    let clock = Clock::manual(&time);
+    let read = |internet_link: Option<bool>, condition: Condition| {
+        let peer = |node: u128, endpoint: &str| PeerStatus {
+            node_id: Uuid::from_u128(node),
+            node_incarnation: 1,
+            overlay_address: overlay_address(Uuid::from_u128(1), Uuid::from_u128(node)),
+            revision_applied: 10,
+            last_handshake_age_ms: None,
+            direct_path_verified: false,
+            project_prefixes: Vec::new(),
+            endpoint: Some(endpoint.parse().unwrap()),
+            underlay_route_missing: false,
+        };
+        let report = StatusReport {
+            state_directory: state.path().canonicalize().unwrap(),
+            observed_at: now(),
+            fresh_until: Some((clock.boot_id(), Duration::from_secs(101))),
+            status: Status {
+                condition,
+                peers: vec![peer(3, "192.0.2.3:51820"), peer(4, "[2001:db8::4]:51820")],
+                internet_link,
+                ..Status::unavailable()
+            },
+        };
+        crate::private_file::write(
+            &runtime.path().join(STATUS_FILE),
+            &serde_json::to_vec(&report).unwrap(),
+            true,
+        )
+        .unwrap();
+        internet_link_at(runtime.path(), state.path(), &clock)
+    };
+    let nodes = BTreeSet::from(["192.0.2.3".parse().unwrap()]);
+    for (field, condition, expected) in [
+        (None, Condition::MeshUnavailable, InternetLink::Unknown),
+        (Some(false), Condition::MeshEnforced, InternetLink::Refused),
+        (
+            Some(true),
+            Condition::AwaitingMeshAdmission,
+            InternetLink::Admitted(None),
+        ),
+        (
+            Some(true),
+            Condition::MeshEnforced,
+            InternetLink::Admitted(Some(nodes)),
+        ),
+    ] {
+        assert_eq!(read(field, condition), expected);
+    }
+    time.set(Duration::from_secs(101));
+    assert_eq!(
+        internet_link_at(runtime.path(), state.path(), &clock),
+        InternetLink::Unknown,
+        "a stale report says nothing"
+    );
+}
+
 /// The resolver and the ingress grant use a report only while the daemon
 /// keeps refreshing it: a gate the worker closed reaches both within the
 /// report's freshness even though the kernel deadline it last reported is
@@ -1245,6 +1311,7 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
                 grant_revision: Some(12),
                 grant_replicated: false,
                 needs_operator: None,
+                internet_link: None,
             },
         };
         crate::private_file::write(
@@ -1433,6 +1500,7 @@ fn a_missing_underlay_route_is_named_and_marks_its_paths_unverified() {
         grant_revision: None,
         grant_replicated: false,
         needs_operator: None,
+        internet_link: None,
     };
     let owned = HostRoute {
         prefix: 32,

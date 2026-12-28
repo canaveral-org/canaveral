@@ -108,7 +108,11 @@ impl Client {
 
     async fn result(&mut self, call: Call) -> Result<Status, Failure> {
         match self.call(call).await? {
-            Response::Status { status } => Ok(status),
+            Response::Status { mut status } => {
+                // A worker from before the internet link does not say so.
+                status.internet_link.get_or_insert(false);
+                Ok(status)
+            }
             _ => Err(unavailable()),
         }
     }
@@ -177,6 +181,8 @@ mod tests {
                     .unwrap();
                 assert!(matches!(status.gate, GateState::Open));
                 assert_eq!(status.grant_replicated, supports_replicated_plan);
+                // This worker says nothing about the internet link.
+                assert_eq!(status.internet_link, Some(false));
             };
             let worker = async {
                 assert!(matches!(
@@ -692,6 +698,7 @@ mod native {
                 grant_revision: running.observed_revision,
                 grant_replicated: running.observed_replicated,
                 needs_operator: None,
+                internet_link: Some(true),
             }
         }
 
