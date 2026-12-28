@@ -129,6 +129,35 @@ pub(in crate::apply) fn host_verdict(
     clock: u64,
     gate: Gate,
 ) -> Decision<HostVerdict> {
+    let request = match host_request(
+        reader, holds, node, value, assignment, required, clock, gate,
+    )? {
+        Ok(request) => request,
+        Err(refusal) => return Ok(refusal),
+    };
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
+    Ok(HostVerdict::Candidate(crate::cluster::explain_node(
+        &request,
+        PlacementNode {
+            node,
+            ledger: &ledger,
+        },
+    )))
+}
+
+/// Every check of [`host_verdict`] apart from the host's room: what the
+/// replica asks of a host that passes, or why the host is refused.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::apply) fn host_request(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    node: &Node,
+    value: &PermanentResource,
+    assignment: Uuid,
+    required: Option<NodeActor>,
+    clock: u64,
+    gate: Gate,
+) -> Decision<Result<PlacementRequest, HostVerdict>> {
     use PlacementBlockReason::*;
     let cluster = &node.cluster;
     let container_role = cluster.roles.host.contains(&HostRole::Container);
@@ -139,13 +168,13 @@ pub(in crate::apply) fn host_verdict(
     {
         // Another organisation's host stays invisible. A shared host that
         // offers containers only says that it is not dedicated.
-        return Ok(
+        return Ok(Err(
             if cluster.tenancy == NodeTenancy::Shared && container_role {
                 HostVerdict::Refused(TenancyNotDedicated)
             } else {
                 HostVerdict::Hidden
             },
-        );
+        ));
     }
     let actor = NodeActor {
         node_id: node.id,
@@ -174,26 +203,19 @@ pub(in crate::apply) fn host_verdict(
     };
     debug_assert!(refusal.is_some() || eligible(node, value.project));
     if let Some(reason) = refusal {
-        return Ok(HostVerdict::Refused(reason));
+        return Ok(Err(HostVerdict::Refused(reason)));
     }
     if let Some(reason) = project_network::refusal(reader, value.project, actor, assignment)? {
-        return Ok(HostVerdict::Refused(reason));
+        return Ok(Err(HostVerdict::Refused(reason)));
     }
     let request = value
         .spec
         .placement_for(value.project, node)
         .ok_or(StoreError::Corrupt)?;
     if !holds.allows(reader, node.id, clock, assignment, &request)? {
-        return Ok(HostVerdict::Refused(CapacityHeld));
+        return Ok(Err(HostVerdict::Refused(CapacityHeld)));
     }
-    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
-    Ok(HostVerdict::Candidate(crate::cluster::explain_node(
-        &request,
-        PlacementNode {
-            node,
-            ledger: &ledger,
-        },
-    )))
+    Ok(Ok(request))
 }
 
 /// Scheduler refusals left once every host check has passed.

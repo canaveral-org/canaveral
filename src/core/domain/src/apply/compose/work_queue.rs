@@ -2,8 +2,7 @@
 //! owner's own rules and explains them. It changes nothing.
 
 use super::*;
-use crate::apply::container::placement::{self, HostVerdict};
-use crate::apply::mutation::PlacementHolds;
+use crate::apply::container::placement;
 use crate::apply::network::Gate;
 use canaveral_domain_cluster::{
     allocation, make_room, missing_room, MissingRoom, PlacementNode, RunningWork, WaitReason,
@@ -455,6 +454,13 @@ fn permanent_reason<R: Reader>(
     if permanent::restart_blocked(reader, object, replica, value.generation)? {
         return Ok(None);
     }
+    let service = matches!(value.spec.workload, PermanentConfig::Service(_));
+    // Nothing on the cluster starts a virtual machine that it cannot restart
+    // on another machine, however much room there is.
+    if !service && permanent::protection(reader, object)? != PermanentProtection::FailoverProtected
+    {
+        return Ok(Some((WaitReason::Machine, None)));
+    }
     let volumes = storage::requirements(
         reader,
         object,
@@ -466,45 +472,29 @@ fn permanent_reason<R: Reader>(
     if matches!(volumes.access, VolumeAccess::Blocked(_)) {
         return Ok(Some((WaitReason::NotReady, None)));
     }
-    let service = matches!(value.spec.workload, PermanentConfig::Service(_));
     if service && !placement::ready(reader, &environment::Quota, object, value)? {
         return Ok(Some((WaitReason::NotReady, None)));
     }
-    let protected =
-        permanent::protection(reader, object)? == PermanentProtection::FailoverProtected;
     let hosts = judge.hosts(|node| {
-        let request = value.spec.placement_for(value.project, node);
-        let suitable = if service {
-            matches!(
-                placement::host_verdict(
-                    reader,
-                    &environment::Holds,
-                    node,
-                    value,
-                    permanent_assignment(object, replica),
-                    volumes.node,
-                    judge.clock,
-                    Gate::Committed,
-                )?,
-                HostVerdict::Candidate(_)
-            )
-        } else if protected {
-            permanent::cluster_vm_ready(reader, node, judge.observed_at)?
-        } else {
-            let assignment = permanent_assignment(object, replica);
-            volumes.node.is_none_or(|actor| actor.node_id == node.id)
-                && match &request {
-                    Some(request) => environment::Holds.allows(
-                        reader,
-                        node.id,
-                        judge.clock,
-                        assignment,
-                        request,
-                    )?,
-                    None => false,
-                }
-        };
-        Ok(request.filter(|_| suitable))
+        if service {
+            // The room is judged with the ledgers that are loaded already.
+            let request = placement::host_request(
+                reader,
+                &environment::Holds,
+                node,
+                value,
+                permanent_assignment(object, replica),
+                volumes.node,
+                judge.clock,
+                Gate::Committed,
+            )?;
+            return Ok(request.ok());
+        }
+        let ready = permanent::cluster_vm_ready(reader, node, judge.observed_at)?;
+        Ok(value
+            .spec
+            .placement_for(value.project, node)
+            .filter(|_| ready))
     })?;
     judge.room(&hosts, false, sight).map(Some)
 }

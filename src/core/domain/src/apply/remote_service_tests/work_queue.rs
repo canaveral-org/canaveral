@@ -181,3 +181,48 @@ fn work_queue_says_why_a_virtual_machine_waits() {
         (None, None, &None)
     );
 }
+
+#[test]
+fn work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_run() {
+    let (mut tx, _, owner, project) = fixture_with_project();
+    let mut host = fixture_node(&tx, HOST);
+    host.inventory.platform = HostPlatform::Linux;
+    put_node(&mut tx, host.clone());
+    let volume = Object {
+        collection: Collection::Volumes { project },
+        id: Uuid::from_u128(1_010),
+    };
+    let created = Mutation::CreateVolume {
+        object: volume,
+        spec: VolumeSpec {
+            size_bytes: 4_096,
+            placement: VolumePlacement::Scheduled,
+        },
+    };
+    run(&mut tx, command(owner, 60, None, created));
+    let plain = vm_spec(&host.inventory.architecture);
+    let mut stored = plain.clone();
+    let mut accelerated = plain.clone();
+    if let PermanentConfig::Vm(vm) = &mut stored.workload {
+        vm.volumes = vec![VolumeRef { id: volume.id }];
+    }
+    if let PermanentConfig::Vm(vm) = &mut accelerated.workload {
+        vm.resources.gpu_memory_bytes = 1;
+    }
+    for (number, spec) in [plain, stored, accelerated].into_iter().enumerate() {
+        let vm = object(project, PermanentKind::Vm, 1_011 + number as u128);
+        let created = create(vm, spec, PermanentManager::Direct);
+        resource_reply(run(
+            &mut tx,
+            command(owner, 61 + number as u128, None, created),
+        ));
+    }
+
+    // The machine is empty, and none of them will ever start on it.
+    let waiting = work(&tx, owner, project).waiting;
+    assert_eq!(waiting.len(), 3);
+    for vm in waiting {
+        assert_eq!(vm.work.kind, WorkKind::Vm);
+        assert_eq!((vm.reason, vm.room), (WaitReason::Machine, None));
+    }
+}

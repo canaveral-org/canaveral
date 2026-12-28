@@ -4675,6 +4675,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::work_queue::work_queue_keeps_other_tenants_out_of_sight
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_says_what_runs_and_what_an_app_waits_for
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_says_why_a_virtual_machine_waits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_run
           - canaveral_domain_cluster::work::tests::making_room_names_no_more_work_than_is_needed
           - canaveral_domain_cluster::work::tests::making_room_names_nothing_when_it_would_not_be_enough
   - capabilities:

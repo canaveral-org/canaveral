@@ -1389,7 +1389,7 @@ components:
           description: When it was requested. Absent for apps and virtual machines.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
         reason:
-          description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no suitable machine is available.'
+          description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.'
           enum: [turn, not_ready, limit, room, too_large, machine]
         room:
           description: 'Present with reason room. Absent for a project whose own work could not make enough room.'
