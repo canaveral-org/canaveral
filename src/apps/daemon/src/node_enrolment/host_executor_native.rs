@@ -685,6 +685,30 @@ impl RestartedHost<'_> {
         .unwrap_or_else(|_| panic!("{what}: {:?}", self.last.map(|last| last.result)));
     }
 
+    /// Replaces the executor while its records no longer say of the container
+    /// that runs that it did start.
+    fn start_unaccounted(&self, mut executor: FixtureProcess) -> FixtureProcess {
+        let pid = server_pid(self.root, self.project);
+        executor.0.kill().unwrap();
+        executor.0.wait().unwrap();
+        let mut changed = 0;
+        for path in std::fs::read_dir(self.queue).unwrap() {
+            let path = path.unwrap().path();
+            if !path.to_str().unwrap().ends_with("-execution.json") {
+                continue;
+            }
+            let mut row: serde_json::Value = load(&path).unwrap().unwrap();
+            if row["done"] == false {
+                row["start_confirmed"] = false.into();
+                save(&path, &row, true).unwrap();
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, 1);
+        assert_eq!(server_pid(self.root, self.project), pid);
+        self.start().0
+    }
+
     /// The fixture's script owns containerd, and restarts it when asked.
     async fn restart_engine(&self) {
         let asked = self.root.join("restart-engine");
@@ -720,7 +744,7 @@ impl RestartedHost<'_> {
         node: NodeActor,
         object: Object,
         pass: &mut impl AsyncFnMut(&mut Self),
-    ) -> FixtureProcess {
+    ) {
         let slot = |last: RemoteProgress| canaverald::container_output::Slot {
             object,
             generation: last.work.generation(),
@@ -781,25 +805,25 @@ impl RestartedHost<'_> {
         );
 
         // What the host cannot account for ends, and a new copy follows.
-        let rows = std::fs::read_dir(self.queue).unwrap();
-        let cut = rows
-            .map(|row| row.unwrap().path())
-            .find(|path| path.to_str().unwrap().ends_with("-execution.json"))
-            .unwrap();
-        executor.0.kill().unwrap();
-        executor.0.wait().unwrap();
-        let mut row: serde_json::Value = load(&cut).unwrap().unwrap();
-        row["start_confirmed"] = false.into();
-        save(&cut, &row, true).unwrap();
-        assert_eq!(server_pid(self.root, self.project), pid);
-        let (executor, _) = self.start();
+        let executor = self.start_unaccounted(executor);
         self.until("the service did not start again", pass, |host| {
             host.permits.len() == 2 && host.healthy(0)
         })
         .await;
         assert_ne!(server_pid(self.root, self.project), pid);
         assert!(config.exists());
-        executor
+
+        // Nobody asks for a third copy, so the host ends with none.
+        let last = self.start_unaccounted(executor);
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !owned(self.root, self.project, "containers").is_empty() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("the last container did not end");
+        assert_eq!(owned(self.root, self.project, "tasks"), "");
+        drop(last);
     }
 }
 
@@ -1340,20 +1364,10 @@ async fn run(case: Case) {
             tokio::time::sleep(member.next_pause(passed)).await;
         };
         let run = host.run(&config, &output_relay, subject.actor(), object, &mut pass);
-        let last = run.await;
-        // Nobody renews a container without control, and the executor ends it.
+        run.await;
+        drop(keeper);
         drop(stop);
         server.await.unwrap();
-        tokio::time::timeout(Duration::from_secs(60), async {
-            while !owned(&root, project, "containers").is_empty() {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-        })
-        .await
-        .expect("the last container did not end");
-        assert_eq!(owned(&root, project, "tasks"), "");
-        drop(last);
-        drop(keeper);
         clock_worker.abort();
         return;
     }
