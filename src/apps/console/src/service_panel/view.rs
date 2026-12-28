@@ -17,19 +17,22 @@ use super::{
     ServicePanel,
 };
 use crate::{
-    kit::{self, Icon},
+    kit::{self, hue, timeline::Line, Icon},
     model::{
         format,
         live::LiveState,
         route::Route,
-        services::{self, Copy, CopyState},
+        services::{self, Copy, CopyState, Rest},
         text::{permanent as shared, services as list_words, TRY_AGAIN},
+        usage::{self, Measure, Usage},
     },
     screens,
 };
 
 /// The narrowest card for a number.
 const CARD: f32 = 140.;
+/// The narrowest chart. The panel has them below each other.
+const CHART: f32 = 240.;
 /// The narrowest card for a node, where a state and its copy fit on a line.
 const NODE_CARD: f32 = 156.;
 /// The narrowest column of the panel when it is a screen of its own.
@@ -92,18 +95,24 @@ impl ServicePanel {
         let word = words::glance(&glance);
         let status = list_words::status_of(service, copies);
         let count = match glance {
-            Glance::All(CopyState::Healthy) => list_words::count(copies.len()),
+            Glance::All(CopyState::Healthy) => Some(list_words::count(copies.len())),
             Glance::Removing => {
                 let left = list_words::count(copies.len());
-                format!("{left} left")
+                Some(format!("{left} left"))
             }
-            _ => status.clone(),
+            Glance::Rest(rest) => words::since(rest),
+            _ => Some(status.clone()),
+        };
+        let name = match glance {
+            // It starts with the word already.
+            Glance::Rest(_) => status,
+            _ => format!("{word}. {status}"),
         };
         let colors = colors(cx);
         div()
             .id("glance")
             .role(Role::Group)
-            .aria_label(SharedString::from(format!("{word}. {status}")))
+            .aria_label(SharedString::from(name))
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -115,11 +124,177 @@ impl ServicePanel {
                     })
                     .child(look::status("state", glance.tone(), word, cx)),
             )
-            .child(
+            .children(count.map(|count| {
                 said("count", count)
                     .text_size(px(12.))
-                    .text_color(colors.quiet),
+                    .text_color(colors.quiet)
+            }))
+            .into_any_element()
+    }
+
+    /// What the copies use, over the last hour and against their limit. Where
+    /// the use is not known, the limits alone.
+    fn usage(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
+        let colors = colors(cx);
+        let reading = self.usage.as_ref().map(|(_, usage, _)| usage.read(cx));
+        let failed = match reading.map(|usage| usage.state()) {
+            Some(LiveState::Failed(wording)) => Some(wording.what.as_ref()),
+            _ => None,
+        };
+        let unknown = Usage::default();
+        let used = self.used.as_ref().unwrap_or(&unknown);
+        let quiet = |id: usize, text: String| {
+            said(("why", id), text)
+                .text_size(px(12.))
+                .text_color(colors.quiet)
+        };
+        let messages = used.messages();
+        let messages = messages.iter().enumerate().map(|(index, (text, copies))| {
+            quiet(index + 1, words::no_numbers(text, copies, used.copies()))
+        });
+        let answered = self.used.is_some() || failed.is_some();
+        if answered && !used.is_known() {
+            let unread = failed.map(|_| {
+                let reload: Reload = |this, cx| {
+                    if let Some((_, usage, _)) = &this.usage {
+                        usage.update(cx, |live, cx| live.reload(cx));
+                    }
+                };
+                self.unread("use-unread", words::USE_UNREAD, reload, cx)
+            });
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(self.limits(service, cx))
+                .children(messages)
+                .children(unread)
+                .into_any_element();
+        }
+        let old = failed.filter(|_| self.used.is_some());
+        let needs = services::needs(&service.spec);
+        let charts = [
+            (Measure::Processor, needs.cpu_millicores, hue::processor(cx)),
+            (Measure::Memory, needs.memory_bytes, hue::memory(cx)),
+        ]
+        .map(|(measure, limit, color)| self.chart(used, measure, limit, color, old.is_none(), cx));
+        div()
+            .id("usage")
+            .role(Role::Group)
+            .aria_label(words::USE)
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().flex().flex_wrap().gap(px(16.)).children(charts))
+            .children(old.map(|what| quiet(0, words::no_newer(what))))
+            .children(messages)
+            .into_any_element()
+    }
+
+    fn chart(
+        &self,
+        used: &Usage,
+        measure: Measure,
+        limit: u64,
+        color: Hsla,
+        answers: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let colors = colors(cx);
+        let title = words::measure(measure, used.copies() > 1);
+        let last = used.busiest(measure);
+        let value = match last {
+            Some(last) => words::used(measure, last.value, limit),
+            None => words::limit(measure, limit),
+        };
+        let current = answers && last.is_some_and(|last| last.current);
+        let close = current
+            && limit > 0
+            && last.is_some_and(|last| last.value as f64 >= limit as f64 * usage::CLOSE);
+        let peak = used.peak(measure);
+        // Something may use more than its limit for a moment.
+        let top = peak.unwrap_or(0).max(limit).max(1) as f32;
+        let lines = used.lines(measure).into_iter().map(|(replica, runs)| Line {
+            parts: runs
+                .into_iter()
+                .map(|run| run.into_iter().map(|(x, y)| (x, y as f32 / top)).collect())
+                .collect(),
+            first: last.is_none_or(|last| last.replica == replica),
+        });
+        let name = words::chart(
+            &title,
+            &value,
+            peak.map(|peak| words::used(measure, peak, limit)),
+            last.map(|_| current),
+        );
+        let id = match measure {
+            Measure::Processor => "processor",
+            Measure::Memory => "memory",
+        };
+        let limit = (limit > 0).then_some(limit as f32 / top);
+        let color = if close { hue::full(cx) } else { color };
+        // What the dashed line is, or that the use is close to it.
+        let mark = if close {
+            look::status("close", Tone::Warning, words::CLOSE_TO_LIMIT, cx).into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .when(limit.is_some(), |this| {
+                    this.child(kit::timeline::limit_mark(cx))
+                        .child(words::LIMIT)
+                })
+                .into_any_element()
+        };
+        let axis = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .text_size(px(12.))
+            .text_color(colors.quiet)
+            .child(words::HOUR_AGO)
+            .child(mark)
+            .child(words::NOW);
+        div()
+            .id(id)
+            .flex_grow(1.)
+            .flex_shrink(1.)
+            .flex_basis(px(CHART))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        said("name", title)
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(colors.quiet),
+                    )
+                    .child(
+                        said("value", value)
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(!current, |this| this.text_color(colors.quiet)),
+                    ),
             )
+            .child(kit::timeline::timeline(
+                "chart",
+                name,
+                lines.collect(),
+                limit,
+                color,
+                cx,
+            ))
+            .child(axis)
             .into_any_element()
     }
 
@@ -149,11 +324,7 @@ impl ServicePanel {
                 words::PROCESSOR,
                 format::cpu(needs.cpu_millicores),
             ),
-            limit(
-                "memory",
-                words::MEMORY,
-                format::exact_bytes(needs.memory_bytes),
-            ),
+            limit("memory", words::MEMORY, words::size(needs.memory_bytes)),
         ];
         let cards = look::cards("limit-cards", words::LIMITS, limits);
         look::part("limits", words::LIMITS, None, cards, cx)
@@ -206,6 +377,17 @@ impl ServicePanel {
     /// counted by what stands in their way, with what lifts it.
     fn copies(&self, service: &ServiceResource, copies: &[Copy], cx: &App) -> AnyElement {
         let colors = colors(cx);
+        if let (Some(rest), []) = (services::rest(service), copies) {
+            let none = said(
+                "no-copy",
+                match rest {
+                    Rest::Stopping => list_words::NO_COPY_REPORTED,
+                    Rest::Stopped(_) => list_words::NO_COPY,
+                },
+            );
+            let none = none.text_color(colors.quiet);
+            return look::part("copies", words::COPIES, None, none, cx);
+        }
         let nodes = self.service.read(cx).nodes(cx);
         let several = copies.len() > 1;
         let cards = facts::by_node(copies).into_iter().map(|(at, here)| {
@@ -434,7 +616,7 @@ impl ServicePanel {
                     cx,
                 ))
             }));
-            let size = said("size", size.map(words::volume_size).unwrap_or_default())
+            let size = said("size", size.map(words::size).unwrap_or_default())
                 .flex_none()
                 .text_color(colors.quiet);
             ended(index, Kind::Volume, text, size, cx)
@@ -468,7 +650,16 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.remove(window, cx))
         };
+        let stop_or_start: Act = |this, window, cx| {
+            this.service
+                .update(cx, |service, cx| service.stop_or_start(window, cx))
+        };
+        let (id, label) = match services::rest(service) {
+            None => ("stop", list_words::STOP),
+            Some(_) => ("start", list_words::START),
+        };
         let actions = vec![
+            self.act(id, label, enabled, stop_or_start, cx),
             self.act("change", words::CHANGE, enabled, toggle, cx),
             self.act("remove", list_words::REMOVE, enabled, remove, cx),
         ];
@@ -660,7 +851,7 @@ impl ServicePanel {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
                 body.extend(self.conditions(&service, &copies, cx));
-                body.push(self.limits(&service, cx));
+                body.push(self.usage(&service, cx));
                 body.push(self.copies(&service, &copies, cx));
                 body.extend(self.last_error(&copies, cx));
                 body.push(self.addresses(&service, cx));
@@ -727,10 +918,7 @@ impl ServicePanel {
                 .gap(px(32.))
                 .children(parts)
         };
-        let mut runs = vec![
-            self.limits(&service, cx),
-            self.copies(&service, &copies, cx),
-        ];
+        let mut runs = vec![self.usage(&service, cx), self.copies(&service, &copies, cx)];
         runs.extend(self.last_error(&copies, cx));
         let mut reached = vec![self.addresses(&service, cx)];
         reached.extend(self.volumes(&service, cx));
