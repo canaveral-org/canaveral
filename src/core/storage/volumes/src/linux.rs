@@ -18,11 +18,44 @@ pub fn open_mount_root(path: &Path) -> Result<File, Error> {
 /// service, and a service with little memory waits long for its writes.
 ///
 /// Btrfs stays with the page cache: it checks what it stored against a sum,
-/// which can differ when a page changes during a direct write.
+/// which can differ when a page changes during a direct write. So does a disk
+/// that checks sums itself, which the kernel calls stable writes. The loop
+/// device does not pass that on.
 fn takes_direct_io(disk: BorrowedFd<'_>) -> io::Result<bool> {
     const EXT4: u64 = 0xef53;
     const XFS: u64 = 0x5846_5342;
-    Ok(matches!(fs::fstatfs(disk)?.f_type as u64, EXT4 | XFS))
+    if !matches!(fs::fstatfs(disk)?.f_type as u64, EXT4 | XFS) {
+        return Ok(false);
+    }
+    let device = fs::fstat(disk)?.st_dev;
+    let device =
+        Path::new("/sys/dev/block").join(format!("{}:{}", fs::major(device), fs::minor(device)));
+    // A partition has the settings of its disk.
+    let Some(disk) = [device.clone(), device.join("..")]
+        .into_iter()
+        .find(|disk| disk.join("queue").is_dir())
+    else {
+        return Ok(false);
+    };
+    let read = |file| std::fs::read_to_string(disk.join(file));
+    let integrity = match read("integrity/format") {
+        Ok(format) => Some(format),
+        // A kernel that knows no such disks has no such file.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some("none".into()),
+        Err(_) => None,
+    };
+    Ok(pages_may_change(
+        read("queue/stable_writes").ok().as_deref(),
+        integrity.as_deref(),
+    ))
+}
+
+/// Whether a page may change while this disk writes it. Before Linux 6.11,
+/// `stable_writes` also covers disks with protection information. Since then
+/// only their integrity format tells.
+fn pages_may_change(stable_writes: Option<&str>, integrity: Option<&str>) -> bool {
+    stable_writes.is_some_and(|value| value.trim() == "0")
+        && integrity.is_some_and(|format| matches!(format.trim(), "none" | "nop"))
 }
 
 /// Bind a Linux loop device to the original locked disk description. The
@@ -99,4 +132,25 @@ pub fn loop_backing(device: BorrowedFd<'_>) -> io::Result<(u64, u64)> {
         return Err(io::Error::last_os_error());
     }
     Ok((info.lo_device, info.lo_inode))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pages_may_change;
+
+    #[test]
+    fn pages_stay_still_for_a_disk_that_checks_sums_or_does_not_say() {
+        assert!(pages_may_change(Some("0\n"), Some("none\n")));
+        // Metadata without a sum.
+        assert!(pages_may_change(Some("0\n"), Some("nop\n")));
+        assert!(!pages_may_change(Some("1\n"), Some("none\n")));
+        // Linux 6.11 and later show such a disk only here.
+        assert!(!pages_may_change(Some("0\n"), Some("T10-DIF-TYPE1-CRC\n")));
+        assert!(!pages_may_change(
+            Some("0\n"),
+            Some("EXT-DIF-TYPE1-CRC64\n")
+        ));
+        assert!(!pages_may_change(None, Some("none\n")));
+        assert!(!pages_may_change(Some("0\n"), None));
+    }
 }
