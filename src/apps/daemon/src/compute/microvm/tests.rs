@@ -4,12 +4,18 @@ use canaveral_vm::{
     testing::{Injection, MemoryDriver, Operation},
     BootDisk, ErrorCode, Limits,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 
 #[derive(Clone)]
 struct FakeProvider {
     engine: MemoryDriver,
     kvm: bool,
+    agent: Arc<AtomicBool>,
+    /// How long preparing the disk takes.
+    staging: Duration,
     preparation: Arc<Mutex<Option<(VmSpec, u64, SupervisorToken)>>>,
 }
 
@@ -41,6 +47,7 @@ impl Provider for FakeProvider {
         disk_bytes: u64,
     ) -> canaveral_vm::Result<InstanceHandle> {
         let prepared = self.engine.scoped(owner).prepare(id, spec)?;
+        self.engine.advance(self.staging);
         *self.preparation.lock().unwrap() = Some((spec.clone(), disk_bytes, *owner));
         Ok(prepared.instance)
     }
@@ -100,6 +107,14 @@ impl Provider for FakeProvider {
         }
         Ok(live.map(|p| p.instance))
     }
+
+    fn connect_agent(&self, _: &InstanceHandle, _: Duration) -> io::Result<UnixStream> {
+        if self.agent.load(Ordering::Relaxed) {
+            Ok(UnixStream::pair()?.0)
+        } else {
+            Err(io::ErrorKind::ConnectionRefused.into())
+        }
+    }
 }
 
 struct Fixture {
@@ -119,6 +134,8 @@ impl Fixture {
             provider: FakeProvider {
                 engine: MemoryDriver::new(Uuid::new_v4()),
                 kvm: true,
+                agent: Arc::new(AtomicBool::new(true)),
+                staging: Duration::ZERO,
                 preparation: Default::default(),
             },
             request: EphemeralRequest {
@@ -241,30 +258,30 @@ fn validates_project_image_resources_and_kvm_before_provisioning() {
     let mut request = fx.request.clone();
     request.project.organisation_id = Uuid::new_v4();
     assert!(matches!(
-        runtime.host_spec(&request),
+        runtime.host_spec(&request, Uuid::new_v4()),
         Err(LeaseError::Media(MediaRefusal::ImageMissing))
     ));
     request = fx.request.clone();
     request.spec.image = "/etc/passwd".into();
     assert!(matches!(
-        runtime.host_spec(&request),
+        runtime.host_spec(&request, Uuid::new_v4()),
         Err(LeaseError::Media(MediaRefusal::ImageMissing))
     ));
     request = fx.request.clone();
     request.spec.access.insert(NetworkAccess::Internet);
     assert!(matches!(
-        runtime.host_spec(&request),
+        runtime.host_spec(&request, Uuid::new_v4()),
         Err(LeaseError::Media(MediaRefusal::InvalidShape))
     ));
     request = fx.request.clone();
     request.spec.resources.cpu_millicores = 1999;
     assert!(matches!(
-        runtime.host_spec(&request),
+        runtime.host_spec(&request, Uuid::new_v4()),
         Err(LeaseError::Media(MediaRefusal::InvalidShape))
     ));
     request.spec.resources.cpu_millicores = 5000;
     assert!(matches!(
-        runtime.host_spec(&request),
+        runtime.host_spec(&request, Uuid::new_v4()),
         Err(LeaseError::Media(MediaRefusal::InvalidShape))
     ));
     request = fx.request.clone();
@@ -290,7 +307,98 @@ fn validates_project_image_resources_and_kvm_before_provisioning() {
     let (spec, bytes, _) = preparation.as_ref().unwrap();
     assert_eq!((spec.vcpus, spec.memory_mib, *bytes), (2, 256, 64 * MIB));
     assert_eq!(spec.network, Network::None);
-    assert!(!spec.agent_channel);
+    assert!(spec.agent_channel);
+    // The guest answers for this lease, whatever the image's own arguments say.
+    let lease = fx.request.lease.unwrap().id;
+    let Boot::Kernel { command_line, .. } = &spec.boot else {
+        panic!("a microVM boots a kernel directly");
+    };
+    assert_eq!(*command_line, sandbox_command_line(lease));
+}
+
+#[test]
+fn a_guest_is_ready_only_once_its_agent_answers() {
+    let fx = Fixture::new();
+    let runtime = fx.runtime();
+    fx.provider.agent.store(false, Ordering::Relaxed);
+    let lease = fx.request.lease.unwrap().id;
+    for _ in 0..2 {
+        assert_eq!(
+            apply(&runtime, &fx.request, 10).unwrap(),
+            LeaseProgress::Pending
+        );
+        assert!(runtime.connect_agent(lease).is_err());
+    }
+    assert_eq!(fx.observe().state, VmState::Running);
+    fx.provider.engine.advance(Duration::from_secs(3));
+    fx.provider.agent.store(true, Ordering::Relaxed);
+    let LeaseProgress::Ready { startup } = apply(&runtime, &fx.request, 13).unwrap() else {
+        panic!("the agent answered");
+    };
+    assert!(startup >= Duration::from_secs(3));
+    assert!(runtime.connect_agent(lease).is_ok());
+}
+
+#[test]
+fn slow_preparation_or_a_restart_leaves_the_guest_its_whole_boot_time() {
+    for restart in [false, true] {
+        let mut fx = Fixture::new();
+        let lease = fx.request.lease.as_mut().unwrap();
+        lease.deadline = 10 + 10 * BOOT_LIMIT.as_secs();
+        lease.max_deadline = lease.deadline;
+        fx.provider.agent.store(false, Ordering::Relaxed);
+        if !restart {
+            fx.provider.staging = 2 * BOOT_LIMIT;
+        }
+        let mut waited = Duration::ZERO;
+        let mut runtime = fx.runtime();
+        if restart {
+            // The node process ends after the launch and before the resume.
+            let lost = DriverError::OutcomeUnknown(ErrorCode::ScriptedFailure);
+            fx.provider
+                .engine
+                .inject(Operation::StartPaused, Injection::After, lost);
+            assert!(matches!(
+                apply(&runtime, &fx.request, 10),
+                Err(LeaseError::Driver(error)) if error == lost
+            ));
+            fx.provider.engine.advance(2 * BOOT_LIMIT);
+            waited = 2 * BOOT_LIMIT;
+            runtime = fx.runtime();
+        }
+        assert_eq!(
+            apply(&runtime, &fx.request, 10 + waited.as_secs()).unwrap(),
+            LeaseProgress::Pending
+        );
+        assert_eq!(fx.observe().state, VmState::Running);
+        fx.provider.agent.store(true, Ordering::Relaxed);
+        let LeaseProgress::Ready { startup } =
+            apply(&runtime, &fx.request, 10 + 2 * BOOT_LIMIT.as_secs()).unwrap()
+        else {
+            panic!("the agent answered in time");
+        };
+        assert!(startup >= 2 * BOOT_LIMIT);
+    }
+}
+
+#[test]
+fn a_guest_whose_agent_never_answers_is_removed() {
+    let mut fx = Fixture::new();
+    let lease = fx.request.lease.as_mut().unwrap();
+    lease.deadline = 10 + 2 * BOOT_LIMIT.as_secs();
+    lease.max_deadline = lease.deadline;
+    let runtime = fx.runtime();
+    fx.provider.agent.store(false, Ordering::Relaxed);
+    assert_eq!(
+        apply(&runtime, &fx.request, 10).unwrap(),
+        LeaseProgress::Pending
+    );
+    fx.provider.engine.advance(BOOT_LIMIT);
+    assert_eq!(
+        apply(&runtime, &fx.request, 10 + BOOT_LIMIT.as_secs()).unwrap(),
+        LeaseProgress::Failed
+    );
+    assert!(fx.provider.engine.list().unwrap().is_empty());
 }
 
 #[test]
@@ -447,7 +555,7 @@ fn release_never_claims_an_unrelated_instance_or_cleans_an_unknown_stop() {
     let mut fx = Fixture::new();
     let runtime = fx.runtime();
     let id = fx.request.lease.unwrap().id;
-    let host = runtime.host_spec(&fx.request).unwrap();
+    let host = runtime.host_spec(&fx.request, id).unwrap();
     let foreign = fx.provider.engine.prepare(id, &host).unwrap().instance;
     fx.request.state = EphemeralState::Released;
     assert!(matches!(

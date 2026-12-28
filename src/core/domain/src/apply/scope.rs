@@ -201,6 +201,7 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Co, F, "lab_loss_timing", Composed),
     row(Co, F, "maintenance", Composed),
     row(Co, F, "protected_host_failover", Composed),
+    row(Co, I, "project_canvas", Composed),
     row(Co, I, "subject", Composed),
     row(Co, C, "project_priority", Composed),
     row(Co, C, "subject", Composed),
@@ -228,6 +229,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::HostnameCertificateMaterial(..)
         | K::HostnameAcmeAccount(_)
         | K::HostnameWrappingKey
+        | K::CertificateClock
         | K::HostnameOwner(_)
         | K::HostnameEpoch(_)
         | K::HostnameEpochMaintenance
@@ -321,6 +323,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         K::LeaseCredential(_)
         | K::OrganisationGrant(..)
         | K::ProjectGrant(..)
+        | K::ProjectCanvas(_)
         | K::Password(_)
         | K::AccountMemberships(_)
         | K::MembershipRevision(..)
@@ -371,7 +374,8 @@ fn object_owner(object: &Object) -> Owner {
         Collection::Permanent { resource_kind, .. }
         | Collection::PermanentLive { resource_kind, .. } => kind_owner(resource_kind),
         Collection::PermanentReconcile | Collection::PermanentRuns { .. } => Owner::Execution,
-        Collection::Databases { .. }
+        Collection::Models
+        | Collection::Databases { .. }
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
@@ -419,6 +423,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::AuthorizeHostnameServing { .. }
         | M::ObserveHostnameNode { .. }
         | M::CheckHostnameWrappingKey { .. }
+        | M::SetCertificateClock { .. }
         | M::UpdateHostnameAcmeAccount { .. }
         | M::BeginHostnameOrder { .. }
         | M::UpdateHostnameOrder { .. }
@@ -432,7 +437,11 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::WithdrawIngress { .. }
         | M::ConfirmIngressWithdrawal { .. } => Owner::Network,
         M::RemotePlacement { .. } => Owner::Container,
-        M::CreateDatabase { .. }
+        M::AddModel { .. }
+        | M::SetModelNodes { .. }
+        | M::RemoveModel { .. }
+        | M::ReportModel { .. }
+        | M::CreateDatabase { .. }
         | M::BindDatabase { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
@@ -517,6 +526,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::AcceptSetup { .. }
         | M::SignIn { .. }
         | M::SignOut
+        | M::PlaceCanvasBlocks { .. }
         | M::RefreshOperatorSetup { .. }
         | M::IssueLeaseKey { .. } => Owner::Identity,
         M::SetEphemeralCeiling { .. }

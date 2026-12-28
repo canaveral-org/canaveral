@@ -257,7 +257,7 @@ pub(in crate::apply) fn cluster_guard(
         Mutation::ReplaceNodeEnrolmentKey { node, .. } => {
             guard_node(reader, identity, *node, true)?;
         }
-        Mutation::ConfirmControlSet { node, .. } => {
+        Mutation::ConfirmControlSet { node, .. } | Mutation::ReportModel { node, .. } => {
             guard_node(reader, identity, *node, false)?;
         }
         Mutation::RotateNodeIdentity { node, .. } if matches!(identity, Identity::Node(_)) => {

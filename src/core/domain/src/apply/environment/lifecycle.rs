@@ -239,9 +239,10 @@ pub(in crate::apply) fn prepare(
     rules: CommandRules,
 ) -> Decision<Plan> {
     let at = command.at;
-    let order = match rules {
-        CommandRules::LevelOrder => Order::Levels,
-        _ => Order::Numbers,
+    let order = if rules.level_order() {
+        Order::Levels
+    } else {
+        Order::Numbers
     };
     let mut plan = Plan::new(Applied::Empty);
     match &command.mutation {

@@ -1580,6 +1580,10 @@ enum EncodedCommand {
     LevelOrder {
         level_order: RuleCommand,
     },
+    // Schema 66 recognizes a redirect choice in raw route patches.
+    RouteRedirects {
+        route_redirects: RuleCommand,
+    },
     // Schema 62 recognizes a stopped service in raw service patches.
     ServiceStop {
         service_stop: RuleCommand,
@@ -1647,6 +1651,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(level_order.command),
                 forwarded_by: level_order.forwarded_by,
                 rules: CommandRules::LevelOrder,
+            },
+            EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
+                command: Box::new(route_redirects.command),
+                forwarded_by: route_redirects.forwarded_by,
+                rules: CommandRules::RouteRedirects,
             },
             EncodedCommand::ServiceStop { service_stop } => Self::Command {
                 command: Box::new(service_stop.command),
@@ -1732,6 +1741,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::LevelOrder,
             } => Self::LevelOrder {
                 level_order: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::RouteRedirects,
+            } => Self::RouteRedirects {
+                route_redirects: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
