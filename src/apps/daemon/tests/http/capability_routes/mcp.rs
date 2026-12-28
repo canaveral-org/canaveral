@@ -230,6 +230,9 @@ impl FilesCommands {
                 if open.path == "spoiled" {
                     manifest.sha256 = cap::Manifest::of(b"other").sha256;
                 }
+                if open.path == "endless" {
+                    manifest.bytes = cap::MAX_MANAGED_TRANSFER_BYTES + 1;
+                }
                 json!({"transfer":number,"manifest":manifest})
             }
             cap::Download::Read(read) => {
@@ -741,29 +744,40 @@ async fn mcp_copies_whole_files_to_and_from_the_target() {
     assert_eq!(std::fs::read(&copy).unwrap(), data);
     assert_eq!(steps().last(), Some(&step(10, "files.download close")));
 
+    // A target cannot fill the disk here.
+    let endless = write_args(&scope, 11, from("endless", true));
+    let endless = agent.call("files_download", endless).await;
+    let details = json!({"code":"limit_exceeded","nextMutation":13});
+    assert_eq!(endless["structuredContent"], details);
+    let closed = [
+        step(11, "files.download open"),
+        step(12, "files.download close"),
+    ];
+    assert_eq!(steps(), closed);
+
     // An upload that the target refuses is given up.
     std::fs::write(&here, "too much!").unwrap();
     let full = agent
-        .call("files_upload", write_args(&scope, 11, to(&here)))
+        .call("files_upload", write_args(&scope, 13, to(&here)))
         .await;
     assert_eq!(full["structuredContent"]["code"], "limit_exceeded");
-    assert_eq!(full["structuredContent"]["nextMutation"], 15);
-    assert_eq!(steps().last(), Some(&step(14, "files.upload abort")));
+    assert_eq!(full["structuredContent"]["nextMutation"], 17);
+    assert_eq!(steps().last(), Some(&step(16, "files.upload abort")));
     assert_eq!(target.file.lock().unwrap().as_ref(), Some(&data));
 
     // The numbers go on, also with a file that has no parts.
     std::fs::write(&here, "").unwrap();
     let empty = agent
-        .success("files_upload", write_args(&scope, 15, to(&here)))
+        .success("files_upload", write_args(&scope, 17, to(&here)))
         .await;
-    assert_eq!(empty["structuredContent"]["value"]["nextMutation"], 18);
+    assert_eq!(empty["structuredContent"]["value"]["nextMutation"], 20);
     agent
-        .success("files_download", write_args(&scope, 18, from("data", true)))
+        .success("files_download", write_args(&scope, 20, from("data", true)))
         .await;
     assert_eq!(std::fs::read(&copy).unwrap(), b"");
     *target.file.lock().unwrap() = None;
     let missing = agent
-        .call("files_download", write_args(&scope, 20, from("data", true)))
+        .call("files_download", write_args(&scope, 22, from("data", true)))
         .await;
     assert_eq!(missing["structuredContent"]["code"], "capability_not_found");
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);

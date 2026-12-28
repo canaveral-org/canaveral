@@ -22,6 +22,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const APP_TIMEOUT: Duration = Duration::from_secs(35);
 /// The contract's limit of one part of a file.
 const PART_BYTES: u64 = 32 * 1024;
+/// The contract's limit of a whole file. The target itself says how large its
+/// file is, so without this it could fill the disk of this computer.
+const FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The host decides whether to repeat a tool call, so the client never does.
 pub(in crate::cli) fn limits(options: &mut ClientOptions) {
@@ -642,6 +645,9 @@ struct Part {
 async fn save(calls: &mut Calls, opened: &Value, mut arrival: Arrival) -> Result<Manifest> {
     let invalid = || Problem::local("invalid_api_response");
     let manifest = Manifest::deserialize(&opened["manifest"]).map_err(|_| invalid())?;
+    if manifest.bytes > FILE_BYTES {
+        return Err(Problem::local("limit_exceeded"));
+    }
     let mut offset = 0;
     while offset < manifest.bytes {
         let read = json!({"step": "read", "transfer": opened["transfer"], "offset": offset,
