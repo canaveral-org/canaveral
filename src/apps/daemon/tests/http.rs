@@ -5876,23 +5876,28 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                     verb == "stop"
                 );
                 version = changed["version"].as_u64().unwrap();
+                if verb == "stop" {
+                    let args = call(&["versions", object]);
+                    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+                    let kept = cli(&server, &session, &args).await;
+                    assert_eq!(kept["versions"].as_array().unwrap().len(), 1);
+                    assert_eq!(kept["versions"][0]["generation"], 1);
+                    assert_eq!(kept["versions"][0]["wasReady"], false);
+                    assert_eq!(kept["versions"][0]["changedBy"]["kind"], "person");
+                    assert!(kept["versions"][0]["changedAt"].is_u64());
+                    let earlier = kept["versions"][0]["spec"]["name"].clone();
+                    assert_ne!(earlier, "edited-fixture");
+                    let args = call(&["rollback", object, "--to", "1", "--data-stays"]);
+                    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+                    let back = cli(&server, &session, &args).await;
+                    assert_eq!(back["spec"]["name"], earlier);
+                    let config = &back["spec"]["workload"]["config"];
+                    assert_eq!(
+                        (&config["replicas"], &config["stopped"]),
+                        (&json!(1), &json!(true))
+                    );
+                }
             }
-            let args = call(&["versions", object]);
-            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-            let kept = cli(&server, &session, &args).await;
-            assert_eq!(kept["versions"].as_array().unwrap().len(), 1);
-            assert_eq!(kept["versions"][0]["generation"], 1);
-            assert_eq!(kept["versions"][0]["wasReady"], false);
-            assert_eq!(kept["versions"][0]["changedBy"]["kind"], "person");
-            assert!(kept["versions"][0]["changedAt"].is_u64());
-            let earlier = kept["versions"][0]["spec"]["name"].clone();
-            assert_ne!(earlier, "edited-fixture");
-            let args = call(&["rollback", object, "--to", "1", "--data-stays"]);
-            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-            let back = cli(&server, &session, &args).await;
-            assert_eq!(back["spec"]["name"], earlier);
-            assert_eq!(back["spec"]["workload"]["config"]["replicas"], 1);
-            version = back["version"].as_u64().unwrap();
             version
         } else {
             4

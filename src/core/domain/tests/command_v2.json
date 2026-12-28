@@ -277,6 +277,8 @@
     {"version":"1","outcome":{"kind":"rejected","value":"permanent_report_authority"}},
     {"version":"1","outcome":{"kind":"rejected","value":"permanent_report_stale"}},
     {"version":"1","outcome":{"kind":"rejected","value":"permanent_placement_stale"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"service_version_not_kept"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"service_version_volume_missing"}},
     {"version":"1","outcome":{"kind":"rejected","value":"service_clock_unavailable"}},
     {"version":"1","outcome":{"kind":"rejected","value":"ephemeral_intent_conflict"}},
     {"version":"1","outcome":{"kind":"rejected","value":"ephemeral_transition"}},

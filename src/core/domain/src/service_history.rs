@@ -1,6 +1,8 @@
 //! The earlier settings of a service, kept so that it can go back to them.
 
-use crate::{PermanentSpec, ServiceImages, Timestamp, Version};
+use crate::permanent::PermanentSpec;
+use canaveral_domain_container::ServiceImages;
+use canaveral_domain_foundation::{Timestamp, Version};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

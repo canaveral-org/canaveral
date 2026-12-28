@@ -2,10 +2,6 @@
 
 use super::ServiceView;
 use crate::apply::*;
-use crate::{
-    KeptServiceVersion, ServiceChange, ServiceChangeActor, ServiceVersion, ServiceVersions,
-    VolumeState, MAX_SERVICE_VERSIONS,
-};
 
 fn history(reader: &impl Reader, object: Object) -> StorageResult<ServiceHistory> {
     match ServiceView::of(object) {

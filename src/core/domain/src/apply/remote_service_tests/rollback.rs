@@ -106,6 +106,11 @@ fn a_bad_release_goes_back_to_the_settings_and_images_that_worked() {
         report(&mut tx, ended, 3, RemoteResult::Absent);
     }
     drive(&mut tx, object);
+    // They ended together, so the hosts first remove the project's network.
+    for host in [HOST, SECOND] {
+        confirm_network_cleanup(&mut tx, object, host);
+    }
+    drive(&mut tx, object);
     for replica in 0..3 {
         let work = work(&tx, object, replica);
         assert_eq!(work.permit.generation, 3);
