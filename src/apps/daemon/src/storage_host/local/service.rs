@@ -8,16 +8,18 @@ use canaveral_domain::{
     VolumeOperation,
 };
 use canaveral_volume::{
-    AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Exposure, Floors, Identity,
-    LocalVolumes, Observation, Outcome, Refusal, Request, VolumeId, VolumeState,
+    AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Floors, Identity, LocalVolumes,
+    Observation, Outcome, Refusal, Request, VolumeId, VolumeState,
 };
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+pub use filesystem::not_held;
+#[cfg(target_os = "linux")]
 pub(crate) use linux::unpin;
 #[cfg(target_os = "linux")]
-pub use linux::{ServiceMount, ServiceVolume};
+pub use linux::{release_mount, ServiceMount, ServiceVolume};
 
 /// Match a node-scoped committed floor and dispatch before handing a service
 /// any disk capability. The operation must belong to this exact execution.
@@ -78,8 +80,11 @@ fn acquire_writer(
     request: Request,
     floors: &Floors,
 ) -> Result<Attachment, VolumeFault> {
+    // Control attaches only a copy it counts as released. A journal that
+    // still names an older writer means that control was restored from a
+    // backup and does not know that writer.
     let reply = engine
-        .attach(request, Exposure::Path, floors)
+        .attach_after_lapsed_writer(request, floors)
         .map_err(fault)?;
     let (issued, attachment) = match reply {
         AttachReply {
@@ -420,20 +425,15 @@ pub(super) mod tests {
         panic!("nothing holds the disk")
     }
 
-    fn restarted_writer() -> (tempfile::TempDir, LocalVolumeDriver, WriterJob, Attachment) {
-        use crate::storage_host::VolumeDriver;
-        let (node, work, attach, mut floor) = fixture();
-        let object = canaveral_domain::volume_object(
-            work.object.collection.project().unwrap(),
-            Uuid::from_u128(6),
-        );
-        floor.volume_id = volume_engine_id(object);
-        let (directory, engine, writer) =
-            attached_disk(attach_request(node, work, attach, floor).unwrap(), floor);
-        drop(engine);
-        let mut copy = VolumeCopy {
+    /// The copy as control has it after it sent `attach`.
+    pub(super) fn attached_copy(
+        work: PermanentWork,
+        attach: VolumeDispatch,
+        floor: VolumeEngineFloor,
+    ) -> VolumeCopy {
+        VolumeCopy {
             id: floor.copy_id,
-            node,
+            node: work.node(),
             reserved_bytes: 4096,
             engine_generation: floor.generation,
             engine_consumer: attach.engine_consumer,
@@ -454,7 +454,21 @@ pub(super) mod tests {
                 .unwrap(),
             ),
             dispatch: None,
-        };
+        }
+    }
+
+    fn restarted_writer() -> (tempfile::TempDir, LocalVolumeDriver, WriterJob, Attachment) {
+        use crate::storage_host::VolumeDriver;
+        let (node, work, attach, mut floor) = fixture();
+        let object = canaveral_domain::volume_object(
+            work.object.collection.project().unwrap(),
+            Uuid::from_u128(6),
+        );
+        floor.volume_id = volume_engine_id(object);
+        let (directory, engine, writer) =
+            attached_disk(attach_request(node, work, attach, floor).unwrap(), floor);
+        drop(engine);
+        let mut copy = attached_copy(work, attach, floor);
         copy.dispatch = Some(VolumeDispatch {
             restore: None,
             operation_id: 3,
@@ -542,6 +556,31 @@ pub(super) mod tests {
         assert!(driver
             .recover_service_writer(node, &job, || panic!("newer epoch"), no_mount)
             .is_err());
+    }
+
+    #[test]
+    fn a_restored_control_node_attaches_over_a_writer_it_does_not_know() {
+        let (_dir, driver, job, writer) = restarted_writer();
+        let engine = driver.engine.as_ref().unwrap();
+        let floors = floors(&[job.floor]).unwrap();
+        let next = Request {
+            operation: nonzero(1 << 33).unwrap(),
+            identity: Identity {
+                epoch: nonzero(1 << 32).unwrap(),
+                consumer: ConsumerId::try_from(Uuid::from_u128(77)).unwrap(),
+                ..writer.identity()
+            },
+        };
+        // The old writer may still run. Asking again later still works.
+        for _ in 0..2 {
+            assert!(matches!(
+                acquire_writer(engine, next, &floors),
+                Err(VolumeFault::Busy)
+            ));
+        }
+        drop(writer);
+        let writer = acquire_writer(engine, next, &floors).unwrap();
+        assert_eq!(writer.identity(), next.identity);
     }
 
     #[test]

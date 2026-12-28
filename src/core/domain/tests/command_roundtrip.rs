@@ -391,18 +391,6 @@ fn samples() -> Golden {
             object: remote_service,
             replica: 0,
         }),
-        remote(RemotePlacement::Move {
-            object: remote_service,
-            next: ServiceMove::Cover { home: 0 },
-        }),
-        remote(RemotePlacement::Move {
-            object: remote_service,
-            next: ServiceMove::Vacate { replica: 0 },
-        }),
-        remote(RemotePlacement::Move {
-            object: remote_service,
-            next: ServiceMove::Retire { slot: 31 },
-        }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
             node: remote_node,
@@ -1077,6 +1065,19 @@ fn samples() -> Golden {
         ),
         (
             Actor::Node(node),
+            Mutation::AdmitOfferedEphemeral {
+                expected: EphemeralAdmission {
+                    project,
+                    request_id: id,
+                    generation: 7,
+                    node,
+                    expected_revision: 3,
+                },
+                lease_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
             Mutation::ReadyEphemeral {
                 project,
                 request_id: id,
@@ -1176,7 +1177,6 @@ fn samples() -> Golden {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 3,
-            engine: None,
             containers: vec![
                 ServiceContainer {
                     name: "web".into(),
@@ -1501,7 +1501,6 @@ fn samples() -> Golden {
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
         engine: DatabaseEngine::Postgresql,
-        server: None,
     };
     let model_spec = ModelSpec {
         repository: "example/tiny".into(),
@@ -1594,43 +1593,7 @@ fn samples() -> Golden {
             Mutation::CreateDatabase {
                 object: database,
                 spec: database_spec.clone(),
-                launch: None,
             },
-        ),
-        (
-            Actor::Session(verifier),
-            Mutation::CreateDatabase {
-                object: database,
-                spec: DatabaseSpec {
-                    server: Some(DatabaseServer {
-                        node_id: Some(id),
-                        ..DatabaseServer::default()
-                    }),
-                    ..database_spec.clone()
-                },
-                launch: Some(Box::new(postgresql_launch())),
-            },
-        ),
-        (
-            Actor::Session(verifier),
-            Mutation::SetDatabaseRunning {
-                object: database,
-                start: Some(Box::new(DatabaseStart {
-                    server: DatabaseServer::default(),
-                    launch: postgresql_launch(),
-                })),
-            },
-        ),
-        (
-            Actor::Session(verifier),
-            Mutation::SetDatabaseRunning {
-                object: database,
-                start: None,
-            },
-        ),
-        (
-            Actor::Session(verifier),
-            Mutation::DeleteDatabase { object: database },
         ),
         (
             Actor::Session(verifier),
@@ -1899,8 +1862,6 @@ fn samples() -> Golden {
             version,
             spec: database_spec,
             service_id: Some(id),
-            runtime: None,
-            status: None,
         })),
         Resource::VolumeSnapshot(Box::new(VolumeSnapshot {
             id,
@@ -1909,7 +1870,6 @@ fn samples() -> Golden {
             volume: VolumeSnapshotSource {
                 id,
                 name: "fixture-volume".into(),
-                database: false,
             },
             node_id: id,
             size_bytes: 4096,
@@ -2177,8 +2137,7 @@ fn command_roundtrip() {
                 matches!(
                     action["step"].as_str(),
                     Some(
-                        "move"
-                            | "release"
+                        "release"
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"

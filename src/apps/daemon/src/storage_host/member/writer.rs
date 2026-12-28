@@ -58,6 +58,13 @@ impl WriterReceipt {
             proof: dispatch.proof_id,
         })
     }
+
+    fn answers(&self, step: &RemoteVolumeWork) -> bool {
+        let (RemoteVolumeWork::Grant { work }
+        | RemoteVolumeWork::Prepare { work, .. }
+        | RemoteVolumeWork::Release { work, .. }) = step;
+        work.permit.id == self.permit
+    }
 }
 
 impl WriterJob {
@@ -130,16 +137,30 @@ impl Member<'_> {
         notify: impl Fn(),
     ) -> Result<Reply, ErrorCode> {
         let owner = VolumeAuthority { node: self.host };
-        let query = QueryKind::RemoteVolumeWork {
-            after,
-            enrolment_key: self.enrolment_key.into(),
-            controller: self.controller,
-            time: now()?,
-        };
-        let View::RemoteVolumeWork { step, next_after } =
-            owner.read(store, query).await.map_err(unavailable)??
-        else {
-            return Err(HELD);
+        let mut from = after;
+        let (step, next_after) = loop {
+            let query = QueryKind::RemoteVolumeWork {
+                after: from,
+                enrolment_key: self.enrolment_key.into(),
+                controller: self.controller,
+                time: now()?,
+            };
+            let View::RemoteVolumeWork { step, next_after } =
+                owner.read(store, query).await.map_err(unavailable)??
+            else {
+                return Err(HELD);
+            };
+            // An earlier run can have got a step since the host asked for
+            // this one. That one waits for its own turn.
+            let other = match (&step, receipt) {
+                (Some(step), Some(receipt)) => !receipt.answers(step.as_ref()),
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if !other || next_after.is_none() {
+                break (step, next_after);
+            }
+            from = next_after;
         };
         let Some(step) = step else {
             return if receipt.is_some() {
@@ -338,7 +359,13 @@ fn writer_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use canaveral_domain::{
+        Batch, Collection, Command, Cursor, NodeActor, Outcome, PermanentKind, PermanentProtection,
+        ProjectScope, Query, ReadResult, ReportPermit, Scope, ServiceVolumeCopy, StorageResult,
+        Versioned,
+    };
     use serde_json::json;
+    use std::sync::Mutex;
 
     #[test]
     fn a_volume_that_grows_while_its_service_starts_lets_the_others_attach() {
@@ -381,6 +408,121 @@ mod tests {
         assert_eq!(turn(VolumeOperation::Grow, 8192, true), Ok(false));
         assert_eq!(turn(VolumeOperation::Grow, 4096, true), Ok(true));
         assert_eq!(turn(VolumeOperation::Grow, 8192, false), Err(HELD));
+    }
+
+    /// The host asked for the step of the second run. Before its receipt
+    /// arrives, the first run gets a step too.
+    struct TwoRuns {
+        steps: [RemoteVolumeWork; 2],
+        cursors: [Uuid; 2],
+        read: Mutex<Vec<QueryKind>>,
+    }
+
+    impl Store for TwoRuns {
+        async fn propose(&self, _: Command) -> StorageResult<Outcome> {
+            panic!("the receipt changes nothing yet")
+        }
+        async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
+            self.read.lock().unwrap().push(query.kind.clone());
+            let QueryKind::RemoteVolumeWork { after, .. } = query.kind else {
+                return Ok(Err(HELD));
+            };
+            let next = after.map_or(Some(0), |after| {
+                let at = self.cursors.iter().position(|cursor| *cursor == after);
+                at.map(|at| at + 1).filter(|at| *at < self.steps.len())
+            });
+            Ok(Ok(Versioned {
+                cursor: Cursor::default(),
+                value: View::RemoteVolumeWork {
+                    step: next.map(|at| Box::new(self.steps[at].clone())),
+                    next_after: next.map(|at| self.cursors[at]),
+                },
+            }))
+        }
+        async fn changes(&self, _: Scope, _: Cursor) -> ReadResult<Batch> {
+            panic!("a receipt follows no changes")
+        }
+    }
+
+    #[tokio::test]
+    async fn a_receipt_finds_its_run_behind_one_that_got_a_step_meanwhile() {
+        let host = NodeActor {
+            node_id: Uuid::from_u128(2),
+            incarnation: 1,
+        };
+        let project = ProjectScope {
+            organisation_id: Uuid::from_u128(3),
+            project_id: Uuid::from_u128(4),
+        };
+        let release = |permit: Version| RemoteVolumeWork::Release {
+            work: PermanentWork {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project,
+                        resource_kind: PermanentKind::Service,
+                    },
+                    id: Uuid::from_u128(5),
+                },
+                replica: permit as u16,
+                permit: ReportPermit {
+                    id: permit,
+                    reservation_revision: Some(1),
+                    protection: PermanentProtection::Local,
+                    node: host,
+                    generation: 1,
+                },
+            },
+            copies: vec![ServiceVolumeCopy {
+                object: volume_object(project, Uuid::from_u128(permit.into())),
+                copy_id: Uuid::from_u128(7),
+                generation: 1,
+                epoch: 1,
+            }],
+        };
+        let store = TwoRuns {
+            steps: [release(1), release(2)],
+            cursors: [Uuid::from_u128(11), Uuid::from_u128(12)],
+            read: Mutex::default(),
+        };
+        let member = Member {
+            controller: host,
+            host,
+            enrolment_key: "key",
+            organisation_id: project.organisation_id,
+        };
+        let time = || {
+            Ok(PlacementTime {
+                boot: Uuid::from_u128(1),
+                elapsed_nanos: 1,
+            })
+        };
+        let report = async |permit| {
+            let receipt = WriterReceipt {
+                volume: Uuid::nil(),
+                copy: Uuid::from_u128(7),
+                permit,
+                epoch: 1,
+                generation: 1,
+                operation: 1,
+                proof: None,
+            };
+            let reply = member.writer(&store, None, Some(&receipt), time, || {});
+            let error = reply.await.unwrap_err();
+            let read = std::mem::take(&mut *store.read.lock().unwrap());
+            let copies = read.into_iter().filter_map(|kind| {
+                let QueryKind::VolumeCopy { object } = kind else {
+                    return None;
+                };
+                Some(object.id)
+            });
+            (error, copies.collect::<Vec<_>>())
+        };
+        // Each receipt reaches the volume of its own run, and only that one.
+        for permit in [1, 2] {
+            let volume = Uuid::from_u128(permit.into());
+            assert_eq!(report(permit).await, (HELD, vec![volume]));
+        }
+        assert_eq!(report(3).await, (DENIED, vec![]));
     }
 
     #[test]
