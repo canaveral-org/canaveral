@@ -101,12 +101,10 @@ impl Provider for Things {
             | Action::ConnectFrom
             | Action::ConnectTo
             | Action::Disconnect
-            | Action::Remove => {
-                Err(Refusal::new(match thing {
-                    Thing::Volume(_) => text::NOT_YET,
-                    Thing::Route(_) | Thing::Service(_) => text::NOT_HERE,
-                }))
-            }
+            | Action::Remove => Err(Refusal::new(match thing {
+                Thing::Volume(_) => text::NOT_YET,
+                Thing::Route(_) | Thing::Service(_) => text::NOT_HERE,
+            })),
         })
     }
 }
