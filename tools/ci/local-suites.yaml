@@ -96,6 +96,14 @@ core/restore-linux:
     - run: cargo build -p canaverald -p canaveral-cli --locked
     - run: bash tools/lab/mesh/test-restore-linux.sh target/debug
 
+core/linux-https-wire:
+  platforms: [ubuntu-24.04]
+  requires: Disposable Linux guest with conntrack, Go, iproute2, Node, nftables and openssl. It downloads the pinned containerd and runc.
+  steps:
+    - run: cargo build -p canaveral-cli --locked
+    - run: cargo test -p canaverald --features lab-acme-authority --locked --test https_linux_wire -- --ignored --nocapture
+    - run: node tools/ci/check-coverage.mjs --job core/linux-https-wire
+
 core/apple-helper:
   platforms: [macos-26]
   steps:
