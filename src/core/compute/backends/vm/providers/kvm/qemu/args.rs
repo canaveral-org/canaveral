@@ -46,12 +46,13 @@ pub(super) fn validate(spec: &VmSpec, directory: &Path) -> io::Result<()> {
     if spec.disk.base.starts_with(directory) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    for name in [
-        super::AGENT_SOCKET,
-        QMP_SOCKET,
-        super::WATCH_SOCKET,
-        SCREEN_SOCKET,
-    ] {
+    // The screen has the longest name. Only a guest that has one may be
+    // refused for it.
+    let screen = matches!(spec.boot, Boot::Lasting(_)).then_some(SCREEN_SOCKET);
+    for name in [super::AGENT_SOCKET, QMP_SOCKET, super::WATCH_SOCKET]
+        .into_iter()
+        .chain(screen)
+    {
         rustix::net::SocketAddrUnix::new(directory.join(name))?;
     }
     match &spec.network {
@@ -301,6 +302,7 @@ fn lasting_devices(
 mod tests {
     use super::*;
     use crate::BootDisk;
+    use std::path::PathBuf;
 
     fn spec() -> VmSpec {
         VmSpec {
@@ -415,6 +417,18 @@ mod tests {
         refused(|spec| link(spec).mac = [0; 6]);
         refused(|spec| link(spec).tap = "tap0,script=/bad".into());
         refused(|spec| link(spec).namespace = "../netns".into());
+    }
+
+    #[test]
+    fn only_a_guest_with_a_screen_needs_room_for_its_socket() {
+        // A socket path holds 108 bytes.
+        let longest = 108 - "/watch.sock".len();
+        let directory = PathBuf::from(format!("/{}", "s".repeat(longest - 1)));
+        assert!(validate(&spec(), &directory).is_ok());
+        assert!(validate(&lasting_spec(), &directory).is_err());
+        assert!(validate(&spec(), &directory.with_extension("s")).is_err());
+        let shorter = PathBuf::from(format!("/{}", "s".repeat(longest - 2)));
+        assert!(validate(&lasting_spec(), &shorter).is_ok());
     }
 
     #[test]

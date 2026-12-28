@@ -3,16 +3,17 @@
 //! A disk is complete once it has its final name: it is written and synced
 //! under another name first, so a crash or a full disk leaves nothing a
 //! guest could boot from. The whole size is reserved up front, so a guest
-//! cannot run out of space that its disk appears to have.
+//! cannot run out of space that its disk appears to have. One call works on
+//! a directory at a time, and a finished disk is never replaced.
 use super::{disk, process, quiet_command, wait_tool_until, wire::BootInstant, QemuDriver};
 use crate::{Boot, BootDisk, LastingBoot, VmSpec};
-use rustix::fs::{fallocate, FallocateFlags, OFlags};
+use rustix::fs::{fallocate, renameat_with, FallocateFlags, OFlags, RenameFlags, CWD};
 use std::{
     fs::{self, File, OpenOptions},
     io,
     os::{
         fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt},
+        unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
     },
     path::Path,
     time::Duration,
@@ -20,6 +21,7 @@ use std::{
 
 pub(super) const DISK: &str = "disk.raw";
 const PARTIAL: &str = "disk.partial";
+const LOCK: &str = "disk.lock";
 const VARIABLES_PARTIAL: &str = "firmware-vars.partial";
 /// Partition tables and guests align to this. A disk is a multiple of it.
 const ALIGNMENT: u64 = 1 << 20;
@@ -37,7 +39,8 @@ impl QemuDriver {
     /// Make sure `boot` has a disk of `bytes` and firmware settings. Only a
     /// disk that does not exist yet is written from the qcow2 `image`. An
     /// existing disk keeps its contents and can grow, never shrink. No guest
-    /// may be using it.
+    /// may be using it. While another call works on the same directory, this
+    /// one fails with `TimedOut` and changes nothing.
     pub fn provision(
         &self,
         boot: &LastingBoot,
@@ -53,6 +56,12 @@ impl QemuDriver {
         if bytes == 0 || !bytes.is_multiple_of(ALIGNMENT) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        // A caller can give up on a long copy and try again while the first
+        // call still writes.
+        let _lock = disk::lock_path(
+            &boot.directory.join(LOCK),
+            BootInstant::after(Duration::ZERO),
+        )?;
         let outcome = match open_existing(&boot.directory.join(DISK), true) {
             Ok(disk) => {
                 grow(&disk, bytes)?;
@@ -84,6 +93,7 @@ impl QemuDriver {
 
     fn write_disk(&self, directory: &Path, image: &BootDisk, bytes: u64) -> io::Result<()> {
         let (base, stamp) = disk::open_base(&image.base, &image.sha256, None, directory)?;
+        self_contained(&base)?;
         let partial = directory.join(PARTIAL);
         let file = fresh(&partial)?;
         let write = || -> io::Result<()> {
@@ -99,12 +109,38 @@ impl QemuDriver {
             wait_tool_until(child, BootInstant::after(COPY_TIMEOUT))?;
             stamp.verify(&base)?;
             file.sync_all()?;
-            fs::rename(&partial, directory.join(DISK))
+            renameat_with(
+                CWD,
+                &partial,
+                CWD,
+                directory.join(DISK),
+                RenameFlags::NOREPLACE,
+            )?;
+            Ok(())
         };
         write().inspect_err(|_| {
             let _ = fs::remove_file(&partial);
         })
     }
+}
+
+/// A qcow2 header can name other files for its contents. The digest does not
+/// cover those, and they could be any file this process can read.
+fn self_contained(image: &File) -> io::Result<()> {
+    const EXTERNAL_DATA: u8 = 1 << 2;
+    let mut header = [0; 80];
+    image.read_exact_at(&mut header, 0)?;
+    let version = &header[4..8];
+    let backing_file = &header[8..16];
+    let external = version == [0, 0, 0, 3] && header[79] & EXTERNAL_DATA != 0;
+    if &header[..4] != b"QFI\xfb"
+        || !matches!(version, [0, 0, 0, 2 | 3])
+        || backing_file != [0; 8]
+        || external
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
 }
 
 fn fresh(path: &Path) -> io::Result<File> {
