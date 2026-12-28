@@ -253,6 +253,26 @@ pub fn tile_name(item: &Tile) -> String {
     parts.join(", ")
 }
 
+/// Where the app that is lit up runs, such as "web is on 3 machines".
+pub fn spread(item: &Tile, machines: usize) -> String {
+    let name = tile(item);
+    match machines {
+        0 => format!("{name} is on no known machine"),
+        1 => format!("{name} is on 1 machine"),
+        machines => format!("{name} is on {machines} machines"),
+    }
+}
+
+/// The button that lights up an app wherever it is, or stops that.
+pub fn light(item: &Tile, lit: bool) -> String {
+    let name = tile(item);
+    if lit {
+        format!("Stop lighting up {name}")
+    } else {
+        format!("Light up {name}")
+    }
+}
+
 /// The button that opens what a tile stands for.
 pub fn open_tile(item: &Tile) -> String {
     match &item.project {

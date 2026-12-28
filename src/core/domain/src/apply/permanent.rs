@@ -2266,13 +2266,31 @@ fn hold_condition(run: &PermanentRun) -> Option<PermanentCondition> {
     Some(PermanentCondition {
         kind: PermanentConditionType::HostUncertain,
         reason: reason.into(),
-        message: Some(format!(
-            "Replica {}, permit {}",
-            run.work.replica, run.work.permit.id
-        )),
+        message: Some(hold_message(run.work)),
         choices: vec!["observe_again".into(), "clear_hold".into()],
         since: None,
     })
+}
+
+/// How a hold names its run.
+pub(super) fn hold_message(work: PermanentWork) -> String {
+    format!("Replica {}, permit {}", work.replica, work.permit.id)
+}
+
+/// The runs on other hosts that are held at their start, and whether their
+/// launch was never confirmed.
+pub(super) fn held_remote_starts(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Vec<(PermanentWork, bool)>> {
+    Ok(runs(reader, object)?
+        .into_values()
+        .filter(|run| {
+            run.hold == Some(PermanentHold::Start)
+                && run.first_dispatch == Some(remote_operation(run.work))
+        })
+        .map(|run| (run.work, run.sample.is_none()))
+        .collect())
 }
 
 fn is_run_condition(condition: &PermanentCondition) -> bool {

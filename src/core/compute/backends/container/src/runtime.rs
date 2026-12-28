@@ -210,9 +210,15 @@ pub(crate) trait Engine: Send {
     fn fence_execution(&mut self, _: &Target<'_>) -> Result<(), Error> {
         Err(Error::EngineUnavailable)
     }
-    /// Asks every running member to end by itself. Proves nothing.
-    fn request_stop(&mut self, _: &Target<'_>, _signal: u32) -> Result<(), Error> {
-        Err(Error::EngineUnavailable)
+    /// Sends `signal` to one running member, or returns false for one that
+    /// would not act on it.
+    fn request_exit(
+        &mut self,
+        _: &Target<'_>,
+        _: &MemberName,
+        _signal: u32,
+    ) -> Result<bool, Error> {
+        Ok(false)
     }
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
         Ok(false)
@@ -774,10 +780,14 @@ impl Runtime {
         self.engine.fence_execution(&target)
     }
 
-    /// Asks a started replica to end by itself with `signal`, while its
-    /// watchdog stays armed. The caller watches for the exit and still has
-    /// to stop the replica: this is a request, not proof.
-    pub fn request_stop(&mut self, execution: Execution, signal: u32) -> Result<(), Error> {
+    /// Asks the running members of an execution with `signal` to end by
+    /// themselves, and names the ones to wait for. It records nothing and proves nothing: the
+    /// caller still has to stop the execution, whatever they do.
+    pub fn request_exit(
+        &mut self,
+        execution: Execution,
+        signal: u32,
+    ) -> Result<Vec<MemberName>, Error> {
         self.journal.healthy()?;
         let index = self.find(execution).ok_or(Error::NoEffect)?;
         let entry = &self.state.replicas[index];
@@ -785,7 +795,20 @@ impl Runtime {
             return Err(Error::NoEffect);
         }
         let target = entry.target(self.root, self.namespace_owner(execution));
-        self.engine.request_stop(&target, signal)
+        let probe = self.engine.probe(&target)?;
+        let mut asked = Vec::new();
+        for (member, state) in entry.spec.containers.iter().zip(probe.states) {
+            // One member that cannot be asked must not keep the others from it.
+            if state == EngineMember::Running
+                && self
+                    .engine
+                    .request_exit(&target, &member.name, signal)
+                    .unwrap_or(false)
+            {
+                asked.push(member.name.clone());
+            }
+        }
+        Ok(asked)
     }
 
     /// After fencing, prove this exact replica never passed a start effect.

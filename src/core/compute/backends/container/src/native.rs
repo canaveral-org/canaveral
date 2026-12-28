@@ -246,29 +246,28 @@ impl Engine for Native {
     fn fence_execution(&mut self, target: &Target<'_>) -> Result<(), Error> {
         self.cgroups.fence_replica(target.root, target.execution)
     }
-    fn request_stop(&mut self, target: &Target<'_>, signal: u32) -> Result<(), Error> {
-        let org = target.execution.namespace();
+    fn request_exit(
+        &mut self,
+        target: &Target<'_>,
+        member: &MemberName,
+        signal: u32,
+    ) -> Result<bool, Error> {
         self.executor.block_on(async {
-            for member in &target.spec.containers {
-                let id = target.object(&member.name);
-                let task = self.task(&org, &id).await?.ok_or(Error::NoEffect)?;
-                // Never signal a PID that left this replica's own group.
-                if task.state != 2 || !self.task_in_cgroup(target, &id, task.pid)? {
-                    return Err(Error::NoEffect);
-                }
-                self.rpc::<w::Empty>(
-                    &org,
-                    w::TASKS,
-                    "Kill",
-                    w::Kill {
-                        container_id: id,
-                        signal,
-                        all: false,
-                    },
-                )
-                .await?;
+            let (org, id) = (target.execution.namespace(), target.object(member));
+            let Some(task) = self.task(&org, &id).await? else {
+                return Ok(false);
+            };
+            if task.state != 2 || !self.task_in_cgroup(target, &id, task.pid)? {
+                return Ok(false);
             }
-            Ok(())
+            let read = |file| {
+                std::fs::read_to_string(format!("/proc/{}/{file}", task.pid)).unwrap_or_default()
+            };
+            if !crate::stop_task::acts_on(signal, &read("status"), &read("wchan")) {
+                return Ok(false);
+            }
+            self.signal(&org, &id, signal, false).await?;
+            Ok(true)
         })
     }
     fn arm_stop_watchdog(
@@ -1815,6 +1814,17 @@ impl Native {
         }
     }
 
+    async fn signal(&self, org: &str, id: &str, signal: u32, all: bool) -> Result<(), Error> {
+        let kill = w::Kill {
+            container_id: id.into(),
+            signal,
+            all,
+        };
+        self.rpc::<w::Empty>(org, w::TASKS, "Kill", kill)
+            .await
+            .map(|_| ())
+    }
+
     async fn stop_task(&self, target: &Target<'_>, org: &str, id: &str) -> Result<(), Error> {
         use crate::stop_task::{self, Task};
 
@@ -1842,18 +1852,7 @@ impl Native {
         stop_task::stop(
             inspect,
             async |signal, all| {
-                let _ = self
-                    .rpc::<w::Empty>(
-                        org,
-                        w::TASKS,
-                        "Kill",
-                        w::Kill {
-                            container_id: id.into(),
-                            signal,
-                            all,
-                        },
-                    )
-                    .await;
+                let _ = self.signal(org, id, signal, all).await;
             },
             async || {
                 let _ = self

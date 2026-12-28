@@ -88,6 +88,9 @@ struct Fixture {
     prepared: Vec<(Uuid, Execution, Execution, usize)>,
     /// The journal root on the organisation namespace, as native labels it.
     namespace: Option<Uuid>,
+    /// Members that would not act on SIGTERM, and those that were asked.
+    deaf: BTreeSet<MemberName>,
+    asked: Vec<MemberName>,
 }
 
 #[derive(Clone, Default)]
@@ -106,6 +109,20 @@ impl Engine for Fake {
     }
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
         Ok(self.0.lock().unwrap().contained)
+    }
+    fn request_exit(
+        &mut self,
+        _: &Target<'_>,
+        member: &MemberName,
+        signal: u32,
+    ) -> Result<bool, Error> {
+        let mut fixture = self.0.lock().unwrap();
+        assert_eq!(signal, 2);
+        if fixture.deaf.contains(member) {
+            return Ok(false);
+        }
+        fixture.asked.push(member.clone());
+        Ok(true)
     }
     fn probe(&mut self, target: &Target<'_>) -> Result<Probe, Error> {
         let fixture = self.0.lock().unwrap();
@@ -2902,4 +2919,47 @@ fn a_full_journal_still_stops_and_destroys_what_it_holds() {
         }
         assert_eq!(fake.0.lock().unwrap().calls, EFFECTS);
     }
+}
+
+#[test]
+fn an_exit_request_reaches_only_running_members_that_act_on_it() {
+    let (_dir, fake, mut driver) = fixture();
+    let execution = req(1).execution;
+    let names: Vec<_> = replica().containers.into_iter().map(|c| c.name).collect();
+    assert!(names.len() > 1);
+    let no_effect =
+        |driver: &mut Runtime| matches!(driver.request_exit(execution, 2), Err(Error::NoEffect));
+    assert!(no_effect(&mut driver));
+    advance(&mut driver, 1);
+    assert!(no_effect(&mut driver));
+    run(&mut driver, Effect::Start, req(2)).unwrap();
+    let receipts = driver.state.receipts.len();
+
+    assert_eq!(driver.request_exit(execution, 2).unwrap(), names);
+    fake.0.lock().unwrap().deaf.insert(names[0].clone());
+    assert_eq!(driver.request_exit(execution, 2).unwrap(), names[1..]);
+
+    // One that has ended is not asked again, nor is someone else's.
+    let object = |name| execution.object(ObjectPrefix::CURRENT, name);
+    let set = |name, state| {
+        let mut fixture = fake.0.lock().unwrap();
+        fixture.asked.clear();
+        fixture.deaf.clear();
+        fixture.objects.get_mut(&object(name)).unwrap().state = state;
+    };
+    set(&names[1], EngineMember::Exited(0));
+    let running = driver.request_exit(execution, 2).unwrap();
+    assert!(!running.contains(&names[1]) && running.contains(&names[0]));
+    set(&names[1], EngineMember::Foreign);
+    assert!(!driver
+        .request_exit(execution, 2)
+        .unwrap()
+        .contains(&names[1]));
+    assert!(!fake.0.lock().unwrap().asked.contains(&names[1]));
+
+    // It is no stop: nothing is recorded, and the stop still has to follow.
+    assert_eq!(driver.state.receipts.len(), receipts);
+    set(&names[1], EngineMember::Running);
+    advance(&mut driver, 3);
+    assert!(no_effect(&mut driver));
 }
