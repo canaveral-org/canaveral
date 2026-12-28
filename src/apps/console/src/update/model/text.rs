@@ -7,14 +7,18 @@ pub const TRACK: &str = "Updates";
 pub const CHECK: &str = "Check for updates";
 pub const INSTALL: &str = "Install and restart";
 
-pub fn version() -> String {
-    format!("Canaveral Console {}", Build::current())
+/// Which build this is. The commit is left out: `--version` prints it.
+pub fn version(build: Build<'_>) -> String {
+    match build.number {
+        Some(number) => format!("Canaveral Console {} (build {number})", build.version),
+        None => format!("Canaveral Console {build}"),
+    }
 }
 
 pub fn track(track: Track) -> &'static str {
     match track {
         Track::Stable => "Stable: builds that were approved for everyone",
-        Track::Nightly => "Nightly: a new build every night",
+        Track::Nightly => "Nightly: the last build of an earlier day",
         Track::Dev => "Dev: every change at once, tried the least",
     }
 }

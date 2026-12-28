@@ -6,7 +6,7 @@ use gpui_kit::{
     Window,
 };
 
-use super::{State, Track, Updater};
+use super::{Build, State, Track, Updater};
 use crate::{kit, model::text::update as text};
 
 pub struct UpdatePanel {
@@ -31,7 +31,7 @@ impl Render for UpdatePanel {
         let said = text::state(&state);
         let mut content = div().flex().flex_col().gap_3().child(kit::paragraphs(
             "version",
-            [vec![text::version()], said.clone()].concat(),
+            [vec![text::version(Build::current())], said.clone()].concat(),
             cx,
         ));
         if !matches!(state, State::Off(_)) {

@@ -80,6 +80,8 @@ fn a_build_says_its_version_number_and_commit() {
         commit: Some("abc"),
     };
     assert_eq!(packaged.to_string(), "1.2.3 (build 45, commit abc)");
+    let shown = crate::model::text::update::version(packaged);
+    assert_eq!(shown, "Canaveral Console 1.2.3 (build 45)");
     let source = Build {
         number: None,
         ..packaged
