@@ -1336,7 +1336,9 @@ impl LocalVolumes {
             return refused(Refusal::Busy);
         }
         if let Action::Grow(size) = intent.action {
-            if !self.root.has_room(size.saturating_sub(used.allocated))? {
+            // A repeat of a growth that took effect needs nothing more.
+            let missing = size.saturating_sub(used.allocated);
+            if missing > 0 && !self.root.has_room(missing)? {
                 return refused(Refusal::NoRoom);
             }
         }

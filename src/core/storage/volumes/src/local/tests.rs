@@ -1766,6 +1766,12 @@ fn a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room() {
     engine.root.full.set(false);
     let grown = engine.grow(req(2, 1), 2 * BLOCK, NO).unwrap();
     assert!(matches!(grown, Outcome::Grown(..)), "{grown:?}");
+    // Where the space is reserved, asking for the same size needs no more.
+    if cfg!(target_os = "linux") {
+        engine.root.full.set(true);
+        let again = engine.grow(req(3, 1), 2 * BLOCK, NO).unwrap();
+        assert!(matches!(again, Outcome::Grown(..)), "{again:?}");
+    }
 }
 
 #[test]
