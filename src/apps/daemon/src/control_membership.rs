@@ -9,7 +9,7 @@ use canaveral_store::{
     replication::{
         Configuration, ConsensusGate, LeaderBarrier, LeaderBarrierError, LogPosition,
         MembershipChange, MembershipDomainEffect, MembershipError, MembershipIntent, Peer,
-        PeerIdentity, Revision, TrustCheckpointArchive,
+        PeerIdentity, PeerProgress, PromotionBlocker, Revision, TrustCheckpointArchive,
     },
     SqliteStore,
 };
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
+use std::time::Duration;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -47,6 +48,7 @@ pub struct MembershipRefusal {
     pub leader: Option<SocketAddr>,
     pub archive: Option<Box<ArchiveFailure>>,
     pub services: Option<ServicesAtRisk>,
+    pub slow: Option<Box<SlowMachine>>,
 }
 
 /// Why running container services hold a change of the control nodes back.
@@ -56,6 +58,13 @@ pub enum ServicesAtRisk {
     EarlierVersion(String),
     /// Machines would not know where to reach this control node.
     NoAddress(String),
+}
+
+/// A machine that stores changes too slowly to get a vote.
+#[derive(Debug)]
+pub struct SlowMachine {
+    pub machine: String,
+    pub write_time: Duration,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -73,6 +82,7 @@ impl From<ArchiveFailure> for MembershipRefusal {
             leader: None,
             archive: Some(Box::new(archive)),
             services: None,
+            slow: None,
         }
     }
 }
@@ -84,6 +94,7 @@ impl From<ErrorCode> for MembershipRefusal {
             leader: None,
             archive: None,
             services: None,
+            slow: None,
         }
     }
 }
@@ -129,8 +140,7 @@ fn local_membership_authority(
             Some(address) => Err(MembershipRefusal {
                 code: ErrorCode::ControlLeaderRequired,
                 leader: Some(address),
-                archive: None,
-                services: None,
+                ..ErrorCode::ControlLeaderRequired.into()
             }),
             None => Err(ErrorCode::ControlLeaderAddressUnavailable.into()),
         },
@@ -175,6 +185,7 @@ async fn execute_local(
                 let view = store.view().await.map_err(membership_error)?;
                 keep_services_running(store, &view.committed, &change).await?;
                 keep_one_voter(&view.committed, &change)?;
+                refuse_slow_voter(store, &view.progress, &change).await?;
             }
             let position = store
                 .prepare_membership(MembershipIntent {
@@ -373,6 +384,53 @@ async fn view(store: &SqliteStore, actor: Actor, kind: QueryKind) -> Result<View
     let reply = store.read(Query { actor, at: 0, kind }).await;
     let reply = reply.map_err(|_| ErrorCode::ControlQuorumUnavailable)??;
     Ok(reply.value)
+}
+
+/// The first new voter of `change` that stores changes too slowly, and how
+/// long it usually takes. Only a node without a vote has a blocker.
+fn slow_voter(
+    progress: &BTreeMap<Uuid, PeerProgress>,
+    change: &MembershipChange,
+) -> Option<(Uuid, Duration)> {
+    let MembershipChange::Transition { voters, .. } = change else {
+        return None;
+    };
+    voters.iter().find_map(|id| {
+        let peer = progress.get(id)?;
+        (peer.promotion_blocker == Some(PromotionBlocker::SlowWrites))
+            .then_some((*id, peer.write_time?))
+    })
+}
+
+/// Refuses a vote for a node that stores changes too slowly. Every change
+/// waits for a majority of the voters, so the installation would often wait
+/// for that node, and soon treat it as unreachable.
+async fn refuse_slow_voter(
+    store: &SqliteStore,
+    progress: &BTreeMap<Uuid, PeerProgress>,
+    change: &MembershipChange,
+) -> Result<(), MembershipRefusal> {
+    let Some((id, write_time)) = slow_voter(progress, change) else {
+        return Ok(());
+    };
+    let snapshot = store
+        .read_control_snapshot()
+        .await
+        .map_err(|_| ErrorCode::ControlQuorumUnavailable)?
+        .ok_or(ErrorCode::ControlQuorumUnavailable)?;
+    let machine = snapshot
+        .nodes
+        .into_iter()
+        .find(|node| node.id == id)
+        // Every joined machine has the same name until someone changes it.
+        .map_or_else(|| id.to_string(), |node| format!("{} ({id})", node.name));
+    Err(MembershipRefusal {
+        slow: Some(Box::new(SlowMachine {
+            machine,
+            write_time,
+        })),
+        ..ErrorCode::OperationConflict.into()
+    })
 }
 
 /// Refuses a change after which no current voter stays one. Until a change is
@@ -615,6 +673,37 @@ mod tests {
         assert_eq!(announce(1, vec![address]), None);
         assert_eq!(announce(2, vec![]), None, "it had none before");
         assert_eq!(announce(3, vec![]), None, "it does not vote");
+    }
+
+    #[test]
+    fn only_a_new_voter_with_slow_writes_is_refused() {
+        let [voter, fast, slow] = [1, 2, 3].map(Uuid::from_u128);
+        let peer = |millis, promotion_blocker| PeerProgress {
+            matched: None,
+            applied: None,
+            last_contact_age: None,
+            write_time: Some(Duration::from_millis(millis)),
+            promotion_blocker,
+        };
+        // A slow node that already votes has no blocker, so it can stay.
+        let progress = BTreeMap::from([
+            (voter, peer(190, None)),
+            (fast, peer(4, None)),
+            (slow, peer(190, Some(PromotionBlocker::SlowWrites))),
+        ]);
+        let transition = |ids: &[Uuid]| MembershipChange::Transition {
+            voters: ids.iter().copied().collect(),
+            departing: BTreeMap::new(),
+        };
+        assert_eq!(slow_voter(&progress, &transition(&[voter, fast])), None);
+        assert_eq!(
+            slow_voter(&progress, &transition(&[voter, fast, slow])),
+            Some((slow, Duration::from_millis(190)))
+        );
+        let remove = MembershipChange::RemoveLearner {
+            identity: identity(3),
+        };
+        assert_eq!(slow_voter(&progress, &remove), None);
     }
 
     #[test]
