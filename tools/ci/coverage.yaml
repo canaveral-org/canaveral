@@ -4095,8 +4095,17 @@ coverage:
     checks:
       - job: core/foundation
         tests:
-          - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_disk_fills_its_volume_and_never_shrinks
+          - canaverald::compute::linux_vm::tests::a_disk_fills_its_volume_and_never_shrinks
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_guest_gets_a_host_name_that_is_valid
+  - capabilities:
+      - feature:linux-vm-runs-on-an-enrolled-host
+      - feature:linux-vm-keeps-its-disk
+      - feature:linux-vm-reaches-its-project
+    checks:
+      - job: core/host-executor-vm
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_vm_keeps_its_disk_and_reaches_its_project
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_system_image_is_on_this_host
   - capabilities:
       - feature:linux-vm-placed-beside-its-disk
       - feature:linux-vm-restarts-after-it-ended

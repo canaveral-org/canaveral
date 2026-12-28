@@ -1,14 +1,17 @@
-use super::{machine::Machine, *};
+use super::*;
 use canaveral_container::{ContainerRuntime, Effect, Lifecycle, Outcome as ContainerOutcome};
 use canaveral_vm::{
     ContinuousInstant, Driver, DriverError, ErrorCode as DriverCode, InstanceHandle, Observation,
     Prepared, Probe, RunRef, StopOutcome, SupervisorToken, VmSpec, VmState,
 };
+use canaverald::compute::linux_vm::Machine;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Mutex,
 };
 
+/// What stays of a guest's lease when its shutdown has to end.
+const SHUTDOWN_MARGIN_NS: u64 = 5_000_000_000;
 const UNSUPPORTED: DriverError = DriverError::Refused(DriverCode::DeadlineUnsupported);
 const UNKNOWN: DriverError = DriverError::OutcomeUnknown(DriverCode::RunContainmentUnverified);
 
@@ -96,7 +99,12 @@ impl ExecutionDriver {
             && self.exit.lock().is_ok_and(|exit| exit.is_none())
         {
             self.forced.store(true, Ordering::Release);
-            machine.shut_down(self.armed_until.load(Ordering::Acquire), &self.clock);
+            let armed_until = self.armed_until.load(Ordering::Acquire);
+            machine.shut_down(|| {
+                self.clock
+                    .sample_non_decreasing()
+                    .is_some_and(|(_, now)| now.0.saturating_add(SHUTDOWN_MARGIN_NS) < armed_until)
+            });
         }
     }
 

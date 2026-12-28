@@ -503,7 +503,7 @@ test('hosted validation, image builds and dispatches never execute development s
   ]) {
     assert.ok(jobs[id].steps.some(step => step.run === run && !step.if && !step['continue-on-error']), id);
   }
-  const suites = /\b(?:cargo (?:test|nextest)|swift test|node --test|npm (?:run )?test|npm run check:stack|repeat-tests\.sh|check\.sh (?:proofs|joint-|loss-|projection|mutations|witnesses|soak)|image-trial\/|host-executor-fixture|check-protected-vm-lifecycle|check-supervisor-systemd|test-(?:linux|macos)\.sh)/;
+  const suites = /\b(?:cargo (?:test|nextest)|swift test|node --test|npm (?:run )?test|npm run check:stack|repeat-tests\.sh|check\.sh (?:proofs|joint-|loss-|projection|mutations|witnesses|soak)|image-trial\/|host-executor-(?:vm-)?fixture|check-protected-vm-lifecycle|check-supervisor-systemd|test-(?:linux|macos)\.sh)/;
   for (const file of readdirSync(directory).filter(name => /\.ya?ml$/.test(name))) {
     const workflow = parse(readFileSync(new URL(file, directory), 'utf8'));
     for (const [id, job] of Object.entries(workflow.jobs)) {
