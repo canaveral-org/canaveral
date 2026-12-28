@@ -109,6 +109,7 @@ pub struct Shell {
     restored: Option<Subscription>,
     /// Whether the menu is made for an operator, while someone is signed in.
     menus_for: Option<bool>,
+    _announced: Subscription,
     _appearance: Subscription,
     _focus: Subscription,
     _session: Subscription,
@@ -165,6 +166,7 @@ impl Shell {
             leads_home: home,
             restored: None,
             menus_for: None,
+            _announced: cx.observe_global::<kit::Announced>(|_, cx| cx.notify()),
             _appearance: kit::theme::follow_system(window, cx),
             // What had the focus can go away, such as the button that opened
             // another screen. Without a focus no key would reach the window.
@@ -409,8 +411,12 @@ impl Shell {
             State::Expired => Tone::Warning,
             State::ConnectionLost(_) => Tone::Danger,
         };
-        let word = text::session_status(session.state(), session.profile());
-        Some(kit::status("session", tone, word, cx).into_any_element())
+        Some(kit::status("session", tone, self.session_status(cx), cx).into_any_element())
+    }
+
+    fn session_status(&self, cx: &App) -> String {
+        let session = self.session.read(cx);
+        text::session_status(session.state(), session.profile())
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -485,6 +491,8 @@ impl Shell {
                     }),
             )
             .child(kit::announcement("screen", route.title()))
+            .child(kit::announcement("session-said", self.session_status(cx)))
+            .child(kit::announced(cx))
     }
 }
 
