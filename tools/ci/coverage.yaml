@@ -16223,7 +16223,8 @@ coverage:
           - canaveral_domain::apply::project_endpoints::tests::ingress_sources_never_appear_as_endpoints
           - canaveral_domain::apply::endpoint_projection::tests::consumer_refusals_keep_their_codes_and_precedence
           - canaveral_domain::apply::endpoint_projection::tests::a_reservation_on_another_node_is_corrupt
-          - canaveral_store::replication::tests::project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
+          - canaveral_store::replication::tests::project_endpoint_read_checks_the_applied_revision_beside_a_learner
+          - canaveral_store::replication::tests::project_endpoints_come_from_a_leader_that_a_quorum_confirms
   - capabilities:
       - membership-op:read_project_endpoints_with_aliases
       - feature:project-endpoint-alias-opt-in
@@ -16281,7 +16282,7 @@ coverage:
           - canaverald-bin::node_enrolment::control::tests::the_local_mesh_plan_is_named_apart_from_hosts
       - job: core/foundation-store
         tests:
-          - canaveral_store::replication::tests::project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
+          - canaveral_store::replication::tests::project_endpoint_read_checks_the_applied_revision_beside_a_learner
   - capabilities:
       - feature:control-names-why-its-store-answered-unavailable
     checks:
