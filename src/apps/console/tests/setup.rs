@@ -119,6 +119,9 @@ async fn a_new_account_is_set_up_and_signed_in(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains(&text::new_account(&account_id)[0]), "{tree}");
     secrets_are_cleared(cx, &shell);
+    // The next person to set up an account here does not find this name.
+    let [_, name, ..] = fields(cx, &shell);
+    assert_eq!(value(cx, &name), "");
 }
 
 #[gpui_kit::test]

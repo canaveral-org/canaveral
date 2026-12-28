@@ -138,6 +138,7 @@ pub enum RecordKey {
     PermanentDrain(NodeActor),
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
+    VolumeName(ProjectScope, String),
     DatabaseService(Object),
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
@@ -371,6 +372,7 @@ fn is_zero(value: &u64) -> bool {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
     DatabaseName(Uuid),
+    VolumeName(Uuid),
     DatabaseServiceCount(u64),
     /// The revision it was sealed for, beside it: whoever delivers a value
     /// reads both in one snapshot.
@@ -379,10 +381,12 @@ pub enum Record {
         sealed: SealedSecret,
     },
     SecretName(Uuid),
-    /// The newest revision that each host received, by node. It outlives the
-    /// permit and the service: what a host once had must be replaced when the
+    /// The newest revision that each host received. It outlives the permit and
+    /// the service: what a host once had must be replaced when the
     /// host is lost.
-    SecretDeliveries(std::collections::BTreeMap<Uuid, Version>),
+    SecretDeliveries(
+        #[serde(deserialize_with = "canaveral_domain_storage::decode_deliveries")] SecretDeliveries,
+    ),
     SecretCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
@@ -877,6 +881,8 @@ pub enum CommandRules {
     ServiceClients,
     /// Also checks the secrets a service names.
     ServiceSecrets,
+    /// Also recognizes a stopped VM and its SSH keys in an edit.
+    VmSettings,
     /// Also places a service that names a secret only on a host that delivers it.
     SecretFiles,
 }
@@ -894,6 +900,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::SecretFiles => true,
         }
     }
@@ -906,6 +913,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::SecretFiles => true,
         }
     }
@@ -921,6 +929,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::SecretFiles => true,
         }
     }
@@ -934,7 +943,9 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::SecretFiles => true,
+            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings | Self::SecretFiles => {
+                true
+            }
         }
     }
 
@@ -949,6 +960,7 @@ impl CommandRules {
             Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::SecretFiles => true,
         }
     }
@@ -963,7 +975,22 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::SecretFiles => true,
+            Self::ServiceSecrets | Self::VmSettings | Self::SecretFiles => true,
+        }
+    }
+
+    fn vm_settings(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => false,
+            Self::VmSettings | Self::SecretFiles => true,
         }
     }
 
@@ -977,7 +1004,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => false,
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
             Self::SecretFiles => true,
         }
     }
@@ -992,6 +1020,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::SecretFiles => ProjectRules::AdminsBuild,
         }
     }

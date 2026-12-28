@@ -5,16 +5,17 @@ use std::collections::BTreeSet;
 use canaveral_sdk::types::{
     HostnameCertificateStatusState, HostnameState, HostnameStatus, HostnameVerificationResult, Id,
     IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager, ServiceImage,
-    ServiceResource, VolumeResource,
+    ServiceResource, VmResource, VolumeResource,
 };
 
-use super::map::Thing;
+use super::{changes::BadFolder, map::Thing};
 use crate::{
-    canvas::{BlockState, BlockVisual, Tone},
+    canvas::{BlockState, BlockVisual, Refusal, Tone},
     model::{
+        errors::Wording,
         format,
         services::Copy,
-        text::{permanent, services, volumes},
+        text::{permanent, services, vms, volumes},
     },
 };
 
@@ -22,13 +23,15 @@ pub use crate::model::text::{routes::audience, volumes::name as volume_name};
 
 pub const NODE: &str = "Machine";
 pub const PORT: &str = "Port";
+pub const PROCESSOR: &str = "Processor";
 pub const AUDIENCE: &str = "Open to";
 pub const SENDS_TO: &str = "Sends to";
 pub const MANAGED_BY: &str = "Managed by";
 pub const SERVICE: &str = "Service";
+pub const VM: &str = "Virtual machine";
 pub const VOLUME: &str = "Volume";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
-pub const SERVICE_GONE: &str = "Its service no longer exists";
+pub use crate::model::text::routes::SERVICE_GONE;
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
 /// Why the next service waits for the last one.
@@ -36,9 +39,14 @@ pub const ARRIVING: &str = "The service you just created is not on the canvas ye
 /// Why a line stays that leads from an address.
 pub const LINE_OF_ADDRESS: &str =
     "An address always leads somewhere. Open the address to send it somewhere else.";
-/// Why a line stays that leads from a service to a volume.
-pub const LINE_OF_SERVICE: &str =
-    "The volume is part of the service, which cannot be changed on the canvas yet.";
+/// Why a line stays that leads from a virtual machine to its volume.
+pub const LINE_OF_VM: &str =
+    "A virtual machine gets other volumes on its own screen, not on the canvas yet.";
+/// Why no line is drawn from where a service receives.
+pub const SENT_FROM_ADDRESS: &str = "Open the address to choose where it sends its visitors.";
+pub const BEING_REMOVED: &str = "It is being removed.";
+/// Why a change that was planned is dropped.
+pub const NOTHING_TO_CHANGE: &str = "What this change was for is not here any more.";
 
 pub fn port_gone(service: &str, port: &str) -> String {
     format!("{service} has no port {port}")
@@ -48,9 +56,7 @@ pub fn tcp_port(port: u64) -> String {
     format!("TCP port {port}")
 }
 
-pub fn environment(port: u64) -> String {
-    format!("Something on loan, port {port}")
-}
+pub use crate::model::text::routes::on_loan as environment;
 
 /// Who changes a thing, unless people do it directly.
 pub fn manager(manager: &PermanentManager) -> Option<&'static str> {
@@ -60,6 +66,21 @@ pub fn manager(manager: &PermanentManager) -> Option<&'static str> {
         PermanentManager::Gitops(_) => Some("Git"),
         PermanentManager::Terraform(_) => Some("Terraform"),
     }
+}
+
+/// Why a service that `manager` changes stays as it is here, such as "Git".
+pub fn changed_there(manager: &str) -> String {
+    format!("{manager} manages this service, so it is changed there.")
+}
+
+pub fn too_many_copies(copies: u64) -> String {
+    format!(
+        "It has {copies} copies, and only one copy can write to a volume. Make it one copy first."
+    )
+}
+
+pub fn already_used(user: &str) -> String {
+    format!("{user} already uses this volume, and only one can.")
 }
 
 /// The node by its name, or several by their number. Nothing when it is not
@@ -72,6 +93,98 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
             Some(node.name.clone())
         }
         (_, others) => Some(format!("{} machines", others + 1)),
+    }
+}
+
+// Lines that are drawn or taken away, and applied later.
+
+pub const ATTACH: &str = "Attach a volume";
+pub const FOLDER: &str = "Folder";
+pub const CONTAINER: &str = "Container";
+pub const ADD_TO_CHANGES: &str = "Add to the changes";
+pub const CANCEL: &str = "Cancel";
+pub const REVIEW: &str = "Review changes";
+pub const APPLY: &str = "Apply";
+pub const NOT_YET: &str = "Not yet";
+pub const APPLYING: &str = "The changes are being applied.";
+pub const APPLIED: &str = "Every change is made.";
+pub const TAKE_BACK: &str = "Take back";
+pub const OK: &str = "OK";
+pub const RESTARTS: &str = "It restarts, so it is away for a moment.";
+pub const STAYS_STOPPED: &str = "It is stopped and stays stopped.";
+
+pub fn where_in(service: &str) -> String {
+    format!("{service} finds the volume in this folder. Nothing changes before you apply it.")
+}
+
+/// Why a volume cannot be in the folder that was typed.
+pub fn bad_folder(problem: BadFolder) -> &'static str {
+    match problem {
+        BadFolder::Form => {
+            "Type one folder in small letters, such as /data. Digits and dashes may follow."
+        }
+        BadFolder::System => {
+            "The container needs this folder itself. Choose another, such as /data."
+        }
+        BadFolder::Taken => "Another volume is in this folder already.",
+        BadFolder::Container => "The container for it is not there any more.",
+        BadFolder::Full => "The container has as many volumes as it can have.",
+    }
+}
+
+/// How many changes wait.
+pub fn waiting(changes: usize) -> String {
+    match changes {
+        0 => "No changes wait.".into(),
+        1 => "1 change is not applied yet.".into(),
+        _ => format!("{changes} changes are not applied yet."),
+    }
+}
+
+/// What a service gets, such as "Gets Volume 3c00 in /data".
+pub fn attaches(volume: &str, folder: &str, container: Option<&str>) -> String {
+    let of = container.map(|container| format!(" of its container {container}"));
+    format!(
+        "Gets the volume {volume} in {folder}{}.",
+        of.unwrap_or_default()
+    )
+}
+
+pub fn detaches(volume: &str) -> String {
+    format!("Loses the volume {volume}. What is in the volume stays.")
+}
+
+/// Why the changes of a service did not happen.
+pub fn not_applied(service: &str, why: &Wording) -> String {
+    format!("{service} did not change. {} {}", why.what, why.then)
+}
+
+/// The answer to the changes of a service was lost.
+pub fn maybe_applied(service: &str) -> String {
+    format!(
+        "{service} may have changed, because the answer was lost. Look at its lines before you \
+         apply this again."
+    )
+}
+
+/// Why a line that was just drawn is not there.
+pub fn no_line(service: &str, why: &str) -> String {
+    format!("{service} cannot have this volume. {why}")
+}
+
+pub const TWO_MACHINES: &str =
+    "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
+
+/// A change that is not possible any more.
+pub fn dropped(service: &str, why: &str) -> String {
+    format!("A change of {service} was taken back. {why}")
+}
+
+/// What the canvas refuses, as what the API refuses is worded.
+pub fn refused(why: &Refusal) -> Wording {
+    Wording {
+        what: why.reason.clone().into(),
+        then: "Review the changes again.".into(),
     }
 }
 
@@ -96,6 +209,25 @@ pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
 /// A volume of this size, such as "Volume, 20 GB".
 pub fn volume_of(bytes: u64) -> String {
     format!("{VOLUME}, {}", format::bytes(bytes))
+}
+
+/// What a virtual machine runs, such as "Virtual machine, Linux".
+pub fn vm_of(vm: &VmResource) -> String {
+    format!("{VM}, {}", vms::system(vm))
+}
+
+pub fn vm_state(vm: &VmResource) -> BlockState {
+    let (tone, text) = vms::standing(vm);
+    state(tone, text)
+}
+
+/// How large a virtual machine is, and for which processors.
+pub fn vm_facts(vm: &VmResource) -> Vec<(&'static str, String)> {
+    let config = &vm.spec.workload.config;
+    vec![
+        (vms::RESOURCES_LABEL, permanent::amounts(&config.resources)),
+        (PROCESSOR, vms::architecture(&config.architecture)),
+    ]
 }
 
 /// Where a service runs.
@@ -207,9 +339,10 @@ pub const NOT_KEPT: &str = "This cluster is too old to keep where you put the bl
 pub const READING_AGAIN: &str = "Trying again…";
 pub const EMPTY: &str = "This project is empty.";
 pub const EMPTY_THEN: &str =
-    "Services, volumes and public addresses show up here as soon as someone makes them.";
+    "Services, virtual machines, volumes and public addresses show up here as soon as someone makes them.";
 pub const ADDRESSES: &str = "Public addresses";
 pub const SERVICES: &str = "Services";
+pub const VMS: &str = "Virtual machines";
 pub const VOLUMES: &str = "Volumes";
 /// The name of the cards with what is known of an address or a volume.
 pub const KNOWN: &str = "Known of it";
@@ -286,6 +419,7 @@ pub fn what(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => "Address",
         Thing::Service(_) | Thing::New => SERVICE,
+        Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
     }
 }

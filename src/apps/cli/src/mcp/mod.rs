@@ -8,8 +8,11 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+mod app;
 mod client;
+mod files;
 mod tools;
+mod video;
 
 const MODERN: &str = "2026-07-28";
 const LEGACY: &str = "2025-11-25";

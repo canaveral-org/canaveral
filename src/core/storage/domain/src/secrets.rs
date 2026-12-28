@@ -48,6 +48,34 @@ pub struct SealedServiceSecret {
     pub sealed: SealedSecret,
 }
 
+/// The newest revision of a secret that each machine received, by node and
+/// incarnation. A machine that joins again under its old ID does not make up
+/// for the one that was removed.
+pub type SecretDeliveries = BTreeMap<Uuid, BTreeMap<u64, Version>>;
+
+/// A snapshot row is tagged, so its object keys arrive as strings. Read the
+/// incarnations from them; the stored form is the same either way.
+pub fn decode_deliveries<'de, D: Deserializer<'de>>(
+    decoder: D,
+) -> Result<SecretDeliveries, D::Error> {
+    BTreeMap::<Uuid, BTreeMap<String, Version>>::deserialize(decoder)?
+        .into_iter()
+        .map(|(node, received)| {
+            let received = received
+                .into_iter()
+                .map(|(key, revision)| {
+                    let incarnation: u64 = key.parse().map_err(serde::de::Error::custom)?;
+                    if incarnation.to_string() != key {
+                        return Err(serde::de::Error::custom("invalid incarnation"));
+                    }
+                    Ok((incarnation, revision))
+                })
+                .collect::<Result<_, D::Error>>()?;
+            Ok((node, received))
+        })
+        .collect()
+}
+
 pub const fn secret_object(project: ProjectScope, id: Uuid) -> Object {
     Object {
         collection: crate::Collection::Secrets { project },

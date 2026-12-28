@@ -27,7 +27,8 @@ use uuid::Uuid;
 
 pub use crate::apply::compose::{
     lost_vm_needs_release, promote_rejoined_node, rejoin_node, release_lost_vm,
-    replace_stateless_vm, replacement_receipt, RejoinCertificate, RejoinCleanup, RejoinRequest,
+    replace_stateless_vm, replacement_receipt, supersede_predecessor, RejoinCertificate,
+    RejoinCleanup, RejoinRequest, Superseded,
 };
 pub use crate::apply::{
     PruneTarget, Reader, ReceiptBudget, ReceiptKey, ReceiptPrincipal, Record, RecordKey,
@@ -246,6 +247,11 @@ pub fn check_snapshot_row(
         (RecordKey::DatabaseName(..), _) | (_, Record::DatabaseName(_)) => {
             return Err("invalid database name row in snapshot");
         }
+        (RecordKey::VolumeName(_, name), Record::VolumeName(id))
+            if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
+        (RecordKey::VolumeName(..), _) | (_, Record::VolumeName(_)) => {
+            return Err("invalid volume name row in snapshot");
+        }
         (
             RecordKey::DatabaseService(Object {
                 collection:
@@ -309,9 +315,13 @@ pub fn check_snapshot_row(
             Record::SecretDeliveries(nodes),
         ) if !id.is_nil()
             && !nodes.is_empty()
-            && nodes
-                .iter()
-                .all(|(node, revision)| !node.is_nil() && *revision > 0) => {}
+            && nodes.iter().all(|(node, received)| {
+                !node.is_nil()
+                    && !received.is_empty()
+                    && received
+                        .iter()
+                        .all(|(incarnation, revision)| *incarnation > 0 && *revision > 0)
+            }) => {}
         (RecordKey::SecretCount(_), Record::SecretCount(count))
             if (1..=crate::MAX_PROJECT_SECRETS).contains(count) => {}
         (RecordKey::SecretsKey, Record::SecretsKey(_)) => {}

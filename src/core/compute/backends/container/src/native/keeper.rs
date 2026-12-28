@@ -31,6 +31,8 @@ const SERVE_BOUND: Duration = Duration::from_secs(1);
 const END_BOUND: Duration = Duration::from_secs(20);
 /// Below the eight seconds a supervisor gives one operation on a replica.
 const CALL_BOUND: Duration = Duration::from_secs(4);
+/// A renewal that gets no answer is followed by the next one.
+const RENEW_BOUND: Duration = Duration::from_secs(1);
 /// For a call that only repeats what the executor has done by itself.
 const REPEAT_BOUND: Duration = Duration::from_millis(500);
 
@@ -197,19 +199,21 @@ impl Shared {
         send(&connection, &answer)
     }
 
-    /// The group of a replica that has not started.
+    /// The group of a replica that has not started and still can: an end
+    /// leaves its group frozen.
     fn find(&self, registration: &Registration) -> Option<Replica> {
         let name = &registration.group;
         let group = cgroup::names_replica(name)
             .then(|| open(&self.parent, name).ok().flatten())
             .flatten()?;
-        (group.metadata().ok()?.ino() == registration.inode && cgroup::empty(&group).ok()?).then(
-            || Replica {
-                parent: Arc::clone(&self.parent),
-                name: name.clone(),
-                inode: registration.inode,
-            },
-        )
+        let ready = group.metadata().ok()?.ino() == registration.inode
+            && cgroup::empty(&group).ok()?
+            && cgroup::read(&group, "cgroup.freeze").ok()?.trim() == "0";
+        ready.then(|| Replica {
+            parent: Arc::clone(&self.parent),
+            name: name.clone(),
+            inode: registration.inode,
+        })
     }
 }
 
@@ -328,14 +332,37 @@ impl Client {
         answer.map(|_| ())
     }
 
+    /// Move the deadline of a replica. The one before still holds when the
+    /// keeper is unreachable.
     pub fn renew(&self, group: &str, deadline: u64) -> Result<(), Failure> {
         let session = *self.session();
-        self.call(Call::Renew {
+        let renew = Call::Renew {
             session,
             group: group.to_owned(),
             deadline,
-        })
-        .map(|_| ())
+        };
+        self.call_within(&renew, RENEW_BOUND).map(|_| ())
+    }
+
+    /// What the keeper holds, and the boot its deadlines belong to.
+    pub fn list(&self) -> Result<(uuid::Uuid, Vec<Entry>), Failure> {
+        match self.call(Call::List)? {
+            Answer::Listed { boot, entries } => Ok((boot, entries)),
+            _ => Err(Failure::Unreachable),
+        }
+    }
+
+    /// Take over what an earlier executor registered. The answer has the
+    /// deadline the keeper still holds.
+    pub fn adopt(&self, group: &str) -> Result<Entry, Failure> {
+        let session = *self.session();
+        match self.call(Call::Adopt {
+            session,
+            group: group.to_owned(),
+        })? {
+            Answer::Held(entry) => Ok(*entry),
+            _ => Err(Failure::Unreachable),
+        }
     }
 
     /// Have the keeper finish an end that the executor has begun, should this
@@ -354,7 +381,11 @@ impl Client {
     /// Any call, repeated while the keeper does not answer. Each one can be
     /// repeated without harm.
     pub fn call(&self, call: Call) -> Result<Answer, Failure> {
-        let until = Instant::now() + CALL_BOUND;
+        self.call_within(&call, CALL_BOUND)
+    }
+
+    fn call_within(&self, call: &Call, bound: Duration) -> Result<Answer, Failure> {
+        let until = Instant::now() + bound;
         loop {
             match self.exchange(call.clone(), SERVE_BOUND) {
                 Ok(Answer::Refused(refusal)) => return Err(Failure::Refused(refusal)),
