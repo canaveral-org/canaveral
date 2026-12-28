@@ -1769,6 +1769,15 @@ fn a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room() {
 }
 
 #[test]
+fn volumes_leave_a_small_part_of_every_disk_free() {
+    use crate::disk::spare;
+    const MIB: u64 = 1 << 20;
+    assert_eq!(spare(4 * MIB), MIB);
+    assert_eq!(spare(20_000 * MIB), 1000 * MIB);
+    assert_eq!(spare(4_000_000 * MIB), 2048 * MIB);
+}
+
+#[test]
 fn a_volume_that_never_fitted_can_be_deleted() {
     let (_dir, engine) = fixture();
     let no_room = Outcome::Refused(Refusal::NoRoom);

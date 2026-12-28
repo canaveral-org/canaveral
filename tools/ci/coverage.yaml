@@ -12870,6 +12870,7 @@ coverage:
         tests:
           - canaveral_volume::local::tests::a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room
           - canaveral_volume::local::tests::a_volume_that_never_fitted_can_be_deleted
+          - canaveral_volume::local::tests::volumes_leave_a_small_part_of_every_disk_free
           - canaveral_volume::local::tests::a_provision_that_waited_for_room_survives_a_crash_at_any_step
           - canaveral_volume::local::tests::an_attachment_takes_the_space_a_volume_still_misses
           - canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes
