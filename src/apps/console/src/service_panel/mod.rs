@@ -66,6 +66,8 @@ pub struct ServicePanel {
     usage: Option<(u64, Entity<Live<Usage>>, Subscription)>,
     /// The use as it was read last, also when a later read failed.
     used: Option<Usage>,
+    /// That the cluster answered once, so a 404 means that the service is gone.
+    measures: bool,
     /// How it closes, when it is beside a canvas.
     beside: Option<Close>,
     navigate: Navigate,
@@ -111,6 +113,7 @@ impl ServicePanel {
             volumes: None,
             usage: None,
             used: None,
+            measures: false,
             beside,
             navigate,
             changing: false,
@@ -146,6 +149,7 @@ impl ServicePanel {
                 let usage = usage.read(cx);
                 if let LiveState::Loaded(used) = usage.state() {
                     this.used = Some(used.clone());
+                    this.measures = true;
                 } else if usage.refused() {
                     // What was read before is no longer theirs to see.
                     this.used = None;

@@ -406,17 +406,19 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     expect(&said(cx, window), &["Processor, busiest copy: 9%", &why]);
 
     // A read that fails leaves the numbers, and says that they are not of now.
-    // A cluster that answered before does measure, so a 404 has another cause.
-    for (status, code) in [(404, "not_found"), (503, "unavailable")] {
-        let failed = FakeResponse::problem(status, code);
-        fixture.api.reply("getServiceMetrics", failed);
-        cx.executor().advance_clock(Duration::from_secs(10));
-        settle(cx);
-        let tree = said(cx, window);
-        let old = "These numbers are not of now.";
-        expect(&tree, &["Processor, busiest copy: 9%", old]);
-        assert!(!tree.contains("doesn't measure"), "{status}: {tree}");
-    }
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::problem(503, "unavailable"),
+    );
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    expect(
+        &said(cx, window),
+        &[
+            "Processor, busiest copy: 9%",
+            "These numbers are not of now.",
+        ],
+    );
 
     // Someone who may not see them any more does not keep them either.
     fixture
@@ -537,4 +539,16 @@ async fn a_cluster_that_does_not_measure_use_yet_says_so(cx: &mut TestAppContext
     for wrong in [words::USE_UNREAD, TRY_AGAIN] {
         assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
     }
+
+    // One that answered before does measure, so the service is gone.
+    let fixture = Fixture::signed_in();
+    let used = common::healthy_use();
+    let window = with_use(cx, &fixture, common::healthy_service(), used).await;
+    let gone = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("getServiceMetrics", gone);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    let tree = said(cx, window);
+    expect(&tree, &[words::USE_UNREAD, "Memory: 512 MB"]);
+    assert!(!tree.contains(why), "blames the cluster: {tree}");
 }
