@@ -224,8 +224,8 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// Opening reseals a stored snapshot under the current marker, in the same
 /// transaction as the schema: the 0.10.0-rc.1 image at schema 52 and the
 /// same body under `CNVSNP43` at schema 55, `CNVSNP44` at schema 56,
-/// `CNVSNP45` at schema 57, `CNVSNP46` at schema 58 and `CNVSNP47` at
-/// schema 59.
+/// `CNVSNP45` at schema 57, `CNVSNP46` at schema 58, `CNVSNP47` at
+/// schema 59 and `CNVSNP48` at schema 60.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
@@ -237,8 +237,15 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59] =
-        [b"CNVSNP43", b"CNVSNP44", b"CNVSNP46", b"CNVSNP47"].map(|magic| {
+    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60] =
+        [
+            b"CNVSNP43",
+            b"CNVSNP44",
+            b"CNVSNP46",
+            b"CNVSNP47",
+            b"CNVSNP48",
+        ]
+        .map(|magic| {
             let mut body = prior[..prior.len() - 16].to_vec();
             body[..8].copy_from_slice(magic);
             let mut image = Vec::new();
@@ -262,6 +269,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         ),
         (58, "", &sealed_schema_58),
         (59, "", &sealed_schema_59),
+        (60, "", &sealed_schema_60),
     ] {
         let directory = tempdir().unwrap();
         let path = directory.path().join("store.db");
@@ -367,6 +375,7 @@ async fn first_release_snapshot_is_byte_stable() {
         b"CNVSNP45",
         b"CNVSNP46",
         b"CNVSNP47",
+        b"CNVSNP48",
         b"CNVSNP42",
         b"CNVSNP41",
         b"CNVSNP40",

@@ -35,9 +35,17 @@ pub(in crate::apply) fn prepare(
     identity: Identity,
     command: &CommandV2,
     emptiness: ProjectEmpty,
+    proposed_at: Timestamp,
 ) -> Decision<(Plan, TenantEffects)> {
     let mut effects = TenantEffects::default();
-    let plan = plan(reader, identity, command, emptiness, &mut effects)?;
+    let plan = plan(
+        reader,
+        identity,
+        command,
+        emptiness,
+        &mut effects,
+        proposed_at,
+    )?;
     Ok((plan, effects))
 }
 
@@ -47,6 +55,7 @@ fn plan(
     command: &CommandV2,
     emptiness: ProjectEmpty,
     effects: &mut TenantEffects,
+    proposed_at: Timestamp,
 ) -> Decision<Plan> {
     let at = command.at;
 
@@ -226,9 +235,17 @@ fn plan(
                     version: 1,
                 }),
             );
-            let first_owner =
-                new_project_member(*project, *first_owner_id, owner.id, ProjectRole::Owner, at);
-            put_project_member(&mut plan, first_owner);
+            let first_admin =
+                new_project_member(*project, *first_owner_id, owner.id, ProjectRole::Admin, at);
+            role_change(
+                reader,
+                &mut plan,
+                identity,
+                &first_admin,
+                (None, Some(first_admin.role)),
+                proposed_at,
+            )?;
+            put_project_member(&mut plan, first_admin);
             change_org_count(&mut plan, org, 0, 1)?;
             Ok(plan)
         }
@@ -254,6 +271,7 @@ fn plan(
             organisation_member_id,
             role,
         } => {
+            validate_project_role(identity.rules(), *role)?;
             required(reader, project_object(*project))?;
             let membership = obj(
                 Collection::OrganisationMembers {
@@ -282,8 +300,16 @@ fn plan(
             let value =
                 new_project_member(*project, *member_id, *organisation_member_id, *role, at);
             let mut plan = Plan::new(Applied::Resource(Resource::ProjectMember(value.clone())));
+            role_change(
+                reader,
+                &mut plan,
+                identity,
+                &value,
+                (None, Some(value.role)),
+                proposed_at,
+            )?;
             put_project_member(&mut plan, value);
-            if org_role != OrganisationRole::Owner || *role == ProjectRole::Owner {
+            if org_role != OrganisationRole::Owner || *role == ProjectRole::Admin {
                 bump_access(
                     reader,
                     &mut plan,
@@ -297,28 +323,39 @@ fn plan(
             member_id,
             role,
         } => {
+            let rules = identity.rules();
+            validate_project_role(rules, *role)?;
             let object = obj(Collection::ProjectMembers { project: *project }, *member_id);
             let Resource::ProjectMember(mut value) = required(reader, object)? else {
                 return Err(StoreError::Corrupt.into());
             };
             expect_version(value.version, version)?;
-            if *role != ProjectRole::Owner {
-                other_project_owner(reader, object, &value)?;
+            let changed = rules.effective_role(value.role) != rules.effective_role(*role);
+            if !changed && records_role_changes(rules) {
+                return Ok(Plan::new(Applied::Resource(Resource::ProjectMember(value))));
             }
-            let changed = value.role != *role;
+            if *role != ProjectRole::Admin {
+                other_project_admin(reader, object, &value, rules)?;
+            }
             let membership = value.organisation_member_id;
+            let before = value.role;
             value.role = *role;
             let mut plan = Plan::returning(
                 Subject::Object(object),
-                bumped(Resource::ProjectMember(value))?,
+                bumped(Resource::ProjectMember(value.clone()))?,
             );
-            // Under the earlier rule a member could hold the permission.
-            if *role == ProjectRole::Viewer
-                || (*role == ProjectRole::Member && identity.rules() == ProjectRules::OwnersBuild)
-            {
+            if !rules.may_hold_publication(*role) {
                 effects.no_longer_publisher = Some(object);
             }
             if changed {
+                role_change(
+                    reader,
+                    &mut plan,
+                    identity,
+                    &value,
+                    (Some(before), Some(*role)),
+                    proposed_at,
+                )?;
                 touch_project_member(reader, &mut plan, *project, membership)?;
             }
             Ok(plan)
@@ -360,7 +397,15 @@ fn plan(
             records::stage(&mut plan, binding, GrantRow::Grant(object));
             Ok(plan)
         }
-        Mutation::Delete { object } => delete(reader, *object, version, emptiness, effects),
+        Mutation::Delete { object } => delete(
+            reader,
+            identity,
+            *object,
+            command,
+            emptiness,
+            effects,
+            proposed_at,
+        ),
         Mutation::IssueLeaseKey {
             scope,
             generation,
@@ -537,34 +582,119 @@ fn other_org_owner(
     Ok(())
 }
 
-fn other_project_owner(
+fn role_change(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    identity: Identity,
+    member: &ProjectMember,
+    (from, to): (Option<ProjectRole>, Option<ProjectRole>),
+    at: Timestamp,
+) -> Decision<()> {
+    let rules = identity.rules();
+    if !records_role_changes(rules) {
+        return Ok(());
+    }
+
+    let changed_by = person(identity)?;
+    let Some(Resource::OrganisationMember(actor)) = grant(
+        reader,
+        OrganisationGrantKey::new(member.project.organisation_id, changed_by),
+    )?
+    else {
+        return Err(StoreError::Corrupt.into());
+    };
+    let account_id = project_member_account(reader, member)?.ok_or(StoreError::Corrupt)?;
+    let collection = Collection::ProjectRoleChanges {
+        project: member.project,
+    };
+    // Scans sort by ascending ID. Step down from the latest row so the next
+    // change sorts first without exposing other projects' activity.
+    let latest = reader.objects(collection, None, 1)?;
+    let id = match latest.as_slice() {
+        [] => Uuid::max(),
+        [(object, Record::Resource(Resource::ProjectRoleChange(_)))] => {
+            let next = object
+                .id
+                .as_u128()
+                .checked_sub(1)
+                .filter(|next| *next != 0)
+                .ok_or(StoreError::Corrupt)?;
+            Uuid::from_u128(next)
+        }
+        _ => return Err(StoreError::Corrupt.into()),
+    };
+    let key = RecordKey::Subject(Subject::Object(obj(collection, id)));
+    plan.put(
+        key,
+        Record::Resource(Resource::ProjectRoleChange(ProjectRoleChange {
+            id,
+            project: member.project,
+            project_member_id: member.id,
+            organisation_member_id: member.organisation_member_id,
+            account_id,
+            changed_by: ProjectRoleChangeActor {
+                organisation_member_id: actor.id,
+                account_id: changed_by,
+                display_name: Some(account_name(reader, changed_by)?),
+            },
+            from: from.map(|role| rules.effective_role(role)),
+            to: to.map(|role| rules.effective_role(role)),
+            changed_at: at,
+            display_name: Some(account_name(reader, account_id)?),
+        })),
+    );
+    Ok(())
+}
+
+fn records_role_changes(rules: ProjectRules) -> bool {
+    match rules {
+        ProjectRules::MembersBuild | ProjectRules::OwnersBuild => false,
+        ProjectRules::AdminsBuild => true,
+    }
+}
+
+fn validate_project_role(rules: ProjectRules, role: ProjectRole) -> Decision<()> {
+    if records_role_changes(rules) && role == ProjectRole::Viewer {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(())
+}
+
+fn other_project_admin(
     reader: &impl Reader,
     object: Object,
     member: &ProjectMember,
+    rules: ProjectRules,
 ) -> Decision<()> {
-    if member.role != ProjectRole::Owner {
+    if member.role != ProjectRole::Admin {
         return Ok(());
     }
     let another = any_object(reader, object.collection, |candidate, resource| {
         Ok(candidate != object
-            && matches!(resource, Resource::ProjectMember(value) if value.role == ProjectRole::Owner))
+            && matches!(resource, Resource::ProjectMember(value) if value.role == ProjectRole::Admin))
     })?;
     if !another {
-        return Err(ErrorCode::LastOwner.into());
+        return Err(match rules {
+            ProjectRules::MembersBuild | ProjectRules::OwnersBuild => ErrorCode::LastOwner,
+            ProjectRules::AdminsBuild => ErrorCode::LastAdmin,
+        }
+        .into());
     }
     Ok(())
 }
 
 fn delete(
     reader: &impl Reader,
+    identity: Identity,
     object: Object,
-    version: Option<Version>,
+    command: &CommandV2,
     emptiness: ProjectEmpty,
     effects: &mut TenantEffects,
+    proposed_at: Timestamp,
 ) -> Decision<Plan> {
     let value = required(reader, object)?;
     let actual_version = value.version();
-    expect_version(actual_version, version)?;
+    expect_version(actual_version, command.if_match)?;
     let mut plan = Plan::new(Applied::Empty);
     match value {
         Resource::OrganisationMember(member) => {
@@ -629,17 +759,27 @@ fn delete(
                     let Resource::ProjectMember(member) = member else {
                         return Err(StoreError::Corrupt.into());
                     };
-                    if member.role != ProjectRole::Owner {
+                    if member.role != ProjectRole::Admin {
                         return Ok(true);
                     }
-                    sole_owner = Some((object, member.organisation_member_id, member.version));
+                    sole_owner = Some((object, member));
                     Ok(false)
                 },
             )?;
             if nonempty {
                 return Err(ErrorCode::ParentNotEmpty.into());
             }
-            if let Some((owner, organisation_member_id, version)) = sole_owner {
+            if let Some((owner, member)) = sole_owner {
+                role_change(
+                    reader,
+                    &mut plan,
+                    identity,
+                    &member,
+                    (Some(member.role), None),
+                    proposed_at,
+                )?;
+                let organisation_member_id = member.organisation_member_id;
+                let version = member.version;
                 records::stage(
                     &mut plan,
                     ProjectGrantKey::new(scope, organisation_member_id),
@@ -660,7 +800,15 @@ fn delete(
         }
         Resource::ProjectMember(member) => {
             effects.removed_members.push(object);
-            other_project_owner(reader, object, &member)?;
+            other_project_admin(reader, object, &member, identity.rules())?;
+            role_change(
+                reader,
+                &mut plan,
+                identity,
+                &member,
+                (Some(member.role), None),
+                proposed_at,
+            )?;
             records::stage(
                 &mut plan,
                 ProjectGrantKey::new(member.project, member.organisation_member_id),

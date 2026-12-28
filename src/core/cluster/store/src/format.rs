@@ -20,6 +20,14 @@ pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/40-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_canvas_places {
+    pub(crate) const SCHEMA_VERSION: u32 = 60;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP48";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/36";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/36-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_admins_build {
     pub(crate) const SCHEMA_VERSION: u32 = 59;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP47";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/35";

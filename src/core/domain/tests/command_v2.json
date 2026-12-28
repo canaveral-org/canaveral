@@ -206,6 +206,7 @@
     {"version":"1","outcome":{"kind":"rejected","value":"first_owner_setup_complete"}},
     {"version":"1","outcome":{"kind":"rejected","value":"parent_not_empty"}},
     {"version":"1","outcome":{"kind":"rejected","value":"membership_fanout_exceeded"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"last_admin"}},
     {"version":"1","outcome":{"kind":"rejected","value":"last_owner"}},
     {"version":"1","outcome":{"kind":"rejected","value":"cursor_expired"}},
     {"version":"1","outcome":{"kind":"rejected","value":"version_conflict"}},

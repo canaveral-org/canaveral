@@ -270,7 +270,7 @@ fn place_liveness_vm(
     put_tenant(
         tx,
         project,
-        &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     let plan = VmExecutionPlan {
         object: vm_object(project, vm_id),
@@ -1807,11 +1807,13 @@ fn rejected_join_claims_use_equal_lookup_sequences() {
             base: &mut tx,
             lookups: Default::default(),
         };
+        let attempt = command(actor, 2, None, join_claim(id(50), "wrong-key"));
         assert_eq!(
             apply_command(
                 &mut counting,
-                &command(actor, 2, None, join_claim(id(50), "wrong-key")),
+                &attempt,
                 CommandRules::OwnersBuild,
+                attempt.at
             )
             .unwrap_or_else(|error| match error {
                 Failure::Rejected(code) => Applied::Rejected(code).into(),
@@ -2152,7 +2154,7 @@ fn actors(tx: &mut MemoryTransaction, operator: Actor) -> Vec<(Who, Actor)> {
         tx,
         project,
         &[
-            (owner_id, OrganisationRole::Owner, ProjectRole::Owner),
+            (owner_id, OrganisationRole::Owner, ProjectRole::Admin),
             (member_id, OrganisationRole::Member, ProjectRole::Member),
             (viewer_id, OrganisationRole::Member, ProjectRole::Viewer),
         ],
@@ -2163,7 +2165,7 @@ fn actors(tx: &mut MemoryTransaction, operator: Actor) -> Vec<(Who, Actor)> {
             organisation_id: id(400),
             ..project
         },
-        &[(foreign_id, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(foreign_id, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     let key_id = id(302);
     let key = obj(Collection::ProjectKeys { project }, key_id);
@@ -5950,7 +5952,7 @@ fn compose_fixture() -> (MemoryTransaction, Actor, Object) {
     put_tenant(
         &mut tx,
         COMPOSE_PROJECT,
-        &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     let object = obj(
         Collection::Permanent {

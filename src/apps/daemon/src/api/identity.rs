@@ -66,6 +66,10 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetProjectCanvas, Endpoint::ProjectCanvas),
     (OperationId::PlaceCanvasBlocks, Endpoint::ProjectCanvas),
     (OperationId::ListProjectMembers, Endpoint::ProjectMembers),
+    (
+        OperationId::ListProjectRoleChanges,
+        Endpoint::ProjectRoleChanges,
+    ),
     (OperationId::GetProjectMember, Endpoint::ProjectMember),
     (OperationId::CreateProjectMember, Endpoint::ProjectMember),
     (OperationId::EditProjectMember, Endpoint::ProjectMember),
@@ -111,6 +115,7 @@ pub(super) async fn query<S: Store>(
         Endpoint::Organisations
         | Endpoint::OrganisationMembers
         | Endpoint::Projects
+        | Endpoint::ProjectRoleChanges
         | Endpoint::ProjectMembers
         | Endpoint::Keys
         | Endpoint::SetupCredentials => Read::List,
@@ -207,7 +212,29 @@ input!(StatePatch {
 input!(OrgRole {
     role: OrganisationRole
 });
-input!(ProjectRolePatch { role: ProjectRole });
+/// A client from before the roles were renamed may still say `owner` and
+/// `viewer`. A viewer is a member, and no more than that.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ProjectRoleInput {
+    #[serde(alias = "owner")]
+    Admin,
+    #[serde(alias = "viewer")]
+    Member,
+}
+
+impl From<ProjectRoleInput> for ProjectRole {
+    fn from(role: ProjectRoleInput) -> Self {
+        match role {
+            ProjectRoleInput::Admin => Self::Admin,
+            ProjectRoleInput::Member => Self::Member,
+        }
+    }
+}
+
+input!(ProjectRolePatch {
+    role: ProjectRoleInput
+});
 input!(DisplayName {
     display_name: String
 });
@@ -257,7 +284,7 @@ input!(ProjectPut {
 });
 input!(ProjectMemberPut {
     organisation_member_id: Uuid,
-    role: ProjectRole
+    role: ProjectRoleInput
 });
 input!(KeyPut { name: String, actions: Vec<KeyAction>, token: String });
 
@@ -434,13 +461,13 @@ async fn decode(
                 project: ids.project()?,
                 member_id: required(ids.project_member_id)?,
                 organisation_member_id,
-                role,
+                role: role.into(),
             }
         }
         (ProjectMember, &Method::PATCH) => Mutation::EditProjectMember {
             project: ids.project()?,
             member_id: required(ids.project_member_id)?,
-            role: body::<ProjectRolePatch>(request).await?.role,
+            role: body::<ProjectRolePatch>(request).await?.role.into(),
         },
         (Key, &Method::PUT) => {
             let KeyPut {

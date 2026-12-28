@@ -610,12 +610,7 @@ pub(super) fn prepare(
     identity: Identity,
     command: &CommandV2,
 ) -> Decision<Plan> {
-    prepare_under(
-        reader,
-        identity,
-        command,
-        CommandRules::for_mutation(command),
-    )
+    prepare_under(reader, identity, command, CommandRules::CURRENT, command.at)
 }
 
 pub(super) fn prepare_under(
@@ -623,6 +618,7 @@ pub(super) fn prepare_under(
     identity: Identity,
     command: &CommandV2,
     rules: CommandRules,
+    proposed_at: Timestamp,
 ) -> Decision<Plan> {
     let at = command.at;
     let version = command.if_match;
@@ -813,7 +809,7 @@ pub(super) fn prepare_under(
         | Mutation::EditProjectMember { .. }
         | Mutation::CreateProjectKey { .. }
         | Mutation::Delete { .. }
-        | Mutation::IssueLeaseKey { .. } => tenant(reader, identity, command),
+        | Mutation::IssueLeaseKey { .. } => tenant(reader, identity, command, proposed_at),
         mutation
             if environment::internal_command(mutation)
                 || matches!(
@@ -898,7 +894,12 @@ fn block_object(project: ProjectScope, place: &CanvasPlace) -> Object {
 /// Composition for Identity's tenant commands: other owners' facts go in,
 /// and their records about a removed project or member are forgotten in the
 /// same plan, after Identity's own writes.
-fn tenant(reader: &impl Reader, identity: Identity, command: &CommandV2) -> Decision<Plan> {
+fn tenant(
+    reader: &impl Reader,
+    identity: Identity,
+    command: &CommandV2,
+    proposed_at: Timestamp,
+) -> Decision<Plan> {
     use identity::tenant::{ProjectEmpty, TenantEffects};
     let emptiness = match command.mutation {
         Mutation::Delete {
@@ -928,7 +929,8 @@ fn tenant(reader: &impl Reader, identity: Identity, command: &CommandV2) -> Deci
         }
         _ => ProjectEmpty::NotAsked,
     };
-    let (mut plan, effects) = identity::tenant::prepare(reader, identity, command, emptiness)?;
+    let (mut plan, effects) =
+        identity::tenant::prepare(reader, identity, command, emptiness, proposed_at)?;
     let TenantEffects {
         removed_project,
         removed_members,
