@@ -45,6 +45,7 @@ fn main() {
             projects: None,
             steps: Vec::new(),
             blocks: 12,
+            vms: 0,
         })
         .unwrap();
         let pixels = scale as u32;
@@ -76,6 +77,7 @@ fn main() {
             projects: None,
             steps: Vec::new(),
             blocks: 12,
+            vms: 0,
         })
         .unwrap();
         let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
@@ -106,6 +108,7 @@ fn main() {
             projects: None,
             steps,
             blocks: 12,
+            vms: 0,
         })
         .unwrap();
         *image.get_pixel(999, 400)

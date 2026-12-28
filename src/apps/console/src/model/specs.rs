@@ -223,17 +223,17 @@ pub fn route(form: &RouteForm<'_>) -> Result<RouteEntry, Wording> {
         Some(1) => Listener::Tcp(port(form.address, errors::PORT_INVALID)?),
         _ => return Err(errors::CHOICE_MISSING),
     };
-    let target = || Id::parse_str(form.target.trim()).map_err(|_| errors::BACKEND_ID_INVALID);
+    let target = |wording| Id::parse_str(form.target.trim()).map_err(|_| wording);
     let backend = match form.backend {
         Some(0) => match form.port.trim() {
             "" => return Err(errors::BACKEND_PORT_INVALID),
             port => Backend::Service {
-                id: target()?,
+                id: target(errors::SERVICE_UNKNOWN)?,
                 port: port.to_owned(),
             },
         },
         Some(1) => Backend::Environment {
-            id: target()?,
+            id: target(errors::REQUEST_ID_INVALID)?,
             port: port(form.port, errors::BACKEND_PORT_INVALID)?,
         },
         _ => return Err(errors::CHOICE_MISSING),

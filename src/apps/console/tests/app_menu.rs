@@ -114,7 +114,7 @@ async fn a_screen_below_the_menus_works_with_only_a_keyboard(cx: &mut TestAppCon
     });
     problems.retain(|problem| !of_the_window.contains(problem));
     let tree = Tree::read(cx, window);
-    for name in [text::APP_NAME, text::GO_MENU] {
+    for name in [text::APP_NAME, text::GO_MENU, text::VIEW_MENU] {
         let button = tree
             .nodes
             .iter()

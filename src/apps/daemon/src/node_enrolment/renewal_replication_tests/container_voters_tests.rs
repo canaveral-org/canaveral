@@ -335,7 +335,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         .unwrap(),
     )];
     let operator = tests::bootstrap_operator(&stores[0], voters[0].directory.path()).await;
-    propose(
+    tests::setup_write(
         stores[0].as_ref(),
         None,
         Actor::Node(first.actor()),
@@ -346,8 +346,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         },
         operation(105),
     )
-    .await
-    .unwrap();
+    .await;
     let mut servers = vec![voters[0].serve_with(stores[0].clone(), feature)];
 
     let time = PlacementTime {
