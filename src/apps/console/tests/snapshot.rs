@@ -2,22 +2,22 @@
 //! so this is a program and not a set of `#[test]` functions.
 
 // The test draws two of the fake sessions, and the example offers all of them.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/snapshot/render.rs"]
 mod render;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/canvas/render.rs"]
 mod canvas;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../examples/canvas/samples/mod.rs"]
 mod samples;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     use std::collections::HashSet;
 
@@ -38,6 +38,7 @@ fn main() {
             session,
             size: (800, 600),
             scale,
+            machines: None,
             steps: Vec::new(),
         })
         .unwrap();
@@ -60,7 +61,7 @@ fn main() {
 }
 
 /// Two kinds of block and their lines, drawn by the canvas itself.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn canvas_pictures() {
     use canaveral_console::model::palette::{Appearance, Palette, Rgb};
     use canvas::Moment;
@@ -104,7 +105,7 @@ fn canvas_pictures() {
     println!("snapshot: drew the canvas in both appearances");
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
-    println!("snapshot: not run, because the renderer is only tried on macOS");
+    println!("snapshot: not run, because the renderer is only tried on macOS and Linux");
 }
