@@ -10969,6 +10969,11 @@ coverage:
       - job: core/vm-driver
         tests: [canaveral_vm::firecracker::tests::release_pins_and_digest_refusal]
   - capabilities:
+      - feature:firecracker-agent-connect-in-one-write
+    checks:
+      - job: core/vm-linux
+        tests: [canaveral_vm::firecracker::linux::tests::the_connect_line_is_one_write]
+  - capabilities:
       - error:VmErrorCode.FirecrackerEngineUnverified
     checks:
       - job: core/vm-driver
