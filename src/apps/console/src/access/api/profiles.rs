@@ -1,6 +1,7 @@
 //! The profiles on the Connection screen: listing, choosing, adding and
-//! removing them. They are the profiles of the command line tool. The choice of
-//! a profile lasts for this run of the Console; it keeps no preference file.
+//! removing them. They are the profiles of the command line tool. The next
+//! start of the Console opens the one used last; the command line tool keeps
+//! to its own default.
 
 use std::path::Path;
 
@@ -27,8 +28,7 @@ pub(super) fn rows(
     current: Option<(&ProfileName, Option<&ApiOrigin>)>,
 ) -> Vec<ProfileRow> {
     let mut rows: Vec<_> = profiles
-        .list()
-        .unwrap_or_default()
+        .readable()
         .into_iter()
         .map(|profile| ProfileRow {
             signed_in: profiles

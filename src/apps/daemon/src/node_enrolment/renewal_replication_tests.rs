@@ -22,12 +22,16 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
+#[path = "renewal_replication_tests/container_voters_tests.rs"]
+mod container_voters;
 #[path = "renewal_replication_tests/departing_signers.rs"]
 mod departing_signers;
 #[path = "renewal_replication_tests/learner_staging.rs"]
 mod learner_staging;
 #[path = "renewal_replication_tests/promise.rs"]
 mod promise;
+#[path = "renewal_replication_tests/slow_voter.rs"]
+mod slow_voter;
 
 const SEED: u64 = 9077;
 const HELD_FRAME: Duration = Duration::from_secs(31);
