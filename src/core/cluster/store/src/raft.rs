@@ -1583,7 +1583,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 79 places a service that names a secret only on a host that
+    // Schema 71 places a service that names a secret only on a host that
     // delivers it. An entry from before was answered without asking for that.
     SecretFiles {
         secret_files: RuleCommand,

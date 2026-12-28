@@ -1498,6 +1498,7 @@ fn migrate(
             // Format 68 gates project secrets.
             // Format 69 gates stopped VMs and their SSH keys.
             // Format 70 gates volume names, managers and usage.
+            // Format 71 gates the delivery of secrets.
             // None of them changes the SQLite tables.
             56..=70 => {
                 snapshot::migrate_snapshot_format(&tx, directory)

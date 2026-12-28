@@ -1,5 +1,10 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 71 gates the delivery of secrets to the containers that name them.
+//! An earlier reader knows neither the command nor the record of which machine
+//! received which revision, and places such a service on a host that cannot
+//! deliver them.
+//!
 //! Schema 70 gates volume names, managers, reported usage and growing a volume
 //! in use. An earlier reader cannot decode those log entries or name rows, and
 //! would drop the new fields of a volume.
@@ -54,6 +59,11 @@ pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
 pub(crate) const ALPN: &[u8] = b"canaveral-store/46";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
 pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/46-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_secret_files {
+    pub(crate) const SCHEMA_VERSION: u32 = 70;
+}
 
 #[cfg(test)]
 pub(crate) mod before_volume_names {
