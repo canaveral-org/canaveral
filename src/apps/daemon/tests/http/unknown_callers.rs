@@ -29,7 +29,7 @@ impl Store for Reads {
 }
 
 fn unknown(n: usize) -> Auth {
-    if n % 2 == 0 {
+    if n.is_multiple_of(2) {
         Auth::bearer(&credential(CredentialKind::Session))
     } else {
         Auth::key(&credential(CredentialKind::ProjectKey))
@@ -162,7 +162,8 @@ async fn a_request_without_a_credential_reads_nothing() {
         if matches!(name, "signIn" | "redeemSetup" | "watchResources") {
             continue;
         }
-        let case = route_case(template, name, "unauthenticated", &f);
+        let template = template.replace("{capabilityOperation}", "files.list");
+        let case = route_case(&template, name, "unauthenticated", &f);
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         let reply = server
             .send(
