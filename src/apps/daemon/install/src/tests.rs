@@ -11,6 +11,9 @@ use std::{
     path::Path,
 };
 
+#[cfg(test)]
+mod takeover;
+
 const MARKER: &str = "1e1394fc-1558-478a-939c-457a9c5e0cb9";
 const SUPERVISOR_MARKER: &str = "2e1394fc-1558-478a-939c-457a9c5e0cb9";
 const OLD: &[u8] = b"working daemon image";
@@ -57,6 +60,8 @@ struct FakeState {
     /// What an incomplete start or stop of the network left.
     network_left: bool,
     keep_network: bool,
+    /// The executor's records have containers.
+    containers_left: bool,
     incomplete_import: bool,
     /// useradd committed passwd but not shadow.
     shadow_missing: bool,
@@ -479,6 +484,46 @@ impl Host for Fake {
         Ok(())
     }
 
+    fn rename(&self, from: &str, to: &str) -> Result<()> {
+        assert!(self.entry(to)?.is_none());
+        fs::rename(self.path(from), self.path(to))?;
+        let mut state = self.state.borrow_mut();
+        let prefix = format!("{from}/");
+        let moved: Vec<String> = state
+            .entries
+            .keys()
+            .filter(|name| *name == from || name.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for name in moved {
+            let entry = state.entries.remove(&name).unwrap();
+            let target = format!("{to}{}", &name[from.len()..]);
+            state.entries.insert(target, entry);
+        }
+        drop(state);
+        self.failed()
+    }
+
+    // Each entry is a separate effect, as for a copy.
+    fn own_tree(&self, path: &str, owner: (u32, u32)) -> Result<()> {
+        let prefix = format!("{path}/");
+        let names: Vec<String> = self
+            .state
+            .borrow()
+            .entries
+            .keys()
+            .filter(|name| *name == path || name.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for name in names.iter().rev() {
+            if let Some(entry) = self.state.borrow_mut().entries.get_mut(name) {
+                (entry.uid, entry.gid) = owner;
+            }
+            self.failed()?;
+        }
+        Ok(())
+    }
+
     fn children(&self, path: &str) -> Result<Vec<String>> {
         Ok(self
             .state
@@ -856,6 +901,15 @@ impl Host for Fake {
                     assert!(state.mesh_running.is_empty());
                     assert!(state.entries.contains_key(self.layout.state));
                     assert!(state.entries.contains_key(self.layout.binary));
+                }
+            }
+            (binary, ["host-runtime", "vacant"]) if *binary == *self.layout.binary => {
+                assert!(state
+                    .mesh_running
+                    .iter()
+                    .all(|name| *name == network.service));
+                if state.containers_left {
+                    return Ok(output(2, ""));
                 }
             }
             (binary, ["host-runtime", "release"]) if *binary == *self.layout.binary => {
