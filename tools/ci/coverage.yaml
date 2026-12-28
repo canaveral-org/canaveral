@@ -16495,6 +16495,7 @@ coverage:
         tests:
           - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
           - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits
+          - canaveral_console::canvas::tests::geometry::a_value_that_was_not_measured_leaves_a_gap
           - canaveral_console::canvas::tests::geometry::a_moved_block_settles_in_line_with_others_before_the_grid
           - canaveral_console::canvas::tests::geometry::the_camera_moves_no_further_than_needed_to_show_a_block
           - canaveral_console::canvas::tests::view::scrolling_moves_around_and_pinching_zooms_around_the_pointer
@@ -16511,6 +16512,9 @@ coverage:
           - canaveral_console::canvas::tests::view::a_block_that_breaks_or_is_unknown_leaves_the_rest_working
           - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
+          - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
+          - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
+          - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 
   - capabilities:
