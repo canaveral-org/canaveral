@@ -457,6 +457,8 @@ pub enum Failure {
         reason: String,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
+        /// The service may be stopped now.
+        down: bool,
         cause: Option<Box<Failure>>,
     },
 }
@@ -529,6 +531,7 @@ impl Failure {
             Self::StackStopped {
                 item,
                 remove,
+                down,
                 cause,
                 ..
             } => json!({
@@ -536,6 +539,7 @@ impl Failure {
                 "title": self.to_string(),
                 "resource": item,
                 "nextRunNeeds": remove,
+                "mayBeStopped": down,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
             _ => json!({"code": "local_error", "title": self.to_string()}),
@@ -588,13 +592,14 @@ impl fmt::Display for Failure {
                 item,
                 reason,
                 remove,
+                down,
                 ..
             } => {
-                write!(
-                    out,
-                    "Stopped at {item}: {reason}. What was done before it stays. Run the same \
-                     command again"
-                )?;
+                write!(out, "Stopped at {item}: {reason}. ")?;
+                if *down {
+                    write!(out, "The {item} may not be running now. ")?;
+                }
+                out.write_str("What was done before it stays. Run the same command again")?;
                 if let Some(flag) = remove {
                     write!(out, " with {flag}")?;
                 }

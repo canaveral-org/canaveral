@@ -204,7 +204,9 @@ async fn an_app_made_by_hand_is_exported_and_taken_over_unchanged() {
     // What a stack has is not offered to another one.
     let (code, other) = stack.call(&["export", "second"]).await;
     assert_eq!((code, &other["file"]), (0, &json!("stack: second\n")));
-    assert_eq!(other["notes"].as_array().unwrap().len(), 2, "{other:#}");
+    let notes = other["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 3, "{other:#}");
+    assert!(notes[2].as_str().unwrap().contains("at least one service"));
 
     for kind in ["services", "routes"] {
         let row = stack.list(kind).await.remove(0);
@@ -215,7 +217,13 @@ async fn an_app_made_by_hand_is_exported_and_taken_over_unchanged() {
         );
         let body = json!({"manager": {"kind": "direct"}});
         server
-            .send(Method::PUT, &path, owner, Some(body), row["version"].as_u64())
+            .send(
+                Method::PUT,
+                &path,
+                owner,
+                Some(body),
+                row["version"].as_u64(),
+            )
             .await
             .assert_status(200);
     }

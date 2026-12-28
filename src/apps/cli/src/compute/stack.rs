@@ -343,6 +343,7 @@ impl From<ApplyError> for Failure {
                     _ => format!("--remove {kind}/{}", safe(name)),
                 }
             }),
+            down: error.stopped,
             cause,
         }
     }
@@ -752,10 +753,24 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             item: "service/old".parse().unwrap(),
             cause: ApplyFailure::StillInUse,
             released: true,
+            stopped: false,
         });
         let text = failure.to_string();
         assert!(
             text.ends_with("the same command again with --remove service/old to continue."),
+            "{text}"
+        );
+
+        let failure = Failure::from(ApplyError {
+            item: "service/web".parse().unwrap(),
+            cause: ApplyFailure::Changed,
+            released: false,
+            stopped: true,
+        });
+        assert_eq!(failure.json()["mayBeStopped"], true);
+        let text = failure.to_string();
+        assert!(
+            text.contains(". The service web may not be running now. What was"),
             "{text}"
         );
     }
