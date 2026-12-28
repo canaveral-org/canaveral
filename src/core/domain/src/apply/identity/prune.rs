@@ -49,6 +49,7 @@ pub(in crate::apply) fn prune_target(key: &RecordKey, row: &Record) -> Option<Pr
             Record::Session {
                 session,
                 revoked: false,
+                ..
             },
         ) => Some(PruneTarget::Session {
             verifier: *verifier,

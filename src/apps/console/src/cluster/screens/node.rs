@@ -6,8 +6,7 @@ use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
-    Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -231,6 +230,17 @@ impl NodeScreen {
     }
 }
 
+/// A line that supports what is near it.
+fn quiet(text: &'static str, cx: &App) -> impl IntoElement {
+    div()
+        .id(text)
+        .role(Role::Status)
+        .aria_label(text)
+        .text_size(px(12.))
+        .text_color(kit::colors(cx).quiet)
+        .child(text)
+}
+
 impl NodeScreen {
     /// The name of the node, once it is read.
     pub(super) fn name(&self, cx: &App) -> Option<String> {
@@ -354,22 +364,15 @@ impl NodeScreen {
                     )
                     .child(meter(share.fraction(), colors.strong, cx))
             }));
-        let quiet = |text: &'static str| {
-            div()
-                .id(text)
-                .role(Role::Status)
-                .aria_label(text)
-                .text_size(px(12.))
-                .text_color(colors.quiet)
-                .child(text)
-        };
         let tiles = div()
             .id("runs-here")
             .role(Role::List)
             .aria_label(map::RUNS_HERE)
             .flex()
             .flex_wrap()
-            .gap(px(6.))
+            // The edge of each tile, so that the first is where the heading is.
+            .ml(px(-1.))
+            .gap(px(4.))
             .when(gone, |this| this.opacity(0.75))
             .children(machine.tiles.iter().enumerate().map(|(index, item)| {
                 div()
@@ -381,8 +384,8 @@ impl NodeScreen {
             }));
         let runs = match (machine.tiles.is_empty(), machine.empty) {
             (false, _) => tiles.into_any_element(),
-            (true, true) => quiet(map::NOTHING_HERE).into_any_element(),
-            (true, false) => quiet(map::NOT_KNOWN_HERE).into_any_element(),
+            (true, true) => quiet(map::NOTHING_HERE, cx).into_any_element(),
+            (true, false) => quiet(map::NOT_KNOWN_HERE, cx).into_any_element(),
         };
         div()
             .flex()
@@ -391,10 +394,11 @@ impl NodeScreen {
             .child(head)
             .map(|this| {
                 if machine.only_control {
-                    return this.child(quiet(map::NO_APPS));
+                    return this.child(quiet(map::NO_APPS, cx));
                 }
                 this.children(
-                    matches!(machine.condition, Condition::Away(_)).then(|| quiet(map::LAST_KNOWN)),
+                    matches!(machine.condition, Condition::Away(_))
+                        .then(|| quiet(map::LAST_KNOWN, cx)),
                 )
                 .child(gauges)
                 .child(kit::section("runs", map::RUNS_HERE, runs, cx))
@@ -405,28 +409,24 @@ impl NodeScreen {
     /// One thing that runs here, which opens its own screen if it has one.
     fn tile(&self, index: usize, item: &Tile, cx: &Context<Self>) -> AnyElement {
         let tile = super::map::tile_of(item, cx);
-        let Some(route) = item.opens else {
-            return tile;
-        };
-        let navigate = self.navigate.clone();
-        let colors = kit::colors(cx);
-        div()
-            .id(ElementId::Name(format!("open-tile-{index}").into()))
-            .test_support()
-            .role(Role::Button)
-            .aria_label(SharedString::from(map::open_tile(item)))
-            .focusable()
-            .tab_index(0)
+        // The same edge on each, so that they line up.
+        let surface = div()
             .max_w_full()
             .rounded(px(6.))
             .border_1()
             .border_color(gpui_kit::transparent_black())
-            .cursor_pointer()
-            .hover(|style| style.border_color(colors.strong))
-            .focus_visible(|style| style.border_color(colors.focus))
-            .on_click(move |_, window, cx| navigate(route, window, cx))
-            .child(tile)
-            .into_any_element()
+            .child(tile);
+        let Some(route) = item.opens else {
+            return surface.into_any_element();
+        };
+        let navigate = self.navigate.clone();
+        let strong = kit::colors(cx).strong;
+        let id = ElementId::Name(format!("open-tile-{index}").into());
+        let surface = surface.hover(move |style| style.border_color(strong));
+        kit::pressable(id, map::open_tile(item), surface, move |_, window, cx| {
+            navigate(route, window, cx);
+        })
+        .into_any_element()
     }
 
     /// Every other field, and the changes that need to know them.
@@ -543,9 +543,7 @@ impl Render for NodeScreen {
             .flex()
             .flex_col()
             .gap_2()
-            .when(away, |this| {
-                this.child(kit::note("remove-away", vec![map::REMOVE_AWAY.into()], cx))
-            })
+            .when(away, |this| this.child(quiet(map::REMOVE_AWAY, cx)))
             .child(kit::quiet_action(
                 "remove",
                 words::REMOVE,

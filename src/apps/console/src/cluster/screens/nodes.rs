@@ -685,11 +685,6 @@ impl Render for NodesScreen {
             cluster::SETTINGS
         };
         let map = div()
-            .id("map-scroll")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
             .p(px(if panel.is_some() { 16. } else { 24. }))
             .flex()
             .flex_col()
@@ -709,7 +704,15 @@ impl Render for NodesScreen {
         div()
             .size_full()
             .flex()
-            .child(map)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(kit::scrolling("map-scroll", map)),
+            )
             .children(panel)
             .into_any_element()
     }
