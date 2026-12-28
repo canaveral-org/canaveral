@@ -242,6 +242,9 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         installed
     );
 
+    let said = String::from_utf8_lossy(&restored.stderr);
+    assert!(said.contains("It does not bring back:"), "{said}");
+
     // The operator's session still works, on the restored data.
     let daemon = Daemon::from_child(start(&fresh)).await;
     std::fs::copy(&control.session, &fresh.session).unwrap();
