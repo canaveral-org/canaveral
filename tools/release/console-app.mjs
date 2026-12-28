@@ -40,7 +40,7 @@ export const FILES = [
 const SIGNATURE_FILES = ['Contents/_CodeSignature/CodeResources', 'Contents/CodeResources'];
 
 const USAGE = `Usage: node tools/release/console-app.mjs <command>
-  build --output <new directory>
+  build --output <new directory> [--branch <ref that must hold the commit>]
   check --app <path> [--signature adhoc|developer-id]
   zip --app <path> --output <directory>`;
 
@@ -61,6 +61,12 @@ export function buildNumber(commit, root = ROOT) {
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   if (git(['rev-parse', '--is-shallow-repository']) !== 'false') throw new Error('The checkout is shallow, so its commits cannot be counted. Fetch the whole history.');
   return Number(git(['rev-list', '--count', '--first-parent', commit]));
+}
+
+/** Refuses a commit that is not one of `branch` itself, because its number belongs to another build too. */
+export function checkOnBranch(commit, branch, root = ROOT) {
+  const commits = execFileSync('git', ['rev-list', '--first-parent', branch, '--'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (!commits.split('\n').includes(commit)) throw new Error(`${commit} is not a commit of ${branch}, so its build number is not its own.`);
 }
 
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -178,6 +184,11 @@ export function checkApp(app, { signature = 'adhoc', privatePaths = [homedir(), 
   checkPlatformFloor(EXECUTABLE, bytes, TARGET);
   for (const path of privatePaths) if (bytes.includes(path)) throw new Error(`${EXECUTABLE} contains a path of the build machine.`);
 
+  // The version check below would find a library that only the build machine has.
+  const libraries = [...exec('otool', ['-L', executable]).matchAll(/^\t(.+) \(compatibility/gm)].map(match => match[1]);
+  const foreign = libraries.filter(path => !/^\/(?:System\/Library|usr\/lib)\//.test(path));
+  if (!libraries.length || foreign.length) throw new Error(`The app needs libraries that macOS does not have: ${foreign.join(', ') || 'none are listed'}.`);
+
   // The signature is read and verified before anything of the app runs.
   const kind = machoSignature(bytes) === 'adhoc' ? 'adhoc' : developerIdAuthority(exec, app) ? 'developer-id' : 'of someone else';
   if (kind !== signature) throw new Error(`The app's signature is ${kind}, not ${signature}.`);
@@ -231,9 +242,11 @@ function options(args, names) {
 
 const commands = {
   build(args) {
-    const { output } = options(args, ['output']);
+    const { output, branch } = options(args, ['output', 'branch']);
     if (!output) throw new Error(USAGE);
-    const commit = cleanCommit(), build = { version: consoleVersion(), build: buildNumber(commit), commit };
+    const commit = cleanCommit();
+    if (branch) checkOnBranch(commit, branch);
+    const build = { version: consoleVersion(), build: buildNumber(commit), commit };
     const directory = resolve(output);
     mkdirSync(directory);
     let binary;

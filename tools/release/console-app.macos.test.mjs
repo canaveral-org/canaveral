@@ -17,10 +17,16 @@ const temporary = t => {
 };
 
 /** A real program for `minimum` that answers `--version` as the Console does. */
-function program(directory, { minimum = '15.0', arch = 'arm64', prints = versionLine(BUILD) } = {}) {
+function program(directory, { minimum = '15.0', arch = 'arm64', prints = versionLine(BUILD), library } = {}) {
   const source = join(directory, 'program.c'), output = join(directory, 'program');
   writeFileSync(source, `#include <stdio.h>\nint main(void) { fputs(${JSON.stringify(prints)}, stdout); return 0; }\n`);
-  execFileSync('xcrun', ['clang', '-arch', arch, `-mmacosx-version-min=${minimum}`, '-o', output, source]);
+  const clang = (...args) => execFileSync('xcrun', ['clang', '-arch', arch, `-mmacosx-version-min=${minimum}`, ...args]);
+  const linked = library ? [join(directory, 'library.dylib')] : [];
+  if (library) {
+    writeFileSync(join(directory, 'library.c'), 'int other(void) { return 0; }\n');
+    clang('-dynamiclib', '-install_name', library, '-o', linked[0], join(directory, 'library.c'));
+  }
+  clang('-o', output, source, ...linked);
   return output;
 }
 const build = (directory, options) => assemble({ directory, binary: program(directory, options), build: BUILD, resources: RESOURCES });
@@ -41,6 +47,7 @@ test('a bundle is complete, signed with the hardened runtime and runs', { skip: 
 test('a bundle that would not run on a supported Mac is refused', { skip: mac }, t => {
   assert.throws(() => checkApp(build(temporary(t), { minimum: '26.0' })), /needs macOS 26\.0/);
   assert.throws(() => checkApp(build(temporary(t), { arch: 'x86_64' })), /not an executable for macos-arm64/);
+  assert.throws(() => checkApp(build(temporary(t), { library: '/opt/example/lib/other.dylib' })), /libraries that macOS does not have: \/opt\/example\/lib\/other\.dylib/);
   assert.throws(() => checkApp(build(temporary(t), { prints: versionLine({ ...BUILD, build: 44 }) })), /The app reports .*build 44/);
   assert.throws(() => checkApp(build(temporary(t), { prints: `${versionLine(BUILD)}/Users/builder/src` }), { privatePaths: ['/Users/builder'] }), /path of the build machine/);
 });

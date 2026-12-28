@@ -29,7 +29,15 @@ on:
       - tools/build/console-app/**
       - tools/release/console-app.mjs
       - tools/release/console-update.mjs
+      - tools/release/publish.mjs
       - tools/release/sign-macos.sh
+      - tools/release/assets.mjs
+      - tools/release/cargo.mjs
+      - tools/release/licenses.mjs
+      - tools/release/package.mjs
+      - tools/release/signing.mjs
+      - tools/release/toolchain.mjs
+      - tools/release/version.mjs
       - '!**/README.md'
   workflow_dispatch:
     inputs:
@@ -129,7 +137,7 @@ jobs:
         working-directory: src/apps/console
         run: rustup toolchain install
       - name: Build and check the app
-        run: node tools/release/console-app.mjs build --output "$RUNNER_TEMP/console-app"
+        run: node tools/release/console-app.mjs build --output "$RUNNER_TEMP/console-app" --branch origin/main
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: console-app-unsigned
