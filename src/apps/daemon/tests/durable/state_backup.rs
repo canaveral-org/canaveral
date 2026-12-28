@@ -266,7 +266,15 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     assert!(confirmed(&daemon, &fresh).await.is_none());
     daemon.stop("-TERM").await;
     std::fs::remove_file(state.join("restored.json")).unwrap();
+    // A backup without the key of the secrets says that it is incomplete.
+    std::fs::remove_file(state.join("service-secrets-wrapping-key")).unwrap();
     let daemon = Daemon::from_child(start(&fresh)).await;
+    until("a report about the missing secrets key", async || {
+        let backup = fresh.local_status().await["backup"].clone();
+        let problem = backup["problem"].as_str()?;
+        problem.contains("project secrets").then_some(())
+    })
+    .await;
 
     // The worker was never stopped or joined again. It follows the restored
     // node to a position the lost one never reached.
