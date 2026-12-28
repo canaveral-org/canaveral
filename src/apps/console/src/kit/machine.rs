@@ -53,9 +53,10 @@ impl Ink {
     fn new(cx: &App, lamp: Hsla) -> Self {
         let theme = cx.theme();
         let green = hue::hue(1, cx);
+        let line = |usual| super::system::contrast(cx).line(usual);
         Self {
             case: theme.foreground.opacity(0.07),
-            edge: theme.foreground.opacity(0.38),
+            edge: theme.foreground.opacity(line(0.38)),
             detail: theme.foreground.opacity(0.32),
             dark: if theme.is_dark() {
                 theme.background
@@ -63,7 +64,7 @@ impl Ink {
                 theme.foreground.opacity(0.8)
             },
             board: green.opacity(0.22),
-            board_edge: green.opacity(0.7),
+            board_edge: green.opacity(line(0.7)),
             pins: hue::hue(6, cx),
             metal: theme.foreground.opacity(0.5),
             lamp,

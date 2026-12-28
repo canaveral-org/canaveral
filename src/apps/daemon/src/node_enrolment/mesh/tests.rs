@@ -500,43 +500,55 @@ fn a_reversed_clock_refuses_the_outstanding_mesh_grant_and_closes_admission() {
     assert!(machine.packet(peer, [31; 32], 9));
 }
 
-/// Runs `run` under a JSON subscriber and returns the level and condition of
-/// each event that names one.
-pub(crate) fn conditions<T>(run: impl FnOnce() -> T) -> (T, Vec<(String, String)>) {
-    #[derive(Clone, Default)]
-    struct Buffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+/// What a [`condition_log`] has written so far.
+#[derive(Clone, Default)]
+pub(crate) struct ConditionLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
-    impl io::Write for Buffer {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
+impl io::Write for ConditionLog {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
     }
 
-    let buffer = Buffer::default();
-    let writer = buffer.clone();
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl ConditionLog {
+    /// The level and condition of each event that names one.
+    pub(crate) fn events(&self) -> Vec<(String, String)> {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        text.lines()
+            .filter_map(|line| {
+                let event: serde_json::Value = serde_json::from_str(line).ok()?;
+                Some((
+                    event["level"].as_str()?.to_owned(),
+                    event["fields"]["condition"].as_str()?.to_owned(),
+                ))
+            })
+            .collect()
+    }
+}
+
+/// A JSON subscriber and what it writes.
+pub(crate) fn condition_log() -> (impl tracing::Subscriber + Send + Sync, ConditionLog) {
+    let log = ConditionLog::default();
+    let writer = log.clone();
     let subscriber = tracing_subscriber::fmt()
         .json()
         .with_max_level(tracing::Level::DEBUG)
         .with_writer(move || writer.clone())
         .finish();
+    (subscriber, log)
+}
+
+/// Runs `run` under a JSON subscriber and returns the level and condition of
+/// each event that names one.
+pub(crate) fn conditions<T>(run: impl FnOnce() -> T) -> (T, Vec<(String, String)>) {
+    let (subscriber, log) = condition_log();
     let value = tracing::subscriber::with_default(subscriber, run);
-    let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
-    let events = text
-        .lines()
-        .filter_map(|line| {
-            let event: serde_json::Value = serde_json::from_str(line).ok()?;
-            Some((
-                event["level"].as_str()?.to_owned(),
-                event["fields"]["condition"].as_str()?.to_owned(),
-            ))
-        })
-        .collect();
-    (value, events)
+    (value, log.events())
 }
 
 #[test]
@@ -890,10 +902,17 @@ fn durable_mesh_identity_rotates_without_disclosing_the_private_key() {
     assert_eq!(reopened.key.public(), public);
     first.published(&directory).unwrap();
     IdentityFile::rotate(&directory).unwrap();
-    let rotated = IdentityFile::open_or_create(&directory, local, None).unwrap();
+    let mut rotated = IdentityFile::open_or_create(&directory, local, None).unwrap();
     assert_ne!(rotated.key.public(), public);
     assert_eq!(rotated.key.previous_public, Some(public));
     assert!(!rotated.key.first_use && rotated.key.pending);
+    // A restore brings no journal of peer plans, so the worker starts one.
+    let public = rotated.key.public();
+    rotated.published(&directory).unwrap();
+    IdentityFile::rotate_restored(&directory).unwrap();
+    let restored = IdentityFile::open_or_create(&directory, local, None).unwrap();
+    assert_eq!(restored.key.previous_public, Some(public));
+    assert!(restored.key.first_use && restored.key.pending);
     assert!(IdentityFile::open_or_create(
         &directory,
         SubjectId {
