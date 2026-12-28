@@ -230,7 +230,7 @@ impl NetworkStream {
             if let Some(bytes) = self.pending.pop_front() {
                 return Ok(Some(bytes));
             }
-            if self.peer_done {
+            if self.peer_done || self.finished {
                 return Ok(None);
             }
             self.step().await?;
@@ -289,8 +289,9 @@ impl NetworkStream {
     /// Pass bytes between this stream and `local` until both have sent their
     /// last, so that a program can use the connection as if it were its own.
     ///
-    /// An error is the API's reason or a lost connection. What `local` got
-    /// until then may be only a part, so close it in a way that shows that.
+    /// An error is the API's reason or a lost connection, also when the API
+    /// ends the stream before the peer's last. What `local` got until then may
+    /// be only a part, so close it in a way that shows that.
     /// When `local` itself fails, the stream ends without an error.
     #[cfg(feature = "local-port")]
     pub async fn relay(
@@ -307,6 +308,9 @@ impl NetworkStream {
             if written == front.len() {
                 front = self.pending.pop_front().unwrap_or_default();
                 written = 0;
+            }
+            if front.is_empty() && self.finished && !self.peer_done {
+                return Err(Error::Closed { code: None });
             }
             if front.is_empty() && self.peer_done && !local_told {
                 local_told = true;
@@ -359,7 +363,8 @@ impl NetworkStream {
     fn apply(&mut self, frame: Frame) -> Result<(), Error> {
         match decode_event(frame)? {
             Err(bytes) => {
-                if !self.opened || self.peer_done || !(1..=MAX_FRAME_BYTES).contains(&bytes.len()) {
+                let ended = self.peer_done || self.finished;
+                if !self.opened || ended || !(1..=MAX_FRAME_BYTES).contains(&bytes.len()) {
                     return Err(invalid_frame());
                 }
                 self.pending.push_back(bytes);
@@ -367,10 +372,7 @@ impl NetworkStream {
             Ok(NetworkEvent::Variant1(event)) => match event.r#type.as_str() {
                 "open" if !self.opened => self.opened = true,
                 "half_close" if self.opened => self.peer_done = true,
-                "close" if self.opened => {
-                    self.peer_done = true;
-                    self.finished = true;
-                }
+                "close" if self.opened => self.finished = true,
                 _ => return Err(invalid_frame()),
             },
             Ok(NetworkEvent::Credit(event)) => {

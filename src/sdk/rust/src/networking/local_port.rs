@@ -16,7 +16,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::mpsc,
     task::JoinSet,
-    time::Instant,
+    time::{timeout, Instant},
 };
 use uuid::Uuid;
 
@@ -24,6 +24,8 @@ use uuid::Uuid;
 /// when the service moves to another machine.
 const PATIENCE: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_millis(500);
+/// How long a program that has the port already may take to answer.
+const PROBE: Duration = Duration::from_secs(1);
 
 /// A named port of a service.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -87,6 +89,15 @@ impl LocalPort {
         service: ServicePortAddress,
         port: u16,
     ) -> Result<Self, LocalPortError> {
+        // macOS lets this port open beside a program that listens on every
+        // address, and would then take that program's connections away.
+        if port != 0 {
+            let other = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+            if !matches!(timeout(PROBE, other).await, Ok(Err(_))) {
+                let taken = io::ErrorKind::AddrInUse.into();
+                return Err(LocalPortError::Listen(taken));
+            }
+        }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .await
             .map_err(LocalPortError::Listen)?;
@@ -142,6 +153,9 @@ async fn serve(target: Arc<Target>, listener: TcpListener) {
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok((local, _)) => {
+                    // However this ends, the program must not take half an
+                    // answer for a whole one. A clean end lifts this.
+                    let _ = local.set_zero_linger();
                     let target = Arc::clone(&target);
                     connections.spawn(async move { target.carry(local).await });
                 }
@@ -178,10 +192,11 @@ impl Target {
             Err(error) => Err(error),
         };
         let Err(error) = end else {
+            // Without a time to linger, closing does not block.
+            #[allow(deprecated)]
+            let _ = local.set_linger(None);
             return Ok(());
         };
-        // A reset, so that nobody takes half an answer for a whole one.
-        let _ = local.set_zero_linger();
         if is_final(&error) {
             Err(error)
         } else {

@@ -8,7 +8,7 @@ use serde_json::json;
 use std::{io::ErrorKind, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     time::timeout,
 };
 
@@ -38,6 +38,23 @@ async fn open(api: &FakeApi) -> LocalPort {
 
 async fn event(port: &mut LocalPort) -> Option<LocalPortEvent> {
     timeout(LIMIT, port.event()).await.expect("an event")
+}
+
+/// Gets the first half of an answer.
+async fn half(service: &FakeNetworkStream, local: &mut TcpStream) {
+    service.send_binary(b"half".to_vec());
+    let mut part = [0; 4];
+    timeout(LIMIT, local.read_exact(&mut part))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&part, b"half");
+}
+
+/// Not an ordinary end, which would make a part look like all of it.
+async fn is_reset(local: &mut TcpStream) {
+    let ended = timeout(LIMIT, local.read(&mut [0])).await.unwrap();
+    assert_eq!(ended.unwrap_err().kind(), ErrorKind::ConnectionReset);
 }
 
 fn code(error: &Error) -> ErrorCode {
@@ -73,13 +90,13 @@ async fn bytes_and_ends_pass_between_a_local_program_and_the_service() {
         .unwrap();
     assert_eq!(read, answer.repeat(20));
 
-    // Closing the port closes what still uses it.
-    let _service = accept(&api);
+    // Closing the port ends what still uses it.
+    let service = accept(&api);
     let mut local = TcpStream::connect(port.address()).await.unwrap();
+    half(&service, &mut local).await;
     let address = port.address();
     drop(port);
-    let ended = timeout(LIMIT, local.read(&mut [0])).await.unwrap();
-    assert!(matches!(ended, Ok(0) | Err(_)), "{ended:?}");
+    is_reset(&mut local).await;
     assert!(TcpStream::connect(address).await.is_err());
 }
 
@@ -89,16 +106,17 @@ async fn a_lost_copy_resets_the_connection_and_the_next_one_works() {
     let port = open(&api).await;
     let service = accept(&api);
     let mut local = TcpStream::connect(port.address()).await.unwrap();
-    service.send_binary(b"half an ans".to_vec());
-    let mut part = [0; 11];
-    timeout(LIMIT, local.read_exact(&mut part))
-        .await
-        .unwrap()
-        .unwrap();
+    half(&service, &mut local).await;
     service.problem(503, "client_copy_lost");
-    // Not an ordinary end, which would make the part look like all of it.
-    let ended = timeout(LIMIT, local.read(&mut part)).await.unwrap();
-    assert_eq!(ended.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    is_reset(&mut local).await;
+
+    // The API also ends a connection that was silent for too long, and then
+    // the service has not sent its last.
+    let service = accept(&api);
+    let mut local = TcpStream::connect(port.address()).await.unwrap();
+    half(&service, &mut local).await;
+    service.finished();
+    is_reset(&mut local).await;
 
     let mut service = accept(&api);
     let mut local = TcpStream::connect(port.address()).await.unwrap();
@@ -147,15 +165,25 @@ async fn the_port_closes_when_the_caller_may_no_longer_use_it() {
     assert_eq!(code(&error), ErrorCode::ClientPortClosed);
 
     let mut port = open(&api).await;
-    let taken = LocalPort::open(api.client(), service(), port.address().port()).await;
-    assert!(matches!(taken, Err(LocalPortError::Listen(_))));
+    let everywhere = TcpListener::bind("0.0.0.0:0").await.unwrap();
+    for taken in [port.address(), everywhere.local_addr().unwrap()] {
+        let opened = LocalPort::open(api.client(), service(), taken.port()).await;
+        assert!(matches!(opened, Err(LocalPortError::Listen(_))), "{taken}");
+    }
 
-    // Access ends while a connection is open: that one and the port end.
-    let stream = accept(&api);
-    let mut local = TcpStream::connect(port.address()).await.unwrap();
-    stream.problem(401, "unauthenticated");
-    let ended = timeout(LIMIT, local.read(&mut [0])).await.unwrap();
-    assert_eq!(ended.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    // Access ends while connections are open. The API has told only one of
+    // them so far, and all of them end with the port.
+    let mut open = Vec::new();
+    for _ in 0..2 {
+        let stream = accept(&api);
+        let mut local = TcpStream::connect(port.address()).await.unwrap();
+        half(&stream, &mut local).await;
+        open.push((stream, local));
+    }
+    open[0].0.problem(401, "unauthenticated");
+    for (_, local) in &mut open {
+        is_reset(local).await;
+    }
     let Some(LocalPortEvent::Ended(error)) = event(&mut port).await else {
         panic!("expected the end");
     };

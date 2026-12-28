@@ -55,9 +55,13 @@ impl Connect {
         let mut local = self.open(client, &target).await?;
         let (address, name) = (local.address(), &target.name);
         match output {
-            Output::Json => println!("{}", json!({ "url": format!("http://{address}") })),
+            Output::Json => println!(
+                "{}",
+                json!({ "address": address, "url": format!("http://{address}") })
+            ),
             Output::Text => println!(
-                "http://{address} now reaches port {} of {name}. Press Ctrl+C to stop.",
+                "{address} now reaches port {} of {name}. Press Ctrl+C to stop.\n\
+                 For a website, open http://{address}",
                 target.address.port_name
             ),
         }
@@ -131,6 +135,14 @@ impl Connect {
                     name: self.service.clone(),
                     number: None,
                 });
+            }
+            (Err(Failure::Api(refusal)), _, _)
+                if self.key_file.is_some() && matches!(refusal.status, 403 | 404) =>
+            {
+                return Err(crate::local(
+                    "this key cannot look up the service; give the service's ID and the name \
+                     of the port",
+                ));
             }
             (Err(failure), _, _) => return Err(failure),
         };

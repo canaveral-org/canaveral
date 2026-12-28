@@ -115,8 +115,13 @@ impl Fixture {
         let routes = Router::new()
             .route(
                 base,
-                get(|State(api): State<Api>| async move {
-                    axum::Json(json!({"items": *api.services.lock().unwrap(), "nextCursor": null}))
+                get(|State(api): State<Api>, headers: HeaderMap| async move {
+                    let authorization = headers[header::AUTHORIZATION].to_str().unwrap();
+                    if authorization.starts_with("ProjectKey ") {
+                        return problem(403, "forbidden");
+                    }
+                    let services = api.services.lock().unwrap().clone();
+                    axum::Json(json!({"items": services, "nextCursor": null})).into_response()
                 }),
             )
             // A key without project:read is told that there is nothing.
@@ -204,8 +209,9 @@ async fn address(child: &mut Child) -> String {
         .expect("the command prints its address")
         .unwrap();
     let printed: Value = serde_json::from_str(&line).unwrap();
-    let url = printed["url"].as_str().unwrap();
-    url.strip_prefix("http://").unwrap().to_owned()
+    let address = printed["address"].as_str().unwrap();
+    assert_eq!(printed["url"], format!("http://{address}"));
+    address.to_owned()
 }
 
 async fn echoes(address: &str) {
@@ -281,6 +287,15 @@ async fn connect_works_with_a_key_that_may_only_connect() {
     let fixture = Fixture::start(Vec::new()).await;
     let (file, authorization) = fixture.key_file();
     let file = file.to_str().unwrap();
+    // It may not look anything up, so it needs the ID and the port's name.
+    for args in [["web", "http"].as_slice(), &[SERVICE]] {
+        let (code, problem) = fixture
+            .failure(&[args, &["--key-file", file]].concat())
+            .await;
+        let title = problem["title"].as_str().unwrap();
+        assert_eq!(code, 2, "{args:?}: {title}");
+        assert!(title.contains("give the service's ID"), "{args:?}: {title}");
+    }
     // No copy runs yet, which does not end the command.
     fixture.refuse(Some((503, "client_no_healthy_copy")));
     let mut child = fixture.run(&[SERVICE, "http", "--key-file", file]);
