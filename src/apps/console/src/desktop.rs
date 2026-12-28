@@ -52,7 +52,7 @@ pub(crate) fn window_bounds(cx: &App) -> Option<WindowBounds> {
 /// A size that fits every screen, with room for the desktop's own bars.
 fn window_size(screens: impl Iterator<Item = Size<Pixels>>) -> Size<Pixels> {
     screens.fold(size(px(1280.), px(800.)), |fitting, screen| {
-        fitting.min(&(screen * 0.85))
+        fitting.min(&screen.map(|side| side * 0.85))
     })
 }
 
