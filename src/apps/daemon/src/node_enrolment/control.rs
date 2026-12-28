@@ -2304,28 +2304,12 @@ async fn placement_reply(
             if !services.replicated || nonce.is_nil() || executions.len() > 1024 {
                 return Err(Failure::Api(ErrorCode::InvalidRequest));
             }
-            let barrier = store
-                .leader_barrier()
-                .await
-                .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
-            if barrier.leader.node_id != controller.node_id
-                || barrier.leader.incarnation != controller.incarnation
-            {
-                return Err(Failure::Api(ErrorCode::Unavailable));
-            }
-            let snapshot = store
-                .read(Query {
-                    actor: Actor::Internal,
-                    at: 0,
-                    kind: QueryKind::ContainerFenceFloor {
-                        node: subject.actor(),
-                        executions,
-                    },
-                })
-                .await
-                .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
-                .map_err(Failure::Api)?;
-            let View::ContainerFenceFloor(fenced) = snapshot.value else {
+            let floor = QueryKind::ContainerFenceFloor {
+                node: subject.actor(),
+                executions,
+            };
+            let View::ContainerFenceFloor(fenced) = leader_view(store, controller, floor).await?
+            else {
                 return Err(crypto_error());
             };
             placement::Reply::FenceFloor {
@@ -2335,8 +2319,51 @@ async fn placement_reply(
                 fenced,
             }
         }
+        placement::Request::SettledPermits { nonce } => {
+            if !services.replicated || nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let settled = QueryKind::SettledPermits {
+                node: subject.actor(),
+            };
+            let View::SettledPermits { through, open } =
+                leader_view(store, controller, settled).await?
+            else {
+                return Err(crypto_error());
+            };
+            placement::Reply::SettledPermits {
+                nonce,
+                controller,
+                recipient: subject,
+                through,
+                open,
+            }
+        }
     };
     Ok(result)
+}
+
+/// Reads one committed state this controller holds as the leader, after
+/// everything committed so far.
+async fn leader_view(
+    store: &SqliteStore,
+    controller: NodeActor,
+    kind: QueryKind,
+) -> Result<View, Failure> {
+    let unavailable = || Failure::Api(ErrorCode::Unavailable);
+    let barrier = store.leader_barrier().await.map_err(|_| unavailable())?;
+    if barrier.leader.node_id != controller.node_id
+        || barrier.leader.incarnation != controller.incarnation
+    {
+        return Err(unavailable());
+    }
+    let query = Query {
+        actor: Actor::Internal,
+        at: 0,
+        kind,
+    };
+    let snapshot = store.read(query).await.map_err(|_| unavailable())?;
+    Ok(snapshot.map_err(Failure::Api)?.value)
 }
 
 async fn mesh_reply(

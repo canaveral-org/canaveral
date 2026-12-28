@@ -139,7 +139,7 @@ pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
     EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, Query, QueryKind, ReadResult, Scope,
     StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant, WatchScope,
-    DEFAULT_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
+    DEFAULT_PAGE_SIZE, MAX_OPEN_PERMITS, PHASE_ZERO_CHANGE_RETENTION,
 };
 
 #[cfg(any(test, feature = "testing"))]

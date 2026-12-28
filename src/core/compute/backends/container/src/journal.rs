@@ -50,6 +50,9 @@ pub(crate) struct Journal {
     pub(crate) cut: Option<usize>,
     #[cfg(test)]
     pub(crate) trace: Vec<Boundary>,
+    /// Skips the flushes, for a test of thousands of checkpoints.
+    #[cfg(test)]
+    pub(crate) unflushed: bool,
 }
 
 fn private(file: &File, mask: u32) -> Result<bool, Error> {
@@ -192,6 +195,8 @@ impl Journal {
             cut: None,
             #[cfg(test)]
             trace: Vec::new(),
+            #[cfg(test)]
+            unflushed: false,
         })
     }
 
@@ -352,11 +357,19 @@ impl Journal {
     }
 
     fn sync_file(&mut self, file: &File) -> Result<(), Error> {
+        #[cfg(test)]
+        if self.unflushed {
+            return self.boundary(Boundary::FileFlushed);
+        }
         full_sync(file)?;
         self.boundary(Boundary::FileFlushed)
     }
 
     fn sync_directory(&mut self, boundary: Boundary) -> Result<(), Error> {
+        #[cfg(test)]
+        if self.unflushed {
+            return self.boundary(boundary);
+        }
         self.directory.sync_all()?;
         self.boundary(boundary)
     }

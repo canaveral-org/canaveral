@@ -1,3 +1,5 @@
+mod settled;
+
 use super::*;
 use std::num::NonZeroU64;
 use std::os::unix::fs::PermissionsExt;
@@ -1024,6 +1026,7 @@ fn invalid_inputs_and_wrong_phase_have_no_effect() {
                     execution: req(1).execution,
                     operation: Operation::Mutate(Effect::Stop),
                     outcome: Outcome::Held,
+                    kind: None,
                 },
             )
         }));
@@ -1154,6 +1157,7 @@ fn reviewed_capacity_refusal_binds_operation() {
                     execution: req(1).execution,
                     operation: Operation::Mutate(Effect::Stop),
                     outcome: Outcome::Held,
+                    kind: None,
                 },
             )
         }));
@@ -1523,6 +1527,7 @@ fn refusal_reserve_exhaustion_is_transport_backpressure() {
                 execution: req(1).execution,
                 operation: Operation::Mutate(Effect::Stop),
                 outcome: Outcome::Held,
+                kind: None,
             },
         )
     }));

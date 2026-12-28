@@ -918,6 +918,8 @@ pub(super) use project_endpoints::ReadingHost;
 #[cfg(any(target_os = "linux", test))]
 mod recovery;
 #[cfg(any(target_os = "linux", test))]
+mod settled;
+#[cfg(any(target_os = "linux", test))]
 mod threads;
 
 #[cfg(target_os = "linux")]

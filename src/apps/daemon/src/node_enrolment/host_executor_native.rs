@@ -1864,6 +1864,42 @@ async fn run(managed: bool) {
         assert_eq!(members.len(), 1);
         assert!(members[0].stdout.text.is_empty());
         assert_eq!(members[0].stderr.text, "fixture: known container stderr\n");
+
+        // The worker asks control what it may forget. The records of the
+        // finished container go, those of the older running server stay.
+        let finished = committed.get().unwrap().work.permit.id;
+        assert!(server_permit < finished);
+        let runtime_journal = local.path().join("runtime/.replicas");
+        let records = |permit: u64| {
+            let journal = std::fs::read(&runtime_journal).unwrap();
+            let state: serde_json::Value = serde_json::from_slice(&journal[8 + 32..]).unwrap();
+            let permit = serde_json::json!(Uuid::from_u128(permit.into()));
+            let receipts = state["receipts"].as_object().unwrap().values();
+            receipts
+                .chain(state["replicas"].as_array().unwrap())
+                .filter(|record| record["execution"]["permit"] == permit)
+                .count()
+        };
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while records(finished) > 0 {
+                planner
+                    .step(&fixture.store, true, Some(&imports), None)
+                    .await
+                    .unwrap();
+                let passed = host_member
+                    .pass(&probe, Some(&queue), &mut exit_exchange)
+                    .await
+                    .is_ok();
+                tokio::time::sleep(host_member.next_pause(passed)).await;
+            }
+        })
+        .await
+        .expect("the worker kept the records of a settled container");
+        assert!(
+            records(server_permit) >= 3,
+            "the running server lost its records"
+        );
+        println!("worker forgot the finished container and kept the running server");
     }
 
     let cgroup = server_cgroup(&root, project);

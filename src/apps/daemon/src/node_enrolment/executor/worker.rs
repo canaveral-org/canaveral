@@ -613,7 +613,7 @@ impl Worker {
         ] {
             private_file::private_state_dir(dir).map_err(engine_unavailable)?;
         }
-        let (runtime, output_reader) = containers::Runtime::open_with_output(
+        let (mut runtime, output_reader) = containers::Runtime::open_with_output(
             &settings.runtime_root,
             settings.container_config()?,
             &container_floors(),
@@ -630,6 +630,13 @@ impl Worker {
             eprintln!("fixture runtime open failed: {_error:?}");
             local("host_executor_containerd_unavailable")
         })?;
+        runtime
+            .bind_host(containers::HostIdentity {
+                installation: subject.installation_id,
+                node: subject.node_id,
+                incarnation: subject.incarnation,
+            })
+            .map_err(engine_unavailable)?;
         if !disjoint_workload_range(settings.range.base, settings.range.prefix) {
             return Err(local("host_executor_project_network_range_conflict"));
         }
@@ -706,6 +713,8 @@ impl Worker {
     }
 }
 
+type Settling = std::thread::JoinHandle<Option<Result<usize, Failure>>>;
+
 #[derive(Default)]
 struct Reaper {
     next: Option<std::time::Instant>,
@@ -716,6 +725,8 @@ struct Reaper {
     network_sweep: routed::Sweep,
     volumes: volumes::Sweep,
     namespace: NamespaceRetirement,
+    settled: settled::Schedule,
+    settling: Option<Settling>,
 }
 
 struct OutputPoll(tokio::task::JoinHandle<()>);
@@ -785,6 +796,7 @@ impl Host {
                 && jobs.is_empty()
                 && reaper.query.is_none()
                 && reaper.recovery.is_none()
+                && reaper.settling.is_none()
                 && reaper.network_sweep.idle()
                 && reaper.volumes.idle()
             {
@@ -860,6 +872,7 @@ impl Host {
         } else {
             Vec::new()
         };
+        self.poll_settled(reaper, stopping);
         if stopping {
             return Ok(());
         }
@@ -1129,24 +1142,23 @@ impl Host {
             .ok_or_else(|| local("host_executor_enrolment_missing"))
     }
 
-    fn read_fence_floor(&self, executions: Vec<Uuid>) -> Result<Vec<Uuid>, Failure> {
+    fn ask_control(&self, request: placement::Request) -> Result<placement::Reply, Failure> {
         let member = self.member()?;
         let (subject, key) = member.local_identity()?;
         if subject != self.queue.subject {
             return Err(local("host_executor_enrolment_changed"));
         }
         let (probe, _unused) = mesh::probe_channel();
-        let placement::Reply::FenceFloor { fenced, .. } =
-            self.io.block_on(member::contact_placement(
-                &member,
-                &key,
-                placement::Request::FenceFloor {
-                    nonce: Uuid::new_v4(),
-                    executions,
-                },
-                probe,
-            ))?
-        else {
+        self.io
+            .block_on(member::contact_placement(&member, &key, request, probe))
+    }
+
+    fn read_fence_floor(&self, executions: Vec<Uuid>) -> Result<Vec<Uuid>, Failure> {
+        let request = placement::Request::FenceFloor {
+            nonce: Uuid::new_v4(),
+            executions,
+        };
+        let placement::Reply::FenceFloor { fenced, .. } = self.ask_control(request)? else {
             return Err(crypto_error());
         };
         Ok(fenced)
@@ -1213,6 +1225,50 @@ impl Host {
         Ok(())
     }
 
+    /// Asks control now and then which finished containers this host may
+    /// forget. The request and the removal have their own thread, so neither
+    /// holds up a scan of the queue.
+    fn poll_settled(&self, reaper: &mut Reaper, stopping: bool) {
+        let now = std::time::Instant::now();
+        let died = || Err(local("host_executor_engine_unavailable"));
+        if let Some(asked) = reaper.settling.take_if(|asked| asked.is_finished()) {
+            let left = asked.join().ok().flatten().unwrap_or_else(died);
+            reaper.settled.record(now, left);
+        }
+        let finished = || Some(self.runtime.try_lock().ok()?.finished());
+        if stopping || reaper.settling.is_some() || !reaper.settled.due(now, finished) {
+            return;
+        }
+        let host = self.clone();
+        match threads::spawn("host-executor-settled", move || host.forget_settled()) {
+            Ok(asked) => reaper.settling = Some(asked),
+            Err(_) => reaper.settled.record(now, died()),
+        }
+    }
+
+    /// Drops the container records of permits control has settled. The queue is
+    /// read with the runtime locked, so an execution that arrives meanwhile
+    /// cannot lose a record.
+    fn forget_settled(&self) -> Result<usize, Failure> {
+        let request = placement::Request::SettledPermits {
+            nonce: Uuid::new_v4(),
+        };
+        let placement::Reply::SettledPermits { through, open, .. } = self.ask_control(request)?
+        else {
+            return Err(crypto_error());
+        };
+        let (through, open) = (settled::permit(through)?, settled::open(open)?);
+        let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+        let known = self.queue.known_permits()?;
+        let busy = known
+            .into_iter()
+            .map(settled::permit)
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        runtime
+            .forget_settled(through, &open, |permit| busy.contains(&permit))
+            .map_err(engine_unavailable)
+    }
+
     /// Frees the network receipts of executions that left the queue. The
     /// journal is locked before the queue is read, so an execution that
     /// arrives meanwhile cannot lose a receipt.
@@ -1237,6 +1293,8 @@ impl Host {
             resource_kind: PermanentKind::Service,
         } = work.object.collection
         else {
+            // The container journal takes every record it does not name
+            // otherwise for one of a service.
             return Err(local("host_executor_workload_unsupported"));
         };
         if project.organisation_id != self.settings.organisation {
@@ -1249,22 +1307,7 @@ impl Host {
                 .map_err(engine_unavailable)?,
             project: project.project_id.try_into().map_err(engine_unavailable)?,
         };
-        let execution = containers::Execution {
-            organisation: scope.organisation,
-            workload: intent
-                .dispatch
-                .assignment_id
-                .try_into()
-                .map_err(engine_unavailable)?,
-            generation: NonZeroU64::new(work.generation())
-                .ok_or_else(|| local("host_executor_invalid_work"))?,
-            slot: work.replica,
-            node_incarnation: NonZeroU64::new(work.node().incarnation)
-                .ok_or_else(|| local("host_executor_invalid_work"))?,
-            permit: Uuid::from_u128(work.permit.id.into())
-                .try_into()
-                .map_err(engine_unavailable)?,
-        };
+        let execution = settled::execution(work, intent.dispatch.assignment_id)?;
         if work.permit.id > u64::MAX / 32 - 1 {
             return Err(local("host_executor_invalid_permit"));
         }
@@ -2401,8 +2444,11 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
                     return Err(local("host_executor_destroy_unconfirmed"));
                 }
             }
-            containers::Outcome::Refused(containers::Refusal::StaleExecution)
-                if !may_have_started => {}
+            // Neither one was ever created here. Control has also settled the
+            // second, so its create was refused.
+            containers::Outcome::Refused(
+                containers::Refusal::StaleExecution | containers::Refusal::OperationSealed,
+            ) if !may_have_started => {}
             _ => return Err(local("host_executor_stop_unconfirmed")),
         }
         Ok(())

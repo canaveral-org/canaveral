@@ -4863,3 +4863,132 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
+
+fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWork>) {
+    let kind = QueryKind::SettledPermits { node };
+    match read_as(tx, Actor::Internal, kind).unwrap() {
+        View::SettledPermits { through, open } => (through, open),
+        view => panic!("no settled permits: {view:?}"),
+    }
+}
+
+/// The answer a host forgets by. A permit stays open from the commit that
+/// issues it until its cleanup, and nothing brings it back after that.
+#[test]
+fn a_host_may_forget_a_service_permit_only_once_control_is_done_with_it() {
+    let (mut tx, object, _, _) = fixture_with_service();
+    attest(&mut tx, HOST);
+    let resolve = RemotePlacement::ResolveImages {
+        object,
+        generation: 1,
+        images: Some(images()),
+    };
+    remote(&mut tx, CONTROL, resolve);
+    let (before, open) = settled(&tx, HOST);
+    assert!(open.is_empty());
+
+    // Reserved but not offered: there is no permit yet, so nothing is open,
+    // and the offer that follows this answer is above it.
+    assert_eq!(reserve_replica(&mut tx, object, 0), HOST);
+    assert_eq!(settled(&tx, HOST), (before, Vec::new()));
+    let offer = |replica| RemotePlacement::Offer {
+        object,
+        replica,
+        generation: 1,
+        node: HOST,
+    };
+    remote(&mut tx, CONTROL, offer(0));
+    let work = dispatch(&tx, HOST, None).0.unwrap().work;
+    assert!(work.permit.id > before);
+    assert_eq!(settled(&tx, HOST), (work.permit.id, vec![work]));
+    // Another host learns the same number and that nothing of it is open.
+    assert_eq!(settled(&tx, SECOND), (work.permit.id, Vec::new()));
+    assert_eq!(place_replica(&mut tx, object, 1), HOST);
+    let (through, open) = settled(&tx, HOST);
+    assert_eq!((open.len(), open[0]), (2, work));
+    let other = open[1];
+    assert_eq!(through, other.permit.id);
+
+    let report = |sequence, result| RemotePlacement::Report {
+        progress: RemoteProgress {
+            work,
+            sequence,
+            result,
+        },
+        enrolment_key: HOST_KEY.into(),
+    };
+    let exited = RemoteResult::Exited {
+        container: 0,
+        exit_status: 0,
+    };
+    for (sequence, result) in [
+        (1, RemoteResult::Accepted),
+        (2, RemoteResult::Started),
+        (3, exited),
+    ] {
+        remote(&mut tx, CONTROL, report(sequence, result));
+        assert_eq!(settled(&tx, HOST), (through, vec![work, other]));
+    }
+    // Control takes in the end of the container, then cleans its permit up.
+    remote(&mut tx, CONTROL, offer(0));
+    assert_eq!(settled(&tx, HOST), (through, vec![work, other]));
+    remote(&mut tx, CONTROL, offer(0));
+    assert_eq!(settled(&tx, HOST), (through, vec![other]));
+
+    // From here on it is neither dispatched, authorised nor reported.
+    let mut after = None;
+    while let (dispatched, Some(next)) = dispatch(&tx, HOST, after) {
+        assert!(dispatched.is_none_or(|dispatched| dispatched.work == other));
+        after = Some(next);
+    }
+    let spec = permanent::row(&tx, object).ok().unwrap().spec;
+    let project = object.collection.project().unwrap();
+    let launch = container_launch_digest(&spec, &images());
+    let host = fixture_node(&tx, HOST);
+    assert!(!committed_container_work(&tx, &host, project, work, launch).unwrap());
+    for sequence in 1..=5 {
+        assert!(matches!(
+            remote(&mut tx, CONTROL, report(sequence, RemoteResult::Started)),
+            Applied::Rejected(_)
+        ));
+    }
+    assert_eq!(settled(&tx, HOST), (through, vec![other]));
+
+    // Only control itself reads this.
+    let kind = QueryKind::SettledPermits { node: HOST };
+    assert!(read_as(&tx, Actor::Node(HOST), kind).is_err());
+}
+
+#[test]
+fn a_host_with_too_many_open_permits_is_told_nothing() {
+    let (mut tx, object, _, _) = fixture_with_service();
+    attest(&mut tx, HOST);
+    let resolve = RemotePlacement::ResolveImages {
+        object,
+        generation: 1,
+        images: Some(images()),
+    };
+    remote(&mut tx, CONTROL, resolve);
+    assert_eq!(place_replica(&mut tx, object, 0), HOST);
+    let mut work = settled(&tx, HOST).1[0];
+    let index = |id: Version| {
+        RecordKey::Subject(Subject::Object(Object {
+            collection: Collection::PermanentRuns { node: HOST },
+            id: Uuid::from_u128(id.into()),
+        }))
+    };
+    let first = work.permit.id;
+    for id in first..first + crate::MAX_OPEN_PERMITS as u64 {
+        work.permit.id = id;
+        tx.put(index(id), Record::PermanentWork(work)).unwrap();
+    }
+    assert_eq!(settled(&tx, HOST).1.len(), crate::MAX_OPEN_PERMITS);
+    work.permit.id += 1;
+    tx.put(index(work.permit.id), Record::PermanentWork(work))
+        .unwrap();
+    let kind = QueryKind::SettledPermits { node: HOST };
+    assert_eq!(
+        read_as(&tx, Actor::Internal, kind),
+        Err(ErrorCode::Unavailable)
+    );
+}

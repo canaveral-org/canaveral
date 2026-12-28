@@ -60,9 +60,11 @@ export function derive(add, rustMembers) {
   const contract = 'src/core/compute/backends/container/src/lib.rs';
   const spec = 'src/core/compute/backends/container/src/spec.rs';
   const runtime = 'src/core/compute/backends/container/src/runtime.rs';
+  const settled = 'src/core/compute/backends/container/src/runtime/settled.rs';
   const network = 'src/core/compute/backends/container/src/attached_network.rs';
   const publicMethods = /^    pub (?:async )?fn (\w+)\b/gm;
-  const runtimeMethods = rustMembers(runtime, 'impl Runtime\\b', publicMethods);
+  const runtimeMethods = [runtime, settled]
+    .flatMap(file => rustMembers(file, 'impl Runtime\\b', publicMethods));
   const watchdog = 'src/core/compute/backends/container/src/native/stop_watchdog.rs';
   add('container-operation', [
     ...rustMembers(contract, 'pub trait ContainerRuntime', /^    fn (\w+)\b/gm),

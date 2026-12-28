@@ -12592,6 +12592,40 @@ coverage:
           - canaveral_container::runtime::tests::conflicting_destroy_floor_and_unacknowledged_seal_fail_closed
           - canaveral_container::runtime::tests::reviewed_exited_member_does_not_report_replica_exit
   - capabilities:
+      - container-operation:Runtime.bind_host
+      - container-operation:Runtime.finished
+      - container-operation:Runtime.forget_settled
+      - query:SettledPermits
+      - feature:container-records-of-settled-executions
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::settled::a_host_full_of_finished_containers_starts_new_ones
+          - canaveral_container::runtime::tests::settled::a_journal_full_to_both_limits_recovers_by_itself
+          - canaveral_container::runtime::tests::settled::a_command_for_a_forgotten_execution_is_refused_and_starts_nothing
+          - canaveral_container::runtime::tests::settled::a_cut_at_any_step_leaves_both_the_records_and_the_floor_or_neither
+          - canaveral_container::runtime::tests::settled::an_open_live_or_busy_execution_keeps_its_records
+          - canaveral_container::runtime::tests::settled::an_answer_that_lags_never_reopens_a_settled_execution
+          - canaveral_container::runtime::tests::settled::a_finished_replacement_still_refuses_an_older_open_start_of_its_slot
+          - canaveral_container::runtime::tests::settled::only_records_of_services_are_forgotten
+          - canaveral_container::runtime::tests::settled::a_host_with_another_identity_starts_without_a_floor
+          - canaveral_container::runtime::tests::settled::an_older_host_opens_the_journal_and_a_newer_one_goes_on_from_there
+          - canaveral_container::runtime::tests::settled::a_crash_loop_of_thousands_of_restarts_keeps_the_journal_small
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::settled::tests::a_host_asks_once_a_batch_has_finished_and_not_again_too_soon
+          - canaverald-bin::node_enrolment::executor::settled::tests::a_control_node_that_cannot_answer_is_named_once_and_asked_again
+          - canaverald-bin::node_enrolment::executor::settled::tests::an_open_permit_is_the_execution_its_dispatch_runs_as
+          - canaverald-bin::node_enrolment::placement::tests::an_answer_on_settled_permits_is_about_this_host_and_fits_a_frame
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::authenticated_project_endpoint_aliases_match_ready_sqlite_rows
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_host_may_forget_a_service_permit_only_once_control_is_done_with_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_host_with_too_many_open_permits_is_told_nothing
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
+  - capabilities:
       - container-operation:record_attested_exclusion
       - container-outcome:ExclusionRecorded
       - container-refusal:InvalidProof
