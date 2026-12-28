@@ -199,7 +199,12 @@ impl MemberState {
     }
 
     pub fn read(directory: &Path) -> Result<Option<Self>, Failure> {
-        let state: Option<Self> = load(&directory.join(FILE))?;
+        Self::read_from(directory, rustix::process::geteuid().as_raw())
+    }
+
+    /// Read the state that `account` keeps in `directory`.
+    fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
+        let state: Option<Self> = load_from(&directory.join(FILE), account)?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0
                 || state
@@ -870,6 +875,9 @@ pub(super) fn lab_pinned_voter(
     pinned_voter(stream, installation, &authorities, Some(checkpoint))
 }
 
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) mod host_trust;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 mod lab_proof10;
 #[cfg(any(target_os = "linux", test))]
@@ -915,19 +923,9 @@ pub(crate) async fn run_member(
     let ingress_probe = mesh.probe.clone();
     let ingress_latest = latest.clone();
     #[cfg(target_os = "linux")]
-    let executor = std::env::var_os("CANAVERAL_HOST_EXECUTOR_QUEUE").and_then(|path| {
-        match super::executor::Queue::open(path.into(), subject) {
-            Ok(queue) => Some(queue),
-            Err(error) => {
-                tracing::error!(%error, "host executor queue unavailable");
-                None
-            }
-        }
-    });
+    let executor = super::executor::configured(subject);
     #[cfg(target_os = "linux")]
-    let executor = executor
-        .as_ref()
-        .map(|queue| queue as &dyn placement::Executor);
+    let executor = executor.as_deref();
     #[cfg(not(target_os = "linux"))]
     let executor = None;
     let key = &key;
@@ -2008,7 +2006,7 @@ pub(super) enum OutputPolled {
 
 #[cfg(target_os = "linux")]
 pub(super) async fn poll_output(
-    state_dir: &Path,
+    state: &MemberState,
     expected: SubjectId,
     poll: OutputPoll<'_>,
     retained: Vec<canaverald::container_output::Slot>,
@@ -2021,7 +2019,6 @@ pub(super) async fn poll_output(
             self.0.lock().expect("polled control").remove(&self.1);
         }
     }
-    let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
     let (subject, key) = state.local_identity()?;
     if subject != expected {
         return Err(crypto_error());
