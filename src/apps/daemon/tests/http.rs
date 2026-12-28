@@ -7127,16 +7127,20 @@ async fn model_cli_adds_follows_and_removes_a_model() {
 
     let mut unstated = model_body(f.node);
     unstated.as_object_mut().unwrap().remove("license");
-    server
-        .send(
-            Method::PUT,
-            &format!("/models/{}", id(942)),
-            f.auth("operator"),
-            Some(unstated),
-            None,
-        )
-        .await
-        .code(ErrorCode::InvalidRequest);
+    let mut runs_code = model_body(f.node);
+    runs_code["files"][0]["path"] = json!("tiny.gguf.bin");
+    for body in [unstated, runs_code] {
+        server
+            .send(
+                Method::PUT,
+                &format!("/models/{}", id(942)),
+                f.auth("operator"),
+                Some(body),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
     server.stop().await;
 }
 

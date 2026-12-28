@@ -74,6 +74,10 @@ enum Operation {
     HostNetwork(crate::host_network::HostNetwork),
     #[command(about = "End this Linux host's containers at their deadline, beside its executor")]
     HostKeeper(crate::host_keeper::HostKeeper),
+    #[command(
+        about = "Check, fetch, run, configure or release the container runtime of a Linux host"
+    )]
+    HostRuntime(crate::host_runtime::HostRuntime),
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
     #[command(
@@ -220,6 +224,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::HostNetwork(network) => network.run().map(Some),
         // It never returns while it holds deadlines.
         Operation::HostKeeper(keeper) => keeper.run().map(Some),
+        Operation::HostRuntime(runtime) => runtime.run().map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
@@ -302,6 +307,7 @@ mod tests {
             "mesh-link",
             "host-network",
             "host-keeper",
+            "host-runtime",
             "host-executor",
             "host-executor-clear-namespace",
             "host-executor-trust-control",
