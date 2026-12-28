@@ -283,8 +283,11 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
             spec: crate::DatabaseSpec {
                 name: "orders".into(),
                 engine: crate::DatabaseEngine::Postgresql,
+                server: None,
             },
             service_id: Some(first.id),
+            runtime: None,
+            status: None,
         })),
     );
     assert_eq!(listed(&tx)[0].1, "Critical");
@@ -400,8 +403,10 @@ fn work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_ru
         id: Uuid::from_u128(1_010),
     };
     let created = Mutation::CreateVolume {
+        manager: Default::default(),
         object: volume,
         spec: VolumeSpec {
+            name: String::new(),
             size_bytes: 4_096,
             placement: VolumePlacement::Scheduled,
         },

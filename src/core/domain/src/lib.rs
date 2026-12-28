@@ -87,14 +87,14 @@ pub use canaveral_domain_network::{
     MAX_HOSTNAME_PRIVATE_KEY_BYTES, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, database_service_id, secret_object, volume_consumer_id,
+    database_object, database_service_id, default_volume_name, secret_object, volume_consumer_id,
     volume_detach_proof_id, volume_engine_id, volume_object, Database, DatabaseEngine,
     DatabasePhase, DatabaseRuntime, DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus,
     Model, ModelCopy, ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec, SealedSecret,
     Secret, SecretsKeyId, Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch,
     VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure, VolumeObservation,
     VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport,
-    VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
+    VolumeRequirements, VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES,
     MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES, MAX_SERVED_DATABASE_NAME, MIN_DATABASE_BYTES,
     SECRET_PADDING_BYTES,
 };
@@ -143,8 +143,9 @@ pub use recovery_key::{
     RecoveryKey, RecoveryKeyStatus, MAX_RECOVERY_ROTATIONS, RECOVERY_ROTATION_CONTEXT,
 };
 pub use remote_service::{
-    PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal, RemoteResult,
-    RemoteVolumeWork, ServiceVolumeCopy,
+    MoveReason, PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal,
+    RemoteResult, RemoteVolumeWork, ServiceMove, ServiceMoves, ServiceVolumeCopy, StandIn,
+    WithdrawnSlot,
 };
 pub use store::LocalVolumeCursor;
 pub use store::MAX_OPEN_PERMITS;

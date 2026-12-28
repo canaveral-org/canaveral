@@ -4447,6 +4447,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::VmSettings,
         ),
         (
+            serde_json::json!({"host_drain": {"command": bare}}),
+            None,
+            CommandRules::HostDrain,
+        ),
+        (
+            serde_json::json!({"host_drain": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::HostDrain,
+        ),
+        (
             serde_json::json!({"level_order": {"command": bare}}),
             None,
             CommandRules::LevelOrder,
@@ -4492,6 +4502,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"service_clients": {"command": bare, "later": true}}),
         serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
         serde_json::json!({"vm_settings": {"command": bare, "later": true}}),
+        serde_json::json!({"host_drain": {"command": bare, "later": true}}),
         serde_json::json!({"level_order": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());

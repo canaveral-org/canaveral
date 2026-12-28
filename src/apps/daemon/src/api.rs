@@ -181,6 +181,7 @@ enum Endpoint {
     DatabaseRunning,
     Volumes,
     Volume,
+    VolumeManagement,
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
@@ -647,6 +648,7 @@ impl Endpoint {
             },
             Self::Volume
             | Self::Volumes
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
@@ -692,6 +694,7 @@ impl Endpoint {
             Self::Database
             | Self::DatabaseRunning
             | Self::Volume
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
@@ -794,6 +797,7 @@ async fn dispatch<S: Store + 'static>(
     let if_match = if matches!(
         endpoint,
         Endpoint::PermanentManagement(_)
+            | Endpoint::VolumeManagement
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
             | Endpoint::PriorityLevels
@@ -896,7 +900,9 @@ async fn dispatch<S: Store + 'static>(
                     || cluster::replies_ok(endpoint)
                     || matches!(
                         endpoint,
-                        Endpoint::PermanentManagement(_) | Endpoint::DatabaseRunning
+                        Endpoint::PermanentManagement(_)
+                            | Endpoint::VolumeManagement
+                            | Endpoint::DatabaseRunning
                     )) {
                 StatusCode::CREATED
             } else {
@@ -1621,17 +1627,18 @@ mod tests {
                     "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
+                    "editVolume",
                     "getDatabase",
                     "getModel",
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
-                    "growVolume",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
                     "listVolumes",
                     "lookUpModel",
+                    "manageVolume",
                     "removeModel",
                     "replaceSecret",
                     "setDatabaseRunning",

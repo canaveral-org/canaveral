@@ -767,6 +767,16 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
         object: volume,
         size_bytes: 2 * GIB,
     };
+    let rename = Mutation::EditVolume {
+        object: volume,
+        name: Some("mine".into()),
+        size_bytes: None,
+        manager: PermanentManager::Direct,
+    };
+    let manage = Mutation::ManageVolume {
+        object: volume,
+        manager: PermanentManager::Direct,
+    };
     let bind = Mutation::BindDatabase {
         object: f.database,
         service_id: Some(service.id),
@@ -778,6 +788,8 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
             Mutation::DeletePermanent { object: service },
         ),
         (1, grow),
+        (1, rename),
+        (1, manage),
         (1, Mutation::DeleteVolume { object: volume }),
         (1, bind),
     ] {

@@ -84,7 +84,8 @@ mod tests {
             "id": UPLOADS, "version": 2, "generation": 1, "state": "desired", "conditions": [],
             "observed": { "attached": true, "copyId": NODE, "sizeBytes": 10_737_418_240_u64 },
             "project": { "organisationId": NODE, "projectId": NODE },
-            "spec": { "sizeBytes": 10_737_418_240_u64,
+            "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+            "spec": { "name": "uploads", "sizeBytes": 10_737_418_240_u64,
                       "placement": { "kind": "local", "nodeId": NODE } },
         });
         for (name, value) in changes.as_object().unwrap() {
@@ -138,6 +139,14 @@ mod tests {
         assert_eq!(
             state(json!({ "conditions": ["growth_pending", "unavailable"] })),
             (Tone::Danger, "Not available".into())
+        );
+        assert_eq!(
+            state(json!({ "conditions": ["nearly_full", "management_drift"] })),
+            (Tone::Warning, "Nearly full".into())
+        );
+        assert_eq!(
+            state(json!({ "conditions": ["management_drift"] })),
+            state(json!({}))
         );
         let idle = json!({ "observed": { "attached": false, "copyId": NODE, "sizeBytes": null } });
         assert_eq!(state(idle), (Tone::Idle, "Not attached".into()));

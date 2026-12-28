@@ -1183,6 +1183,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         // Volumes.
         VolumeSizeInvalid => w("This is not a valid volume size.", "Choose another size."),
+        VolumeNameTaken => w(
+            "Another volume in this project has this name.",
+            "Choose another name.",
+        ),
         VolumeShrink => w(
             "A volume cannot be made smaller.",
             "Choose a size at least as large as now.",

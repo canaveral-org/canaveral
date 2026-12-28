@@ -1733,6 +1733,7 @@ pub(super) async fn seed_ephemeral_queue(
         duration_seconds: 10,
         access: Default::default(),
         priority: 1,
+        level: None,
         preemptible: true,
         queue_deadline: AT + 50,
     };
