@@ -909,10 +909,8 @@ impl Host for Fake {
                 }
             }
             (binary, ["host-runtime", "vacant"]) if *binary == *self.layout.binary => {
-                assert!(state
-                    .mesh_running
-                    .iter()
-                    .all(|name| *name == network.service));
+                let idle = [network.service, layout::KEEPER_UNIT];
+                assert!(state.mesh_running.iter().all(|name| idle.contains(name)));
                 if state.containers_left {
                     return Ok(output(2, ""));
                 }
@@ -3669,6 +3667,55 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     host.state.borrow_mut().own_disk = false;
     installer.uninstall(Removal::DeleteAllState).unwrap();
     assert!(host.entry(layout::CONTAINERS).unwrap().is_none());
+}
+
+#[test]
+fn a_rollback_to_a_release_without_the_keeper_removes_its_service() {
+    let host = Fake::new(Platform::Linux);
+    let installer = host.installer();
+    host.state.borrow_mut().join_verified = true;
+    let options = InstallOptions {
+        deployment: Some(containers()),
+        ..InstallOptions::default()
+    };
+    installer.install_with_options("1.0.0", options).unwrap();
+    // That release had no keeper yet.
+    let [_, (keeper, _), ..] = &host.layout.companions(&containers())[..] else {
+        panic!("a container host has a keeper");
+    };
+    assert_eq!(keeper.service, layout::KEEPER_UNIT);
+    let mut manifest = installer.load().unwrap().unwrap();
+    let release = manifest.release.as_mut().unwrap();
+    let digest = release.companions.remove(keeper.service).unwrap();
+    manifest.blobs.retain(|blob| *blob != digest);
+    host.remove_file(&installer.asset(&digest)).unwrap();
+    host.remove_file(keeper.definition).unwrap();
+    host.remove_file(keeper.enablement()).unwrap();
+    installer.save(&manifest).unwrap();
+    {
+        let mut state = host.state.borrow_mut();
+        state.mesh_running.remove(keeper.service);
+        state.mesh_loaded.remove(keeper.service);
+        state.image = NEW.into();
+        // Every unit has started when this shows.
+        state.fail_mesh = NEW.into();
+    }
+    let before = host.snapshot();
+    assert!(matches!(
+        installer.install("1.1.0"),
+        Err(Error::RolledBack(_))
+    ));
+    assert_eq!(host.snapshot(), before);
+    {
+        let state = host.state.borrow();
+        assert!(!state.mesh_running.contains(keeper.service));
+        assert!(state.mesh_running.contains("canaveral-executor.service"));
+    }
+
+    // The node takes the same release once it works.
+    host.state.borrow_mut().fail_mesh.clear();
+    installer.install("1.1.0").unwrap();
+    assert!(host.state.borrow().mesh_running.contains(keeper.service));
 }
 
 #[test]

@@ -6870,6 +6870,7 @@ coverage:
       - job: core/installer
         tests:
           - canaveral_install::tests::a_container_host_starts_its_runtime_and_takes_everything_back
+          - canaveral_install::tests::a_rollback_to_a_release_without_the_keeper_removes_its_service
       - job: core/host-executor-native
         tests:
           - canaverald-bin::host_keeper::native::the_installed_service_ends_every_replica_when_its_keeper_stops

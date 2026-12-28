@@ -111,9 +111,9 @@ impl Service {
 
 impl Drop for Service {
     fn drop(&mut self) {
-        for arguments in [&["stop", Self::NAME][..], &["reset-failed", Self::NAME]] {
-            let _ = Command::new("systemctl").args(arguments).status();
-        }
+        let _ = Command::new("systemctl")
+            .args(["stop", Self::NAME])
+            .status();
         let _ = std::fs::remove_file(&self.0);
         let _ = Command::new("systemctl").arg("daemon-reload").status();
     }
