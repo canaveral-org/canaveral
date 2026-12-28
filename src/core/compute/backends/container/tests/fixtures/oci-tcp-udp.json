@@ -266,8 +266,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 0
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 0
             }
           ],
           "names": [
@@ -290,8 +291,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 6
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 6
             }
           ],
           "names": [
@@ -314,8 +316,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 262
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 262
             }
           ],
           "names": [
@@ -338,8 +341,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 0
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 0
             }
           ],
           "names": [
@@ -362,8 +366,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 17
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 17
             }
           ],
           "names": [
@@ -386,8 +391,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 0
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 0
             }
           ],
           "names": [
@@ -410,8 +416,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 6
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 6
             }
           ],
           "names": [
@@ -434,8 +441,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 262
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 262
             }
           ],
           "names": [
@@ -458,8 +466,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 0
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 0
             }
           ],
           "names": [
@@ -482,8 +491,9 @@
             },
             {
               "index": 2,
-              "op": "SCMP_CMP_EQ",
-              "value": 17
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294967295,
+              "valueTwo": 17
             }
           ],
           "names": [

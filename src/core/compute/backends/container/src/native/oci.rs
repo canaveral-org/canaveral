@@ -44,6 +44,9 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
 
 // SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
 const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
+// The kernel reads the protocol as an int. A program may leave anything in
+// the upper half of the register, and that must not refuse its socket.
+const PROTOCOL_MASK: u64 = 0xffff_ffff;
 
 // The kernel loads a protocol's module when a process first asks for it, so
 // an open socket() call lets any workload add code to the host's kernel.
@@ -94,7 +97,7 @@ fn internet_socket_rules(sockets: Sockets) -> Vec<serde_json::Value> {
                 rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[
                     family,
                     {"index":1,"value":SOCKET_TYPE_MASK,"valueTwo":kind,"op":"SCMP_CMP_MASKED_EQ"},
-                    {"index":2,"value":protocol,"op":"SCMP_CMP_EQ"}
+                    {"index":2,"value":PROTOCOL_MASK,"valueTwo":protocol,"op":"SCMP_CMP_MASKED_EQ"}
                 ]}));
             }
         }
@@ -958,9 +961,10 @@ mod tests {
                     [family, kind, protocol] => {
                         assert_eq!(kind["op"], "SCMP_CMP_MASKED_EQ");
                         assert_eq!(kind["value"], 0xfff7_f7ff_u64);
-                        assert_eq!(protocol["op"], "SCMP_CMP_EQ");
+                        assert_eq!(protocol["op"], "SCMP_CMP_MASKED_EQ");
+                        assert_eq!(protocol["value"], 0xffff_ffff_u64);
                         sockets.push(
-                            [&family["value"], &kind["valueTwo"], &protocol["value"]]
+                            [&family["value"], &kind["valueTwo"], &protocol["valueTwo"]]
                                 .map(|value| value.as_u64().unwrap()),
                         );
                     }

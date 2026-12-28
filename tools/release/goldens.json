@@ -49,7 +49,7 @@
     {
       "name": "container-oci-spec-tcp-udp",
       "path": "src/core/compute/backends/container/tests/fixtures/oci-tcp-udp.json",
-      "sha256": "0acf8c348d1d900b6e5dbc796c38f78cccce3279c63fa424b072e724c8c241a2"
+      "sha256": "08500a292bddb2a96a69d98fe37bdd5423eaa6cb098a5b7cb413fc96b43bd04d"
     },
     {
       "name": "mesh-cmr2-payload",

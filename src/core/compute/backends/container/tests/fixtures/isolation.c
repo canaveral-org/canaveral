@@ -161,7 +161,18 @@ int main(int argc, char **argv) {
         int internet = socket(AF_INET, allowed[i][0], allowed[i][1]);
         if (internet < 0) return 36;
         close(internet);
+        // The host may lack IPv6, but the filter must not be what refuses it.
+        internet = socket(AF_INET6, allowed[i][0], allowed[i][1]);
+        if (denied(internet)) return 37;
+        if (internet >= 0) close(internet);
     }
+    int multipath = socket(AF_INET, SOCK_STREAM | flags, 262);
+    if (denied(multipath)) return 38;
+    if (multipath >= 0) close(multipath);
+    // The kernel ignores the upper half of the protocol register.
+    long padded = syscall(SYS_socket, (long)AF_INET, (long)SOCK_STREAM, (1L << 32) | IPPROTO_TCP);
+    if (padded < 0) return 39;
+    close((int)padded);
     int root = open("/was-writable", O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (root != -1 || errno != EROFS) return 13;
     int kcore = open("/proc/kcore", O_RDONLY);
