@@ -414,6 +414,14 @@ impl PermanentSpec {
         spec
     }
 
+    pub(crate) fn without_client_ports(&self) -> Self {
+        let mut spec = self.clone();
+        if let PermanentConfig::Service(service) = &mut spec.workload {
+            service.clear_client_ports();
+        }
+        spec
+    }
+
     /// The charge of the workload once it runs, also while it is stopped.
     fn declared_charge(&self) -> EphemeralCapacity {
         match &self.workload {
