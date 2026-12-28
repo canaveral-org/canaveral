@@ -1850,6 +1850,19 @@ coverage:
         tests:
           - http::capability_routes::rfb::mcp::mcp_tool_success_and_target_output
   - capabilities:
+      - mcp-tool:files_upload
+      - mcp-tool:files_download
+    checks:
+      - job: core/mcp
+        tests:
+          - http::capability_routes::rfb::mcp::mcp_copies_whole_files_to_and_from_the_target
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::mcp::files::tests::a_file_arrives_complete_or_not_at_all
+          - canaveral-bin::cli::mcp::files::tests::only_a_regular_file_is_sent
+      - job: core/microvm-native
+        tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
       - cli:mcp
       - feature:mcp-stdio-framing
       - feature:mcp-version-negotiation
