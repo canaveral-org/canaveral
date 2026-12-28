@@ -1899,7 +1899,7 @@ impl Host {
             return Err(local("host_executor_enrolment_changed"));
         }
         let checkpoint = member.verified_checkpoint()?;
-        let (_, roster, epoch) = sole_control_voter(checkpoint)?;
+        let (roster, epoch) = control_voters(checkpoint)?;
         let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
             .ok_or_else(crypto_error)?;
         let target = ss::Target {
