@@ -21,7 +21,7 @@ pub const PROCESSOR: &str = "Processor";
 pub const MEMORY: &str = "Memory";
 pub const DISK: &str = "Disk";
 /// What the rings and the marks on them count.
-pub const RINGS: &str = "Rings show what is in use, their mark what is reserved";
+pub const RINGS: &str = "Ring: in use · Mark: reserved";
 /// A machine that only runs the cluster, where the others have their rings.
 pub const NO_APPS: &str = "Takes no apps";
 pub const REMOVING: &str = "Being removed";
@@ -82,25 +82,58 @@ fn amount(value: f64) -> String {
     }
 }
 
-/// What is in use and what is reserved, each on a line: "1.5 of 8 CPUs in
-/// use" and "2 reserved". The first of them says how much there is.
-fn lines(gauge: Gauge, amount: fn(u64) -> String, whole: fn(u64) -> String) -> Vec<String> {
-    let of = |share: Share| format!("{} of {}", amount(share.part), whole(share.whole));
-    let used = gauge.used.map(|share| format!("{} in use", of(share)));
-    let reserved = gauge.reserved.map(|share| match gauge.used {
-        Some(_) => format!("{} reserved", amount(share.part)),
-        None => format!("{} reserved", of(share)),
+/// What the panel says beside a ring.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Amounts {
+    /// Short lines, because there is little room: "1.5 of 8 CPUs" and
+    /// "2 reserved".
+    pub drawn: Vec<String>,
+    /// The same in full: "1.5 of 8 CPUs in use, 2 reserved".
+    pub spoken: String,
+}
+
+fn amounts(gauge: Gauge, amount: fn(u64) -> String, unit: &str, whole: String) -> Amounts {
+    let used = gauge.used.map(|share| {
+        let part = amount(share.part);
+        format!("{part} of {whole}")
     });
-    let used = used.unwrap_or_else(|| USE_UNKNOWN.into());
-    std::iter::once(used).chain(reserved).collect()
+    let reserved = gauge.reserved.map(|share| amount(share.part));
+    let first = used.clone().unwrap_or_else(|| USE_UNKNOWN.into());
+    let second = reserved.as_ref();
+    let second = second.map(|part| format!("{part}{unit} reserved"));
+    let said = match (used, reserved) {
+        (Some(used), _) => format!("{used} in use"),
+        // How much there is stays known.
+        (None, Some(part)) => {
+            return Amounts {
+                spoken: format!("{USE_UNKNOWN}, {part} of {whole} reserved"),
+                drawn: vec![first, second.unwrap_or_default()],
+            }
+        }
+        (None, None) => USE_UNKNOWN.into(),
+    };
+    Amounts {
+        spoken: std::iter::once(said)
+            .chain(second.clone())
+            .collect::<Vec<_>>()
+            .join(", "),
+        drawn: std::iter::once(first).chain(second).collect(),
+    }
 }
 
-pub fn processor(gauge: Gauge) -> Vec<String> {
-    lines(gauge, |cpu| amount(cpu as f64 / 1000.), format::cpu)
+fn whole(gauge: Gauge) -> u64 {
+    let known = gauge.used.or(gauge.reserved);
+    known.map_or(0, |share| share.whole)
 }
 
-pub fn memory_part(gauge: Gauge) -> Vec<String> {
-    lines(gauge, |bytes| amount(bytes as f64 / GIB), memory)
+pub fn processor(gauge: Gauge) -> Amounts {
+    let cpus = |cpu| amount(cpu as f64 / 1000.);
+    amounts(gauge, cpus, "", format::cpu(whole(gauge)))
+}
+
+pub fn memory_part(gauge: Gauge) -> Amounts {
+    let gigabytes = |bytes| amount(bytes as f64 / GIB);
+    amounts(gauge, gigabytes, " GB", memory(whole(gauge)))
 }
 
 /// Why a card has no numbers, in a few words. The panel has the whole
@@ -455,25 +488,26 @@ mod tests {
             used,
             reserved: None,
         };
-        let first = |lines: Vec<String>| lines[0].clone();
-        let cpus = |part, whole| first(processor(used(share(part, whole))));
+        let cpus = |part, whole| processor(used(share(part, whole))).spoken;
         assert_eq!(cpus(1_680, 8_000), "1.7 of 8 CPUs in use");
         assert_eq!(cpus(20, 1_000), "0.1 of 1 CPU in use");
         assert_eq!(cpus(0, 4_000), "0 of 4 CPUs in use");
         assert_eq!(cpus(9_970, 64_000), "10 of 64 CPUs in use");
         let gib = |tenths: u64| tenths * (1 << 30) / 10;
-        let both = Gauge {
+        let both = memory_part(Gauge {
             used: share(gib(64), gib(80)),
             reserved: share(gib(20), gib(80)),
-        };
-        assert_eq!(memory_part(both), ["6.4 of 8 GB in use", "2 reserved"]);
-        let reserved = Gauge {
+        });
+        assert_eq!(both.spoken, "6.4 of 8 GB in use, 2 GB reserved");
+        assert_eq!(both.drawn, ["6.4 of 8 GB", "2 GB reserved"]);
+        let reserved = memory_part(Gauge {
             used: None,
             reserved: share(gib(1_056), gib(2_560)),
-        };
-        // How much there is stays known.
-        let lines = [USE_UNKNOWN, "106 of 256 GB reserved"];
-        assert_eq!(memory_part(reserved), lines);
-        assert_eq!(processor(Gauge::default()), [USE_UNKNOWN]);
+        });
+        let spoken = "Use not known, 106 of 256 GB reserved";
+        assert_eq!(reserved.spoken, spoken);
+        assert_eq!(reserved.drawn, [USE_UNKNOWN, "106 GB reserved"]);
+        let none = processor(Gauge::default());
+        assert_eq!((none.spoken.as_str(), none.drawn.len()), (USE_UNKNOWN, 1));
     }
 }

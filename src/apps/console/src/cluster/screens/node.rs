@@ -295,8 +295,8 @@ impl NodeScreen {
                             .child(map::unbroken(&about)),
                     ),
             );
-        let gauge = |id, name: &'static str, of: Gauge, lines: Vec<String>, color| {
-            let whole = format!("{name}: {}", lines.join(", "));
+        let gauge = |id, name: &'static str, of: Gauge, amounts: map::Amounts, color| {
+            let whole = format!("{name}: {}", amounts.spoken);
             let part = |share: Option<Share>| share.map(Share::fraction);
             div()
                 .id(id)
@@ -312,10 +312,16 @@ impl NodeScreen {
                     div().min_w_0().text_size(px(12.)).child(name).child(
                         div()
                             .text_color(colors.quiet)
-                            .children(lines.iter().map(|line| map::unbroken(line))),
+                            .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
                     ),
                 )
         };
+        // Nothing is ever reserved on a machine that only runs the cluster.
+        let of = |gauge: Gauge| Gauge {
+            reserved: gauge.reserved.filter(|_| !machine.only_control),
+            ..gauge
+        };
+        let (processor, memory) = (of(machine.processor), of(machine.memory));
         let gauges = div()
             .flex()
             .flex_col()
@@ -328,15 +334,15 @@ impl NodeScreen {
                     .child(gauge(
                         "machine-processor",
                         map::PROCESSOR,
-                        machine.processor,
-                        map::processor(machine.processor),
+                        processor,
+                        map::processor(processor),
                         hue::processor(cx),
                     ))
                     .child(gauge(
                         "machine-memory",
                         map::MEMORY,
-                        machine.memory,
-                        map::memory_part(machine.memory),
+                        memory,
+                        map::memory_part(memory),
                         hue::memory(cx),
                     )),
             )
