@@ -380,7 +380,7 @@ pub enum Failure {
     /// A setting was refused; `allowed` says what can be chosen.
     Setting {
         refusal: Refusal,
-        allowed: String,
+        allowed: Box<str>,
     },
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
