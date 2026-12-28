@@ -487,6 +487,7 @@ fn permanent_reason<R: Reader>(
                 volumes.node,
                 judge.clock,
                 Gate::Committed,
+                CommandRules::CURRENT,
             )?;
             return Ok(request.ok());
         }

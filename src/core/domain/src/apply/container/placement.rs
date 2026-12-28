@@ -8,10 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
 const MAX_RESOLUTION_FAILURE_BYTES: usize = 512;
 
-/// Whether the software this node reports carries out the whole spec.
-fn supported(node: &Node, spec: &PermanentSpec) -> bool {
+/// Whether the software this node reports carries out the whole spec. An entry
+/// logged before hosts delivered secrets was answered without asking for that.
+fn supported(node: &Node, spec: &PermanentSpec, rules: CommandRules) -> bool {
     match &spec.workload {
-        PermanentConfig::Service(service) => service.supported_by(&node.inventory.features),
+        PermanentConfig::Service(service) => service
+            .required_features()
+            .into_iter()
+            .filter(|feature| rules.secret_files() || *feature != SERVICE_SECRETS_FEATURE)
+            .all(|feature| node.inventory.features.contains(feature)),
         _ => true,
     }
 }
@@ -56,6 +61,7 @@ fn registry_allowed(
         .contains(&ImageSource::Registry))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn choose(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -64,6 +70,7 @@ fn choose(
     replica: u16,
     value: &PermanentResource,
     time: PlacementTime,
+    rules: CommandRules,
 ) -> Decision<PlacementDecision> {
     let blocked = |reason| PlacementDecision::Blocked {
         reason,
@@ -91,7 +98,7 @@ fn choose(
     for node in nodes(reader)? {
         let gate = Gate::Controller { controller, time };
         if let HostVerdict::Candidate(explanation) = host_verdict(
-            reader, holds, &node, value, assignment, required, clock, gate,
+            reader, holds, &node, value, assignment, required, clock, gate, rules,
         )? {
             candidates.push((explanation, held.get(&node.id).copied().unwrap_or(0)));
         }
@@ -159,9 +166,10 @@ pub(in crate::apply) fn host_verdict(
     required: Option<NodeActor>,
     clock: u64,
     gate: Gate,
+    rules: CommandRules,
 ) -> Decision<HostVerdict> {
     let request = match host_request(
-        reader, holds, node, value, assignment, required, clock, gate,
+        reader, holds, node, value, assignment, required, clock, gate, rules,
     )? {
         Ok(request) => request,
         Err(refusal) => return Ok(refusal),
@@ -188,6 +196,7 @@ pub(in crate::apply) fn host_request(
     required: Option<NodeActor>,
     clock: u64,
     gate: Gate,
+    rules: CommandRules,
 ) -> Decision<Result<PlacementRequest, HostVerdict>> {
     use PlacementBlockReason::*;
     let cluster = &node.cluster;
@@ -227,7 +236,7 @@ pub(in crate::apply) fn host_request(
         Some(HostNotEnrolled)
     } else if required.is_some_and(|required| required != actor) {
         Some(VolumeHostMismatch)
-    } else if !supported(node, &value.spec) {
+    } else if !supported(node, &value.spec, rules) {
         Some(HostOutdated)
     } else if !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
@@ -367,6 +376,7 @@ fn host_step(
             required,
             clock,
             Gate::Committed,
+            CommandRules::CURRENT,
         )? {
             HostVerdict::Hidden => continue,
             HostVerdict::Refused(reason) => {
@@ -705,7 +715,16 @@ pub(in crate::apply) fn placement(
     Ok(View::ServicePlacement {
         images_pinned: storage::pinned_images(reader, object, slot.generation)?.is_some(),
         registry_allowed: registry_allowed(reader, quota, value.project)?,
-        decision: choose(reader, holds, controller, object, replica, &value, time)?,
+        decision: choose(
+            reader,
+            holds,
+            controller,
+            object,
+            replica,
+            &value,
+            time,
+            CommandRules::CURRENT,
+        )?,
     })
 }
 
@@ -1070,7 +1089,7 @@ pub(in crate::apply) fn dispatch(
             )
         });
     // A host that accepted this work keeps its dispatch, whatever it reports now.
-    let readable = supported(&node, &view.resource.spec);
+    let readable = supported(&node, &view.resource.spec, CommandRules::CURRENT);
     let dispatch = if (retiring
         || ((readable || previous.is_some())
             && view.runnable
@@ -1130,6 +1149,7 @@ pub(in crate::apply) fn prepare(
     holds: &impl PlacementHolds,
     identity: Identity,
     command: &CommandV2,
+    rules: CommandRules,
     controller: NodeActor,
     time: PlacementTime,
     action: &RemotePlacement,
@@ -1257,7 +1277,7 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::PermanentReportAuthority.into());
             }
             if !matches!(
-                choose(reader, holds, controller, object, replica, &value, time)?,
+                choose(reader, holds, controller, object, replica, &value, time, rules)?,
                 PlacementDecision::Place { node: selected, expected_revision, .. }
                     if selected == node && expected_revision == ledger_revision
             ) {
@@ -1326,7 +1346,7 @@ pub(in crate::apply) fn prepare(
             let target = standing(reader, node)?;
             if slot.generation != generation
                 || !eligible(&target, value.project)
-                || !supported(&target, &slot.spec)
+                || !supported(&target, &slot.spec, rules)
                 || storage::pinned_images(reader, object, generation)?.is_none()
                 || !admitted(reader, &target, clock, controller, time)?
                 || !registry_allowed(reader, quota, value.project)?

@@ -877,10 +877,12 @@ pub enum CommandRules {
     ServiceClients,
     /// Also checks the secrets a service names.
     ServiceSecrets,
+    /// Also places a service that names a secret only on a host that delivers it.
+    SecretFiles,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceSecrets;
+    pub const CURRENT: Self = Self::SecretFiles;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -891,7 +893,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => true,
         }
     }
 
@@ -902,7 +905,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => true,
         }
     }
 
@@ -916,7 +920,8 @@ impl CommandRules {
             Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => true,
         }
     }
 
@@ -929,7 +934,7 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets => true,
+            Self::ServiceClients | Self::ServiceSecrets | Self::SecretFiles => true,
         }
     }
 
@@ -941,7 +946,10 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::RouteRedirects | Self::ServiceClients | Self::ServiceSecrets => true,
+            Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::SecretFiles => true,
         }
     }
 
@@ -955,7 +963,22 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets => true,
+            Self::ServiceSecrets | Self::SecretFiles => true,
+        }
+    }
+
+    fn secret_files(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => false,
+            Self::SecretFiles => true,
         }
     }
 
@@ -968,7 +991,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => ProjectRules::AdminsBuild,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => ProjectRules::AdminsBuild,
         }
     }
 }
