@@ -1430,6 +1430,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::WorkQueue => View::WorkQueue(Box::new(compose::work_queue::read(
+            reader, identity, None, query.at,
+        )?)),
+        QueryKind::ProjectWorkQueue(project) => View::WorkQueue(Box::new(
+            compose::work_queue::read(reader, identity, Some(project), query.at)?,
+        )),
         QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
             container::placement::architectures(reader, identity, project)?,
         ),
