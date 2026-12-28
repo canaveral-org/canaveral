@@ -336,6 +336,7 @@ fn contract_lint() {
                     || matches!(
                         id,
                         "manageVm"
+                            | "manageVolume"
                             | "manageService"
                             | "manageRoute"
                             | "verifyHostname"

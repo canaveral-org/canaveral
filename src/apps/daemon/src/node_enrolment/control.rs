@@ -4196,14 +4196,14 @@ mod tests {
         volume_case(PlacementCase::VolumeWriter);
     }
 
-    #[tokio::test]
-    async fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
-        remote_placement_fixture(PlacementCase::ClosedVolumeWriter).await;
+    #[test]
+    fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
+        volume_case(PlacementCase::ClosedVolumeWriter);
     }
 
-    #[tokio::test]
-    async fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
-        remote_placement_fixture(PlacementCase::ClosedVolumeRemoval).await;
+    #[test]
+    fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
+        volume_case(PlacementCase::ClosedVolumeRemoval);
     }
 
     async fn remote_placement_fixture(case: PlacementCase) {

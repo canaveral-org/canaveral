@@ -138,6 +138,7 @@ pub enum RecordKey {
     PermanentDrain(NodeActor),
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
+    VolumeName(ProjectScope, String),
     DatabaseService(Object),
     // Storage's volume keys are sealed: only Storage builds their payloads.
     VolumeCopy(storage::keys::VolumeCopyKey),
@@ -363,6 +364,7 @@ fn is_zero(value: &u64) -> bool {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
     DatabaseName(Uuid),
+    VolumeName(Uuid),
     DatabaseServiceCount(u64),
     HostnameLimits(HostnameLimits),
     SharedWebListeners(NodeActor, SharedWebListeners),

@@ -166,8 +166,10 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
         (
             None,
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object: volume,
                 spec: VolumeSpec {
+                    name: String::new(),
                     size_bytes: 4096,
                     placement: VolumePlacement::Scheduled,
                 },

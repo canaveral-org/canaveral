@@ -131,6 +131,7 @@ mod tests {
             | "confirm_control_set" => Some(Relay::OwnNode),
             "begin_volume_operation"
             | "report_volume"
+            | "report_volume_usage"
             | "grant_volume_attachments"
             | "refresh_permanent_volumes"
             | "ready_ephemeral"
@@ -171,6 +172,8 @@ mod tests {
             | "bind_database"
             | "create_volume"
             | "grow_volume"
+            | "edit_volume"
+            | "manage_volume"
             | "delete_volume"
             | "clear_volume_hold"
             | "set_hostname_limits"
@@ -504,7 +507,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 117, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 120, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
