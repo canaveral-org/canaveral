@@ -6365,6 +6365,35 @@ mod reconcile_cases;
 mod reconcile_dispatch;
 
 #[tokio::test]
+async fn a_canvas_takes_the_places_of_a_thousand_blocks_at_once() {
+    let mut f = Fixture::build().await;
+    seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let path = format!("{}/canvas", f.project_path());
+    let place = |id: Uuid| json!({"kind": "service", "id": id, "x": -999_999, "y": -999_999});
+    let mut places: Vec<_> = (1..1_000)
+        .map(|number| place(id(700_000 + number)))
+        .collect();
+    places.push(place(id(995)));
+    let put = |places: &[Value]| {
+        server.send(
+            Method::PUT,
+            &path,
+            owner,
+            Some(json!({ "places": places })),
+            None,
+        )
+    };
+    put(&places).await.assert_status(204);
+    let kept = server.send(Method::GET, &path, owner, None, None).await;
+    assert_eq!(kept.json(), json!({"places": [place(id(995))]}));
+    places.push(place(id(996)));
+    put(&places).await.code(ErrorCode::InvalidRequest);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn database_http_replay_scope_and_binding_versions() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;

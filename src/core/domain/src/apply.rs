@@ -229,6 +229,9 @@ pub enum ReceiptBudget {
     Scheduler(NodeActor),
     Observation(NodeActor),
     Terminal(NodeActor),
+    /// Moves on a project's canvas, which come far more often than any other
+    /// change of an account or a key and must not use up its room for those.
+    Canvas(ReceiptPrincipal),
 }
 
 /// Terminal commands record a one-time fact: a stop, a fence, a removal, or
@@ -269,7 +272,10 @@ fn receipt_budget(
     mutation: &Mutation,
 ) -> StorageResult<ReceiptBudget> {
     let ReceiptPrincipal::Node(node) = principal else {
-        return Ok(ReceiptBudget::Ordinary(principal));
+        return Ok(match mutation {
+            Mutation::PlaceCanvasBlocks { .. } => ReceiptBudget::Canvas(principal),
+            _ => ReceiptBudget::Ordinary(principal),
+        });
     };
     Ok(match mutation {
         _ if terminal(reader, mutation)? => ReceiptBudget::Terminal(node),

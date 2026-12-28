@@ -923,7 +923,10 @@ pub(crate) async fn body<T: DeserializeOwned>(request: Request) -> ApiResult<T> 
     bounded_body(request, 16 * 1024).await
 }
 
-async fn bounded_body<T: DeserializeOwned>(request: Request, limit: usize) -> ApiResult<T> {
+pub(crate) async fn bounded_body<T: DeserializeOwned>(
+    request: Request,
+    limit: usize,
+) -> ApiResult<T> {
     let bytes = bounded_bytes(request, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| ErrorCode::InvalidRequest.into())
 }

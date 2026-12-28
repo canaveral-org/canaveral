@@ -139,6 +139,48 @@ fn a_canvas_refuses_places_it_cannot_keep() {
 }
 
 #[test]
+fn moving_blocks_leaves_room_for_every_other_change() {
+    let mut f = Fixture::new();
+    f.add_databases();
+    let (_, account) = put_person(&mut f.tx, 20, false);
+    let owner = ReceiptPrincipal::Account(account);
+    let ordinary = ReceiptBudget::Ordinary(owner);
+    let used = maintenance::count(&f.tx, ordinary).unwrap();
+    assert_eq!(f.place(f.owner, &[database(770, 0, 0)]), Applied::Empty);
+    assert_eq!(maintenance::count(&f.tx, ordinary).unwrap(), used);
+
+    fill_budget(&mut f.tx, ReceiptBudget::Canvas(owner), AT);
+    assert_eq!(
+        f.place(f.owner, &[database(770, 340, 0)]),
+        Applied::Rejected(ErrorCode::ReceiptQuotaExceeded)
+    );
+    let create = Mutation::CreateDatabase {
+        object: database_object(f.project, id(772)),
+        spec: DatabaseSpec {
+            name: "database-772".into(),
+            engine: DatabaseEngine::Sqlite,
+        },
+    };
+    assert!(matches!(
+        f.send(f.owner, None, create),
+        Applied::Resource(_)
+    ));
+
+    let mut later = command(
+        f.owner,
+        900,
+        None,
+        Mutation::PlaceCanvasBlocks {
+            project: f.project,
+            places: vec![database(770, 680, 0)],
+        },
+    );
+    later.at = issuer_deadline(AT, maintenance::SCHEDULER_RECEIPT_WINDOW).unwrap();
+    assert_eq!(run(&mut f.tx, later), Applied::Empty);
+    assert_eq!(f.places(f.owner), Ok(vec![database(770, 680, 0)]));
+}
+
+#[test]
 fn a_removed_project_takes_its_canvas_along() {
     let mut f = Fixture::new();
     let project = f.foreign_project;

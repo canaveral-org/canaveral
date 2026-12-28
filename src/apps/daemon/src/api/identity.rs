@@ -6,8 +6,8 @@
 //! response shaping; this module decodes Identity's reads and commands.
 
 use super::{
-    body, input::name, input::timed, input::Decoded, page_size, required, source, Binding,
-    Endpoint, Ids, Read, State,
+    body, bounded_body, input::name, input::timed, input::Decoded, page_size, required, source,
+    Binding, Endpoint, Ids, Read, State,
 };
 use crate::{
     auth::{self, token_verifier, Credentials},
@@ -27,6 +27,9 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
+
+/// Fits the places of 1,000 blocks, which is what one request may name.
+const CANVAS_BODY: usize = 128 * 1024;
 
 pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::IssueLeaseKey, Endpoint::LeaseKey),
@@ -448,7 +451,7 @@ async fn decode(
         },
         (ProjectCanvas, &Method::PUT) => Mutation::PlaceCanvasBlocks {
             project: ids.project()?,
-            places: body::<canaveral_domain::ProjectCanvas>(request)
+            places: bounded_body::<canaveral_domain::ProjectCanvas>(request, CANVAS_BODY)
                 .await?
                 .places,
         },

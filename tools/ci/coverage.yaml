@@ -11998,6 +11998,7 @@ coverage:
       - job: core/foundation
         tests:
           - http::tenant_matrix
+          - http::a_canvas_takes_the_places_of_a_thousand_blocks_at_once
   - capabilities:
       - command:PlaceCanvasBlocks
       - feature:project-canvas-places
@@ -12008,6 +12009,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_move_keeps_every_other_block_where_it_is_for_everyone
           - canaveral_domain::apply::cluster_tests::canvas_tests::only_what_the_project_holds_keeps_a_place
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_canvas_refuses_places_it_cannot_keep
+          - canaveral_domain::apply::cluster_tests::canvas_tests::moving_blocks_leaves_room_for_every_other_change
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_removed_project_takes_its_canvas_along
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_snapshot_with_a_broken_canvas_is_refused
   - capabilities:
