@@ -17,6 +17,9 @@ pub(super) struct Disk {
     /// Different as soon as another disk gets this device name, or this one
     /// gets other partitions. The device name alone never chooses a disk.
     pub id: String,
+    /// The same without the partitions.
+    #[serde(skip)]
+    pub hardware: String,
     pub device: PathBuf,
     pub model: String,
     pub bytes: u64,
@@ -101,7 +104,8 @@ pub(super) fn judge(facts: Vec<Facts>) -> Vec<Disk> {
                 None
             };
             Disk {
-                id: id(facts),
+                id: id(facts, &facts.partitions),
+                hardware: id(facts, &[]),
                 device: facts.device.clone(),
                 model: facts.model.clone(),
                 bytes: facts.bytes,
@@ -149,7 +153,7 @@ fn names(facts: &Facts) -> Vec<String> {
     names
 }
 
-fn id(facts: &Facts) -> String {
+fn id(facts: &Facts, partitions: &[Partition]) -> String {
     let mut digest = Sha256::new();
     let mut add = |text: &str| {
         digest.update((text.len() as u64).to_le_bytes());
@@ -162,7 +166,7 @@ fn id(facts: &Facts) -> String {
     add(&facts.appeared);
     add(&facts.bytes.to_string());
     add(&facts.connection);
-    for partition in &facts.partitions {
+    for partition in partitions {
         add(&partition.id);
         add(&partition.name);
     }
@@ -173,13 +177,29 @@ pub(super) fn list() -> io::Result<Vec<Disk>> {
     system::facts().map(judge)
 }
 
+/// Whether the chosen disk is still there, now that this program has it open.
+pub(super) fn still(disks: &[Disk], chosen: &Disk) -> bool {
+    // macOS takes the partitions of a disk off the list as long as a program
+    // has the whole disk open.
+    let partitions = !cfg!(target_os = "macos");
+    disks
+        .iter()
+        .any(|disk| disk.hardware == chosen.hardware && (!partitions || disk.id == chosen.id))
+}
+
+/// What the system says about an attached disk image, which is no real disk.
+#[cfg(all(test, target_os = "macos"))]
+pub(super) fn list_image(device: &Path) -> io::Result<Vec<Disk>> {
+    system::facts_of(Some(device)).map(judge)
+}
+
 #[cfg(target_os = "macos")]
 pub(super) mod system {
     use super::{Facts, Partition};
     use serde::Deserialize;
     use std::{
         io::{self, Write},
-        path::Path,
+        path::{Path, PathBuf},
         process::{Command, Stdio},
     };
 
@@ -203,6 +223,13 @@ pub(super) mod system {
         /// The partitions that an APFS container is made of.
         #[serde(default, rename = "APFSPhysicalStores")]
         stores: Vec<Part>,
+    }
+
+    impl Whole {
+        /// The raw device does not go through the cache of the system.
+        fn device(&self) -> PathBuf {
+            Path::new("/dev").join(format!("r{}", self.itself.device_identifier))
+        }
     }
 
     #[derive(Deserialize)]
@@ -288,20 +315,26 @@ pub(super) mod system {
     }
 
     pub(super) fn facts() -> io::Result<Vec<Facts>> {
+        facts_of(None)
+    }
+
+    /// Of the real disks, or of one attached disk image in a test.
+    pub(super) fn facts_of(image: Option<&Path>) -> io::Result<Vec<Facts>> {
         let list: List = serde_json::from_slice(&read(DISKUTIL, &["list", "-plist"])?)?;
         let media = read("/usr/sbin/ioreg", &["-a", "-r", "-c", "IOMedia", "-d", "1"])?;
         let media: Vec<Media> = serde_json::from_slice(&media)?;
         list.all_disks_and_partitions
             .iter()
             .filter(|disk| disk.stores.is_empty())
+            .filter(|disk| image.is_none_or(|image| image == disk.device()))
             .map(|disk| {
                 let name = &disk.itself.device_identifier;
-                let info = serde_json::from_slice(&read(DISKUTIL, &["info", "-plist", name])?)?;
+                let info: Info =
+                    serde_json::from_slice(&read(DISKUTIL, &["info", "-plist", name])?)?;
                 let appeared = media.iter().find(|media| media.name == *name);
                 let appeared = appeared.ok_or_else(unreadable)?.number.to_string();
-                Ok(combine(disk, info, appeared, &list))
+                Ok(combine(disk, info, appeared, &list, image.is_some()))
             })
-            .filter(|facts| !matches!(facts, Ok(None)))
             .filter_map(Result::transpose)
             .collect()
     }
@@ -318,9 +351,15 @@ pub(super) mod system {
             .is_ok_and(|status| status.success())
     }
 
-    /// `None` for an attached disk image.
-    fn combine(disk: &Whole, info: Info, appeared: String, list: &List) -> Option<Facts> {
-        if info.virtual_or_physical == "Virtual" {
+    /// `None` for an attached disk image, unless a test asks for it.
+    fn combine(
+        disk: &Whole,
+        info: Info,
+        appeared: String,
+        list: &List,
+        images: bool,
+    ) -> Option<Facts> {
+        if info.virtual_or_physical == "Virtual" && !images {
             return None;
         }
         // A container on this disk shows up as a disk of its own.
@@ -359,8 +398,7 @@ pub(super) mod system {
             })
             .collect();
         Some(Facts {
-            // The raw device does not go through the cache of the system.
-            device: Path::new("/dev").join(format!("r{}", disk.itself.device_identifier)),
+            device: disk.device(),
             model: match info.full_name.trim_end_matches(" Media").trim() {
                 "" => info.media_name.trim().to_owned(),
                 name => name.to_owned(),
@@ -386,7 +424,7 @@ pub(super) mod system {
             .filter_map(|disk| {
                 let info = info(&disk.itself.device_identifier);
                 let info = serde_json::from_str(&info).unwrap();
-                combine(disk, info, "7".to_owned(), &list)
+                combine(disk, info, "7".to_owned(), &list, false)
             })
             .collect()
     }
@@ -644,6 +682,23 @@ mod tests {
         for facts in changed {
             assert_ne!(first, id(facts));
         }
+    }
+
+    #[test]
+    fn an_open_disk_has_to_be_the_chosen_one() {
+        let chosen = judge(vec![stick()]).remove(0);
+        let with = |change: fn(&mut Facts)| {
+            let mut facts = stick();
+            change(&mut facts);
+            still(&judge(vec![facts]), &chosen)
+        };
+        assert!(with(|_| ()));
+        assert!(!with(|facts| facts.appeared = "8".into()));
+        assert!(!with(|facts| facts.serial = "0002".into()));
+        assert!(!with(|facts| facts.device = "/dev/sdc".into()));
+        // Only macOS hides them, so elsewhere somebody changed the disk.
+        let hidden = with(|facts| facts.partitions.clear());
+        assert_eq!(hidden, cfg!(target_os = "macos"));
     }
 
     #[cfg(target_os = "macos")]
