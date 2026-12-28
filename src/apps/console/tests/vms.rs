@@ -175,7 +175,7 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
         r#""label": "Virtual machine""#,
         "Example Builder",
         &format!("Linux from image {IMAGE}"),
-        "Replica 0 is ready, after 1 restarts.",
+        "Copy 1 is ready, after 1 restart.",
         "Direct changes",
         BUILDER,
         shared::EDIT_JSON,

@@ -50,7 +50,7 @@ pub const GENERATION: &str = "Generation";
 pub const ID: &str = "ID";
 pub const CONDITIONS: &str = "Conditions";
 pub const NO_CONDITIONS: &str = "None";
-pub const REPLICAS: &str = "Replicas";
+pub const REPLICAS: &str = "Copies";
 pub const NOT_REPORTED: &str = "Not reported yet";
 
 /// The words of a resource's state.
@@ -174,7 +174,8 @@ fn replica_state(state: &PermanentReplicaState) -> String {
     }
 }
 
-/// What the nodes report of the replicas, one sentence each.
+/// What the machines report of the copies, one sentence each. The API counts
+/// them from 0.
 pub fn replicas(observed: &[PermanentReplicaReport]) -> String {
     if observed.is_empty() {
         return NOT_REPORTED.into();
@@ -183,10 +184,11 @@ pub fn replicas(observed: &[PermanentReplicaReport]) -> String {
         .iter()
         .map(|report| {
             format!(
-                "Replica {} is {}, after {} restarts.",
-                report.replica,
+                "Copy {} is {}, after {} restart{}.",
+                report.replica.saturating_add(1),
                 replica_state(&report.state),
-                report.restarts
+                report.restarts,
+                if report.restarts == 1 { "" } else { "s" }
             )
         })
         .collect::<Vec<_>>()
