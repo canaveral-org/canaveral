@@ -243,6 +243,11 @@ as `--queue`. `imageDisk` is the file behind your directory for images. A node
 without containers needs only `state`, and `--managed-mesh` in place of
 `--runtime`. The node keeps its address range and the limits in `executor`.
 
+A control node needs `--mode` and `--network-config` with the settings it runs
+with today, and `--managed-mesh`. If it uses a list of registry images, copy
+that file into the old `state` directory first and set `registry_imports` to
+its place after the move, `/var/lib/canaveral-core/NAME`.
+
 The installer moves the data and makes no copy, so everything must be on the
 file system that holds `/var/lib`. It refuses while something still uses the
 data. It also refuses while the node has containers, and then prints the

@@ -1773,6 +1773,16 @@ fn invalid_deployment_settings_are_refused() {
             host_refusal,
         ),
         (
+            "host-join",
+            serde_json::json!({"registry_imports":"/srv/imports.json"}),
+            host_refusal,
+        ),
+        (
+            "bootstrap",
+            serde_json::json!({"registry_imports":"imports.json"}),
+            "registry_imports requires an absolute path",
+        ),
+        (
             "control-join",
             serde_json::json!({}),
             "control-join requires replication_bind",
@@ -1855,6 +1865,7 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
             enrolment_bind: Some("192.0.2.10:8082".parse().unwrap()),
             protected_host_failover: Some(true),
             loss_timing_lab: Some(true),
+            registry_imports: Some("/srv/imports.json".into()),
             ..Network::default()
         },
         ..Deployment::default()
@@ -1870,6 +1881,7 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
     ] {
         assert_eq!(config[key], true);
     }
+    assert_eq!(config["registry_imports"], "/srv/imports.json");
     deployment.mode = InstallMode::ControlJoin;
     assert!(deployment.validate().is_err());
     deployment.network.protected_host_failover = None;
