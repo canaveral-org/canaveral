@@ -654,15 +654,11 @@ fn remote_reserve_with_a_lost_reply_never_charges_twice() {
     assert_eq!(ledger(&tx), charged);
 }
 
-/// Known limitation. `RefreshServiceReadiness` is accepted only from the
-/// permit's own node and the remote host member does not propose it, so a
-/// remotely placed replica whose running evidence lapses keeps reading
-/// `ready` in its owner's view while its endpoint is withdrawn (by
-/// `valid_until`). Only fresh evidence from the host changes that status,
-/// and none arrives when the host stops reporting. This pins today's
-/// behaviour so a fix has to change it on purpose.
+/// A host that stops reporting changes nothing that is stored. Its owner is
+/// told that the replica's state is unknown, and since when, from the moment
+/// its endpoint is withdrawn until the host reports again.
 #[test]
-fn remote_replica_status_after_lapsed_evidence() {
+fn a_silent_hosts_replica_is_not_shown_as_ready() {
     let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     attest(&mut tx, HOST);
     resource_reply(remote(
@@ -689,7 +685,112 @@ fn remote_replica_status_after_lapsed_evidence() {
     assert_eq!(status(&tx), Some(ReplicaState::Ready));
     let page = endpoints(&tx, object);
     assert_eq!(listed(&page), [(0, work.permit.id)]);
-    maintenance::advance(&mut tx, page.items[0].valid_until).unwrap();
-    assert!(endpoints(&tx, object).items.is_empty());
+    let seen = maintenance::clock(&tx).unwrap().at;
+    let until = page.items[0].valid_until;
+    maintenance::advance(&mut tx, until - 1).unwrap();
     assert_eq!(status(&tx), Some(ReplicaState::Ready));
+    maintenance::advance(&mut tx, until).unwrap();
+    assert!(endpoints(&tx, object).items.is_empty());
+    assert_eq!(status(&tx), Some(ReplicaState::Uncertain));
+    // A list of services says the same.
+    let View::Page(page) = read_as(
+        &tx,
+        owner,
+        QueryKind::List {
+            collection: object.collection,
+            after: None,
+            limit: 10,
+        },
+    )
+    .unwrap() else {
+        panic!("no page")
+    };
+    let Resource::Permanent(listed) = &page.items[0] else {
+        panic!("no service")
+    };
+    for value in [&shown(&tx, owner, object), listed.as_ref()] {
+        let silent: Vec<_> = (value.conditions.iter())
+            .filter(|condition| condition.reason == "execution_unreported")
+            .collect();
+        assert_eq!(silent.len(), 1);
+        assert_eq!(silent[0].kind, PermanentConditionType::HostUncertain);
+        assert_eq!(silent[0].since, Some(seen));
+        assert_eq!(value.observed[0].state, ReplicaState::Uncertain);
+    }
+    let stored = permanent::row(&tx, object).ok().unwrap();
+    assert_eq!(stored.observed[0].state, ReplicaState::Ready);
+    // It reports again.
+    let applied = report(&mut tx, work, 4, RemoteResult::Started);
+    assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+    let applied = report(&mut tx, work, 5, probe(true, 2));
+    assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+    assert_eq!(status(&tx), Some(ReplicaState::Ready));
+    // Its owner changes the check. The replica still runs the old settings,
+    // and the new ones say nothing about it. Only silence does.
+    let stored = permanent::row(&tx, object).ok().unwrap();
+    let mut containers = match &stored.spec.workload {
+        PermanentConfig::Service(service) => serde_json::to_value(&service.containers).unwrap(),
+        _ => panic!("no service"),
+    };
+    containers[0]["healthCheck"]["successThreshold"] = 5.into();
+    let patch = serde_json::json!({"workload": {"config": {"containers": containers}}});
+    let edited = command(owner, 60, Some(stored.version), patch_spec(object, patch));
+    let edited = resource_reply(at_committed_clock(&mut tx, edited));
+    assert!(edited.generation > stored.generation);
+    assert_eq!(status(&tx), Some(ReplicaState::Ready));
+    let seen = maintenance::clock(&tx).unwrap().at;
+    maintenance::advance(&mut tx, seen + 60).unwrap();
+    let edited = shown(&tx, owner, object);
+    assert_eq!(edited.observed[0].state, ReplicaState::Uncertain);
+    let since: Vec<_> = (edited.conditions.iter())
+        .filter(|condition| condition.reason == "execution_unreported")
+        .map(|condition| condition.since)
+        .collect();
+    assert_eq!(since, [Some(seen)]);
+}
+
+/// A host that reports, but is unsure of the replica, is not silent. The
+/// condition it caused stays the only explanation.
+#[test]
+fn a_host_that_lost_a_replica_is_not_called_silent() {
+    let (mut tx, object, works) = ready_service(1, 1, true);
+    let work = works[0];
+    let applied = report(&mut tx, work, 4, RemoteResult::Unknown);
+    assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+    let now = maintenance::clock(&tx).unwrap().at;
+    maintenance::advance(&mut tx, now + 60).unwrap();
+    let mut value = permanent::row(&tx, object).ok().unwrap();
+    container::readiness::project_silence(&tx, object, &mut value)
+        .ok()
+        .unwrap();
+    assert_eq!(value.observed[0].state, ReplicaState::Uncertain);
+    let reasons: Vec<_> = (value.conditions.iter())
+        .filter(|condition| condition.kind == PermanentConditionType::HostUncertain)
+        .map(|condition| condition.reason.as_str())
+        .collect();
+    assert_eq!(reasons, [PermanentHold::SUPERVISION_LOST]);
+}
+
+/// A host in contact that ends a replica which has to go is not silent,
+/// although it sends nothing that keeps the replica ready. One that is away is.
+#[test]
+fn a_host_that_ends_a_replica_is_not_called_silent() {
+    let (mut tx, object, _) = ready_service(1, 1, true);
+    let later = maintenance::clock(&tx).unwrap().at + 60;
+    maintenance::advance(&mut tx, later).unwrap();
+    let read = |tx: &MemoryTransaction, state| {
+        let mut value = permanent::row(tx, object).ok().unwrap();
+        value.state = state;
+        container::readiness::project_silence(tx, object, &mut value)
+            .ok()
+            .unwrap();
+        assert_eq!(value.observed[0].state, ReplicaState::Uncertain);
+        (value.conditions.iter()).any(|condition| condition.reason == "execution_unreported")
+    };
+    assert!(read(&tx, PermanentState::Deleting));
+    attest(&mut tx, HOST);
+    attest(&mut tx, SECOND);
+    assert!(!read(&tx, PermanentState::Deleting));
+    // Nobody asked this one to end.
+    assert!(read(&tx, PermanentState::Desired));
 }
