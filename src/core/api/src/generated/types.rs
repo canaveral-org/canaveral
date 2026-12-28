@@ -14320,6 +14320,49 @@ impl Validate for VolumeMovePhase {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeMovePreview {
+    #[serde(deserialize_with = "validate::present")]
+    pub block: Option<VolumeMoveBlock>,
+    pub copy_seconds: u64,
+    pub downtime_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<Id>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<VolumeBytes>,
+}
+
+impl Validate for VolumeMovePreview {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.block.validate().map_err(|e| e.within("block"))?;
+        validate::field(&self.copy_seconds, "copySeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.copy_seconds.validate().map_err(|e| e.within("copySeconds"))?;
+        validate::field(&self.downtime_seconds, "downtimeSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.downtime_seconds.validate().map_err(|e| e.within("downtimeSeconds"))?;
+        self.services.validate().map_err(|e| e.within("services"))?;
+        self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeMoveRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_seconds: Option<u64>,
+    pub node_id: Id,
+}
+
+impl Validate for VolumeMoveRequest {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.keep_seconds, "keepSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(31536000))])?;
+        self.keep_seconds.validate().map_err(|e| e.within("keepSeconds"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct VolumeName(String);
