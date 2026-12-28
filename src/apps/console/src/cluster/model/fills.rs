@@ -115,8 +115,8 @@ mod tests {
 
     use super::*;
     use crate::model::{
+        look::Tone,
         map::{Condition, Shape},
-        tone::Tone,
     };
 
     const GIB: u64 = 1 << 30;
@@ -137,7 +137,7 @@ mod tests {
             bytes: None,
             room,
             removing: false,
-            tone: Tone::Good,
+            tone: Tone::Active,
             project: None,
             opens: None,
         }

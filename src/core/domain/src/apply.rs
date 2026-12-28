@@ -2183,6 +2183,8 @@ fn list(
                 permanent::strip_retired_conditions(permanent);
                 // The rows can come from the index of live services.
                 let object = obj(collection, permanent.id);
+                container::readiness::project_silence(reader, object, permanent)
+                    .map_err(projection_failure)?;
                 container::placement::project_expected_holds(reader, object, permanent)
                     .map_err(projection_failure)?;
             }
