@@ -731,10 +731,60 @@ mod linux {
         subnet
     }
 
+    /// `nft` behind a script. While `arm` exists, the next rules are installed
+    /// and then as many reads fail as `arm` has lines.
+    struct FlakyNft(tempfile::TempDir);
+
+    impl FlakyNft {
+        fn new() -> Self {
+            let dir = tempfile::tempdir_in("/var/lib").unwrap();
+            let flaky = Self(dir);
+            let at = flaky.0.path().display();
+            let script = format!(
+                r#"#!/bin/sh
+if [ "$1" = -f ]; then
+  /usr/sbin/nft "$@" || exit
+  [ ! -e {at}/arm ] || /usr/bin/mv {at}/arm {at}/fail
+elif [ -s {at}/fail ]; then
+  /usr/bin/sed -i 1d {at}/fail
+  exit 1
+else
+  exec /usr/sbin/nft "$@"
+fi
+"#
+            );
+            std::fs::write(flaky.path(), script).unwrap();
+            for path in [flaky.path(), flaky.0.path().to_owned()] {
+                let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+                std::fs::set_permissions(path, mode).unwrap();
+            }
+            flaky
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.0.path().join("nft")
+        }
+
+        fn fail_reads_after_the_next_rules(&self, reads: usize) {
+            std::fs::write(self.0.path().join("arm"), "fail\n".repeat(reads)).unwrap();
+        }
+
+        fn failed_all(&self) -> bool {
+            !self.0.path().join("arm").exists()
+                && std::fs::read(self.0.path().join("fail"))
+                    .unwrap()
+                    .is_empty()
+        }
+    }
+
     fn open_lab(uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
+        open_lab_with(uplink, "/usr/sbin/nft")
+    }
+
+    fn open_lab_with(uplink: Option<&str>, nft: &str) -> (tempfile::TempDir, Lab) {
         let linux = Linux::new(LinuxConfig {
             ip: tool("/usr/sbin/ip"),
-            nft: tool("/usr/sbin/nft"),
+            nft: tool(nft),
             nsenter: tool("/usr/bin/nsenter"),
             conntrack: tool("/usr/sbin/conntrack"),
             uplink: uplink.map(str::to_owned),
@@ -930,7 +980,8 @@ mod linux {
         ip(&["route", "add", &format!("{PRIVATE}/32"), "dev", "wanlab"]);
 
         preflight();
-        let (_journal, mut lab) = open_lab(Some("wanlab"));
+        let flaky = FlakyNft::new();
+        let (_journal, mut lab) = open_lab_with(Some("wanlab"), flaky.path().to_str().unwrap());
         let a = network(1);
         let b = network(2);
         let a_net = probe(&mut lab, a);
@@ -1342,6 +1393,82 @@ mod linux {
         lab.detach(late_handle);
         assert_eq!(lab.dns(&client, a_net.gateway(), "web.cvl"), "rcode 3");
         println!("native packet proof: port-53 EDNS and detach after guest namespace disappears");
+
+        let ending = Guest::new("fixture-ending");
+        let mut spec = attachment(a, 34, "ending", Egress::None);
+        let clock = lab.driver.clock().unwrap();
+        let initial = Deadline {
+            millis: n(clock.millis.get() + 60_000),
+            ..clock
+        };
+        spec.deadline = Some(initial);
+        let assignment = spec.assignment;
+        let (ending_handle, _) = lab.attach(spec, &ending);
+        let before_exit = host_veth_count();
+        drop(ending);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while host_veth_count() != before_exit - 1 {
+            assert!(
+                Instant::now() < deadline,
+                "guest exit did not remove the veth"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let extended = Deadline {
+            millis: n(initial.millis.get() + 60_000),
+            ..initial
+        };
+        assert_eq!(
+            lab.driver
+                .renew_deadline(ending_handle, initial, extended, &lab.floors)
+                .unwrap(),
+            Outcome::Refused(Refusal::Held)
+        );
+        assert_eq!(lab.run(Command::Fence(a, assignment)), Outcome::Fenced);
+        lab.driver.settle(a.project, &lab.floors).unwrap();
+        lab.detach(ending_handle);
+        assert!(client.ping(PUBLIC), "the neighbour lost its network");
+        println!("native packet proof: a guest that ends during its renewal can be detached");
+
+        // The longer deadline is installed, and then two reads in a row fail:
+        // the one that confirms it and the first one of the recovery.
+        let renewing = Guest::new("fixture-renewing");
+        let mut spec = attachment(a, 35, "renewing", Egress::None);
+        let clock = lab.driver.clock().unwrap();
+        let initial = Deadline {
+            millis: n(clock.millis.get() + 20_000),
+            ..clock
+        };
+        spec.deadline = Some(initial);
+        let (renewing_handle, renewing_addr) = lab.attach(spec, &renewing);
+        let extended = Deadline {
+            millis: n(initial.millis.get() + 60_000),
+            ..initial
+        };
+        flaky.fail_reads_after_the_next_rules(2);
+        assert_eq!(
+            lab.driver
+                .renew_deadline(renewing_handle, initial, extended, &lab.floors)
+                .unwrap(),
+            Outcome::Refused(Refusal::Held)
+        );
+        lab.driver.settle(a.project, &lab.floors).unwrap();
+        assert!(flaky.failed_all(), "a read did not fail");
+        lab.driver.settle(a.project, &lab.floors).unwrap();
+        let further = Deadline {
+            millis: n(extended.millis.get() + 1_000),
+            ..extended
+        };
+        assert_eq!(
+            lab.driver
+                .renew_deadline(renewing_handle, extended, further, &lab.floors)
+                .unwrap(),
+            Outcome::Updated,
+            "a failed read took back a deadline that was installed"
+        );
+        assert!(client.ping(renewing_addr));
+        lab.detach(renewing_handle);
+        println!("native packet proof: a failed read never takes back an installed deadline");
 
         let caller = Guest::new("fixture-caller");
         let (caller_handle, _) = lab.attach(attachment(a, 33, "caller", Egress::None), &caller);

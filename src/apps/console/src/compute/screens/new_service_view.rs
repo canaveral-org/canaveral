@@ -233,7 +233,7 @@ impl NewServiceScreen {
             .flex()
             .items_center()
             .gap_3()
-            .p(px(14.))
+            .p(kit::points(14.))
             .border_2()
             .border_color(gpui_kit::transparent_black())
             // Inside the edge of the card.
@@ -311,7 +311,7 @@ impl NewServiceScreen {
                 .child(
                     svg()
                         .path("icons/close.svg")
-                        .size(px(12.))
+                        .size(kit::points(12.))
                         .text_color(colors.ink),
                 );
             let remove = cx.listener(move |this, _, _, cx| this.remove_port(index, cx));
@@ -735,31 +735,46 @@ impl Render for NewServiceScreen {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .max_w(px(560.))
+            .max_w(kit::points(560.))
             .gap_4()
             .child(named)
             .child(looked_up)
             .child(self.name.render(cx))
             .children(settings);
         // The picture is beside the form, and above it where there is no room.
-        let wide = self.width.is_some_and(|width| width >= px(WIDE));
+        let wide = self
+            .width
+            .is_some_and(|width| kit::in_points(width, cx) >= WIDE);
+        // Where little is in sight, the picture goes below the form.
+        let low = kit::is_low(window, cx);
+        let form = div()
+            .flex()
+            .map(|this| {
+                if low && !wide {
+                    this.flex_col()
+                } else {
+                    this.items_start()
+                }
+            })
+            .gap_6()
+            .p_6()
+            .child(form)
+            .children((self.pictured && (wide || low)).then(|| self.preview(wide, cx)));
         div()
-            .size_full()
+            .w_full()
             .relative()
             .flex()
             .flex_col()
             .child(self.measure(cx))
-            .children((self.pictured && !wide).then(|| self.preview(false, cx)))
-            .child(kit::scrolling(
-                "form",
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_6()
-                    .p_6()
-                    .child(form)
-                    .children((self.pictured && wide).then(|| self.preview(true, cx))),
-            ))
+            .children((self.pictured && !wide && !low).then(|| self.preview(false, cx)))
+            .map(|this| {
+                if low {
+                    // It scrolls with what is around it.
+                    this.child(form)
+                } else {
+                    this.h_full().child(kit::scrolling("form", form))
+                }
+            })
             .child(self.footer(cx))
             .into_any_element()
     }

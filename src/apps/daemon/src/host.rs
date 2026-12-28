@@ -228,6 +228,7 @@ impl NodeIdentity {
     ) {
         let mut timer = tokio::time::interval(HEARTBEAT);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut failed = false;
         loop {
             timer.tick().await;
             if !due().await {
@@ -248,15 +249,16 @@ impl NodeIdentity {
                 .await
             }
             .await;
-            match result {
-                Ok(Applied::Resource(_)) => {
-                    if let Some(signal) = &changes {
-                        signal.notify();
-                    }
-                }
-                Err(error) => tracing::warn!(code = error.0.code(), "node inventory report failed"),
-                _ => {}
+            let refused = result.as_ref().err().map(|error| error.0.code());
+            if let (Ok(Applied::Resource(_)), Some(signal)) = (&result, &changes) {
+                signal.notify();
             }
+            // A node that left the control nodes is refused every time, while
+            // its host role reports. One line for each outage is enough.
+            if let Some(code) = refused.filter(|_| !failed) {
+                tracing::warn!(code, "node inventory report failed");
+            }
+            failed = refused.is_some();
         }
     }
 }
@@ -279,18 +281,33 @@ pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, 
 /// for it. An older one writes no such file.
 pub const EXECUTOR_FEATURES_FILE: &str = "executor-features.json";
 
-/// The features of the executor this daemon hands containers to.
+/// A host with this feature keeps its containers through a change of the
+/// control nodes and starts them under several. That takes its daemon as well
+/// as its executor, and an earlier daemon passes on only what the executor
+/// names.
+pub const CONTROL_CHANGE_FEATURE: &str = "control_change";
+
+/// What this daemon and the executor it hands containers to do together.
 fn configured_executor_features() -> BTreeSet<String> {
     let set = |name| std::env::var_os(name);
-    match (
-        set("CANAVERAL_HOST_EXECUTOR_QUEUE"),
-        set("CANAVERAL_HOST_EXECUTOR_SOCKET"),
-    ) {
-        (Some(queue), None) => executor_features(Path::new(&queue)),
-        (None, Some(socket)) => executor_features_beside(Path::new(&socket), 0),
-        // With both set, this daemon has no executor.
-        _ => BTreeSet::new(),
+    with_daemon(
+        match (
+            set("CANAVERAL_HOST_EXECUTOR_QUEUE"),
+            set("CANAVERAL_HOST_EXECUTOR_SOCKET"),
+        ) {
+            (Some(queue), None) => executor_features(Path::new(&queue)),
+            (None, Some(socket)) => executor_features_beside(Path::new(&socket), 0),
+            // With both set, this daemon has no executor.
+            _ => BTreeSet::new(),
+        },
+    )
+}
+
+fn with_daemon(mut executor: BTreeSet<String>) -> BTreeSet<String> {
+    if executor.contains(EXECUTOR_CONTROL_CHANGE_FEATURE) {
+        executor.insert(CONTROL_CHANGE_FEATURE.into());
     }
+    executor
 }
 
 /// The features the executor of this queue has, and none if that is unknown.
@@ -488,6 +505,15 @@ mod tests {
             std::fs::write(&file, unreadable).unwrap();
             assert!(executor_features(queue.path()).is_empty());
         }
+    }
+
+    #[test]
+    fn a_host_follows_control_nodes_only_when_its_executor_does() {
+        let earlier = BTreeSet::from([SERVICE_IMAGE_FEATURE.to_owned()]);
+        assert_eq!(with_daemon(earlier.clone()), earlier);
+        let features = with_daemon(SERVICE_FEATURES.map(Into::into).into());
+        assert!(features.contains(CONTROL_CHANGE_FEATURE));
+        assert_eq!(features.len(), SERVICE_FEATURES.len() + 1);
     }
 
     #[tokio::test]
