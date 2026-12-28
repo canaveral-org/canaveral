@@ -83,7 +83,7 @@ pub(super) fn log(output: &str) -> Log {
             text: message(&line["MESSAGE"]),
         };
         // JSON can double the size of a text, and adds the names of the fields.
-        bytes += 2 * line.text.len() + 200;
+        bytes += 2 * (line.text.len() + line.from.as_ref().map_or(0, String::len)) + 200;
         if bytes > LOG_BYTES {
             break;
         }
@@ -152,9 +152,9 @@ fn ip(bytes: &[u8]) -> Option<String> {
 }
 
 /// The network ports in the JSON output of `networkctl`.
-pub(super) fn networks(output: &str) -> Vec<Network> {
-    let links = serde_json::from_str::<Links>(output).map_or_else(|_| Vec::new(), |l| l.interfaces);
-    links
+pub(super) fn networks(output: &str) -> serde_json::Result<Vec<Network>> {
+    let links = serde_json::from_str::<Links>(output)?.interfaces;
+    Ok(links
         .into_iter()
         .filter(|link| link.r#type != "loopback")
         .take(MOST)
@@ -193,7 +193,7 @@ pub(super) fn networks(output: &str) -> Vec<Network> {
                 name_servers: addresses(&link.dns),
             }
         })
-        .collect()
+        .collect())
 }
 
 /// What the kernel says about the machine. `space` is the size and the free
@@ -344,6 +344,16 @@ mod tests {
             .unwrap()
             .len();
         assert!(size < super::super::ANSWER_BYTES, "{size}");
+
+        // Any program can choose a long name for itself.
+        let name = "\u{1f680}".repeat(200);
+        let line = format!("{{\"SYSLOG_IDENTIFIER\":\"{name}\",\"MESSAGE\":\"short\"}}\n");
+        let read = log(&line.repeat(LOG_LINES.into()));
+        assert!(read.valid());
+        let size = serde_json::to_vec(&super::super::Answer::Log(read))
+            .unwrap()
+            .len();
+        assert!(size < super::super::ANSWER_BYTES, "{size}");
     }
 
     #[test]
@@ -354,7 +364,10 @@ mod tests {
             "Addresses":[{"Family":2,"Address":[192,0,2,7],"PrefixLength":24}],
             "Routes":[{"DestinationPrefixLength":0,"Gateway":[192,0,2,1]},{"DestinationPrefixLength":24}],
             "DNS":[{"Family":2,"Address":[192,0,2,53]}]}]}"#,
-        );
+        )
+        .unwrap();
+        // What cannot be read is not the same as a machine without ports.
+        assert!(super::networks(r#"{"Interfaces":[{"Name":7}]}"#).is_err());
         assert_eq!(networks.len(), 1);
         assert_eq!(
             networks[0].hardware_address.as_deref(),

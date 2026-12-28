@@ -12324,6 +12324,7 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_repeated_restart_names_the_start_of_the_first_one
           - canaveral-bin::cli::cluster::tests::update_settings_and_the_way_back_send_only_what_was_chosen
           - canaveral-bin::cli::cluster::tests::a_service_restart_names_the_start_that_was_seen
+          - canaveral-bin::cli::cluster::tests::an_unsure_service_restart_says_how_to_repeat_it
           - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
   - capabilities:
       - api:getNodeUsage

@@ -31,7 +31,10 @@ pub const SOCKET: &str = "/run/canaveral-os/control.sock";
 pub const REQUEST_BYTES: usize = 4 * 1024;
 pub const ANSWER_BYTES: usize = 256 * 1024;
 /// Starting a unit does not wait for it, and looking takes a moment.
-const ANSWER_WAIT: Duration = Duration::from_secs(4);
+const ANSWER_WAIT: Duration = Duration::from_secs(3);
+/// The longest call of a machine: it waits for a request, and then for its
+/// system. The connection has to stay open for longer than this.
+pub const LONGEST_CALL: Duration = hub::COLLECT_WAIT.saturating_add(ANSWER_WAIT);
 
 /// Everything that can be asked of a machine. There is no request that names
 /// a program, file or option. A service is only compared with those that the
@@ -329,8 +332,9 @@ pub enum AskFailure {
 
 /// Asks the operating system of this machine.
 pub async fn ask(socket: &Path, request: Request) -> Result<Answer, AskFailure> {
+    let end = tokio::time::Instant::now() + ANSWER_WAIT;
     let connect = tokio::net::UnixStream::connect(socket);
-    let mut stream = tokio::time::timeout(ANSWER_WAIT, connect)
+    let mut stream = tokio::time::timeout_at(end, connect)
         .await
         .map_err(|_| AskFailure::Absent)?
         .map_err(|_| AskFailure::Absent)?;
@@ -348,7 +352,7 @@ pub async fn ask(socket: &Path, request: Request) -> Result<Answer, AskFailure> 
         }
         serde_json::from_slice::<Answer>(&answer).map_err(std::io::Error::other)
     };
-    match tokio::time::timeout(ANSWER_WAIT, exchange).await {
+    match tokio::time::timeout_at(end, exchange).await {
         Ok(Ok(answer)) if answer.valid(&request) => Ok(answer),
         _ => Err(AskFailure::Unanswered),
     }

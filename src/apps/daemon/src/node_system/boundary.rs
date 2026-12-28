@@ -150,19 +150,20 @@ where
             Request::Log(wanted) => self.log(&wanted)?,
             Request::Hardware {} => {
                 // The rest matters most when the network service is the problem.
-                let networks =
-                    (self.read)("networkctl", &["--json=short", "list"]).unwrap_or_else(|error| {
+                let networks = (self.read)("networkctl", &["--json=short", "list"])
+                    .and_then(|output| Ok(look::networks(&output)?))
+                    .unwrap_or_else(|error| {
                         let _ = writeln!(
                             io::stderr(),
                             "canaverald: cannot read the network ports: {error}"
                         );
-                        String::new()
+                        Vec::new()
                     });
                 let space = nix::sys::statvfs::statvfs(&self.path("var"))?;
                 let bytes = |blocks: u64| blocks * space.fragment_size();
                 Answer::Hardware(Box::new(look::hardware(
                     self.root,
-                    look::networks(&networks),
+                    networks,
                     (bytes(space.blocks()), bytes(space.blocks_available())),
                 )))
             }
