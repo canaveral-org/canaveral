@@ -216,7 +216,7 @@ async fn a_draft_waits_until_the_project_opens_again(cx: &mut TestAppContext) {
 /// even when the connection does not come back before.
 #[gpui_kit::test]
 async fn a_draft_taken_back_without_a_connection_does_not_come_back(cx: &mut TestAppContext) {
-    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let drawing = Drawing::new(cx, |_, _| {}).await;
     cx.update(|cx| {
         Session::global(cx).update(cx, |session, _| session.follow_places());
     });
