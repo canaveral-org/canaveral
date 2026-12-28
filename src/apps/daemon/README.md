@@ -93,6 +93,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
 | `model_download_hosts` | Hosts AI model files may come from (`huggingface.co` and `.hf.co`). A leading dot stands for every name under it |
 | `model_download_bytes_per_second` | 50000000 |
+| `service_secrets_key_file` | Key that seals project secrets, created with the first one (`service-secrets-wrapping-key` in state) |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
 | `max_connections_per_prefix` | 64 per IPv4 /24 or IPv6 /64, loopback exempt |
@@ -136,6 +137,20 @@ the installation. A marker without its matching database stops startup.
 **A copy of the state directory is a secret.** It holds private keys, such as
 `control-ca.json`, `node-enrolment.json` and `mesh-key.json`, and
 credentials. Stop the daemon, copy the whole directory and encrypt the copy.
+
+The key that seals project secrets, `service-secrets-wrapping-key`, is in it
+too, so a copy opens every secret. To keep the two apart, leave that file out
+of the copy and back it up separately. When you restore, put it back with the
+daemon's account as its owner and mode 0600. Only the control node that created
+the key has it. **Without the key no secret can be read again, and no new one
+can be stored, even after you delete them all.**
+
+A daemon that you start yourself can keep the key outside the state directory.
+Create the first secret, stop the daemon, move the file, set
+`service_secrets_key_file` to its new path and start the daemon. From then on
+the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
+is cleared. The installed service does not support this setting yet: its
+configuration belongs to the installer, which refuses to upgrade a changed one.
 
 ## Upgrade
 

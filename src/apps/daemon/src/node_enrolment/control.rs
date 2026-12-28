@@ -1862,16 +1862,18 @@ async fn placement_reply(
     let store = services.store;
     let project_read = endpoints_control::is_project_read(&request);
     let (current, project_roster) = if project_read {
-        let unavailable = Failure::Api(ErrorCode::ServiceClockUnavailable);
+        // While the control nodes change or none leads, the host keeps the
+        // names of its own running containers.
+        let unavailable = Failure::Api(ErrorCode::Unavailable);
         services
             .renewal_lane
             .check_membership(store)
             .await
-            .map_err(|_| Failure::Api(ErrorCode::ServiceClockUnavailable))?;
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
         let applied = store
             .applied_control_snapshot()
             .await
-            .map_err(|_| Failure::Api(ErrorCode::ServiceClockUnavailable))?
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
             .ok_or(unavailable)?;
         let roster = applied.membership;
         (cluster_from_applied(store, applied).await?, Some(roster))

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { isAlias, parse, parseDocument, visit } from 'yaml';
 import { validationTests } from './check-coverage.mjs';
 
@@ -262,6 +263,49 @@ test('one core job fetches the complete lockfile before saving a main download m
     mode: 'save',
     'download-key': expression('steps.cargo-cache.outputs.download-key'),
   });
+});
+
+// Cargo and npm repeat a download themselves. These programs give up at once.
+function singleDownloads(workflows) {
+  const once = /(?<!retry\.sh"? (?:sudo )?)\b(?:rustup (?:toolchain install|target add)|apt-get (?:update|install)|go install)\b/;
+  const cargo = /^\s*(?:cargo |bash tools\/build\/linux-agent|npm run check:(?!no-python)|node tools\/ci\/round\.mjs run)/m;
+  return Object.entries(workflows).flatMap(([file, { jobs }]) => Object.entries(jobs).flatMap(([id, { steps = [] }]) => {
+    const issues = steps.flatMap(({ run = '' }) => run.split('\n'))
+      .filter(line => once.test(line) || /\bcurl\b/.test(line) && !line.includes('--retry-all-errors'))
+      .map(line => `${file} job ${id} downloads only once: ${line.trim()}`);
+    // Cargo installs the pinned toolchain at its first use, without a second try.
+    const uses = steps.findIndex(({ run = '' }) => cargo.test(run));
+    const installs = steps.findIndex(({ run = '' }) => /^\S*tools\/ci\/retry\.sh"? rustup toolchain install$/.test(run));
+    if (uses >= 0 && (installs < 0 || installs > uses)) issues.push(`${file} job ${id} starts Cargo before it installs the toolchain`);
+    return issues;
+  }));
+}
+
+test('a lost connection does not end a required job or a round', () => {
+  const files = ['core.yaml', 'validate.yaml', 'round.yaml'];
+  assert.deepEqual(singleDownloads(Object.fromEntries(files.map(file => [file, parse(readFileSync(new URL(file, directory), 'utf8'))]))), []);
+  const issues = (...runs) => singleDownloads({ 'a.yaml': { jobs: { one: { steps: runs.map(run => ({ run })) } } } }).length;
+  const install = 'tools/ci/retry.sh rustup toolchain install';
+  assert.equal(issues(install, 'cargo clippy', 'tools/ci/retry.sh sudo apt-get update'), 0);
+  for (const runs of [['cargo clippy'], ['cargo clippy', install], ['rustup toolchain install'], ['sudo apt-get update'],
+    ['set -e\n  rustup target add x'], ['go install x@v1'], ['curl --fail --retry 3 -o a b']]) assert.equal(issues(...runs), 1, runs.join('; '));
+});
+
+test('a download runs three times before it fails', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'retry-'));
+  try {
+    const script = fileURLToPath(new URL('../../tools/ci/retry.sh', directory));
+    for (const [body, status, count] of [['exit 7', 7, 3], ['[[ $(wc -l < tries) -ge 2 ]]', 0, 2], ['[[ $0 == "one two" ]]', 0, 1]]) {
+      const result = spawnSync('bash', [script, 'bash', '-c', 'echo x >> tries; ' + body, 'one two'], {
+        cwd: folder, encoding: 'utf8', env: { ...process.env, RETRY_PAUSES: '0 0' },
+      });
+      const tries = readFileSync(join(folder, 'tries'), 'utf8').length / 2;
+      assert.deepEqual([result.status, tries, result.stdout.match(/::warning/g)?.length ?? 0], [status, count, count - 1], body);
+      rmSync(join(folder, 'tries'));
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('action pins reject a truncated SHA before GitHub loads the workflow', () => {
