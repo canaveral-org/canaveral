@@ -1,6 +1,7 @@
 //! The colours of the interface, named by their job. Every role has a value in
 //! both appearances. The interface is neutral and slightly warm; depth comes
-//! from tone, and only a warning, a danger or a single chart series has a hue.
+//! from tone. A hue says what kind of thing something is or how it is doing, and
+//! a word or an icon always says the same.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Appearance {
@@ -40,8 +41,21 @@ pub struct Palette {
     pub danger: Rgb,
     /// The text on a warning or danger fill.
     pub alert_ink: Rgb,
+    /// Something that does what it should, always beside a word.
+    pub good: Rgb,
     /// The brand colour, for the one chart series or point that matters most.
     pub accent: Rgb,
+    /// One thing among others, such as a service, on the canvas.
+    pub card: Rgb,
+    /// What lies on a card: the ground of an icon, and the empty part of a
+    /// meter.
+    pub tile: Rgb,
+    /// The kinds of things people run. See [`super::look::Kind`].
+    pub service: Rgb,
+    pub database: Rgb,
+    pub volume: Rgb,
+    pub vm: Rgb,
+    pub address: Rgb,
 }
 
 impl Palette {
@@ -66,10 +80,18 @@ const LIGHT: Palette = Palette {
     edge: Rgb(0xe2deda),
     control_edge: Rgb(0x85807a),
     focus: Rgb(0x22201e),
-    warning: Rgb(0x7a5000),
+    warning: Rgb(0x6e5900),
     danger: Rgb(0xb42318),
     alert_ink: Rgb(0xfff8f6),
     accent: Rgb(0xea4b0b),
+    good: Rgb(0x1c6d3c),
+    card: Rgb(0xf0eeea),
+    tile: Rgb(0xe3dfda),
+    service: Rgb(0x2b5fb0),
+    database: Rgb(0xa1440e),
+    volume: Rgb(0x7447b8),
+    vm: Rgb(0x0b6b6b),
+    address: Rgb(0x57534d),
 };
 
 const DARK: Palette = Palette {
@@ -85,10 +107,18 @@ const DARK: Palette = Palette {
     edge: Rgb(0x302e2b),
     control_edge: Rgb(0x7f7a74),
     focus: Rgb(0xebe9e5),
-    warning: Rgb(0xe2a64c),
+    warning: Rgb(0xe4bc4a),
     danger: Rgb(0xf58471),
     alert_ink: Rgb(0x1a1918),
     accent: Rgb(0xea4b0b),
+    good: Rgb(0x6fcf97),
+    card: Rgb(0x252321),
+    tile: Rgb(0x34322f),
+    service: Rgb(0x7fb0f5),
+    database: Rgb(0xf09a68),
+    volume: Rgb(0xc29bf2),
+    vm: Rgb(0x67cbc9),
+    address: Rgb(0xd6d2cb),
 };
 
 #[cfg(test)]
@@ -124,18 +154,37 @@ mod tests {
     fn every_pair_meets_its_contrast_threshold() {
         for appearance in [Appearance::Light, Appearance::Dark] {
             let p = Palette::of(appearance);
-            for surface in [p.canvas, p.grouped, p.raised, p.hover, p.selected] {
+            for surface in [
+                p.canvas, p.grouped, p.raised, p.hover, p.selected, p.card, p.tile,
+            ] {
                 for text in [("ink", p.ink), ("quiet", p.quiet)] {
                     assert_contrast(appearance, text, surface, 4.5);
                 }
                 assert_contrast(appearance, ("focus", p.focus), surface, 3.);
             }
-            for surface in [p.canvas, p.grouped, p.raised] {
+            for surface in [p.canvas, p.grouped, p.raised, p.card] {
                 for text in [("warning", p.warning), ("danger", p.danger)] {
                     assert_contrast(appearance, text, surface, 4.5);
                 }
                 for mark in [("control edge", p.control_edge), ("accent", p.accent)] {
                     assert_contrast(appearance, mark, surface, 3.);
+                }
+            }
+            // An icon or a mark on any surface it is drawn on. The word beside it
+            // has a colour of its own.
+            for surface in [p.canvas, p.grouped, p.card, p.tile] {
+                for mark in [
+                    ("good", p.good),
+                    ("warning", p.warning),
+                    ("danger", p.danger),
+                    ("quiet", p.quiet),
+                    ("service", p.service),
+                    ("database", p.database),
+                    ("volume", p.volume),
+                    ("vm", p.vm),
+                    ("address", p.address),
+                ] {
+                    assert_contrast(appearance, mark, surface, 4.5);
                 }
             }
             assert_contrast(appearance, ("action ink", p.action_ink), p.action, 4.5);
@@ -150,7 +199,8 @@ mod tests {
         for appearance in [Appearance::Light, Appearance::Dark] {
             let p = Palette::of(appearance);
             for neutral in [
-                p.canvas, p.grouped, p.raised, p.hover, p.selected, p.ink, p.quiet, p.edge,
+                p.canvas, p.grouped, p.raised, p.hover, p.selected, p.ink, p.quiet, p.edge, p.card,
+                p.tile,
             ] {
                 let [r, g, b] = channels(neutral);
                 assert!(r >= g && g >= b && r > b, "{neutral:06x?} is not warm");
@@ -161,8 +211,18 @@ mod tests {
 
     #[test]
     fn surfaces_step_darker_in_light_and_lighter_in_dark() {
-        let steps = |p: &Palette| [p.canvas, p.grouped, p.hover, p.selected].map(luminance);
-        assert!(steps(Palette::of(Appearance::Light)).is_sorted_by(|a, b| a > b));
-        assert!(steps(Palette::of(Appearance::Dark)).is_sorted_by(|a, b| a < b));
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let p = Palette::of(appearance);
+            for steps in [
+                [p.canvas, p.grouped, p.hover, p.selected],
+                [p.canvas, p.grouped, p.card, p.tile],
+            ] {
+                let steps = steps.map(luminance);
+                assert!(match appearance {
+                    Appearance::Light => steps.is_sorted_by(|a, b| a > b),
+                    Appearance::Dark => steps.is_sorted_by(|a, b| a < b),
+                });
+            }
+        }
     }
 }

@@ -3468,6 +3468,9 @@ fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
     let text = fs::read_to_string(host.path(worker.definition)).unwrap();
     assert!(text.contains("User=canaveral-core\n"));
     assert!(text.contains("\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF\n"));
+    // A worker that was killed cannot take its link down, so systemd does.
+    let close = format!("\nExecStopPost=+{} host-network close ", host.layout.binary);
+    assert!(text.contains(&close));
     assert_eq!(
         installer.install("1.0.0").unwrap().change,
         InstallChange::Verified
