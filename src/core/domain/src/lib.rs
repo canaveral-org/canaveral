@@ -86,11 +86,12 @@ pub use canaveral_domain_network::{
 };
 pub use canaveral_domain_storage::{
     database_object, secret_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id,
-    volume_object, Database, DatabaseEngine, DatabaseSpec, SealedSecret, Secret, SecretsKeyId,
-    Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
-    VolumeEngineState, VolumeEvent, VolumeExposure, VolumeObservation, VolumeOperation,
-    VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport, VolumeRequirements,
-    VolumeSpec, VolumeState, MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
+    volume_object, Database, DatabaseEngine, DatabaseSpec, SealedSecret, SealedServiceSecret,
+    Secret, SecretsKeyId, ServiceSecrets, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
+    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
+    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
+    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, MAX_PROJECT_SECRETS,
+    MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -108,7 +109,7 @@ pub use container::{
     VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
     MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
     SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS,
+    SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{

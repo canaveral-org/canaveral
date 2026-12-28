@@ -24,6 +24,7 @@ use crate::{
     VolumeEngineFloor, VolumeRecoveryAction, VolumeRecoveryAudit,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// Declares a sealed transparent newtype over a [`RecordKey`] payload.
@@ -206,6 +207,17 @@ owned!(
     key |key| RecordKey::PinnedServiceImages(key.0),
     decode Record::PinnedServiceImages(pins) => Some(pins);
     encode |pins| pins.map_or(Record::Pruned, Record::PinnedServiceImages),
+);
+
+/// The hosts that received a value of a secret: the secret object.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct DeliveriesKey(pub(in crate::apply::storage) Object);
+
+owned!(
+    DeliveriesKey, Option<BTreeMap<Uuid, Version>>,
+    key |key| RecordKey::SecretDeliveries(key.0),
+    decode Record::SecretDeliveries(nodes) => Some(nodes);
+    encode |nodes| nodes.map_or(Record::Pruned, Record::SecretDeliveries),
 );
 
 /// A volume's row in its project.

@@ -1,0 +1,274 @@
+//! Who receives the secrets of a service, for which start and in which
+//! revision, and what stays on record about it.
+
+use super::*;
+
+const KEY: SecretsKeyId = SecretsKeyId([9; 32]);
+
+fn sealed(fill: u8) -> SealedSecret {
+    let length = SealedSecret::HEADER_BYTES + SECRET_PADDING_BYTES + SealedSecret::TAG_BYTES;
+    let mut bytes = vec![fill; length];
+    bytes[0] = SealedSecret::FORMAT;
+    bytes[1..=SealedSecret::KEY_ID_BYTES].copy_from_slice(&KEY.0);
+    SealedSecret::new(bytes).unwrap()
+}
+
+/// A service whose first container names both secrets and whose second names
+/// one, offered to the host and accepted by it.
+struct Start {
+    tx: MemoryTransaction,
+    owner: Actor,
+    service: Object,
+    secrets: [Object; 2],
+    work: PermanentWork,
+    seq: u64,
+}
+
+impl Start {
+    fn new() -> Self {
+        let (mut tx, service, owner, mut desired) = fixture_with_hosts(&[HOST, SECOND], 1, None);
+        let project = service.collection.project().unwrap();
+        let mut register = command(owner, 0, None, Mutation::RegisterSecretsKey { key_id: KEY });
+        (register.actor, register.operation) = (Actor::Internal, None);
+        assert_eq!(run(&mut tx, register), Applied::Empty);
+        let secrets = [id(1_501), id(1_502)].map(|id| secret_object(project, id));
+        for (seq, (object, name)) in (30..).zip(secrets.into_iter().zip(["one", "two"])) {
+            let create = Mutation::CreateSecret {
+                object,
+                name: name.into(),
+                sealed: sealed(1),
+            };
+            assert!(matches!(
+                run(&mut tx, command(owner, seq, None, create)),
+                Applied::Resource(Resource::Secret(_))
+            ));
+        }
+        let PermanentConfig::Service(spec) = &mut desired.workload else {
+            panic!("not a service");
+        };
+        let refer = |object: Object| SecretRef { id: object.id };
+        spec.containers[0].secrets = secrets.map(refer).into();
+        spec.containers[1].secrets = vec![refer(secrets[1])];
+        let edit = Mutation::EditPermanent {
+            object: service,
+            manager: PermanentManager::Direct,
+            patch: serde_json::to_value(&desired).unwrap(),
+        };
+        let version = permanent::row(&tx, service).ok().unwrap().version;
+        resource_reply(run(&mut tx, command(owner, 40, Some(version), edit)));
+        let resolve = RemotePlacement::ResolveImages {
+            object: service,
+            generation: 2,
+            images: Some(images()),
+            failure: None,
+        };
+        resource_reply(remote(&mut tx, CONTROL, resolve));
+        for host in [HOST, SECOND] {
+            attest(&mut tx, host);
+        }
+        report_features(&mut tx, HOST, &SERVICE_FEATURES);
+        assert_eq!(reserve_replica(&mut tx, service, 0), HOST);
+        let offer = RemotePlacement::Offer {
+            object: service,
+            replica: 0,
+            generation: 2,
+            node: HOST,
+        };
+        let Applied::PermanentPermit(permit) = remote(&mut tx, CONTROL, offer) else {
+            panic!("no permit");
+        };
+        let work = PermanentWork {
+            object: service,
+            replica: 0,
+            permit,
+        };
+        Self {
+            tx,
+            owner,
+            service,
+            secrets,
+            work,
+            seq: 50,
+        }
+    }
+
+    fn report(&mut self, sequence: Version, result: RemoteResult) {
+        let progress = RemoteProgress {
+            work: self.work,
+            sequence,
+            result,
+        };
+        let report = RemotePlacement::Report {
+            progress,
+            enrolment_key: HOST_KEY.into(),
+        };
+        let applied = remote(&mut self.tx, CONTROL, report);
+        assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+    }
+
+    fn deliver(&mut self, work: PermanentWork, enrolment_key: &str) -> Applied {
+        let deliver = RemotePlacement::DeliverSecrets {
+            work,
+            enrolment_key: enrolment_key.into(),
+        };
+        remote(&mut self.tx, CONTROL, deliver)
+    }
+
+    fn read(&self, actor: Actor, container: u16) -> Result<ServiceSecrets, ErrorCode> {
+        let query = QueryKind::ServiceSecrets {
+            work: self.work,
+            container,
+            enrolment_key: HOST_KEY.into(),
+        };
+        read_as(&self.tx, actor, query).map(|view| match view {
+            View::ServiceSecrets(delivery) => *delivery,
+            view => panic!("expected secrets, got {view:?}"),
+        })
+    }
+
+    fn send(&mut self, version: Option<Version>, mutation: Mutation) -> Applied {
+        self.seq += 1;
+        run(
+            &mut self.tx,
+            command(self.owner, self.seq, version, mutation),
+        )
+    }
+
+    fn replace(&mut self, object: Object, revision: Version, fill: u8) {
+        let replace = Mutation::ReplaceSecret {
+            object,
+            revision,
+            sealed: sealed(fill),
+        };
+        assert!(matches!(
+            self.send(Some(revision - 1), replace),
+            Applied::Resource(Resource::Secret(_))
+        ));
+    }
+
+    fn received(&self, object: Object) -> Option<Record> {
+        self.tx.get(&RecordKey::SecretDeliveries(object)).unwrap()
+    }
+}
+
+fn on_record(revision: Version) -> Option<Record> {
+    Some(Record::SecretDeliveries([(HOST.node_id, revision)].into()))
+}
+
+const REFUSED: ErrorCode = ErrorCode::PermanentReportAuthority;
+
+#[test]
+fn a_start_gets_the_current_values_after_they_are_on_record() {
+    let mut start = Start::new();
+    let host = Actor::Node(HOST);
+    let [one, two] = start.secrets;
+    // Offered is not accepted.
+    let work = start.work;
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
+    start.report(1, RemoteResult::Accepted);
+    assert_eq!(start.read(host, 0), Err(ErrorCode::PermanentReportStale));
+
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    let first = start.read(host, 0).unwrap();
+    let second = start.read(host, 1).unwrap();
+    assert_eq!(first.revisions, [(one.id, 1), (two.id, 1)].into());
+    assert_eq!(second.revisions, first.revisions);
+    let names = |delivery: &ServiceSecrets| -> Vec<_> {
+        delivery
+            .values
+            .iter()
+            .map(|value| value.name.clone())
+            .collect()
+    };
+    assert_eq!(names(&first), ["one", "two"]);
+    // A container never learns what only another one names.
+    assert_eq!(names(&second), ["two"]);
+    assert_eq!(start.read(host, 2), Err(ErrorCode::InvalidRequest));
+
+    // Replaced between two containers: nothing more until the whole start is
+    // on record with the new revision.
+    start.replace(two, 2, 7);
+    for container in [0, 1] {
+        assert_eq!(
+            start.read(host, container),
+            Err(ErrorCode::PermanentReportStale)
+        );
+    }
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    assert_eq!(
+        (start.received(one), start.received(two)),
+        (on_record(1), on_record(2))
+    );
+    let again = start.read(host, 1).unwrap();
+    assert_eq!(again.revisions, [(one.id, 1), (two.id, 2)].into());
+    assert_eq!(again.values[0].sealed, sealed(7));
+
+    // Asking again writes nothing.
+    let bounds = start.tx.change_bounds().unwrap().1;
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    assert_eq!(start.tx.change_bounds().unwrap().1, bounds);
+}
+
+#[test]
+fn only_the_host_of_a_start_that_has_not_run_gets_its_secrets() {
+    let mut start = Start::new();
+    let work = start.work;
+    start.report(1, RemoteResult::Accepted);
+    assert_eq!(
+        start.deliver(work, "another key"),
+        Applied::Rejected(REFUSED)
+    );
+    let mut stolen = work;
+    stolen.permit.node = SECOND;
+    assert_eq!(start.deliver(stolen, HOST_KEY), Applied::Rejected(REFUSED));
+    stolen = work;
+    stolen.permit.id += 1;
+    assert_eq!(start.deliver(stolen, HOST_KEY), Applied::Rejected(REFUSED));
+    assert!(start
+        .secrets
+        .iter()
+        .all(|&secret| start.received(secret).is_none()));
+
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    for actor in [Actor::Node(SECOND), Actor::Internal, start.owner] {
+        assert_eq!(start.read(actor, 0), Err(REFUSED), "{actor:?}");
+    }
+    assert!(start.read(Actor::Node(HOST), 0).is_ok());
+
+    start.report(2, RemoteResult::Started);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
+    assert_eq!(start.read(Actor::Node(HOST), 0), Err(REFUSED));
+}
+
+#[test]
+fn what_a_host_received_outlives_the_service_until_the_secret_goes() {
+    let mut start = Start::new();
+    let work = start.work;
+    let [one, two] = start.secrets;
+    start.report(1, RemoteResult::Accepted);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    start.report(2, RemoteResult::Started);
+
+    let version = permanent::row(&start.tx, start.service)
+        .ok()
+        .unwrap()
+        .version;
+    let delete = Mutation::DeletePermanent {
+        object: start.service,
+    };
+    start.send(Some(version), delete);
+    start.report(3, RemoteResult::Absent);
+    stop::drive(&mut start.tx, start.service);
+    assert!(permanent::row(&start.tx, start.service).is_err());
+    assert_eq!(
+        (start.received(one), start.received(two)),
+        (on_record(1), on_record(1))
+    );
+
+    let delete = Mutation::DeleteSecret { object: one };
+    assert_eq!(start.send(Some(1), delete), Applied::Empty);
+    assert_eq!(
+        (start.received(one), start.received(two)),
+        (None, on_record(1))
+    );
+}

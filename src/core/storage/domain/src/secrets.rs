@@ -7,6 +7,7 @@
 use crate::{Object, ProjectScope, Version};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// The largest value a secret may hold, before sealing.
@@ -26,6 +27,25 @@ pub struct Secret {
     pub name: String,
     /// Rises with every new value. The current one was sealed for it.
     pub version: Version,
+}
+
+/// What the host of an accepted start may receive for one container.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ServiceSecrets {
+    pub project: ProjectScope,
+    /// The revision of every secret that the service names, by secret. The
+    /// containers of one start agree on it, or the host asks for all again.
+    pub revisions: BTreeMap<Uuid, Version>,
+    /// The container's own secrets.
+    pub values: Vec<SealedServiceSecret>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SealedServiceSecret {
+    pub id: Uuid,
+    pub name: String,
+    pub revision: Version,
+    pub sealed: SealedSecret,
 }
 
 pub const fn secret_object(project: ProjectScope, id: Uuid) -> Object {

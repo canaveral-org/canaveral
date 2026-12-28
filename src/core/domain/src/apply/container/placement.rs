@@ -775,6 +775,52 @@ pub(in crate::apply) fn committed_container_work(
     }
 }
 
+/// The project and service of an execution that may receive its secrets: the
+/// exact permit this enrolled host holds, still runnable, accepted and not
+/// reported started. A start that is over or belongs to another host never
+/// gets a value, and neither does the same start a second time once it ran.
+fn starting(
+    reader: &impl Reader,
+    work: PermanentWork,
+    enrolment_key: &str,
+) -> Decision<(ProjectScope, ServiceSpec)> {
+    let node = standing(reader, work.node())?;
+    if node.cluster.identity.enrolment_public_key.as_deref() != Some(enrolment_key) {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    let view = permanent::execution(
+        reader,
+        Identity::Node(work.node()),
+        work.object,
+        work.replica,
+    )?;
+    if !view.runnable
+        || view.permit != Some(work.permit)
+        || !eligible(&node, view.resource.project)
+        || progress(reader, work)?.map(|entry| entry.result) != Some(RemoteResult::Accepted)
+    {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    match view.resource.spec.workload {
+        PermanentConfig::Service(service) => Ok((view.resource.project, service)),
+        _ => Err(ErrorCode::PermanentReportAuthority.into()),
+    }
+}
+
+pub(in crate::apply) fn service_secrets(
+    reader: &impl Reader,
+    identity: Identity,
+    work: PermanentWork,
+    container: u16,
+    enrolment_key: &str,
+) -> Decision<ServiceSecrets> {
+    if !matches!(identity, Identity::Node(node) if node == work.node()) {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    let (project, service) = starting(reader, work, enrolment_key)?;
+    secrets::recorded_delivery(reader, project, &service, container, work.node().node_id)
+}
+
 fn scaling_down(view: &PermanentExecution, replica: u16) -> bool {
     view.retiring_replica
         .is_some_and(|last| (view.resource.spec.replica_count()..=last).contains(&replica))
@@ -1399,6 +1445,13 @@ pub(in crate::apply) fn prepare(
         } => {
             mutation::cluster_view::node_at(reader, node)?;
             project_network::acknowledge_release(&mut plan, reader, project, node, generation)?;
+        }
+        DeliverSecrets {
+            work,
+            ref enrolment_key,
+        } => {
+            let (project, service) = starting(reader, work, enrolment_key)?;
+            secrets::record_delivery(&mut plan, reader, project, &service, work.node().node_id)?;
         }
         Report { .. } => unreachable!(),
     }

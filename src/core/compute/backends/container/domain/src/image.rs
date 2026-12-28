@@ -21,8 +21,14 @@ pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
 pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 /// A host with this feature passes a service's own environment variables.
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
+/// A host with this feature gives a container the secrets it names, as files.
+pub const SERVICE_SECRETS_FEATURE: &str = "service_secrets";
 /// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 2] = [SERVICE_ENVIRONMENT_FEATURE, SERVICE_IMAGE_FEATURE];
+pub const SERVICE_FEATURES: [&str; 3] = [
+    SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_IMAGE_FEATURE,
+    SERVICE_SECRETS_FEATURE,
+];
 
 /// The image of one service container.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -293,6 +299,14 @@ pub(crate) fn environment_valid(variables: &[EnvironmentVariable]) -> bool {
 }
 
 impl ServiceSpec {
+    /// Whether this service uses what schema 61 added. Log entries from before
+    /// it are replayed against exactly this, so it never grows.
+    pub fn names_image_or_environment(&self) -> bool {
+        self.containers.iter().any(|container| {
+            matches!(container.image, ServiceImage::Registry(_)) || container.environment.is_some()
+        })
+    }
+
     /// The features a host must have to carry this service out as written.
     /// An earlier host refuses or silently drops what they stand for.
     pub fn required_features(&self) -> BTreeSet<&'static str> {
@@ -306,6 +320,7 @@ impl ServiceSpec {
                         .environment
                         .is_some()
                         .then_some(SERVICE_ENVIRONMENT_FEATURE),
+                    (!container.secrets.is_empty()).then_some(SERVICE_SECRETS_FEATURE),
                 ]
             })
             .flatten()
