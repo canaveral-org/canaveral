@@ -746,8 +746,10 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         }
         assert!(!failed);
     }
-    let (answers, _) = container.change(work, endpoints[old]).await;
-    // The leader looks into it. This host takes no volumes.
+    // The leader looks into it. Its service clock cannot take a report beside
+    // other voters, which it logs, and this host takes no volumes.
+    let (answers, failed) = container.change(work, endpoints[old]).await;
+    assert!(failed);
     let volumes = answers.iter().find(|(name, _)| *name == "volumes").unwrap();
     assert!(
         matches!(volumes.1, Err(Failure::Api(ErrorCode::VolumeNotReady))),
@@ -765,8 +767,6 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     let deposed = container.ask(&voters[old], endpoints[old]).await;
     assert!(!matches!(deposed, Reply::Renewal { .. }));
     assert_eq!(container.due(), due);
-    let (_, failed) = container.change(work, endpoints[old]).await;
-    assert!(failed, "a voter without the others has a fault");
     container.renew("after a failover").await;
     container.read(work, "after a failover").await;
     // The host still asks the cut-off voter first when that one led.
