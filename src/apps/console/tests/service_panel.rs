@@ -144,7 +144,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "10 GB",
             "In use",
             "/var/lib/index",
-            "Not reported yet",
+            "Being made",
         ],
     );
     // The other route of the project leads elsewhere, and what only a few
@@ -172,8 +172,11 @@ async fn the_panel_says_of_a_service_what_its_block_says(cx: &mut TestAppContext
 async fn an_address_is_copied_with_one_click(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
-    for (row, address) in [(0, "https://app.example.com"), (1, "example-api:8080")] {
-        click_within(cx, window, ElementId::from(row as usize), "copy");
+    for (row, address) in [
+        (0_usize, "https://app.example.com"),
+        (1, "example-api:8080"),
+    ] {
+        click_within(cx, window, ElementId::named_usize("address", row), "copy");
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some(address));
     }

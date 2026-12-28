@@ -618,7 +618,7 @@ impl ServicePanel {
                     )
                     .map(|text| {
                         ended(
-                            index,
+                            ElementId::named_usize("address", index),
                             Kind::Address,
                             text,
                             kit::copy_button(
@@ -659,7 +659,13 @@ impl ServicePanel {
             let size = said("size", size.map(format::exact_bytes).unwrap_or_default())
                 .flex_none()
                 .text_color(colors.quiet);
-            ended(index, Kind::Volume, text, size, cx)
+            ended(
+                ElementId::named_usize("volume", index),
+                Kind::Volume,
+                text,
+                size,
+                cx,
+            )
         });
         let rows = self.listed("volume-rows", words::VOLUMES, rows.collect(), cx);
         let unread = matches!(state, Some(LiveState::Failed(_))).then(|| {
@@ -1062,14 +1068,14 @@ fn row(main: String) -> Stateful<Div> {
 
 /// A row with its icon before the text and something small after it.
 fn ended(
-    index: usize,
+    id: ElementId,
     kind: Kind,
     text: impl IntoElement,
     end: impl IntoElement,
     cx: &App,
 ) -> AnyElement {
     div()
-        .id(index)
+        .id(id)
         .role(Role::ListItem)
         .flex()
         .items_center()
