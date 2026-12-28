@@ -93,6 +93,19 @@ impl Container<'_> {
             .map_err(|error| error.to_string());
     }
 
+    /// Reports until control accepts it. It takes one report in five seconds.
+    async fn report(&mut self) {
+        tokio::time::timeout(PATIENCE, async {
+            self.refresh().await;
+            while self.contact.is_err() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                self.refresh().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("seed {SEED}: control took no report: {:?}", self.contact));
+    }
+
     /// Follows the voters to `position`. That alone never moves the deadline.
     async fn follow(&mut self, position: u64) {
         let due = self.due();
@@ -683,7 +696,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
                 Some(ServicesAtRisk::EarlierVersion(machine))
             );
             container.features = [canaverald::CONTROL_CHANGE_FEATURE.to_owned()].into();
-            container.refresh().await;
+            container.report().await;
             let accepted = request(&stores[0], 201, change.clone()).await;
             assert!(accepted.is_ok(), "{:?}", accepted.err().map(|e| e.code));
         }
