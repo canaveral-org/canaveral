@@ -429,8 +429,6 @@ fn sent(fixture: &Fixture, operation: &str) -> Vec<FakeRequest> {
 async fn the_number_of_copies_is_changed_on_the_version_read(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
-    // The API stops no service, and the screen says so.
-    expect(&spoken(cx, window), &[words::NO_STOP]);
     click(cx, window, "change-copies");
     let open = dialog(cx, &shell);
     click(cx, window, "submit");
@@ -469,6 +467,65 @@ async fn the_number_of_copies_is_changed_on_the_version_read(cx: &mut TestAppCon
     let mut spec = healthy()["spec"].clone();
     spec["workload"]["config"]["replicas"] = json!(3);
     assert_eq!(edits[1].body, json!({ "spec": spec }));
+}
+
+#[gpui_kit::test]
+async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let running = one_copy("ready", 0);
+    let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
+    click(cx, window, "stop");
+    let kept = "Kept: its settings, its number of copies, and its volumes with their data.";
+    expect(&spoken(cx, window), &[words::STOP_INTRO, kept]);
+    assert!(sent(&fixture, "editService").is_empty(), "it asks first");
+
+    let mut stopping = running.clone();
+    stopping["spec"]["workload"]["config"]["stopped"] = json!(true);
+    stopping.as_object_mut().unwrap().remove("replicaSteps");
+    let why = "1 copy still has to stop. Waiting for contact with its node to confirm it.";
+    stopping["conditions"] = json!([{ "type": "stopping", "reason": "host_unreachable",
+                                      "since": 1_765_756_800, "message": why }]);
+    fixture.api.reply("editService", ok(stopping.clone()));
+    fixture.api.reply("getService", ok(stopping.clone()));
+    click(cx, window, "submit");
+    let mut spec = running["spec"].clone();
+    spec["workload"]["config"]["stopped"] = json!(true);
+    assert_eq!(
+        sent(&fixture, "editService")[0].body,
+        json!({ "spec": spec })
+    );
+    let tree = spoken(cx, window);
+    expect(&tree, &["Stopping", "Copy 0: stopping.", why]);
+    assert!(!tree.contains("not healthy"), "{tree}");
+
+    let mut stopped = stopping.clone();
+    stopped["observed"] = json!([]);
+    let said = "Stopped on request. Its settings and volumes are kept.";
+    stopped["conditions"] = json!([{ "type": "stopped", "reason": "stopped_on_request",
+                                     "since": 1_765_756_800, "message": said }]);
+    read_again(cx, &fixture, &shell, stopped.clone());
+    let tree = spoken(cx, window);
+    let since = "Stopped since 15 December 2025, 00:00 UTC";
+    expect(&tree, &[since, words::NO_COPY, said]);
+    assert!(!tree.contains("healthy"), "{tree}");
+
+    // A start that the project has no room for says so, and can be sent again.
+    click(cx, window, "start");
+    expect(&spoken(cx, window), &["example-api gets 1 copy again."]);
+    let full = FakeResponse::problem(409, "permanent_quota");
+    fixture.api.reply("editService", full);
+    click(cx, window, "submit");
+    assert!(dialog_open(cx, window));
+    fixture.api.reply("editService", ok(running.clone()));
+    fixture.api.reply("getService", ok(running));
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    spec["workload"]["config"]["stopped"] = json!(false);
+    assert_eq!(
+        sent(&fixture, "editService")[2].body,
+        json!({ "spec": spec })
+    );
+    expect(&spoken(cx, window), &["1 of 1 copy healthy"]);
 }
 
 #[gpui_kit::test]

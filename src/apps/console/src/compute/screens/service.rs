@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{Id, Node, PermanentState, ServiceReplicaOutput, ServiceResource};
 use gpui_kit::{
-    div, AnyElement, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    div, AnyElement, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
@@ -24,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, Done, Form},
+    change_dialog::{self, Change, ChangeDialog, Done, Form, Values},
     permanent::{self, field, Reload, Version},
     Navigate,
 };
@@ -127,6 +127,35 @@ impl ServiceScreen {
         };
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
+    }
+
+    /// Opens the dialog that stops the service, or starts it when it is
+    /// stopped.
+    pub fn stop_or_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let stop = services::rest(&read.resource).is_none();
+        let (title, intro, submit) = match stop {
+            true => (words::STOP_TITLE, words::STOP_INTRO, words::STOP),
+            false => (words::START_TITLE, words::START_INTRO, words::START),
+        };
+        let mut note = match stop {
+            true => words::stopping(),
+            false => words::starting(&read.resource),
+        };
+        note.extend(words::managed(&read.resource));
+        let (place, version, reload) = (self.place, self.version(&read), self.reload());
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let (version, reload) = (version(cx)?, reload.clone());
+            api::set_stopped(place, version, &read.spec, stop, move |cx| reload(cx), cx)
+        });
+        let change = Change::new(title, intro, Vec::new(), submit, send);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
     }
 
     /// Opens the dialog that changes how many copies there are.
@@ -270,11 +299,14 @@ impl ServiceScreen {
             let open = cx.listener(move |this, _, window, cx| open(this, window, cx));
             kit::action(id, label, None, enabled, open).into_any_element()
         };
-        let mut actions = vec![action(
-            "change-copies",
-            words::CHANGE_COPIES,
-            Self::change_copies,
-        )];
+        let (id, label) = match services::rest(service) {
+            None => ("stop", words::STOP),
+            Some(_) => ("start", words::START),
+        };
+        let mut actions = vec![
+            action(id, label, Self::stop_or_start),
+            action("change-copies", words::CHANGE_COPIES, Self::change_copies),
+        ];
         let containers = &service.spec.workload.config.containers;
         let rows = (containers.len() > 1).then(|| {
             let rows = containers.iter().enumerate().map(|(index, container)| {
@@ -400,7 +432,13 @@ impl ServiceScreen {
                 .flex_col()
                 .gap_3()
                 .children(blocked)
-                .child(kit::rows("copy-rows", words::COPIES_LIST, rows, cx)),
+                .child(match copies {
+                    [] if services::rest(service).is_some() => {
+                        kit::paragraphs("no-copy", vec![words::NO_COPY.into()], cx)
+                            .into_any_element()
+                    }
+                    _ => kit::rows("copy-rows", words::COPIES_LIST, rows, cx).into_any_element(),
+                }),
             cx,
         )
         .into_any_element()
@@ -501,12 +539,6 @@ impl Render for ServiceScreen {
                     .child(self.copies(service, &copies, cx))
                     .children(self.last_error(service, &copies, cx))
                     .child(self.logs(cx))
-                    .child(kit::section(
-                        "service-gaps",
-                        words::GAPS_SECTION,
-                        kit::paragraphs("gaps", vec![words::NO_STOP.into()], cx),
-                        cx,
-                    ))
                     .into_any_element()
             },
             cx,

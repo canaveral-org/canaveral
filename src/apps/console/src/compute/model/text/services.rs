@@ -10,7 +10,7 @@ use canaveral_sdk::types::{
 use super::permanent;
 use crate::model::{
     format,
-    services::{self, Copy, CopyState, LastError},
+    services::{self, Copy, CopyState, LastError, Rest},
 };
 
 pub const LIST: &str = "Services";
@@ -54,10 +54,13 @@ pub const EDIT_JSON_TITLE: &str = "Edit service as JSON";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove service";
 pub const REMOVE_INTRO: &str = "This cannot be undone.";
-pub const GAPS_SECTION: &str = "Not offered yet";
-/// What a person may look for here and not find, because the API does not
-/// offer it yet.
-pub const NO_STOP: &str = "No operation of the API stops or starts a service, so there is no Stop or Start here. A service always runs at least one copy.";
+pub const STOP: &str = "Stop";
+pub const STOP_TITLE: &str = "Stop service";
+pub const STOP_INTRO: &str = "It stays stopped until someone starts it again.";
+pub const START: &str = "Start";
+pub const START_TITLE: &str = "Start service";
+pub const START_INTRO: &str = "It starts with the settings it has now.";
+pub const NO_COPY: &str = "No copy runs.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
 pub const LAST_ERROR_LOADING: &str = "Asking the nodes what the service wrote…";
@@ -91,6 +94,15 @@ fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
             0 => "Being removed".into(),
             left => format!("Being removed, {left} {} left", copies_word(left)),
         };
+    }
+    match services::rest(service) {
+        // The API says how many copies are left, and counts more than reports.
+        Some(Rest::Stopping) => return "Stopping".into(),
+        Some(Rest::Stopped(None)) => return "Stopped".into(),
+        Some(Rest::Stopped(Some(since))) => {
+            return format!("Stopped since {}", format::moment(since));
+        }
+        None => {}
     }
     let wanted = service.spec.workload.config.replicas as usize;
     let mut text = format!(
@@ -158,6 +170,7 @@ pub fn copy_main(copy: &Copy) -> String {
         CopyState::Uncertain => "unknown",
         CopyState::Waiting | CopyState::Replacing | CopyState::Blocked(_) => "waiting",
         CopyState::Removing => "being removed",
+        CopyState::Stopping => "stopping",
         CopyState::Unreported => "not reported yet",
         CopyState::Other(other) => return format!("Copy {}: {other}", copy.replica),
     };
@@ -215,6 +228,7 @@ pub fn copy_detail(copy: &Copy, nodes: &[Node]) -> String {
             parts.push(format!("Not placed: {}.", permanent::block_reason(reason)));
         }
         CopyState::Removing => parts.push("It is no longer wanted.".into()),
+        CopyState::Stopping => parts.push("It gets time to finish first.".into()),
     }
     parts.join(" ")
 }
@@ -299,6 +313,24 @@ pub fn managed(service: &ServiceResource) -> Vec<String> {
             "After a change here it cannot change the service any more, until you give the service back to it with Change management.".into(),
         ],
     }
+}
+
+/// What stopping a service ends, and what it leaves.
+pub fn stopping() -> Vec<String> {
+    vec![
+        "Traffic to it ends at once. Then each copy gets time to finish.".into(),
+        "Kept: its settings, its number of copies, and its volumes with their data.".into(),
+    ]
+}
+
+/// What starting a service brings back.
+pub fn starting(service: &ServiceResource) -> Vec<String> {
+    let copies = service.spec.workload.config.replicas;
+    vec![format!(
+        "{} gets {copies} {} again.",
+        service.spec.name,
+        copies_word(copies as usize)
+    )]
 }
 
 /// What the removal of a service takes away, and what it leaves.

@@ -171,8 +171,8 @@ pub const COPIES_INVALID: Wording = w(
 
 /// No copies at all, which would stop the service.
 pub const COPIES_ZERO: Wording = w(
-    "A service always runs at least one copy.",
-    "The installation cannot stop a service yet. Remove it if you no longer need it.",
+    "A service has at least one copy.",
+    "Stop the service to run none. It keeps its settings and its number of copies.",
 );
 
 /// More than one copy of a service that writes to a volume.
