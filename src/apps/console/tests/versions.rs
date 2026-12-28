@@ -31,7 +31,7 @@ fn known(without: &str) -> impl Iterator<Item = String> + '_ {
 #[gpui_kit::test]
 async fn a_screen_that_an_older_installation_lacks_says_so(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    fixture.answer_me();
+    fixture.answer_operator();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     let missing = || FakeResponse::problem(404, "not_found");
@@ -64,7 +64,7 @@ async fn a_screen_that_an_older_installation_lacks_says_so(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn an_answer_of_a_newer_installation_says_to_update_the_console(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    fixture.answer_me();
+    fixture.answer_operator();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     // A shape that this Console does not know.

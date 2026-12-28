@@ -79,7 +79,6 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::model::{compatibility::reads, route::Route};
 
     #[test]
